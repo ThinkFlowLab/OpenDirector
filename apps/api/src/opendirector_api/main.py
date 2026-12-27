@@ -561,7 +561,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            context_window_tokens=value.contextWindowTokens,
+                            output_reserve_tokens=value.outputReserveTokens)
 
     @app.post('/api/model-configs/capabilities')
     async def model_capabilities(value: ModelCapabilityRequest):
@@ -578,7 +580,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            context_window_tokens=value.contextWindowTokens,
+                            output_reserve_tokens=value.outputReserveTokens)
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)
     def delete_model_config(config_id: UUID):

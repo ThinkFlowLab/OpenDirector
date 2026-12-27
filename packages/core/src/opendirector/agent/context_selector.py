@@ -35,10 +35,6 @@ _VETO_MARKERS = (
     '保持', 'prefer', 'must', 'never', 'always', 'remember', 'keep ', 'use ',
     'veto', 'do not', "don't", 'must not', 'not allowed',
 )
-_TOKEN_PATTERN = re.compile(
-    r'(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|'
-    r'(?:api[_-]?key|access[_-]?token|provider[_-]?token|token|secret|password|密码|令牌)\s*[:=：]\s*\S+)'
-)
 _REFERENCE_INSTRUCTION = (
     '\nThese are asset references, not visual observations. '
     'Inspect media with available tools before describing its contents.'
@@ -90,6 +86,36 @@ def _collapsed(value: Any, limit: int = 160) -> str:
     if not text:
         return '-'
     return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+
+def _safe_line(value: Any) -> str:
+    return compaction_runtime.redact_credentials(value)
+
+
+def _unique_all(*groups: list[str]) -> list[str]:
+    merged: list[str] = []
+    for values in groups:
+        for value in values:
+            if value and value not in merged:
+                merged.append(value)
+    return merged
+
+
+def _message_checkpoints(message: dict) -> list[dict]:
+    raw_values: list[Any] = []
+    for key in ('providerCheckpoint', 'providerCheckpoints'):
+        value = message.get(key)
+        if isinstance(value, dict):
+            raw_values.append(value)
+        elif isinstance(value, list):
+            raw_values.extend(value)
+    result: list[dict] = []
+    for raw in raw_values:
+        checkpoint = compaction_runtime.normalize_checkpoint(raw)
+        if checkpoint is not None and checkpoint not in result:
+            result.append(checkpoint)
+    return result
 
 
 def _related_object_id(tool: dict) -> str | None:
@@ -485,8 +511,9 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None,
                decisions_by_message: dict[str, dict] | None = None) -> dict:
     user = next((message for message in turn if message.get('role') == 'user'), None)
     assistant = [message for message in turn if message.get('role') == 'assistant']
-    user_text = _first_line(user.get('text') if user else '')
-    raw_user_text = user.get('text') if user and isinstance(user.get('text'), str) else ''
+    raw_user_text = compaction_runtime.redact_credentials(
+        user.get('text') if user and isinstance(user.get('text'), str) else '')
+    user_text = _first_line(raw_user_text)
     assistant_text = ''
     blocked = []
     tools = []
@@ -495,37 +522,39 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None,
     references = []
     reference_lines = []
     vetoes = []
-    tokens = []
+    checkpoints = []
     for message in turn:
         references.extend(_reference_entries(message, assets, directory))
+        for checkpoint in _message_checkpoints(message):
+            if checkpoint not in checkpoints:
+                checkpoints.append(checkpoint)
     for line in raw_user_text.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         if any(marker in stripped.casefold() for marker in _VETO_MARKERS):
             vetoes.append(stripped)
-        tokens.extend(match.group(0) for match in _TOKEN_PATTERN.finditer(stripped))
     for message in assistant:
-        text = _first_line(message.get('text'))
+        text = _first_line(_safe_line(message.get('text')))
         if text:
             assistant_text = text
         status = message.get('status')
         if status in _STATUS_ANNOTATED:
-            blocked.append(f'{_first_line(message.get("id"))} {status}: {text or "[interrupted]"}')
+            blocked.append(_safe_line(f'{_first_line(message.get("id"))} {status}: {text or "[interrupted]"}'))
         decision = None
         if decisions_by_message:
             decision = decisions_by_message.get(str(message.get('id')))
         if isinstance(decision, dict) and decision.get('status') == 'completed':
-            decision_lines.append(
+            decision_lines.append(_safe_line(
                 f'decision {decision.get("requestId")}: '
                 f'questions={_collapsed(decision.get("questions", []), 240)} '
-                f'answers={_collapsed(decision.get("answers", {}), 240)}')
+                f'answers={_collapsed(decision.get("answers", {}), 240)}'))
         for tool in message.get('tools') or []:
             if not isinstance(tool, dict):
                 continue
             tools.append(tool)
             if tool.get('status') == 'failed':
-                blocked.append(_tool_summary_line(tool))
+                blocked.append(_safe_line(_tool_summary_line(tool)))
     for message in turn:
         _, found = _render_references(message, assets, directory)
         tombstones.extend(found)
@@ -535,8 +564,8 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None,
             frozen, asset_id, fingerprint, revision, kind = _attachment_frozen(attachment)
             if asset_id is None and fingerprint is None:
                 continue
-            reference_lines.append(
-                f'ref assetId={asset_id} fingerprint={fingerprint} revision={revision} kind={kind}')
+            reference_lines.append(_safe_line(
+                f'ref assetId={asset_id} fingerprint={fingerprint} revision={revision} kind={kind}'))
         for raw in message.get('turnReferences') or []:
             if not isinstance(raw, dict):
                 continue
@@ -547,13 +576,12 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None,
             kind = frozen.get('kind') or raw.get('kind')
             if asset_id is None and fingerprint is None:
                 continue
-            reference_lines.append(
-                f'ref assetId={asset_id} fingerprint={fingerprint} revision={revision} kind={kind}')
+            reference_lines.append(_safe_line(
+                f'ref assetId={asset_id} fingerprint={fingerprint} revision={revision} kind={kind}'))
     return {'user': user_text, 'assistant': assistant_text, 'blocked': blocked,
             'tools': tools, 'tombstones': tombstones, 'decisions': decision_lines,
             'references': references, 'reference_lines': reference_lines,
-            'vetoes': vetoes, 'tokens': tokens, 'user_id': _turn_user_id(turn)}
-
+            'vetoes': vetoes, 'checkpoints': checkpoints, 'user_id': _turn_user_id(turn)}
 
 def _parse_sections(prior: dict | None) -> dict[str, list[str]]:
     sections = {name: [] for name in SUMMARY_SECTIONS}
@@ -618,34 +646,87 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
                    snapshot: Any = None, omit_empty: bool = False,
                    legacy: bool = False) -> tuple[dict, bool]:
     sections = _parse_sections(prior)
+    for name in SUMMARY_SECTIONS:
+        sections[name] = [_safe_line(line) for line in sections[name]]
     prepared_turns = [
         _without_empty_assistants(turn) if omit_empty and not legacy else turn
         for turn in turns]
     infos = [_turn_info(turn, assets, directory, decisions_by_message) for turn in prepared_turns]
     basis_turns = revalidation_turns if revalidation_turns is not None else turns
     basis = _summary_basis(basis_turns, decisions_by_message)
+    prior_mandatory = (prior.get('mandatory')
+                       if isinstance(prior, dict) and isinstance(prior.get('mandatory'), dict)
+                       else {})
+
+    def prior_list(key: str) -> list[str]:
+        value = prior_mandatory.get(key)
+        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+    prior_checkpoints: list[dict] = []
+    raw_prior_checkpoints = prior_mandatory.get('providerCheckpoints')
+    if isinstance(raw_prior_checkpoints, list):
+        for item in raw_prior_checkpoints:
+            checkpoint = compaction_runtime.normalize_checkpoint(item)
+            if checkpoint is not None and checkpoint not in prior_checkpoints:
+                prior_checkpoints.append(checkpoint)
     new_goal = next((info['user'] for info in infos if info['user']), '')
     if sections['Goal'] == [] and new_goal:
         sections['Goal'] = [new_goal]
-    constraints = []
+    mandatory = None
     if legacy:
+        constraints = []
         for info in infos:
             text = info['user']
             lowered = text.casefold()
             if text and any(marker in lowered for marker in _LEGACY_VETO_MARKERS):
                 constraints.append(text)
+        sections['Constraints & Preferences'] = _unique_append(
+            sections['Constraints & Preferences'], constraints, 16)
     else:
-        for info in infos:
-            text = info['user']
-            lowered = text.casefold()
-            if text and any(marker in lowered for marker in _VETO_MARKERS):
-                constraints.append(text)
-            for veto in info['vetoes']:
-                constraints.append(veto)
-            for token in info['tokens']:
-                constraints.append(f'token: {token}')
-    sections['Constraints & Preferences'] = _unique_append(
-        sections['Constraints & Preferences'], constraints, 16 if legacy else 32)
+        mandatory_infos = (infos if revalidation_turns is None else [
+            _turn_info(turn, assets, directory, decisions_by_message)
+            for turn in revalidation_turns])
+        references = _unique_all(
+            prior_list('references'),
+            [json.dumps(entry, ensure_ascii=False, sort_keys=True)
+             for info in mandatory_infos for entry in info['references']])
+        reference_lines = _unique_all(
+            prior_list('referenceLines'),
+            [_safe_line(line) for info in mandatory_infos for line in info['reference_lines']])
+        vetoes = _unique_all(
+            prior_list('vetoes'),
+            [_safe_line(veto) for info in mandatory_infos for veto in info['vetoes']])
+        tombstones = _unique_all(
+            prior_list('tombstones'),
+            [_safe_line(_tombstone_line(entry))
+             for info in mandatory_infos for entry in info['tombstones']])
+        checkpoints = list(prior_checkpoints)
+        for info in mandatory_infos:
+            for checkpoint in info['checkpoints']:
+                if checkpoint not in checkpoints:
+                    checkpoints.append(checkpoint)
+        if snapshot is not None:
+            unfinished_jobs = []
+            for job in getattr(snapshot, 'jobs', ()) or ():
+                if getattr(job, 'status', None) not in {'queued', 'running'}:
+                    continue
+                spec = getattr(getattr(job, 'inputSnapshot', None), 'spec', None)
+                unfinished_jobs.append(_safe_line(
+                    f'unfinished job {getattr(job, "id", None)}: status={getattr(job, "status", None)}; '
+                    f'phase={getattr(job, "phase", None)}; specId={getattr(spec, "id", None)}'))
+            unfinished_jobs = _unique_all(unfinished_jobs)
+        else:
+            unfinished_jobs = prior_list('unfinishedJobs')
+        mandatory = {
+            'references': references,
+            'referenceLines': reference_lines,
+            'vetoes': vetoes,
+            'unfinishedJobs': unfinished_jobs,
+            'tombstones': tombstones,
+            'providerCheckpoints': checkpoints,
+        }
+        sections['Constraints & Preferences'] = _unique_all(
+            sections['Constraints & Preferences'], vetoes)
     progress = []
     if legacy:
         for info in infos:
@@ -671,56 +752,60 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
         [f'blocked: {line}' for line in blocked], 28)
     if infos and infos[-1]['user']:
         sections['Next Steps'] = [infos[-1]['user']]
-    if revalidation_turns is not None:
-        ledger_entries = []
-        for turn in revalidation_turns:
-            for message in turn:
-                ledger_entries.extend(_reference_entries(message, assets, directory))
-        ledger_lines = []
-        seen_ledger = set()
-        for entry in ledger_entries:
-            line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
-            if line not in seen_ledger:
-                seen_ledger.add(line)
-                ledger_lines.append(line)
-        sections['Reference Ledger'] = _unique_append([], ledger_lines, 24)
-    else:
-        ledger_lines = [json.dumps(entry, ensure_ascii=False, sort_keys=True)
-                        for info in infos for entry in info['references']]
-        sections['Reference Ledger'] = _unique_append(
-            sections['Reference Ledger'], ledger_lines, 24)
-    critical = [_tool_summary_line(tool) for info in infos for tool in info['tools']]
-    if revalidation_turns is not None:
-        sections['Critical Context'] = [
-            line for line in sections['Critical Context'] if not line.startswith('tombstone ')
-        ]
-        critical_tombstones = []
-        for turn in revalidation_turns:
-            for message in turn:
-                _, found = _render_references(message, assets, directory)
-                critical_tombstones.extend(_tombstone_line(entry) for entry in found)
-    else:
-        critical_tombstones = [_tombstone_line(entry)
-                               for info in infos for entry in info['tombstones']]
-    critical.extend(critical_tombstones)
-    if not legacy:
-        if snapshot is not None:
+    if legacy:
+        if revalidation_turns is not None:
+            ledger_entries = []
+            for turn in revalidation_turns:
+                for message in turn:
+                    ledger_entries.extend(_reference_entries(message, assets, directory))
+            ledger_lines = []
+            seen_ledger = set()
+            for entry in ledger_entries:
+                line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
+                if line not in seen_ledger:
+                    seen_ledger.add(line)
+                    ledger_lines.append(line)
+            sections['Reference Ledger'] = _unique_append([], ledger_lines, 24)
+        else:
+            ledger_lines = [json.dumps(entry, ensure_ascii=False, sort_keys=True)
+                            for info in infos for entry in info['references']]
+            sections['Reference Ledger'] = _unique_append(
+                sections['Reference Ledger'], ledger_lines, 24)
+        critical = [_safe_line(_tool_summary_line(tool))
+                    for info in infos for tool in info['tools']]
+        if revalidation_turns is not None:
             sections['Critical Context'] = [
-                line for line in sections['Critical Context']
-                if not line.startswith('unfinished job ')]
-        critical.extend(ref for info in infos for ref in info['reference_lines'])
-        for info in infos:
-            critical.extend(f'token: {token}' for token in info['tokens'])
-        if snapshot is not None:
-            for job in getattr(snapshot, 'jobs', ()) or ():
-                if getattr(job, 'status', None) not in {'queued', 'running'}:
-                    continue
-                spec = getattr(getattr(job, 'inputSnapshot', None), 'spec', None)
-                critical.append(
-                    f'unfinished job {getattr(job, "id", None)}: status={getattr(job, "status", None)}; '
-                    f'phase={getattr(job, "phase", None)}; specId={getattr(spec, "id", None)}')
-    sections['Critical Context'] = _unique_append(
-        sections['Critical Context'], critical, 24 if legacy else 48)
+                line for line in sections['Critical Context'] if not line.startswith('tombstone ')
+            ]
+            critical_tombstones = []
+            for turn in revalidation_turns:
+                for message in turn:
+                    _, found = _render_references(message, assets, directory)
+                    critical_tombstones.extend(_tombstone_line(entry) for entry in found)
+        else:
+            critical_tombstones = [_tombstone_line(entry)
+                                   for info in infos for entry in info['tombstones']]
+        critical.extend(critical_tombstones)
+        sections['Critical Context'] = _unique_append(
+            sections['Critical Context'], critical, 24)
+    else:
+        sections['Reference Ledger'] = _unique_all(
+            [line for line in sections['Reference Ledger']
+             if not line.startswith('… ')],
+            mandatory['references'])
+        old_mandatory_lines = set(prior_list('referenceLines')) \
+            | set(prior_list('tombstones')) | set(prior_list('unfinishedJobs'))
+        prior_optional = [
+            line for line in sections['Critical Context']
+            if line not in old_mandatory_lines and not line.startswith((
+                '… ', 'ref assetId=', 'tombstone ', 'unfinished job ', 'provider checkpoint '))
+        ]
+        tool_lines = [_safe_line(_tool_summary_line(tool))
+                      for info in infos for tool in info['tools']]
+        optional = _unique_append(prior_optional, tool_lines, 48)
+        mandatory_critical = _unique_all(
+            mandatory['referenceLines'], mandatory['tombstones'], mandatory['unfinishedJobs'])
+        sections['Critical Context'] = _unique_all(optional, mandatory_critical)
     through = next((info['user_id'] for info in reversed(infos) if info['user_id']), None)
     if through is None and isinstance(prior, dict):
         through = prior.get('throughTurnId')
@@ -736,19 +821,104 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
     stored_sections = {name: '\n'.join(sections[name]) for name in SUMMARY_SECTIONS}
     summary = {
         'id': summary_id,
-        'version': 2,
+        'version': 2 if legacy else 3,
         'basis': basis,
         'throughTurnId': str(through) if through else None,
         'turnCount': count,
         'sections': stored_sections,
     }
+    if mandatory is not None:
+        summary['mandatory'] = mandatory
     changed = not isinstance(prior, dict) or prior.get('id') != summary_id \
-        or prior.get('basis') != basis or prior.get('sections') != stored_sections
+        or prior.get('basis') != basis or prior.get('sections') != stored_sections \
+        or (mandatory is not None and prior.get('mandatory') != mandatory)
     return summary, changed
 
 
-def _summary_text(summary: dict, *, limit: int | None = None) -> str:
+def _render_summary_sections(sections: dict[str, list[str]]) -> str:
+    lines = ['Rolling summary checkpoint:']
+    for name in SUMMARY_SECTIONS:
+        lines.append(f'[{name}]\n' + '\n'.join(sections.get(name, [])))
+    return '\n'.join(lines)
+
+
+def _summary_text(summary: dict, *, limit: int | None = None,
+                  scope: dict | None = None) -> str:
     sections = summary.get('sections') if isinstance(summary, dict) else None
+    mandatory = summary.get('mandatory') if isinstance(summary, dict) else None
+    if isinstance(sections, dict) and isinstance(mandatory, dict):
+        lines_by_section: dict[str, list[str]] = {}
+        for name in SUMMARY_SECTIONS:
+            value = sections.get(name)
+            if isinstance(value, list):
+                values = [str(item) for item in value if str(item)]
+            elif isinstance(value, str):
+                values = [line for line in value.splitlines() if line]
+            elif value is None:
+                values = []
+            else:
+                values = [str(value)]
+            lines_by_section[name] = [_safe_line(line) for line in values]
+
+        def mandatory_strings(key: str) -> list[str]:
+            value = mandatory.get(key)
+            return [_safe_line(item) for item in value
+                    if isinstance(item, str) and item] if isinstance(value, list) else []
+
+        checkpoint_lines = []
+        raw_checkpoints = mandatory.get('providerCheckpoints')
+        if isinstance(raw_checkpoints, list):
+            for item in raw_checkpoints:
+                checkpoint = compaction_runtime.normalize_checkpoint(item)
+                if checkpoint is None or not compaction_runtime.checkpoint_scope_matches(checkpoint, scope):
+                    continue
+                line = compaction_runtime.checkpoint_line(checkpoint)
+                if line not in checkpoint_lines:
+                    checkpoint_lines.append(line)
+        mandatory_map = {
+            'Constraints & Preferences': mandatory_strings('vetoes'),
+            'Reference Ledger': mandatory_strings('references'),
+            'Critical Context': _unique_all(
+                mandatory_strings('referenceLines'), mandatory_strings('tombstones'),
+                mandatory_strings('unfinishedJobs'), checkpoint_lines),
+        }
+        mandatory_sets: dict[str, set[str]] = {}
+        for name in SUMMARY_SECTIONS:
+            extra = mandatory_map.get(name, [])
+            current = lines_by_section[name]
+            for item in extra:
+                if item not in current:
+                    current.append(item)
+            mandatory_sets[name] = set(extra)
+        if limit is None:
+            return _render_summary_sections(lines_by_section)
+        rendered = _render_summary_sections(lines_by_section)
+        if len(rendered.encode('utf-8')) <= limit:
+            return rendered
+        chosen: dict[str, list[bool]] = {
+            name: [line in mandatory_sets[name] for line in lines_by_section[name]]
+            for name in SUMMARY_SECTIONS
+        }
+
+        def render_chosen() -> str:
+            return _render_summary_sections({
+                name: [line for line, keep in zip(lines_by_section[name], chosen[name]) if keep]
+                for name in SUMMARY_SECTIONS
+            })
+
+        minimal = render_chosen()
+        if len(minimal.encode('utf-8')) > limit:
+            raise compaction_runtime.SummaryBudgetError('summary exceeded context budget')
+        for name in SUMMARY_SECTIONS:
+            for index, line in enumerate(lines_by_section[name]):
+                if chosen[name][index]:
+                    continue
+                chosen[name][index] = True
+                candidate = render_chosen()
+                if len(candidate.encode('utf-8')) <= limit:
+                    continue
+                chosen[name][index] = False
+        return render_chosen()
     lines = ['Rolling summary checkpoint:']
     if isinstance(sections, dict):
         for name in SUMMARY_SECTIONS:
@@ -757,9 +927,9 @@ def _summary_text(summary: dict, *, limit: int | None = None) -> str:
                 value = '\n'.join(str(item) for item in value)
             elif value is None:
                 value = ''
-            lines.append(f'[{name}]\n{value}')
+            lines.append(f'[{name}]\n{_safe_line(value)}')
     elif isinstance(summary, dict) and summary.get('text'):
-        lines.append(str(summary['text']))
+        lines.append(_safe_line(summary['text']))
     text = '\n'.join(lines)
     if limit is not None:
         encoded = text.encode('utf-8')
@@ -772,7 +942,6 @@ def _summary_text(summary: dict, *, limit: int | None = None) -> str:
                 return encoded[:limit].decode('utf-8', errors='ignore')
             return encoded[:budget].decode('utf-8', errors='ignore') + '…'
     return text
-
 
 def _summary_ref(summary: dict | None) -> dict | None:
     if not summary:
@@ -881,6 +1050,19 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                                        decisions_by_message=decisions_by_message)
     current_content = current_rendered['message']['content'] + _preferences_suffix(preferences)
     current_message = {'role': 'user', 'content': current_content}
+    scope_model: dict[str, Any] = {
+        'modelConfigId': current.get('modelConfigId'),
+        'model': current.get('model'),
+        'runtimeModel': current.get('runtimeModel'),
+    }
+    for key, value in list(scope_model.items()):
+        if value is not None:
+            continue
+        for candidate in reversed(historical_source):
+            if isinstance(candidate, dict) and candidate.get(key) is not None:
+                scope_model[key] = candidate.get(key)
+                break
+    scope = {'provider': str(current.get('runtime') or runtime), **scope_model}
     current_refs_bytes = (len(current_rendered['references'].encode('utf-8'))
                           + len(segment_references.encode('utf-8')))
     current_tombstones = [*current_rendered['tombstones'], *segment_tombstones]
@@ -904,29 +1086,6 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                                decisions_by_message=decisions_by_message)
         return estimate_context([record['message'] for record in records]).tokens
 
-    full_window = [current_message]
-    for turn in historical:
-        full_window.extend(record['message'] for record in _render_turn(
-            turn, full_tools=False, assets=assets, directory=directory,
-            decisions_by_message=decisions_by_message))
-    full_tokens = estimate_context(full_window).tokens
-    threshold_reached = active_local and compaction_runtime.should_compact(full_tokens, config)
-    keep_count = None
-    if active_local:
-        keep_count = compaction_runtime.keep_turn_count(
-            historical, config.effective_keep_tokens(), measure=turn_tokens)
-    keep_blocks_compaction = (
-        active_local and not fallback_reason and threshold_reached
-        and keep_count is not None and keep_count >= len(historical))
-    triggered = threshold_reached and not keep_blocks_compaction
-    stripped_compaction = active_local and (triggered or fallback_reason is not None)
-    if delegated_native or keep_blocks_compaction:
-        recent_limit = len(historical)
-    elif stripped_compaction:
-        recent_limit = keep_count if keep_count is not None else 0
-    else:
-        recent_limit = max(0, recent_turns)
-    cutoff = len(historical) - recent_limit if recent_limit else len(historical)
     basis_invalidated = False
     prior = None if delegated_native else (prior_summaries[-1] if prior_summaries else None)
     if prior is not None and not isinstance(prior, dict):
@@ -941,15 +1100,45 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             basis_invalidated = True
         else:
             expected_basis = _summary_basis(historical[:covered + 1], decisions_by_message)
-            if 'basis' in prior or prior.get('version') == 2:
+            if 'basis' in prior or prior.get('version') in {2, 3}:
                 if prior.get('basis') != expected_basis:
                     prior = None
                     covered = None
                     basis_invalidated = True
-                else:
-                    cutoff = max(cutoff, covered + 1)
-            else:
-                cutoff = max(cutoff, covered + 1)
+    base_cutoff = covered + 1 if covered is not None else 0
+    prior_through_before = prior.get('throughTurnId') if isinstance(prior, dict) else None
+    keep_count = None
+    retained_tokens = None
+    if active_local:
+        keep_count = compaction_runtime.keep_turn_count(
+            historical, config.effective_keep_tokens(), measure=turn_tokens)
+        candidate_cutoff = len(historical) - (keep_count or 0)
+        retained_window = [current_message]
+        if prior is not None:
+            retained_window.insert(0, {'role': 'system', 'content': _summary_text(prior, scope=scope)})
+        for turn in historical[base_cutoff:]:
+            retained_window.extend(record['message'] for record in _render_turn(
+                turn, full_tools=False, assets=assets, directory=directory,
+                decisions_by_message=decisions_by_message))
+        retained_tokens = estimate_context(retained_window).tokens
+        threshold_reached = compaction_runtime.should_compact(retained_tokens, config)
+        keep_blocks_compaction = (
+            not fallback_reason and threshold_reached and candidate_cutoff <= base_cutoff)
+    else:
+        candidate_cutoff = len(historical)
+        threshold_reached = False
+        keep_blocks_compaction = False
+    triggered = threshold_reached and not keep_blocks_compaction
+    if delegated_native:
+        cutoff = 0
+    elif keep_blocks_compaction:
+        cutoff = base_cutoff
+    elif triggered or fallback_reason:
+        cutoff = max(base_cutoff, len(historical) - (keep_count or 0))
+    elif active_local:
+        cutoff = base_cutoff
+    else:
+        cutoff = max(base_cutoff, max(0, len(historical) - max(0, recent_turns)))
     cutoff = max(0, min(cutoff, len(historical)))
     summary_turns = historical[:cutoff]
     recent = historical[cutoff:]
@@ -961,6 +1150,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     summary_changed = False
     summary_revalidation_turns = list(summary_turns)
     summary_failure = None
+    compaction_counted = False
 
     def local_compaction_success(event: dict) -> bool:
         return event.get('source') == 'local' and (
@@ -969,10 +1159,11 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 and event.get('phase') in {'compacted', 'fallback'}))
 
     def fail_summary(error: Exception) -> None:
-        nonlocal summary, summary_changed, summary_failure, local_event
+        nonlocal summary, summary_changed, summary_failure, local_event, compaction_counted
         summary = None
         summary_changed = False
         local_event = None
+        compaction_counted = False
         if summary_failure is not None:
             return
         if disabled:
@@ -992,7 +1183,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 directory=directory, conversation_id=conversation_id,
                 decisions_by_message=decisions_by_message,
                 revalidation_turns=revalidation_turns,
-                snapshot=snapshot, omit_empty=stripped_compaction,
+                snapshot=snapshot, omit_empty=active_local,
                 legacy=disabled)
             problem = compaction_runtime.summary_problem(built)
             if problem:
@@ -1008,27 +1199,32 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             len(summary_turns) or int((prior or {}).get('turnCount') or 0),
             revalidation_turns=summary_turns if summary_turns else None)
     local_success = summary_failure is None and isinstance(summary, dict)
-    if fallback_reason and local_success and local_event is not None:
+    boundary_advanced = (
+        isinstance(summary, dict) and cutoff > base_cutoff
+        and (prior is None or prior_through_before is None
+             or summary.get('throughTurnId') != prior_through_before))
+    if fallback_reason and local_success and local_event is not None and boundary_advanced:
         evidence = {
             'source': 'local',
             'mode': config.mode,
             'bufferTokens': config.effective_buffer_tokens(),
             'keepTokens': config.effective_keep_tokens(),
             'effectiveWindowTokens': config.effective_window_tokens,
-            'summaryId': summary.get('id') if isinstance(summary, dict) else None,
-            'throughTurnId': summary.get('throughTurnId') if isinstance(summary, dict) else None,
-            'turnCount': summary.get('turnCount') if isinstance(summary, dict) else None,
+            'summaryId': summary.get('id'),
+            'throughTurnId': summary.get('throughTurnId'),
+            'turnCount': summary.get('turnCount'),
         }
         local_event['phase'] = 'compacted'
         local_event['reason'] = fallback_reason
         local_event['counted'] = True
         local_event['evidence'].update(evidence)
-        local_event['beforeTokens'] = full_tokens
+        local_event['beforeTokens'] = retained_tokens
         events.append(local_event)
         events.append(compaction_runtime.session_rebuild_event(
             source='local', harness=runtime, reason=local_event['reason'],
             evidence=dict(local_event['evidence'])))
-    elif (triggered and local_success and (summary_changed or summary_turns)):
+        compaction_counted = True
+    elif triggered and local_success and boundary_advanced:
         evidence = {
             'source': 'local',
             'mode': config.mode,
@@ -1042,11 +1238,12 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         local_event = compaction_runtime.compaction_event(
             source='local', phase='compacted', harness=runtime, reason='buffer',
             evidence=evidence, session_rebuild=True, counted=True,
-            before_tokens=full_tokens)
+            before_tokens=retained_tokens)
         events.append(local_event)
         events.append(compaction_runtime.session_rebuild_event(
             source='local', harness=runtime, reason=local_event['reason'],
             evidence=dict(local_event['evidence'])))
+        compaction_counted = True
     system_bytes = len(runtime_instructions(runtime).encode('utf-8'))
     state_msg = _state_message(snapshot)
     limit = context_budget_bytes() if budget is None else budget
@@ -1067,7 +1264,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             messages.append(state)
             tags.append(('state', 0))
         if summary_obj is not None:
-            text = _summary_text(summary_obj, limit=summary_limit)
+            text = _summary_text(summary_obj, limit=summary_limit, scope=scope)
             if text:
                 messages.append({'role': 'system', 'content': text})
                 tags.append(('summary', 0))
@@ -1075,7 +1272,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                                   if line.startswith('tombstone '))
         for index, turn in enumerate(recent_list):
             is_latest = full_latest and index == len(recent_list) - 1
-            rendered_turn = _without_empty_assistants(turn) if stripped_compaction else turn
+            rendered_turn = _without_empty_assistants(turn) if active_local else turn
             for record in _render_turn(rendered_turn, full_tools=is_latest, assets=assets,
                                        directory=directory,
                                        decisions_by_message=decisions_by_message):
@@ -1095,8 +1292,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     def compaction_stats() -> dict:
         return {
             **config.as_dict(),
-            'triggered': bool(summary_failure is None and isinstance(summary, dict)
-                              and (triggered or fallback_reason)),
+            'triggered': bool(compaction_counted and summary_failure is None),
             'fallback': fallback_reason,
             'events': [dict(event) for event in events],
         }
@@ -1110,6 +1306,22 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         layers, _ = _layer_stats(messages, tags, system_bytes)
         omitted = len(summary_turns) + dropped_recent
         total_bytes = estimate.bytes + system_bytes
+        counted_rebuild_event = any(
+            event.get('type') == 'session.rebuild' and event.get('source') == 'local'
+            for event in events)
+        rebuild_reasons: list[str] = []
+        if basis_invalidated:
+            rebuild_reasons.append('basis_invalidated')
+        if recent_tombstones:
+            rebuild_reasons.append('tombstones')
+        if current_revision_drift:
+            rebuild_reasons.append('revision_drift')
+        if counted_rebuild_event:
+            rebuild_reasons.append('session_rebuild')
+        for item in degradation:
+            reason = f'degradation:{item}'
+            if reason not in rebuild_reasons:
+                rebuild_reasons.append(reason)
         stats = {
             'bytes': estimate.bytes,
             'systemBytes': system_bytes,
@@ -1128,15 +1340,13 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             'tombstones': tombstones,
             'compaction': compaction_stats(),
             'compactionEvents': [dict(event) for event in events],
+            'rebuildReasons': list(rebuild_reasons),
         }
         if disabled:
             rebuild = bool(degradation or basis_invalidated or recent_tombstones
                            or current_revision_drift or summary_failure is not None)
         else:
-            rebuild = False if summary_failure is not None else bool(
-                omitted or degradation or summary or basis_invalidated
-                or recent_tombstones or current_revision_drift
-                or any(event.get('type') == 'session.rebuild' for event in events))
+            rebuild = bool(rebuild_reasons)
         summary_message = next((message['content'] for message in messages
                                 if message.get('role') == 'system'
                                 and str(message.get('content', '')).startswith('Rolling summary checkpoint:')), None)
@@ -1150,7 +1360,15 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                          summary_message=summary_message, state_message=state_message)
 
     def over(messages: list[dict]) -> bool:
-        return estimate_context(messages).bytes + system_bytes + reserved > limit
+        estimate = estimate_context(messages)
+        if estimate.bytes + system_bytes + reserved > limit:
+            return True
+        if not disabled and config.window_known and config.effective_window_tokens > 0:
+            token_total = (estimate.tokens + system_bytes // 4 + reserved // 4
+                           + max(0, config.output_reserve_tokens))
+            if token_total > config.effective_window_tokens:
+                return True
+        return False
 
     full_latest = True
     if summary:
@@ -1196,7 +1414,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         if not over(messages):
             return finish(messages, tags, 'shrunk_recent', tombstones, recent_tombstones)
     if summary is not None:
-        full_text = _summary_text(summary)
+        full_text = _summary_text(summary, scope=scope)
         full_bytes = len(full_text.encode('utf-8'))
         lengths = []
         size = full_bytes // 2
@@ -1209,8 +1427,12 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 continue
             if 'compressed_summary' not in degradation:
                 degradation.append('compressed_summary')
-            messages, tags, tombstones, recent_tombstones = assemble([], full_latest=full_latest, summary_obj=summary,
-                                                  summary_limit=cap, state=state_msg)
+            try:
+                messages, tags, tombstones, recent_tombstones = assemble(
+                    [], full_latest=full_latest, summary_obj=summary,
+                    summary_limit=cap, state=state_msg)
+            except compaction_runtime.SummaryBudgetError:
+                break
             if not over(messages):
                 return finish(messages, tags, 'compressed_summary', tombstones, recent_tombstones)
     if summary is not None:
@@ -1250,6 +1472,17 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     estimate = estimate_context(bare_messages)
     total_bytes = estimate.bytes + system_bytes
     layers, _ = _layer_stats(bare_messages, [('current', current_refs_bytes)], system_bytes)
+    rebuild_reasons = []
+    if basis_invalidated:
+        rebuild_reasons.append('basis_invalidated')
+    if len(current_tombstones):
+        rebuild_reasons.append('tombstones')
+    if current_revision_drift:
+        rebuild_reasons.append('revision_drift')
+    for item in degradation:
+        reason = f'degradation:{item}'
+        if reason not in rebuild_reasons:
+            rebuild_reasons.append(reason)
     stats = {
         'bytes': estimate.bytes,
         'systemBytes': system_bytes,
@@ -1268,5 +1501,6 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         'tombstones': len(current_tombstones),
         'compaction': compaction_stats(),
         'compactionEvents': [dict(event) for event in events],
+        'rebuildReasons': rebuild_reasons,
     }
     raise ContextBudgetError(budget_error_message(stats), stats)

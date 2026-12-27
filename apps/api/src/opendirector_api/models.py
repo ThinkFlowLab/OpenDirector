@@ -54,6 +54,8 @@ class ModelConfigInput(ModelConnection):
     videoCapabilities: VideoCapabilities | None = None
     localCapabilities: list[str] | None = None
     localRuntimeRunning: bool | None = None
+    contextWindowTokens: int | None = Field(default=None, ge=1, le=100_000_000, strict=True)
+    outputReserveTokens: int | None = Field(default=None, ge=0, le=100_000_000, strict=True)
 
 
 class ModelOptions(Model):
@@ -147,6 +149,8 @@ class ModelConfigPublic(ModelConnection):
     localCapabilities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     localRuntimeRunning: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     inputModalities: list[AgentInputModality] | None = None
+    contextWindowTokens: int | None = Field(default=None, ge=1, le=100_000_000, exclude_if=lambda value: value is None)
+    outputReserveTokens: int | None = Field(default=None, ge=0, le=100_000_000, exclude_if=lambda value: value is None)
     storageReady: bool = True
     inputRules: dict = Field(default_factory=dict)
     id: UUID

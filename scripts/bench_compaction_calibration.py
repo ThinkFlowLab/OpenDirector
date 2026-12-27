@@ -34,14 +34,51 @@ DETERMINISTIC_MAX_TURNS = 30
 DETERMINISTIC_CONVERSATION_ID = UUID('00000000-0000-0000-0000-000000000582')
 DETERMINISTIC_JOB_ID = UUID('00000000-0000-0000-0000-000000000801')
 DETERMINISTIC_SPEC_ID = UUID('00000000-0000-0000-0000-000000000802')
-TASK_ID = 'compaction-long-task-v1'
+TASK_ID = 'compaction-dependent-long-task-v2'
+STEP_CODES = tuple(f'CAL-{index + 1:02d}' for index in range(12))
+MIN_REPLY_WORDS = 800
 TASK_PROMPTS = tuple(
-    f'Calibration step {index + 1}: write a detailed production note of at least 1200 words '
-    f'about workflow stage {index + 1} for a short animated film. Do not call tools. '
-    f'End with the exact marker [CALIBRATION-{index + 1}-DONE].'
+    f'Calibration step {index + 1} [{STEP_CODES[index]}]: write a detailed production note '
+    f'of at least 1200 words about workflow stage {index + 1} for a short animated film. '
+    f'Do not call tools. Remember every earlier step code in this conversation. '
+    f'End with a single plain-text line: AUDIT {index + 1}: followed by every step code '
+    f'from step 1 through step {index + 1} in order, comma-separated with no spaces, '
+    f'then the exact marker [CALIBRATION-{index + 1}-DONE].'
     for index in range(12)
 )
 TASK_DIGEST = 'sha256:' + sha256('\n'.join(TASK_PROMPTS).encode('utf-8')).hexdigest()
+COMPACTED_QUALITY_CHECKS = (
+    'allRepliesComplete',
+    'allMarkersPresent',
+    'auditLinesExact',
+    'wordCountsSufficient',
+    'usagePresentEveryTurn',
+    'usageReported',
+    'compactionObserved',
+)
+BASELINE_QUALITY_CHECKS = tuple(
+    'noCompactionObserved' if item == 'compactionObserved' else item
+    for item in COMPACTED_QUALITY_CHECKS
+)
+DETERMINISTIC_CHECKPOINT = {
+    'provider': 'pi',
+    'modelConfigId': 'm1',
+    'model': 'model-a',
+    'runtimeModel': 'model-a',
+    'checkpointId': 'checkpoint-0',
+}
+
+
+def _audit_line(step: int) -> str:
+    return f"AUDIT {step}: {','.join(STEP_CODES[:step])} [CALIBRATION-{step}-DONE]"
+
+
+def _audit_line_present(text: str, step: int) -> bool:
+    return _audit_line(step) in [line.strip() for line in text.splitlines()]
+
+
+def _word_count(text: str) -> int:
+    return len(text.split())
 
 
 def _canonical(receipt: dict) -> bytes:
@@ -88,12 +125,13 @@ def _scenario_turn(index: int) -> tuple[dict, dict]:
         user = _message(
             'user',
             '不要删除主分支，必须保留资产。token: sk-calibration-123456\n'
-            'long task step 0 request ' + 'u' * 3500,
+            'long task step 0 request ' + 'u' * 8000,
             message_id='calibration-user-0',
             runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a',
+            providerCheckpoint=dict(DETERMINISTIC_CHECKPOINT),
         )
         assistant = _message(
-            'assistant', 'long task step 0 reply ' + 'a' * 3500,
+            'assistant', 'long task step 0 reply ' + 'a' * 8000,
             message_id='calibration-assistant-0',
             tools=[{
                 'id': 'call-1', 'name': 'generate_video', 'status': 'complete',
@@ -103,12 +141,12 @@ def _scenario_turn(index: int) -> tuple[dict, dict]:
         )
         return user, assistant
     user = _message(
-        'user', f'long task step {index} request ' + 'u' * 3500,
+        'user', f'long task step {index} request ' + 'u' * 8000,
         message_id=f'calibration-user-{index}',
         runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a',
     )
     assistant = _message(
-        'assistant', f'long task step {index} reply ' + 'a' * 3500,
+        'assistant', f'long task step {index} reply ' + 'a' * 8000,
         message_id=f'calibration-assistant-{index}',
     )
     return user, assistant
@@ -168,6 +206,9 @@ def deterministic_scenario() -> dict:
             'recentTurns': selection.stats['recentTurns'],
             'summaryTurns': selection.stats['summaryTurns'],
             'summaryPresent': selection.summary is not None,
+            'summaryId': selection.summary.get('id') if selection.summary else None,
+            'throughTurnId': (selection.summary.get('throughTurnId')
+                              if selection.summary else None),
             'compactionTriggered': selection.stats['compaction']['triggered'],
         })
         conversation.extend([user, assistant])
@@ -181,16 +222,39 @@ def deterministic_scenario() -> dict:
     rendered = '\n'.join(
         [item.get('content') or '' for item in selection.messages]
         + list((selection.summary or {}).get('sections', {}).values()))
+    summary_json = json.dumps(selection.summary, ensure_ascii=False, sort_keys=True)
+    checkpoint_line = compaction.checkpoint_line(
+        compaction.normalize_checkpoint(DETERMINISTIC_CHECKPOINT))
+    mandatory = (selection.summary or {}).get('mandatory')
+    triggered_metrics = [metric for metric in metrics if metric['compactionTriggered']]
     checks = {
         'allTurnsCompleted': completed == len(metrics),
         'summarySchemaValid': compaction.summary_problem(selection.summary) is None,
         'userVetoPreserved': '不要删除主分支' in rendered,
-        'providerTokenPreserved': 'sk-calibration-123456' in rendered,
+        'providerCredentialRedacted': (
+            'sk-calibration-123456' not in rendered
+            and 'sk-calibration-123456' not in summary_json
+            and '[REDACTED]' in rendered),
+        'providerCheckpointPreserved': (
+            checkpoint_line in rendered
+            and isinstance(mandatory, dict)
+            and compaction.normalize_checkpoint(DETERMINISTIC_CHECKPOINT)
+            in (mandatory.get('providerCheckpoints') or [])),
+        'mandatoryLedgerValid': (
+            isinstance(mandatory, dict)
+            and set(mandatory) == set(compaction.MANDATORY_KEYS)),
         'unfinishedJobPreserved': (
             str(DETERMINISTIC_JOB_ID) in rendered and str(DETERMINISTIC_SPEC_ID) in rendered),
         'toolIntentAndResultPreserved': (
             'generate_video' in rendered and 'calibration asset ready' in rendered),
         'latestCompleteTurnRetained': f'long task step {len(metrics) - 2} reply' in rendered,
+        'distinctCompactionCheckpoints': (
+            len(triggered_metrics) >= 3
+            and len({metric['summaryId'] for metric in triggered_metrics})
+            == len(triggered_metrics)
+            and len({metric['throughTurnId'] for metric in triggered_metrics})
+            == len(triggered_metrics)
+            and all(metric['throughTurnId'] for metric in triggered_metrics)),
     }
     report = compaction.compaction_report(events, config=config, runtime='pi')
     rebuilds = [
@@ -209,7 +273,7 @@ def deterministic_scenario() -> dict:
         'codeSha': code_sha,
         'worktreeDirty': dirty,
         'task': {
-            'id': 'deterministic-20-turn-long-task',
+            'id': 'deterministic-long-task-v2',
             'turns': len(metrics),
             'completedTurns': completed,
             'completionRate': round(completed / len(metrics), 4),
@@ -273,21 +337,29 @@ def deterministic_receipt() -> dict:
     return receipt
 
 
-def _provider_compaction(source: dict) -> compaction.CompactionConfig:
-    defaults = compaction.compaction_config({})
-    if not isinstance(source, dict):
-        source = {}
-    return compaction.CompactionConfig(
-        mode=str(source.get('mode', 'local')).strip().lower(),
-        buffer_ratio=float(source.get('bufferRatio', defaults.buffer_ratio)),
-        buffer_tokens=(int(source['bufferTokens'])
-                       if source.get('bufferTokens') is not None else None),
-        keep_tokens=int(source.get('keepTokens', defaults.keep_tokens)),
-        effective_window_tokens=int(source.get(
-            'effectiveWindowTokens', defaults.effective_window_tokens)),
-        output_reserve_tokens=int(source.get(
-            'outputReserveTokens', defaults.output_reserve_tokens)),
-    )
+def _provider_compaction(source: dict, model_config: dict | None = None) -> compaction.CompactionConfig:
+    source = source if isinstance(source, dict) else {}
+    env: dict[str, str] = {compaction.MODE_ENV: str(source.get('mode', 'local'))}
+    fields = {
+        'effectiveWindowTokens': compaction.EFFECTIVE_WINDOW_ENV,
+        'bufferTokens': compaction.BUFFER_TOKENS_ENV,
+        'bufferRatio': compaction.BUFFER_RATIO_ENV,
+        'keepTokens': compaction.KEEP_TOKENS_ENV,
+        'outputReserveTokens': compaction.OUTPUT_RESERVE_ENV,
+    }
+    for key, env_name in fields.items():
+        if source.get(key) is not None:
+            env[env_name] = str(source[key])
+    return compaction.compaction_config(env, model=model_config)
+
+
+def _baseline_variables(variables: dict) -> dict:
+    baseline = json.loads(json.dumps(variables))
+    if isinstance(baseline.get('compaction'), dict):
+        baseline['compaction']['mode'] = 'off'
+        if 'requestedMode' in baseline['compaction']:
+            baseline['compaction']['requestedMode'] = 'off'
+    return baseline
 
 
 def _compaction_env(config: compaction.CompactionConfig) -> dict[str, str]:
@@ -455,8 +527,8 @@ def _compaction_events(records: list[dict]) -> list[dict]:
 def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
                       variables: dict) -> dict:
     root = Path(tempfile.mkdtemp(prefix='opendirector-compaction-calibration-'))
-    config = _provider_compaction(provider_config.get('compaction') or {})
     model_config = provider_config['modelConfig']
+    config = _provider_compaction(provider_config.get('compaction') or {}, model_config)
     pricing = provider_config['pricing']
     runtime = provider_config.get('runtime', 'default')
     project_id = str(uuid5(UUID(int=0), f'calibration-project:{run_index}'))
@@ -467,6 +539,8 @@ def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
             api_key=model_config.get('apiKey', ''),
             connection_type=model_config.get('connectionType', 'api'),
             protocol=model_config.get('protocol'), auth_mode=model_config.get('authMode'),
+            context_window_tokens=model_config.get('contextWindowTokens'),
+            output_reserve_tokens=model_config.get('outputReserveTokens'),
         )
         config_id = saved['id']
         with _env({
@@ -515,6 +589,8 @@ def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
                         'turnId': str(turn_id),
                         'completed': status == 'complete' and bool(text.strip()),
                         'markerPresent': marker in text,
+                        'auditLineExact': _audit_line_present(text, index + 1),
+                        'wordCount': _word_count(text),
                         'replyChars': len(text),
                         'status': status,
                         'usage': _turn_usage(_project_directory(root, project_id), turn_id),
@@ -527,10 +603,19 @@ def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
                 checks = {
                     'allRepliesComplete': all(turn['completed'] for turn in turns),
                     'allMarkersPresent': all(turn['markerPresent'] for turn in turns),
+                    'auditLinesExact': all(turn['auditLineExact'] for turn in turns),
+                    'wordCountsSufficient': all(
+                        turn['wordCount'] >= MIN_REPLY_WORDS for turn in turns),
                     'usagePresentEveryTurn': all(isinstance(turn['usage'], dict) for turn in turns),
                     'usageReported': usage_total is not None,
                     'compactionObserved': report['totalCompactionCount'] >= 1,
+                    'noCompactionObserved': report['totalCompactionCount'] == 0,
                 }
+                required_checks = (
+                    BASELINE_QUALITY_CHECKS
+                    if str(provider_config.get('compaction', {}).get('mode', 'local')).lower()
+                    == 'off' else COMPACTED_QUALITY_CHECKS)
+                check_values = {key: checks[key] for key in required_checks}
                 return {
                     'run': run_index + 1,
                     'completed': all(turn['completed'] and turn['markerPresent'] for turn in turns),
@@ -538,8 +623,8 @@ def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
                         sum(1 for turn in turns if turn['completed'] and turn['markerPresent'])
                         / len(turns), 4),
                     'quality': {
-                        'checks': checks,
-                        'allPassed': all(checks.values()),
+                        'checks': check_values,
+                        'allPassed': all(check_values.values()),
                     },
                     'turns': turns,
                     'usage': {
@@ -574,6 +659,19 @@ def _preflight_provider(provider_config: dict, approval_id: str) -> list[str]:
     if not isinstance(model_config, dict) or not model_config.get('url') \
             or not model_config.get('modelId'):
         errors.append('provider_model_config_invalid')
+    else:
+        for key, minimum in (('contextWindowTokens', 1), ('outputReserveTokens', 0)):
+            value = model_config.get(key)
+            if value is not None and (
+                    not isinstance(value, int) or isinstance(value, bool) or value < minimum):
+                errors.append(f'provider_model_config_invalid:{key}')
+    compaction_config = _provider_compaction(
+        provider_config.get('compaction') or {},
+        model_config if isinstance(model_config, dict) else None)
+    if compaction_config.fail_closed_reason:
+        errors.append(f'compaction_fail_closed:{compaction_config.fail_closed_reason}')
+    elif compaction_config.mode not in {'local', 'native'}:
+        errors.append('compaction_mode_invalid')
     pricing = provider_config.get('pricing')
     if not isinstance(pricing, dict):
         errors.append('pricing_missing')
@@ -586,11 +684,11 @@ def _preflight_provider(provider_config: dict, approval_id: str) -> list[str]:
 
 
 def provider_variables(provider_config: dict, approval_id: str) -> dict:
-    config = _provider_compaction(provider_config.get('compaction') or {})
+    model_config = provider_config.get('modelConfig') or {}
+    config = _provider_compaction(provider_config.get('compaction') or {}, model_config)
     runtime = provider_config.get('runtime', 'default')
     harness = provider_config.get('harness') or (
         native.bundled_engine() if runtime == 'default' else runtime)
-    model_config = provider_config.get('modelConfig') or {}
     model = provider_config.get('model') or (
         provider_config.get('runtimeModel') if runtime != 'default' else None
     ) or model_config.get('modelId')
@@ -623,8 +721,10 @@ def run_provider_benchmark(provider_config: dict, approval_id: str,
             'worktreeDirty': dirty,
             'task': {'id': TASK_ID, 'digest': TASK_DIGEST, 'turns': len(TASK_PROMPTS)},
             'variables': variables,
+            'baselineVariables': _baseline_variables(variables),
             'runs': [],
-            'cost': {'currency': 'USD', 'totalUsd': None},
+            'baselineRuns': [],
+            'cost': {'currency': 'USD', 'runs': [], 'baselineRuns': [], 'totalUsd': None},
         }
         errors = _validate_provider(receipt, preflight=preflight)
         receipt['validation'] = {'valid': False, 'errors': errors}
@@ -633,9 +733,19 @@ def run_provider_benchmark(provider_config: dict, approval_id: str,
         run_provider_once(provider_config, approval_id, index, variables)
         for index in range(PROVIDER_RUNS)
     ]
-    costs = [run.get('costUsd') for run in runs]
-    total_cost = (round(sum(costs), 6)
-                  if all(isinstance(value, (int, float)) for value in costs) else None)
+    baseline_variables = _baseline_variables(variables)
+    baseline_config = {
+        **provider_config,
+        'compaction': {**(provider_config.get('compaction') or {}), 'mode': 'off'},
+    }
+    baseline_runs = [
+        run_provider_once(baseline_config, approval_id, index, baseline_variables)
+        for index in range(PROVIDER_RUNS)
+    ]
+    all_costs = [run.get('costUsd') for run in [*runs, *baseline_runs]]
+    total_cost = (round(sum(all_costs), 6)
+                  if all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                         for value in all_costs) else None)
     receipt = {
         'schemaVersion': 1,
         'issue': 582,
@@ -645,11 +755,16 @@ def run_provider_benchmark(provider_config: dict, approval_id: str,
         'worktreeDirty': dirty,
         'task': {'id': TASK_ID, 'digest': TASK_DIGEST, 'turns': len(TASK_PROMPTS)},
         'variables': variables,
+        'baselineVariables': baseline_variables,
         'runs': runs,
+        'baselineRuns': baseline_runs,
         'cost': {
             'currency': 'USD',
             'runs': [
                 {'run': run['run'], 'costUsd': run.get('costUsd')} for run in runs
+            ],
+            'baselineRuns': [
+                {'run': run['run'], 'costUsd': run.get('costUsd')} for run in baseline_runs
             ],
             'totalUsd': total_cost,
         },
@@ -765,12 +880,17 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
     if not isinstance(runs, list) or len(runs) != PROVIDER_RUNS:
         errors.append('provider_runs_invalid')
         return errors
+    baseline_runs = receipt.get('baselineRuns')
+    if not isinstance(baseline_runs, list) or len(baseline_runs) != PROVIDER_RUNS:
+        errors.append('baseline_runs_invalid')
     variables = receipt.get('variables')
     if not isinstance(variables, dict):
         errors.append('variables_missing')
         baseline = None
+        baseline_variables_digest = None
     else:
         baseline = _json_digest(variables)
+        baseline_variables_digest = _json_digest(_baseline_variables(variables))
         if variables.get('approvalId') != receipt.get('approvalId'):
             errors.append('variables_mismatch:approvalId')
         if variables.get('taskId') != TASK_ID:
@@ -794,24 +914,79 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
                 if not isinstance(value, (int, float)) or isinstance(value, bool) \
                         or value < 0:
                     errors.append(f'variables_mismatch:pricing:{key}')
+    reported_baseline_variables = receipt.get('baselineVariables')
+    if not isinstance(reported_baseline_variables, dict):
+        errors.append('baseline_variables_missing')
+    elif baseline_variables_digest is not None \
+            and _json_digest(reported_baseline_variables) != baseline_variables_digest:
+        errors.append('baseline_variables_mismatch')
+    _validate_provider_runs(runs, baseline, COMPACTED_QUALITY_CHECKS, errors)
+    if isinstance(baseline_runs, list):
+        _validate_provider_runs(
+            baseline_runs, baseline_variables_digest, BASELINE_QUALITY_CHECKS, errors,
+            baseline=True)
+    cost = receipt.get('cost')
+    if not isinstance(cost, dict) or cost.get('currency') != 'USD' or \
+            not isinstance(cost.get('totalUsd'), (int, float)) \
+            or isinstance(cost.get('totalUsd'), bool):
+        errors.append('cost_total_missing')
+    else:
+        all_runs = [*runs, *(baseline_runs if isinstance(baseline_runs, list) else [])]
+        for key, expected_runs in (('runs', runs), ('baselineRuns', baseline_runs)):
+            cost_runs = cost.get(key)
+            if not isinstance(cost_runs, list) or not isinstance(expected_runs, list) \
+                    or len(cost_runs) != len(expected_runs):
+                errors.append(f'cost_{key}_invalid')
+                continue
+            for index, run in enumerate(expected_runs):
+                value = run.get('costUsd') if isinstance(run, dict) else None
+                entry = cost_runs[index]
+                if not isinstance(entry, dict) or entry.get('run') != index + 1 \
+                        or entry.get('costUsd') != value:
+                    errors.append(f'cost_{key}_invalid')
+        expected = [
+            run.get('costUsd') for run in all_runs
+            if isinstance(run, dict)
+            and isinstance(run.get('costUsd'), (int, float))
+            and not isinstance(run.get('costUsd'), bool)
+        ]
+        if len(expected) == len(all_runs) and len(expected) == 2 * PROVIDER_RUNS:
+            if round(sum(expected), 6) != round(float(cost['totalUsd']), 6):
+                errors.append('cost_total_mismatch')
+    return errors
+
+
+def _validate_provider_runs(runs: list, expected_variables_digest: str | None,
+                            required_checks: tuple[str, ...], errors: list[str], *,
+                            baseline: bool = False) -> None:
+    prefix = 'baseline:' if baseline else ''
     for index, run in enumerate(runs):
-        label = f'run:{index + 1}'
+        label = f'{prefix}run:{index + 1}'
         if not isinstance(run, dict):
             errors.append(f'{label}:invalid')
             continue
-        if baseline is not None and _json_digest(run.get('variables')) != baseline:
+        if expected_variables_digest is not None \
+                and _json_digest(run.get('variables')) != expected_variables_digest:
             errors.append(f'{label}:variables_mismatch')
         if run.get('completed') is not True or run.get('completionRate') != 1.0:
             errors.append(f'{label}:incomplete')
         quality = run.get('quality')
+        checks = quality.get('checks') if isinstance(quality, dict) else None
         if not isinstance(quality, dict) or quality.get('allPassed') is not True \
-                or not isinstance(quality.get('checks'), dict) \
-                or not quality['checks'] \
-                or any(value is not True for value in quality['checks'].values()):
+                or not isinstance(checks, dict) \
+                or any(checks.get(key) is not True for key in required_checks) \
+                or any(value is not True for value in checks.values()):
             errors.append(f'{label}:quality_failed')
         compaction_report = run.get('compaction')
-        if not isinstance(compaction_report, dict) or \
-                int(compaction_report.get('totalCompactionCount') or 0) < 1:
+        total_compactions = (
+            int(compaction_report.get('totalCompactionCount') or 0)
+            if isinstance(compaction_report, dict) else 0)
+        if baseline:
+            if not isinstance(compaction_report, dict) or total_compactions != 0 \
+                    or int(compaction_report.get('localCompactionCount') or 0) != 0 \
+                    or int(compaction_report.get('harnessCompactionCount') or 0) != 0:
+                errors.append(f'{label}:compaction_observed')
+        elif not isinstance(compaction_report, dict) or total_compactions < 1:
             errors.append(f'{label}:zero_compaction')
         usage = run.get('usage')
         if not isinstance(usage, dict) or _usage_missing(usage.get('total')):
@@ -835,30 +1010,6 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
             errors.append(f'{label}:raw_trace_hash_invalid')
         if _contains_raw_trace(run):
             errors.append(f'{label}:raw_trace_embedded')
-    cost = receipt.get('cost')
-    if not isinstance(cost, dict) or cost.get('currency') != 'USD' or \
-            not isinstance(cost.get('totalUsd'), (int, float)) \
-            or isinstance(cost.get('totalUsd'), bool):
-        errors.append('cost_total_missing')
-    else:
-        cost_runs = cost.get('runs')
-        if not isinstance(cost_runs, list) or len(cost_runs) != len(runs):
-            errors.append('cost_runs_invalid')
-        else:
-            expected = []
-            for index, run in enumerate(runs):
-                value = run.get('costUsd') if isinstance(run, dict) else None
-                entry = cost_runs[index]
-                if not isinstance(entry, dict) or entry.get('run') != index + 1 \
-                        or entry.get('costUsd') != value:
-                    errors.append('cost_runs_invalid')
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    expected.append(value)
-            if len(expected) == len(runs) and len(expected) == PROVIDER_RUNS:
-                if round(sum(expected), 6) != round(float(cost['totalUsd']), 6):
-                    errors.append('cost_total_mismatch')
-    return errors
-
 
 def validate_receipt(receipt: object) -> list[str]:
     if not isinstance(receipt, dict):

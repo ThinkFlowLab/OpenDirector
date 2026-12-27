@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 
 from opendirector.agent.budget import estimate_context
 
@@ -21,8 +22,78 @@ DEFAULT_COMPACTION_MODE = 'off'
 NATIVE_COMPACTION_MODES = frozenset({'native', 'provider', 'provider-native', 'provider_native'})
 DEFAULT_BUFFER_RATIO = 0.15
 DEFAULT_KEEP_TOKENS = 15_000
-DEFAULT_EFFECTIVE_WINDOW_TOKENS = 1_000_000
+DEFAULT_EFFECTIVE_WINDOW_TOKENS = 0
 DEFAULT_OUTPUT_RESERVE_TOKENS = 0
+MANDATORY_KEYS = (
+    'references',
+    'referenceLines',
+    'vetoes',
+    'unfinishedJobs',
+    'tombstones',
+    'providerCheckpoints',
+)
+CHECKPOINT_VALUE = re.compile(r'^[A-Za-z0-9._:/@+-]{1,512}$')
+CREDENTIAL_PATTERN = re.compile(
+    r'(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|'
+    r'(?:api[_-]?key|access[_-]?token|provider[_-]?token|token|secret|password|passwd|authorization|密码|令牌)'
+    r'\s*[:=：]\s*(?:"[^"]*"|\'[^\']*\'|\S+))'
+)
+
+
+class SummaryBudgetError(ValueError):
+    pass
+
+
+def redact_credentials(value: object) -> str:
+    text = '' if value is None else str(value)
+    return CREDENTIAL_PATTERN.sub('[REDACTED]', text)
+
+
+def normalize_checkpoint(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    provider = raw.get('provider') if raw.get('provider') is not None else raw.get('runtime')
+    checkpoint_id = next((raw.get(key) for key in ('checkpointId', 'checkpoint_id', 'id')
+                          if raw.get(key) is not None), None)
+    if not isinstance(provider, str) or not isinstance(checkpoint_id, str):
+        return None
+    provider = provider.strip()
+    checkpoint_id = checkpoint_id.strip()
+    if not CHECKPOINT_VALUE.match(provider) or not CHECKPOINT_VALUE.match(checkpoint_id):
+        return None
+    if redact_credentials(provider) != provider or redact_credentials(checkpoint_id) != checkpoint_id:
+        return None
+    normalized = {'provider': provider, 'checkpointId': checkpoint_id}
+    for key in ('modelConfigId', 'model', 'runtimeModel'):
+        value = raw.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if not CHECKPOINT_VALUE.match(value) or redact_credentials(value) != value:
+            return None
+        normalized[key] = value
+    return normalized
+
+
+def checkpoint_line(checkpoint: dict) -> str:
+    fields = ('provider', 'modelConfigId', 'model', 'runtimeModel', 'checkpointId')
+    return 'provider checkpoint ' + ' '.join(
+        f'{key}={checkpoint.get(key) if checkpoint.get(key) is not None else "-"}'
+        for key in fields)
+
+
+def checkpoint_scope_matches(checkpoint: dict, scope: object) -> bool:
+    if not isinstance(checkpoint, dict) or not isinstance(scope, dict):
+        return False
+    if checkpoint.get('provider') != scope.get('provider'):
+        return False
+    for key in ('modelConfigId', 'model', 'runtimeModel'):
+        if checkpoint.get(key) is not None:
+            if scope.get(key) is None or str(scope.get(key)) != str(checkpoint.get(key)):
+                return False
+    return True
 MODE_ENV = 'OPENDIRECTOR_COMPACTION_MODE'
 BUFFER_TOKENS_ENV = 'OPENDIRECTOR_COMPACTION_BUFFER_TOKENS'
 BUFFER_ENV = 'OPENDIRECTOR_COMPACTION_BUFFER'
@@ -47,8 +118,14 @@ class CompactionConfig:
     keep_tokens: int = DEFAULT_KEEP_TOKENS
     effective_window_tokens: int = DEFAULT_EFFECTIVE_WINDOW_TOKENS
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS
+    window_known: bool = True
+    window_source: str = 'config'
+    requested_mode: str | None = None
+    fail_closed_reason: str | None = None
 
     def effective_buffer_tokens(self) -> int:
+        if not self.window_known:
+            return 0
         if self.buffer_tokens is not None:
             return max(0, self.buffer_tokens)
         ratio = self.buffer_ratio
@@ -57,6 +134,8 @@ class CompactionConfig:
         return max(0, round(self.effective_window_tokens * max(0.0, ratio)))
 
     def effective_keep_tokens(self) -> int:
+        if not self.window_known:
+            return 0
         available = (self.effective_window_tokens
                      - self.effective_buffer_tokens()
                      - max(0, self.output_reserve_tokens))
@@ -65,11 +144,15 @@ class CompactionConfig:
     def as_dict(self) -> dict:
         return {
             'mode': self.mode,
+            'requestedMode': self.requested_mode or self.mode,
+            'windowKnown': self.window_known,
+            'windowSource': self.window_source,
+            'failClosedReason': self.fail_closed_reason,
             'bufferRatio': self.buffer_ratio,
             'bufferTokens': self.effective_buffer_tokens(),
             'keepTokens': self.effective_keep_tokens(),
             'effectiveWindowTokens': self.effective_window_tokens,
-            'outputReserveTokens': self.output_reserve_tokens,
+            'outputReserveTokens': max(0, self.output_reserve_tokens),
         }
 
 
@@ -103,19 +186,50 @@ def _ratio_env(source, name: str) -> float | None:
     return value if 0 < value <= 1 else None
 
 
-def compaction_config(env=None) -> CompactionConfig:
+def _model_int(model, names: tuple[str, ...], *, minimum: int = 1) -> int | None:
+    if not isinstance(model, dict):
+        return None
+    for name in names:
+        value = model.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= minimum:
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            numeric = int(value.strip())
+            if numeric >= minimum:
+                return numeric
+    return None
+
+
+def compaction_config(env=None, model=None) -> CompactionConfig:
     source = os.environ if env is None else env
     mode_raw = str(source.get(MODE_ENV, DEFAULT_COMPACTION_MODE) or '').strip().lower()
     if mode_raw in NATIVE_COMPACTION_MODES:
-        mode = 'native'
+        requested = 'native'
     elif mode_raw == 'local':
-        mode = 'local'
+        requested = 'local'
     else:
-        mode = 'off'
-    effective_window = (_int_env(source, EFFECTIVE_WINDOW_ENV, minimum=1)
-                        or _int_env(source, EFFECTIVE_WINDOW_ALIAS_ENV, minimum=1)
-                        or _int_env(source, CONTEXT_WINDOW_ENV, minimum=1)
-                        or DEFAULT_EFFECTIVE_WINDOW_TOKENS)
+        requested = 'off'
+    env_window = None
+    for name in (EFFECTIVE_WINDOW_ENV, EFFECTIVE_WINDOW_ALIAS_ENV, CONTEXT_WINDOW_ENV):
+        env_window = _int_env(source, name, minimum=1)
+        if env_window is not None:
+            break
+    model_window = _model_int(
+        model, ('contextWindowTokens', 'contextWindow', 'context_window_tokens', 'context_window'))
+    windows = [value for value in (env_window, model_window) if value is not None]
+    if windows:
+        effective_window = min(windows)
+        window_known = True
+        if env_window is not None and model_window is not None:
+            window_source = 'env+model'
+        elif env_window is not None:
+            window_source = 'env'
+        else:
+            window_source = 'model'
+    else:
+        effective_window = 0
+        window_known = False
+        window_source = 'none'
     buffer_tokens = _int_env(source, BUFFER_TOKENS_ENV, minimum=1)
     if buffer_tokens is None:
         buffer_tokens = _int_env(source, CONTEXT_BUFFER_TOKENS_ENV, minimum=1)
@@ -149,7 +263,15 @@ def compaction_config(env=None) -> CompactionConfig:
         keep_tokens = DEFAULT_KEEP_TOKENS
     output_reserve = _int_env(source, OUTPUT_RESERVE_ENV, minimum=0)
     if output_reserve is None:
+        output_reserve = _model_int(
+            model, ('outputReserveTokens', 'maxOutputTokens', 'output_reserve_tokens'), minimum=0)
+    if output_reserve is None:
         output_reserve = DEFAULT_OUTPUT_RESERVE_TOKENS
+    fail_closed_reason = None
+    mode = requested
+    if requested != 'off' and not window_known:
+        mode = 'off'
+        fail_closed_reason = 'context_window_unknown'
     return CompactionConfig(
         mode=mode,
         buffer_ratio=ratio if ratio is not None else DEFAULT_BUFFER_RATIO,
@@ -157,24 +279,31 @@ def compaction_config(env=None) -> CompactionConfig:
         keep_tokens=keep_tokens,
         effective_window_tokens=effective_window,
         output_reserve_tokens=output_reserve,
+        window_known=window_known,
+        window_source=window_source,
+        requested_mode=requested,
+        fail_closed_reason=fail_closed_reason,
     )
 
 
 def summary_schema() -> dict:
     return {
-        'version': 2,
+        'version': 3,
         'fields': {
             'id': 'string',
-            'version': 2,
+            'version': 3,
             'basis': 'string',
             'throughTurnId': 'string|null',
             'turnCount': 'integer',
             'sections': 'object<string,string>',
+            'mandatory': 'object<string,array>',
         },
         'sections': list(SUMMARY_SECTIONS),
+        'mandatory': list(MANDATORY_KEYS),
         'incremental': True,
         'preserveVerbatim': [
-            'assetId', 'fingerprint', 'referenceId', 'unfinishedJobs', 'userVetoes', 'providerTokens',
+            'assetId', 'fingerprint', 'referenceId', 'unfinishedJobs', 'userVetoes',
+            'providerCheckpoints',
         ],
     }
 
@@ -183,9 +312,9 @@ def summary_problem(summary: object) -> str | None:
     if not isinstance(summary, dict):
         return 'summary_not_object'
     version = summary.get('version')
-    if version not in {1, 2}:
+    if version not in {1, 2, 3}:
         return 'summary_version_unsupported'
-    if version == 2:
+    if version in {2, 3}:
         basis = summary.get('basis')
         if not isinstance(basis, str) or len(basis) != 71 \
                 or not basis.startswith('sha256:') \
@@ -203,7 +332,7 @@ def summary_problem(summary: object) -> str | None:
     sections = summary.get('sections')
     if not isinstance(sections, dict):
         return 'summary_sections_missing'
-    required_sections = SUMMARY_SECTIONS if version == 2 else tuple(
+    required_sections = SUMMARY_SECTIONS if version in {2, 3} else tuple(
         name for name in SUMMARY_SECTIONS if name != 'Reference Ledger')
     for name in required_sections:
         if name not in sections:
@@ -213,8 +342,51 @@ def summary_problem(summary: object) -> str | None:
     if version == 1 and 'Reference Ledger' in sections \
             and not isinstance(sections['Reference Ledger'], str):
         return 'summary_section_invalid:Reference Ledger'
+    if version == 3:
+        problem = _mandatory_problem(summary.get('mandatory'), sections)
+        if problem:
+            return problem
+        for name in SUMMARY_SECTIONS:
+            if redact_credentials(sections[name]) != sections[name]:
+                return f'summary_secret_unredacted:{name}'
     if summary.get('truncated') is True or summary.get('complete') is False:
         return 'summary_truncated'
+    return None
+
+
+def _mandatory_problem(mandatory: object, sections: dict) -> str | None:
+    if not isinstance(mandatory, dict):
+        return 'summary_mandatory_missing'
+    for key in MANDATORY_KEYS:
+        if key not in mandatory:
+            return f'summary_mandatory_missing:{key}'
+        if not isinstance(mandatory[key], list):
+            return f'summary_mandatory_invalid:{key}'
+    string_keys = ('references', 'referenceLines', 'vetoes', 'unfinishedJobs', 'tombstones')
+    for key in string_keys:
+        for item in mandatory[key]:
+            if not isinstance(item, str) or not item or '\n' in item:
+                return f'summary_mandatory_invalid:{key}'
+            if redact_credentials(item) != item:
+                return f'summary_mandatory_unredacted:{key}'
+    section_lines = {name: set(sections.get(name, '').splitlines()) for name in SUMMARY_SECTIONS}
+    placements = {
+        'references': 'Reference Ledger',
+        'vetoes': 'Constraints & Preferences',
+        'referenceLines': 'Critical Context',
+        'unfinishedJobs': 'Critical Context',
+        'tombstones': 'Critical Context',
+    }
+    for key, section in placements.items():
+        for item in mandatory[key]:
+            if item not in section_lines[section]:
+                return f'summary_mandatory_missing_line:{key}'
+    checkpoints = mandatory['providerCheckpoints']
+    for item in checkpoints:
+        if not isinstance(item, dict) or normalize_checkpoint(item) != item:
+            return 'summary_mandatory_invalid:providerCheckpoints'
+        if redact_credentials(checkpoint_line(item)) != checkpoint_line(item):
+            return 'summary_mandatory_unredacted:providerCheckpoints'
     return None
 
 
@@ -223,6 +395,8 @@ def validate_summary(summary: object) -> bool:
 
 
 def should_compact(window_tokens: int, config: CompactionConfig) -> bool:
+    if not config.window_known:
+        return False
     if config.mode != 'local' and config.mode not in NATIVE_COMPACTION_MODES:
         return False
     return window_tokens >= config.effective_buffer_tokens()
@@ -385,7 +559,7 @@ def session_rebuild_event(*, source: str, harness: str | None, reason: str | Non
 
 def failure_event(*, runtime: str | None, error: str | Exception,
                   phase: str = 'failed') -> dict:
-    readable = str(error).strip() or type(error).__name__
+    readable = redact_credentials(str(error).strip() or type(error).__name__)
     return compaction_event(
         source='local', phase=phase, harness=runtime, reason='summary_failed',
         active=False, counted=False, session_rebuild=False,
@@ -838,6 +1012,11 @@ def compaction_report(events: list[dict], config: CompactionConfig | None = None
     return {
         'runtime': runtime,
         'mode': config.mode,
+        'requestedMode': config.requested_mode or config.mode,
+        'windowKnown': config.window_known,
+        'windowSource': config.window_source,
+        'failClosedReason': config.fail_closed_reason,
+        'outputReserveTokens': max(0, config.output_reserve_tokens),
         'bufferTokens': config.effective_buffer_tokens(),
         'keepTokens': config.effective_keep_tokens(),
         'effectiveWindowTokens': config.effective_window_tokens,

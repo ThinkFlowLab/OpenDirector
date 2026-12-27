@@ -26,14 +26,15 @@ outputs to the implementation content at the tested checkout.
 Local selector scenario:
 
 - Fixed conversation, unfinished job, generation spec and asset fingerprints; a running job,
-  frozen asset reference, explicit user veto (`不要删除主分支`), provider token
-  (`sk-abcdef123456`), and a `generate_video` tool call with result `asset-1 ready` are present
-  from turn 1.
-- 20 turns of deterministic transcript growth; every turn runs `select_context` in local mode
-  with the previous persisted summary and with provisional 200k-window parameters. A parallel
-  native-mode selection of the same history measures untrimmed full-history tokens without local
-  compaction.
-- The scenario stops after three turns reach the `buffer` trigger.
+  frozen asset reference, explicit user veto (`不要删除主分支`), synthetic provider credential
+  (`token: sk-calibration-123456`), typed provider checkpoint
+  (`pi` / `m1` / `model-a` / `checkpoint-0`), and a `generate_video` tool call with result
+  `asset-1 ready` are present from turn 1.
+- 8,000-character deterministic transcript growth per turn; every turn runs `select_context` in
+  local mode with the previous persisted summary and with the provisional 200,000-token window
+  parameters (`buffer=30,000`, `keep=15,000`). A parallel native-mode selection of the same
+  history measures untrimmed full-history tokens without local compaction.
+- The scenario stops after three turns advance a compaction checkpoint at turns 8, 12 and 16.
 
 Fake harness scenario:
 
@@ -48,9 +49,10 @@ Fake harness scenario:
 | Parameter | Value | Source |
 | --- | ---: | --- |
 | Default compaction mode | off | default; local/native require explicit opt-in |
-| Default effective window | 1,000,000 | defaults |
-| Default `buffer` at 1M | 150,000 | 15% effective window |
-| Default `keep` | 15,000 | provisional #653 value |
+| Default effective window | 0 (unknown; fail closed) | no built-in 1M window default |
+| Default requested window-known | false | requires env or selected model config window |
+| Default requested `keep` / effective `keep` | 15,000 / 0 | provisional #653 value; effective 0 when window unknown |
+| Default `buffer` / effective `buffer` | 15% / 0 | provisional #653 ratio; effective 0 when window unknown |
 | `buffer` at 200k | 30,000 | 15% effective window |
 | `keep` at 200k | 15,000 | provisional #653 value |
 | Harness `autocompactBufferTokens` | 33,000 | separate harness accounting |
@@ -58,16 +60,19 @@ Fake harness scenario:
 
 The 15% / 15,000 values remain provisional starting points from #653; they are not calibrated
 defaults and compaction remains off unless `OPENDIRECTOR_COMPACTION_MODE=local` or `native` is
-explicitly configured. Rollback is setting the mode to `off` (or removing it); existing summaries
-remain readable and the selector keeps the legacy #581 summary format when off.
+explicitly configured. A local/native request without a known window (env or selected model
+config `contextWindowTokens`) fails closed to `off` with
+`failClosedReason=context_window_unknown`, reporting the requested mode separately. Rollback is
+setting the mode to `off` (or removing it); existing v2/v3 summaries remain readable and off
+mode keeps the legacy #581 summary format when building new summaries.
 
 ## Receipt results
 
 | Metric | Value |
 | --- | --- |
-| Completion | 20/20 turns (`1.0`) in the deterministic selector loop; fake Pi harness reply completed |
-| Triggered turns | 18, 19, 20 (threshold 30,000 reached at turn 18 with 31,366 full-history tokens) |
-| Local compaction count | 3 |
+| Completion | 16/16 turns (`1.0`) in the deterministic selector loop; fake Pi harness reply completed |
+| Triggered turns | 8, 12, 16 (`buffer=30,000` reached at turn 8 with 30,489 full-history tokens) |
+| Local compaction count | 3 (distinct summary IDs and through-turn checkpoints) |
 | Harness compaction count | 0 (local scenario); 1 (fake Pi harness scenario) |
 | Total compaction count | 3 (local scenario); 1 (fake Pi harness scenario) |
 | Session rebuild count | 3 (local scenario); 1 (fake Pi harness scenario) |
@@ -78,19 +83,23 @@ Before/after occupancy and strategy metrics:
 
 | Point | Turn | Full history tokens (occupancy of 200k) | Selected tokens (occupancy of 200k) | Strategy | Recent / summary turns | Triggered |
 | --- | ---: | ---: | ---: | --- | --- | --- |
-| Before trigger | 17 | 29,590 (14.79%) | 9,980 (4.99%) | summary | 4 / 12 | false |
-| First triggered | 18 | 31,366 (15.68%) | 11,755 (5.88%) | summary | 5 / 12 | true |
-| Final | 20 | 34,916 (17.46%) | 15,305 (7.65%) | summary | 7 / 12 | true |
+| Before trigger | 7 | 26,465 (13.23%) | 26,465 (13.23%) | full | 6 / 0 | false |
+| First triggered | 8 | 30,489 (15.24%) | 15,040 (7.52%) | summary | 3 / 4 | true |
+| Final | 16 | 62,690 (31.34%) | 16,040 (8.02%) | summary | 3 / 12 | true |
 
 Quality and retention invariants (all true in the receipt):
 
-- summary schema valid (version 2 with `basis`) with all seven required string sections, including `Reference Ledger`;
+- summary schema valid (version 3 with `basis` and mandatory ledger) with all seven required
+  string sections, including `Reference Ledger`;
 - asset ID and fingerprint preserved;
-- explicit user veto preserved;
-- provider token preserved;
-- unfinished job and spec ID preserved;
+- explicit user veto preserved in the uncapped mandatory ledger;
+- synthetic provider credential absent from summary and rendered context and substituted with
+  `[REDACTED]`;
+- typed provider checkpoint preserved verbatim and scoped to provider/model configuration;
+- unfinished job and spec ID preserved in the mandatory ledger;
 - tool intent (`generate_video`) and its result (`asset-1 ready`) preserved together;
 - latest complete turn retained;
+- distinct summary IDs and through-turn checkpoints across the three triggered turns;
 - no empty reply placeholder rendered.
 
 Fake Pi harness receipt:
@@ -110,13 +119,34 @@ Fake Pi harness receipt:
 
 ## Review-fix regressions in the same suite
 
+- Threshold and counting semantics use the retained post-compaction input; a compaction is
+  counted only when the checkpoint boundary advances. Incremental continuation tests verify
+  below-threshold pending turns remain verbatim with no events, and each trigger produces a
+  distinct advancing checkpoint.
+- Credentials in user, assistant, tool, checkpoint and failure-error input are redacted before
+  summaries, events, rendered context, persisted summaries and provider requests; only typed
+  provider checkpoints with safe scoped identifiers are preserved. A negative test verifies
+  synthetic credentials never reach summaries, traces or provider requests.
+- Mandatory facts live in a separate uncapped ledger (`references`, `referenceLines`, `vetoes`,
+  `unfinishedJobs`, `tombstones`, `providerCheckpoints`) and are never truncated mid-entry.
+  Tight summary budgets fail before counting with `SummaryBudgetError` and no successful
+  compaction event; high-cardinality veto/reference/job tests cover whole-line preservation.
+- Native sessions below the local threshold are reused without rebuild; local mode recomputes
+  effective window, output reserve, buffer and keep from the selected model configuration and
+  switches behavior when the model changes.
+- A failed summary write preserves non-summary rebuild causes (for example asset deletion and
+  change tombstones) while removing only the summary rebuild cause.
+- Calibration provider mode requires a dependent 12-step long task with objective completion,
+  audit-line and word-count checks plus three paired no-compaction baseline runs; marker-only
+  replies, missing baseline runs, baseline compaction, variable drift and quality failures are
+  rejected. Unknown context windows fail closed in preflight.
 - Default mode is `off` and unknown modes fail closed to `off`; off emits no local compaction
   events while still reading and updating prior summaries in the legacy #581 format. In off mode
   an existing summary keeps its prior unfinished-job snapshot line and ignores newly running
   snapshot jobs, preserving legacy #581 summary behavior.
-- Legacy version 1 summaries with the original six sections remain readable; new summaries use
-  version 2 with `basis` and the seven sections including `Reference Ledger`. Turning mode back
-  to `off` after local compaction keeps the existing version 2 summary readable and valid.
+- Legacy version 1 and version 2 summaries remain readable; new local/native summaries use
+  version 3 with `basis`, the seven sections and the mandatory ledger. Turning mode back to
+  `off` keeps existing summaries readable and valid.
 - Local compaction summaries exclude cancelled message content and cancelled jobs; an API
   integration test deletes an injected memory record and verifies local compaction does not
   reintroduce the deleted memory text into summary, replayed context, or persisted conversation.
@@ -161,13 +191,14 @@ PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
   tests/python/agent/test_native_runtime.py tests/python/providers/test_model_gateway.py \
   tests/python/agent/test_assistant_conversations.py tests/python/agent/test_memory_safety_gates.py \
   tests/test_assistant_queued_context.py tests/python/agent/test_conversation_storage_v3.py \
-  tests/python/agent/test_bench_compaction_calibration.py -m cpu -q --tb=short
-# 373 passed, 10 skipped
+  tests/python/agent/test_bench_compaction_calibration.py \
+  tests/python/providers/test_model_configs.py -m cpu -q --tb=short
+# 443 passed, 10 skipped in 598.14s
 
 PYTHONPATH=packages/core/src:apps/api/src \
   /home/ubuntu/projects/OpenDirector/.venv/bin/python -P scripts/bench_compaction_calibration.py \
   --mode deterministic --raw-out /tmp/compaction-calibration.json
-# exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; codeSha=8611cc38b2941c4ddddda3b697358e57870a3291, worktreeDirty=false
+# exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; worktreeDirty=false
 
 npm test
 # 797 passed, 0 failed
@@ -175,13 +206,15 @@ npm test
 npm run check:i18n
 # 5352 keys, 0 problem(s), 169 Chinese source lines (baseline 170)
 
+PYTHONPATH=packages/core/src:apps/api/src /home/ubuntu/projects/OpenDirector/.venv/bin/lint-imports
+# Contracts: 5 kept, 0 broken.
+
 npm run build
 # succeeded (tsc --noEmit + vite build)
 ```
 
 The worktree linked the repository's installed `node_modules` while running the broader suite so
 the bundled runtime dependency checks exercised the same path as an installed checkout.
-
 Material gap: this evidence uses deterministic local selection and a fake Pi harness only. It
 does not measure a real provider/model on a long task, does not validate real LLM task
 completion or result quality, and does not close the #653/#582 long-task calibration blocker.

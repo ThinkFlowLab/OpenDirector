@@ -1712,7 +1712,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         attachment_plan = None
         observation_audit: list[dict] = []
         memory_context = None
-        compaction_config = compaction.compaction_config()
+        compaction_config = compaction.compaction_config(model=plan.get('config'))
         local_compaction_events: list[dict] = []
         selection = None
         run = None
@@ -1955,10 +1955,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 local_compaction_events.append(compaction.failure_event(
                     runtime=message['runtime'], error=error, phase=phase))
                 snapshot_events = [dict(event) for event in local_compaction_events]
+                remaining_reasons = [
+                    reason for reason in selection.stats.get('rebuildReasons', [])
+                    if reason != 'session_rebuild']
                 selection = replace(
                     selection, summary=None, summary_ref=None, summary_changed=False,
-                    rebuild=False, compaction_events=tuple(snapshot_events))
+                    rebuild=bool(remaining_reasons), compaction_events=tuple(snapshot_events))
                 selection.stats['summaryRef'] = None
+                selection.stats['rebuildReasons'] = remaining_reasons
                 if selection.stats.get('strategy') in {'summary', 'compressed_summary'}:
                     selection.stats['strategy'] = (
                         'shrunk_recent' if int(selection.stats.get('recentTurns') or 0)

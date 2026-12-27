@@ -54,9 +54,31 @@ def valid_summary(**overrides):
 def test_compaction_config_defaults_and_overrides():
     default = compaction.compaction_config({})
     assert default.mode == 'off'
-    assert default.effective_buffer_tokens() == 150_000
-    assert default.effective_keep_tokens() == 15_000
+    assert default.window_known is False
+    assert default.window_source == 'none'
+    assert default.effective_window_tokens == 0
+    assert default.effective_buffer_tokens() == 0
+    assert default.effective_keep_tokens() == 0
+    assert default.requested_mode == 'off'
+    assert default.fail_closed_reason is None
     assert 'summaryModel' not in default.as_dict()
+    fail_closed = compaction.compaction_config({'OPENDIRECTOR_COMPACTION_MODE': 'local'})
+    assert fail_closed.mode == 'off'
+    assert fail_closed.requested_mode == 'local'
+    assert fail_closed.fail_closed_reason == 'context_window_unknown'
+    assert fail_closed.window_known is False
+    local_unknown = compaction.CompactionConfig(mode='local', window_known=False)
+    assert local_unknown.effective_buffer_tokens() == 0
+    assert local_unknown.effective_keep_tokens() == 0
+    model_configured = compaction.compaction_config(
+        {'OPENDIRECTOR_COMPACTION_MODE': 'local'},
+        model={'contextWindowTokens': 1_000_000, 'outputReserveTokens': 4000})
+    assert model_configured.mode == 'local'
+    assert model_configured.window_source == 'model'
+    assert model_configured.effective_window_tokens == 1_000_000
+    assert model_configured.effective_buffer_tokens() == 150_000
+    assert model_configured.effective_keep_tokens() == 15_000
+    assert model_configured.output_reserve_tokens == 4000
     small = compaction.CompactionConfig(effective_window_tokens=200_000)
     assert small.mode == 'off'
     assert small.effective_buffer_tokens() == 30_000
@@ -78,13 +100,21 @@ def test_compaction_config_defaults_and_overrides():
         'OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS': '5000',
     })
     assert capped.effective_keep_tokens() == 35_000
+    smallest = compaction.compaction_config({
+        'OPENDIRECTOR_COMPACTION_MODE': 'local',
+        'OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS': '200000',
+    }, model={'contextWindowTokens': 50_000, 'outputReserveTokens': 2000})
+    assert smallest.window_source == 'env+model'
+    assert smallest.effective_window_tokens == 50_000
+    assert smallest.effective_buffer_tokens() == 7_500
+    assert smallest.effective_keep_tokens() == 15_000
     invalid = compaction.compaction_config({
         'OPENDIRECTOR_COMPACTION_MODE': 'unknown',
         'OPENDIRECTOR_COMPACTION_BUFFER_TOKENS': '-1',
         'OPENDIRECTOR_COMPACTION_KEEP_TOKENS': 'bad',
     })
     assert invalid.mode == 'off'
-    assert invalid.effective_buffer_tokens() == 150_000
+    assert invalid.effective_buffer_tokens() == 0
     assert invalid.keep_tokens == 15_000
 
 
@@ -130,14 +160,15 @@ def test_legacy_v1_six_section_summary_and_rollback_to_off(tmp_path):
         history.append(message('assistant', f'reply {index}', message_id=f'reply-{index}'))
     history.append(message('user', 'current', message_id='current'))
     local = compaction.CompactionConfig(
-        mode='local', buffer_tokens=1, keep_tokens=100, effective_window_tokens=100)
+        mode='local', buffer_tokens=1, keep_tokens=100, effective_window_tokens=10_000)
     compacted = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='deepseek', budget=100_000,
         prior_summaries=[legacy], compaction=local)
     assert compacted.summary is not None
     assert compaction.summary_problem(compacted.summary) is None
-    assert compacted.summary['version'] == 2
+    assert compacted.summary['version'] == 3
+    assert set(compacted.summary['mandatory']) == set(compaction.MANDATORY_KEYS)
     assert compacted.summary_ref['throughTurnId'] == 'user-1'
     off = compaction.CompactionConfig(
         mode='off', buffer_tokens=1, keep_tokens=0, effective_window_tokens=100)
@@ -221,7 +252,7 @@ def test_off_mode_budget_dropped_summary_emits_no_local_events_and_keeps_legacy_
     monkeypatch.setattr(context_selector, '_build_summary',
                         lambda *args, **kwargs: (big, True))
     config = compaction.CompactionConfig(
-        mode='off', buffer_tokens=100, keep_tokens=100, effective_window_tokens=1000)
+        mode='off', buffer_tokens=100, keep_tokens=100, effective_window_tokens=10_000)
     dropped = None
     for budget in range(2500 + SYSTEM_BYTES, 10 + SYSTEM_BYTES, -10):
         try:
@@ -269,13 +300,15 @@ def test_local_compaction_summary_excludes_cancelled_content_and_jobs(tmp_path):
         message('assistant', 'cancelled reply', status='cancelled', message_id='a1'),
         message('user', 'active request ' + 'c' * 200, message_id='u2'),
         message('assistant', 'active reply ' + 'c' * 200, message_id='a2'),
+        message('user', 'active request two ' + 'd' * 200, message_id='u3'),
+        message('assistant', 'active reply two ' + 'd' * 200, message_id='a3'),
         message('user', 'current request', message_id='current'),
     ]
     prior = valid_summary(throughTurnId='u0', turnCount=1)
     prior['sections']['Critical Context'] = (
         'unfinished job cancelled-job: status=running; phase=render; specId=cancelled-spec')
     config = compaction.CompactionConfig(
-        mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=1000)
+        mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=snapshot, assets={}, directory=tmp_path,
         preferences=None, runtime='deepseek', budget=100_000,
@@ -293,10 +326,14 @@ def test_local_compaction_summary_excludes_cancelled_content_and_jobs(tmp_path):
 
 def test_summary_schema_freezes_sections_and_rejects_truncation():
     schema = compaction.summary_schema()
-    assert schema['version'] == 2
+    assert schema['version'] == 3
     assert schema['sections'] == list(SUMMARY_SECTIONS)
+    assert schema['mandatory'] == [
+        'references', 'referenceLines', 'vetoes', 'unfinishedJobs', 'tombstones',
+        'providerCheckpoints']
     assert schema['incremental'] is True
     assert 'userVetoes' in schema['preserveVerbatim']
+    assert 'providerCheckpoints' in schema['preserveVerbatim']
     assert compaction.summary_problem(valid_summary()) is None
     assert compaction.summary_problem(valid_summary(truncated=True)) == 'summary_truncated'
     assert compaction.summary_problem(valid_summary(complete=False)) == 'summary_truncated'
@@ -306,10 +343,19 @@ def test_summary_schema_freezes_sections_and_rejects_truncation():
     invalid = valid_summary()
     invalid['sections']['Goal'] = ['not a string']
     assert compaction.summary_problem(invalid) == 'summary_section_invalid:Goal'
-    assert compaction.summary_problem(valid_summary(version=3)) == 'summary_version_unsupported'
+    assert compaction.summary_problem(valid_summary(version=4)) == 'summary_version_unsupported'
     assert compaction.summary_problem(valid_summary(version=2)) == 'summary_basis_invalid'
     assert compaction.summary_problem(valid_summary(version=2, basis='sha256:short')) == 'summary_basis_invalid'
-    assert compaction.summary_problem(valid_summary(version=2, basis='sha256:' + 'a' * 64)) is None
+    assert compaction.summary_problem(
+        valid_summary(version=2, basis='sha256:' + 'a' * 64)) is None
+    v3 = valid_summary(version=3, basis='sha256:' + 'a' * 64)
+    assert compaction.summary_problem(v3) == 'summary_mandatory_missing'
+    v3['mandatory'] = {
+        'references': [], 'referenceLines': [], 'vetoes': [], 'unfinishedJobs': [],
+        'tombstones': [], 'providerCheckpoints': []}
+    assert compaction.summary_problem(v3) is None
+    v3['sections']['Constraints & Preferences'] = 'password: [REDACTED]\nsecret: hunter2'
+    assert compaction.summary_problem(v3) == 'summary_secret_unredacted:Constraints & Preferences'
     assert compaction.summary_problem(None) == 'summary_not_object'
 
 
@@ -344,6 +390,7 @@ def test_local_compaction_triggers_at_buffer_and_preserves_verbatim_facts(tmp_pa
     history = [
         message('user', '不要删除主分支，必须保留资产。token: sk-abcdef123456',
                 message_id='user-0',
+                providerCheckpoint={'provider': 'deepseek', 'checkpointId': 'checkpoint-1'},
                 assets=[{'id': 'asset-1', 'assetRef': {
                     'assetId': 'asset-1', 'revision': 2,
                     'fingerprint': 'sha256:' + 'b' * 64, 'kind': 'image'}}]),
@@ -355,7 +402,7 @@ def test_local_compaction_triggers_at_buffer_and_preserves_verbatim_facts(tmp_pa
         message('user', '当前请求', message_id='current'),
     ]
     config = compaction.CompactionConfig(
-        mode='local', buffer_tokens=150, keep_tokens=120, effective_window_tokens=1000)
+        mode='local', buffer_tokens=150, keep_tokens=120, effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=snapshot, assets={}, directory=tmp_path, preferences=None,
         runtime='deepseek', budget=100_000, conversation_id=uuid4(), compaction=config)
@@ -377,7 +424,12 @@ def test_local_compaction_triggers_at_buffer_and_preserves_verbatim_facts(tmp_pa
     rendered = '\n'.join(item['content'] for item in selection.messages)
     assert '[empty reply]' not in rendered
     assert '不要删除主分支，必须保留资产' in rendered
-    assert 'sk-abcdef123456' in rendered
+    assert 'sk-abcdef123456' not in rendered
+    assert '[REDACTED]' in rendered
+    assert 'provider checkpoint provider=deepseek modelConfigId=- model=- runtimeModel=- checkpointId=checkpoint-1' in rendered
+    assert selection.summary['version'] == 3
+    assert selection.summary['mandatory']['providerCheckpoints'] == [
+        {'provider': 'deepseek', 'checkpointId': 'checkpoint-1'}]
     assert 'asset-1' in rendered
     assert 'tombstone asset-1 [asset-1]: asset_missing' in rendered
     assert 'sha256:' + 'b' * 64 in rendered
@@ -398,7 +450,7 @@ def test_summary_failure_does_not_emit_half_summary_and_keeps_recent_window(
     monkeypatch.setattr(context_selector, '_build_summary',
                         lambda *args, **kwargs: (valid_summary(truncated=True), True))
     config = compaction.CompactionConfig(
-        mode='local', buffer_tokens=100, keep_tokens=150, effective_window_tokens=1000)
+        mode='local', buffer_tokens=100, keep_tokens=150, effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='deepseek', budget=100_000, compaction=config)
@@ -462,7 +514,7 @@ def test_native_fallback_without_summary_emits_no_compaction_events(tmp_path):
     ]
     config = compaction.CompactionConfig(
         mode='native', buffer_tokens=100, keep_tokens=100_000,
-        effective_window_tokens=1000)
+        effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='claude', budget=100_000, compaction=config)
@@ -488,7 +540,7 @@ def test_budget_dropped_summary_rolls_back_local_compaction_events(tmp_path, mon
     monkeypatch.setattr(context_selector, '_build_summary',
                         lambda *args, **kwargs: (big, True))
     config = compaction.CompactionConfig(
-        mode='local', buffer_tokens=100, keep_tokens=100, effective_window_tokens=1000)
+        mode='local', buffer_tokens=100, keep_tokens=100, effective_window_tokens=10_000)
     dropped = None
     for budget in range(2500 + SYSTEM_BYTES, 10 + SYSTEM_BYTES, -10):
         try:
@@ -536,7 +588,7 @@ def test_native_mode_uses_provider_compaction_until_provider_or_model_changes(tm
     history.append(message('user', 'current', message_id='current', runtime='pi',
                            modelConfigId='m1', model='model-a', runtimeModel='model-a'))
     config = compaction.CompactionConfig(
-        mode='native', buffer_tokens=100, keep_tokens=150, effective_window_tokens=1000)
+        mode='native', buffer_tokens=100, keep_tokens=150, effective_window_tokens=10_000)
     native_selection = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='pi', budget=100_000, compaction=config)
@@ -581,7 +633,7 @@ def test_zero_keep_tokens_still_preserves_the_latest_complete_turn(tmp_path):
         history.append(message('assistant', f'reply {index} ' + 'a' * 300, message_id=f'a{index}'))
     history.append(message('user', 'current', message_id='current'))
     config = compaction.CompactionConfig(
-        mode='local', buffer_tokens=100, keep_tokens=0, effective_window_tokens=2000)
+        mode='local', buffer_tokens=100, keep_tokens=0, effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='deepseek', budget=100_000,
@@ -633,7 +685,7 @@ def test_native_mode_without_fallback_delegates_summary_and_rebuild_to_harness(t
                            modelConfigId='m1', model='model-a', runtimeModel='model-a'))
     prior = valid_summary(throughTurnId='u0', turnCount=1)
     config = compaction.CompactionConfig(
-        mode='native', buffer_tokens=100, keep_tokens=150, effective_window_tokens=1000)
+        mode='native', buffer_tokens=100, keep_tokens=150, effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='pi', budget=100_000, prior_summaries=[prior],
@@ -668,7 +720,7 @@ def test_summary_failure_after_initial_summary_removes_local_rebuild_events(
 
     monkeypatch.setattr(context_selector, '_build_summary', build)
     config = compaction.CompactionConfig(
-        mode='local', buffer_tokens=100, keep_tokens=350, effective_window_tokens=1000)
+        mode='local', buffer_tokens=100, keep_tokens=350, effective_window_tokens=10_000)
     selection = select_context(
         history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
         preferences=None, runtime='deepseek', budget=1200 + SYSTEM_BYTES, compaction=config)
@@ -1383,7 +1435,7 @@ def test_api_records_local_compaction_timing_trace_and_summary_ref(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
-    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
     cid = client.get(path).json()['conversationId']
     send_turn(client, path, cid, 'first request ' + 'a' * 600)
     send_turn(client, path, cid, 'second request ' + 'b' * 600)
@@ -1511,7 +1563,7 @@ def test_api_summary_write_failure_keeps_conversation_and_records_event(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
-    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
 
     def fail_summary(*args, **kwargs):
         raise OSError('disk full during summary write')
@@ -1590,7 +1642,7 @@ def test_api_summary_failure_rolls_back_compressed_summary_stats(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
-    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
 
     def fail_summary(*args, **kwargs):
         raise OSError('disk full during compressed summary write')
@@ -1660,7 +1712,7 @@ def test_api_summary_failure_records_post_rollback_context_fingerprint(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
-    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
     fingerprints = []
     captured = []
     resumed = []
@@ -1717,7 +1769,7 @@ def test_api_rejected_summary_rolls_back_selection_and_keeps_native_session(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
-    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
     cid = client.get(path).json()['conversationId']
     send_turn(client, path, cid, 'first request ' + 'a' * 600)
     send_turn(client, path, cid, 'second request ' + 'b' * 600)
@@ -1805,25 +1857,28 @@ def _acceptance_turn(index):
         user = message(
             'user',
             '不要删除主分支，必须保留资产。token: sk-abcdef123456\n'
-            'step 0 request ' + 'u' * 3500,
+            'step 0 request ' + 'u' * 8000,
             message_id='accept-user-0',
             runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a',
+            providerCheckpoint={
+                'provider': 'pi', 'modelConfigId': 'm1', 'model': 'model-a',
+                'runtimeModel': 'model-a', 'checkpointId': 'checkpoint-0'},
             assets=[{'id': 'asset-1', 'name': 'hero.png', 'assetRef': {
                 'assetId': 'asset-1', 'revision': 2,
                 'fingerprint': ACCEPTANCE_FINGERPRINT, 'kind': 'image'}}])
         assistant = message(
-            'assistant', 'step 0 reply ' + 'a' * 3500,
+            'assistant', 'step 0 reply ' + 'a' * 8000,
             message_id='accept-assistant-0',
             tools=[{'id': 'call-1', 'name': 'generate_video', 'status': 'complete',
                     'arguments': {'jobId': str(ACCEPTANCE_JOB_ID), 'assetId': 'asset-1'},
                     'result': 'asset-1 ready'}])
         return user, assistant
     user = message(
-        'user', f'step {index} request ' + 'u' * 3500,
+        'user', f'step {index} request ' + 'u' * 8000,
         message_id=f'accept-user-{index}',
         runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a')
     assistant = message(
-        'assistant', f'step {index} reply ' + 'a' * 3500,
+        'assistant', f'step {index} reply ' + 'a' * 8000,
         message_id=f'accept-assistant-{index}')
     return user, assistant
 
@@ -1843,7 +1898,7 @@ def _acceptance_receipt(tmp_path, monkeypatch):
     metrics = []
     completed = 0
     selection = None
-    max_turns = 30
+    max_turns = 40
     for index in range(max_turns):
         user, assistant = _acceptance_turn(index)
         history = [*conversation, user]
@@ -1874,6 +1929,8 @@ def _acceptance_receipt(tmp_path, monkeypatch):
             'recentTurns': selection.stats['recentTurns'],
             'summaryTurns': selection.stats['summaryTurns'],
             'summaryPresent': selection.summary is not None,
+            'summaryId': (selection.summary or {}).get('id'),
+            'throughTurnId': (selection.summary or {}).get('throughTurnId'),
             'compactionTriggered': selection.stats['compaction']['triggered'],
         })
         conversation.extend([user, assistant])
@@ -1892,7 +1949,17 @@ def _acceptance_receipt(tmp_path, monkeypatch):
         'assetIdPreserved': 'asset-1' in rendered,
         'fingerprintPreserved': ACCEPTANCE_FINGERPRINT in rendered,
         'userVetoPreserved': '不要删除主分支' in rendered,
-        'providerTokenPreserved': 'sk-abcdef123456' in rendered,
+        'providerCredentialRedacted': (
+            'sk-abcdef123456' not in rendered
+            and 'sk-abcdef123456' not in json.dumps(summary)
+            and '[REDACTED]' in rendered),
+        'providerCheckpointPreserved': (
+            'provider checkpoint provider=pi modelConfigId=m1 model=model-a '
+            'runtimeModel=model-a checkpointId=checkpoint-0') in rendered,
+        'mandatoryLedgerValid': (
+            isinstance(summary, dict) and summary.get('version') == 3
+            and isinstance(summary.get('mandatory'), dict)
+            and compaction.summary_problem(summary) is None),
         'unfinishedJobPreserved': (
             str(ACCEPTANCE_JOB_ID) in rendered and str(ACCEPTANCE_SPEC_ID) in rendered),
         'toolIntentAndResultPreserved': (
@@ -1953,9 +2020,13 @@ def _acceptance_receipt(tmp_path, monkeypatch):
         'evidenceClass': 'local-selector-and-fake-pi-harness',
         'realProviderLongTaskCalibration': 'open',
         'parameters': {
+            'defaultRequestedMode': defaults_1m.requested_mode,
+            'defaultWindowKnown': defaults_1m.window_known,
+            'defaultWindowSource': defaults_1m.window_source,
             'defaultEffectiveWindowTokens': defaults_1m.effective_window_tokens,
             'defaultBufferTokens': defaults_1m.effective_buffer_tokens(),
             'defaultKeepTokens': defaults_1m.effective_keep_tokens(),
+            'defaultRequestedKeepTokens': defaults_1m.keep_tokens,
             'window200kBufferTokens': defaults_200k.effective_buffer_tokens(),
             'window200kKeepTokens': defaults_200k.effective_keep_tokens(),
             'scenarioEffectiveWindowTokens': config.effective_window_tokens,
@@ -2021,6 +2092,428 @@ def _acceptance_receipt(tmp_path, monkeypatch):
     }
 
 
+def test_local_compaction_incremental_continuation_advances_one_checkpoint_per_trigger(tmp_path):
+    conversation = []
+    prior_summaries = []
+    triggered = []
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=450, keep_tokens=300, effective_window_tokens=10_000)
+    for step in range(18):
+        user = message(
+            'user', f'step {step} request ' + chr(97 + step % 26) * 220,
+            message_id=f'u{step}')
+        history = [*conversation, user]
+        selection = select_context(
+            history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+            preferences=None, runtime='deepseek', budget=100_000,
+            prior_summaries=list(prior_summaries),
+            conversation_id=UUID('00000000-0000-0000-0000-000000000042'),
+            compaction=config)
+        events = selection.compaction_events
+        if selection.stats['compaction']['triggered']:
+            assert selection.summary is not None
+            assert compaction.summary_problem(selection.summary) is None
+            triggered.append((step, selection.summary['throughTurnId'],
+                              selection.summary['id']))
+            assert sum(1 for event in events
+                       if event.get('type') == 'compaction'
+                       and event.get('phase') == 'compacted') == 1
+            assert sum(1 for event in events
+                       if event.get('type') == 'session.rebuild') == 1
+        else:
+            assert not any(event.get('type') in {'compaction', 'session.rebuild'}
+                           for event in events)
+            assert selection.rebuild is False
+            if prior_summaries:
+                prior = prior_summaries[-1]
+                assert selection.summary['id'] == prior['id']
+                assert selection.summary['throughTurnId'] == prior['throughTurnId']
+                rendered = '\n'.join(item['content'] for item in selection.messages)
+                prior_index = int(prior['throughTurnId'].removeprefix('u'))
+                for pending in range(prior_index + 1, step + 1):
+                    assert f'step {pending} request' in rendered
+                    if pending < step:
+                        assert f'step {pending} reply' in rendered
+        if selection.summary is not None:
+            prior_summaries = [selection.summary]
+        conversation.extend([
+            user,
+            message('assistant', f'step {step} reply ' + 'r' * 60, message_id=f'a{step}'),
+        ])
+    assert len(triggered) >= 2
+    assert len({item[1] for item in triggered}) == len(triggered)
+    assert len({item[2] for item in triggered}) == len(triggered)
+    indexes = [int(item[1].removeprefix('u')) for item in triggered]
+    assert indexes == sorted(indexes)
+    final_summary = json.dumps(prior_summaries[-1], ensure_ascii=False)
+    assert all(f'step {index}' in final_summary for index in range(indexes[-1] + 1))
+
+
+def test_credentials_are_never_copied_into_summary_events_or_rendered_context(tmp_path):
+    first_user = (
+        '不要删除主分支 Authorization: Bearer sk-synthetic-user-123456789\n'
+        'api_key=synthetic-api-key-value password: synthetic-password\n'
+        + 'first request ' + 'u' * 500)
+    history = [
+        message(
+            'user', first_user, message_id='u0', runtime='pi', modelConfigId='m1',
+            model='model-a', runtimeModel='model-a',
+            providerCheckpoint={
+                'provider': 'pi', 'modelConfigId': 'm1', 'model': 'model-a',
+                'runtimeModel': 'model-a', 'checkpointId': 'checkpoint-safe-1'},
+            providerCheckpoints=[{
+                'provider': 'pi', 'modelConfigId': 'm1', 'model': 'model-a',
+                'runtimeModel': 'model-a', 'checkpointId': 'sk-synthetic-checkpoint-123456'}],
+        ),
+        message(
+            'assistant',
+            'handled token=sk-synthetic-assistant-987654 ' + 'a' * 500,
+            message_id='a0',
+            tools=[{
+                'id': 'call-1', 'name': 'lookup', 'status': 'failed',
+                'arguments': {'api_key': 'synthetic-tool-argument'},
+                'result': 'secret=synthetic-tool-result', 'error': 'token=synthetic-tool-error',
+            }]),
+        message('user', 'second request ' + 'b' * 500, message_id='u1'),
+        message('assistant', 'second reply ' + 'c' * 500, message_id='a1'),
+        message('user', 'third request ' + 'd' * 500, message_id='u2'),
+        message('assistant', 'third reply ' + 'e' * 500, message_id='a2'),
+        message('user', 'current request', message_id='u3',
+                runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a'),
+    ]
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=150, keep_tokens=100, effective_window_tokens=10_000)
+    selection = select_context(
+        history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='pi', budget=100_000,
+        conversation_id=UUID('00000000-0000-0000-0000-000000000043'), compaction=config)
+    assert selection.stats['compaction']['triggered'] is True
+    assert selection.summary is not None
+    assert compaction.summary_problem(selection.summary) is None
+    rendered = '\n'.join(item['content'] for item in selection.messages)
+    serialized = json.dumps({
+        'summary': selection.summary,
+        'messages': selection.messages,
+        'events': list(selection.compaction_events),
+        'messages_text': rendered,
+        'stats': selection.stats,
+    }, ensure_ascii=False)
+    for credential in (
+            'sk-synthetic-user-123456789', 'synthetic-api-key-value', 'synthetic-password',
+            'sk-synthetic-checkpoint-123456', 'sk-synthetic-assistant-987654',
+            'synthetic-tool-argument', 'synthetic-tool-result', 'synthetic-tool-error'):
+        assert credential not in serialized
+    assert '[REDACTED]' in rendered
+    assert selection.summary['mandatory']['providerCheckpoints'] == [{
+        'provider': 'pi', 'modelConfigId': 'm1', 'model': 'model-a',
+        'runtimeModel': 'model-a', 'checkpointId': 'checkpoint-safe-1'}]
+
+    def fail_with_secret(*args, **kwargs):
+        raise ValueError('Authorization: Bearer sk-synthetic-failure-123456')
+
+    original = context_selector._build_summary
+    context_selector._build_summary = fail_with_secret
+    try:
+        failed = select_context(
+            history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+            preferences=None, runtime='pi', budget=100_000,
+            conversation_id=UUID('00000000-0000-0000-0000-000000000043'), compaction=config)
+    finally:
+        context_selector._build_summary = original
+    assert 'sk-synthetic-failure-123456' not in json.dumps(
+        list(failed.compaction_events), ensure_ascii=False)
+    assert any('[REDACTED]' in str(event.get('error') or '')
+               for event in failed.compaction_events
+               if event.get('phase') == 'failed')
+
+
+def test_high_cardinality_mandatory_facts_are_uncapped_and_fail_whole_lines(tmp_path):
+    first_user = '\n'.join(
+        [f'不要删除 asset-{index} 保留引用' for index in range(30)]
+        + ['mandatory request ' + 'm' * 500])
+    attachments = [{
+        'id': f'att-{index}',
+        'name': f'asset-{index}.png',
+        'assetRef': {
+            'assetId': f'att-{index}',
+            'revision': 1,
+            'fingerprint': 'sha256:' + f'{index:064x}',
+            'kind': 'image',
+        },
+    } for index in range(30)]
+    history = [
+        message('user', first_user, message_id='u0', assets=attachments),
+        message('assistant', 'first reply ' + 'a' * 500, message_id='a0'),
+        message('user', 'second request ' + 'b' * 500, message_id='u1'),
+        message('assistant', 'second reply ' + 'c' * 500, message_id='a1'),
+        message('user', 'third request ' + 'd' * 500, message_id='u2'),
+        message('assistant', 'third reply ' + 'e' * 500, message_id='a2'),
+        message('user', 'current request', message_id='u3'),
+    ]
+    jobs = [
+        SimpleNamespace(
+            id=UUID(int=1000 + index), status='running' if index % 2 else 'queued',
+            phase='render', execution=SimpleNamespace(kind='video'),
+            inputSnapshot=SimpleNamespace(spec=SimpleNamespace(id=UUID(int=2000 + index))),
+            originItemId=None, externalTaskId=f'task-{index}')
+        for index in range(32)
+    ]
+    snapshot = SimpleNamespace(jobs=jobs, generationSpecs=(), eventCursor=5)
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=150, keep_tokens=100, effective_window_tokens=10_000)
+    selection = select_context(
+        history, snapshot=snapshot, assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=200_000,
+        conversation_id=UUID('00000000-0000-0000-0000-000000000044'), compaction=config)
+    summary = selection.summary
+    assert summary is not None
+    assert compaction.summary_problem(summary) is None
+    mandatory = summary['mandatory']
+    assert len(mandatory['vetoes']) == 30
+    assert len(mandatory['references']) == 30
+    assert len(mandatory['unfinishedJobs']) == 32
+    for key in ('vetoes', 'references', 'unfinishedJobs'):
+        assert len(mandatory[key]) == len(set(mandatory[key]))
+    full_text = context_selector._summary_text(summary)
+    for key in ('vetoes', 'references', 'unfinishedJobs'):
+        for item in mandatory[key]:
+            assert item in full_text.splitlines()
+    low, high = 1, len(full_text.encode('utf-8'))
+    while low < high:
+        middle = (low + high) // 2
+        try:
+            context_selector._summary_text(summary, limit=middle)
+        except compaction.SummaryBudgetError:
+            low = middle + 1
+        else:
+            high = middle
+    minimal_text = context_selector._summary_text(summary, limit=low)
+    for key in ('vetoes', 'references', 'unfinishedJobs'):
+        for item in mandatory[key]:
+            assert item in minimal_text.splitlines()
+    assert len(minimal_text.encode('utf-8')) < len(full_text.encode('utf-8'))
+    with pytest.raises(compaction.SummaryBudgetError):
+        context_selector._summary_text(summary, limit=low - 1)
+
+    tight_error = None
+    tight_selection = None
+    try:
+        tight_selection = select_context(
+            history, snapshot=snapshot, assets={}, directory=tmp_path,
+            preferences=None, runtime='deepseek', budget=SYSTEM_BYTES + 800,
+            conversation_id=UUID('00000000-0000-0000-0000-000000000044'),
+            compaction=config)
+    except Exception as error:
+        tight_error = error
+    assert tight_selection is not None or isinstance(tight_error, Exception)
+    if tight_selection is not None:
+        assert tight_selection.summary is None
+        assert tight_selection.stats['compaction']['triggered'] is False
+        assert not any(event.get('phase') in {'compacted', 'fallback'}
+                       or event.get('type') == 'session.rebuild'
+                       for event in tight_selection.compaction_events)
+    else:
+        stats = getattr(tight_error, 'stats', {})
+        assert stats.get('compaction', {}).get('triggered') is False
+        assert not any(event.get('phase') in {'compacted', 'fallback'}
+                       or event.get('type') == 'session.rebuild'
+                       for event in stats.get('compactionEvents', []))
+
+
+def test_api_local_below_threshold_reuses_native_session_without_rebuild(
+        compression_assistant, monkeypatch, tmp_path):
+    client, path, contexts, runs = compression_assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '5000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '1500')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '100000')
+    sessions = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        sessions.append({
+            'resumed': saved['sessionId'] if saved else None,
+            'mode': saved.get('resumeMode') if saved else None,
+            'rebuild': run.rebuild_native_context,
+        })
+        run.save_native_session('native-local-reuse', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    send_turn(client, path, cid, 'first local request ' + 'a' * 100)
+    turn_id = str(uuid4())
+    send_turn(client, path, cid, 'second local request ' + 'b' * 100, turn_id=turn_id)
+    assert sessions[0]['resumed'] is None
+    assert sessions[1]['resumed'] == 'native-local-reuse'
+    assert sessions[1]['mode'] in {'append', 'delta'}
+    assert all(item['rebuild'] is False for item in sessions)
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    assert timing['summary']['contextBudget']['compaction']['triggered'] is False
+    assert timing['summary']['compaction']['events'] == []
+    assert timing['summary']['compaction']['mode'] == 'local'
+    assert timing['summary']['compaction']['localCompactionCount'] == 0
+    assert timing['summary']['compaction']['sessionRebuildCount'] == 0
+
+
+def test_api_local_compaction_uses_selected_model_window_and_recomputes_on_switch(
+        compression_assistant, monkeypatch, tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    client, path, contexts, runs = compression_assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    for name in ('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS',
+                 'OPENDIRECTOR_COMPACTION_BUFFER_TOKENS',
+                 'OPENDIRECTOR_COMPACTION_KEEP_TOKENS',
+                 'OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS',
+                 'OPENDIRECTOR_CONTEXT_WINDOW_TOKENS'):
+        monkeypatch.delenv(name, raising=False)
+    small_id, big_id = str(uuid4()), str(uuid4())
+
+    def config(config_id, window, reserve):
+        return {
+            'id': config_id, 'modelId': f'model-{window}', 'kind': 'agent',
+            'url': 'http://models.test/v1', 'connectionType': 'api',
+            'protocol': 'openai', 'authMode': 'none', 'apiKey': '',
+            'contextWindowTokens': window, 'outputReserveTokens': reserve,
+        }
+
+    configs = {small_id: config(small_id, 12000, 2000), big_id: config(big_id, 100000, 1000)}
+    monkeypatch.setattr(
+        ModelConfigs, 'resolve',
+        lambda self, config_id, kind, **kwargs: dict(configs[config_id]))
+    cid = client.get(path).json()['conversationId']
+    turn_ids = []
+    for config_id in (small_id, big_id):
+        turn_id = str(uuid4())
+        turn_ids.append(turn_id)
+        response = client.post(path + '/turns', json={
+            'id': turn_id, 'runtime': 'default', 'conversationId': cid,
+            'modelId': config_id, 'text': f'request {config_id}'})
+        assert response.status_code == 200, response.text
+        events = [json.loads(line[6:]) for line in response.text.splitlines()
+                  if line.startswith('data: ')]
+        assert events[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    small_timing = json.loads(
+        next(tmp_path.glob(f'**/agent-runs/timing/{turn_ids[0]}.json')).read_text())
+    small_report = small_timing['summary']['compaction']
+    assert small_report['mode'] == 'local'
+    assert small_report['windowKnown'] is True
+    assert small_report['windowSource'] == 'model'
+    assert small_report['effectiveWindowTokens'] == 12000
+    assert small_report['bufferTokens'] == 1800
+    assert small_report['keepTokens'] == 8200
+    assert small_report['outputReserveTokens'] == 2000
+    big_timing = json.loads(
+        next(tmp_path.glob(f'**/agent-runs/timing/{turn_ids[1]}.json')).read_text())
+    big_report = big_timing['summary']['compaction']
+    assert big_report['effectiveWindowTokens'] == 100000
+    assert big_report['bufferTokens'] == 15000
+    assert big_report['keepTokens'] == 15000
+    assert big_report['outputReserveTokens'] == 1000
+
+
+def test_api_summary_write_failure_preserves_non_summary_rebuild_reasons(
+        compression_assistant, monkeypatch, tmp_path):
+    client, path, contexts, runs = compression_assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setattr(
+        agent.Conversations, 'append_summary',
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError('disk full during summary write')))
+    real_select = agent.select_context
+
+    def select_with_tombstone_reason(*args, **kwargs):
+        selection = real_select(*args, **kwargs)
+        reasons = list(selection.stats.get('rebuildReasons') or [])
+        if selection.summary is not None and 'tombstones' not in reasons:
+            reasons.append('tombstones')
+        return replace(
+            selection,
+            rebuild=bool(selection.rebuild or reasons),
+            stats={**selection.stats, 'rebuildReasons': reasons})
+
+    monkeypatch.setattr(agent, 'select_context', select_with_tombstone_reason)
+    cid = client.get(path).json()['conversationId']
+    send_turn(client, path, cid, 'first request ' + 'a' * 600)
+    send_turn(client, path, cid, 'second request ' + 'b' * 600)
+    turn_id = str(uuid4())
+    response = send_turn(client, path, cid, 'third request ' + 'c' * 600, turn_id=turn_id)
+    events = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith('data: ')]
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert 'summaryRef' not in reply
+    assert runs[-1].rebuild_native_context is True
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert budget['summaryRef'] is None
+    assert 'tombstones' in budget['rebuildReasons']
+    assert 'session_rebuild' not in budget['rebuildReasons']
+    report = timing['summary']['compaction']
+    assert report['localCompactionCount'] == 0
+    assert report['sessionRebuildCount'] == 0
+    assert any(event.get('phase') == 'failed' for event in report['events'])
+    assert not any(event.get('phase') in {'compacted', 'fallback'}
+                   or event.get('type') == 'session.rebuild' for event in report['events'])
+    assert budget['compaction']['triggered'] is False
+
+
+def test_api_redacts_credentials_from_summary_trace_and_provider_request(
+        compression_assistant, monkeypatch, tmp_path):
+    client, path, contexts, runs = compression_assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    credentials = (
+        'sk-synthetic-user-123456789', 'synthetic-api-key-value',
+        'synthetic-password', 'sk-synthetic-assistant-987654')
+    first_text = (
+        '不要删除资产 Authorization: Bearer sk-synthetic-user-123456789\n'
+        'api_key=synthetic-api-key-value password: synthetic-password\n'
+        + 'first request ' + 'a' * 600)
+    cid = client.get(path).json()['conversationId']
+    turn_ids = []
+    for index, text in enumerate((
+            first_text,
+            'second request ' + 'b' * 600,
+            'third request ' + 'c' * 600)):
+        turn_id = str(uuid4())
+        turn_ids.append(turn_id)
+        response = send_turn(client, path, cid, text, turn_id=turn_id)
+        events = [json.loads(line[6:]) for line in response.text.splitlines()
+                  if line.startswith('data: ')]
+        assert events[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    provider_request = json.dumps(contexts[-1], ensure_ascii=False)
+    summaries = next(tmp_path.glob('**/agent-runs/conversations/summaries.json'))
+    summary_text = summaries.read_text(encoding='utf-8')
+    timing_path = next(tmp_path.glob(f'**/agent-runs/timing/{turn_ids[-1]}.json'))
+    timing_text = timing_path.read_text(encoding='utf-8')
+    trace_texts = [
+        path.read_text(encoding='utf-8')
+        for path in tmp_path.glob(f'**/agent-runs/{turn_ids[-1]}.*.jsonl')]
+    assert trace_texts
+    assert '[REDACTED]' in provider_request
+    for credential in credentials:
+        assert credential not in provider_request
+        assert credential not in summary_text
+        assert credential not in timing_text
+        for text in trace_texts:
+            assert credential not in text
+    trace_path = next(tmp_path.glob(
+        f'**/agent-runs/{turn_ids[-1]}.{native.bundled_engine()}.jsonl'))
+    trace_records = [json.loads(line) for line in trace_path.read_text().splitlines() if line]
+    assert any(record.get('type') == 'compaction' and record.get('source') == 'local'
+               for record in trace_records)
+
+
 def test_issue_582_deterministic_acceptance_receipt(tmp_path, monkeypatch):
     receipt = _acceptance_receipt(tmp_path, monkeypatch)
     stored = json.loads(ACCEPTANCE_RECEIPT.read_text(encoding='utf-8'))
@@ -2030,9 +2523,13 @@ def test_issue_582_deterministic_acceptance_receipt(tmp_path, monkeypatch):
     assert receipt['completion']['completedTurns'] == receipt['completion']['totalTurns']
     assert receipt['completion']['completionRate'] == 1.0
     assert receipt['parameters'] == {
-        'defaultEffectiveWindowTokens': 1_000_000,
-        'defaultBufferTokens': 150_000,
-        'defaultKeepTokens': 15_000,
+        'defaultRequestedMode': 'off',
+        'defaultWindowKnown': False,
+        'defaultWindowSource': 'none',
+        'defaultEffectiveWindowTokens': 0,
+        'defaultBufferTokens': 0,
+        'defaultKeepTokens': 0,
+        'defaultRequestedKeepTokens': 15_000,
         'window200kBufferTokens': 30_000,
         'window200kKeepTokens': 15_000,
         'scenarioEffectiveWindowTokens': 200_000,
@@ -2054,6 +2551,10 @@ def test_issue_582_deterministic_acceptance_receipt(tmp_path, monkeypatch):
     assert receipt['occupancy']['firstTriggered']['summaryPresent'] is True
     assert receipt['occupancy']['firstTriggered']['selectedTokens'] < \
         receipt['occupancy']['firstTriggered']['fullHistoryTokens']
+    triggered_metrics = receipt['occupancy']['triggeredMetrics']
+    assert len({metric['summaryId'] for metric in triggered_metrics}) == len(triggered_metrics)
+    assert len({metric['throughTurnId'] for metric in triggered_metrics}) == len(triggered_metrics)
+    assert all(metric['compactionTriggered'] for metric in triggered_metrics)
     assert receipt['fakeHarness']['completed'] is True
     assert receipt['fakeHarness']['normalizedCompactionCount'] == 1
     assert receipt['fakeHarness']['localCompactionCount'] == 0

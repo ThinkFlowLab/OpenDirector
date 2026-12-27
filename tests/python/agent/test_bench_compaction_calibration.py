@@ -30,6 +30,10 @@ def _variables(script, approval_id='approved-run'):
         'model': 'fixture-model',
         'compaction': {
             'mode': 'local',
+            'requestedMode': 'local',
+            'windowKnown': True,
+            'windowSource': 'env',
+            'failClosedReason': None,
             'bufferRatio': 0.15,
             'bufferTokens': 150000,
             'keepTokens': 15000,
@@ -49,30 +53,39 @@ def _run(script, variables, index):
         'completionTokens': 200,
         'totalTokens': 300,
     }
+    baseline = variables['compaction']['mode'] == 'off'
     turns = [
         {
             'turn': turn,
             'turnId': f'00000000-0000-0000-0000-{index:012d}',
             'completed': True,
             'markerPresent': True,
+            'auditLineExact': True,
+            'wordCount': 1200,
             'replyChars': 20,
             'status': 'complete',
             'usage': dict(usage),
         }
         for turn in range(1, len(script.TASK_PROMPTS) + 1)
     ]
+    required = (script.BASELINE_QUALITY_CHECKS if baseline
+                else script.COMPACTED_QUALITY_CHECKS)
+    count = 0 if baseline else 1
     return {
         'run': index + 1,
         'completed': True,
         'completionRate': 1.0,
-        'quality': {'checks': {'allRepliesComplete': True}, 'allPassed': True},
+        'quality': {
+            'checks': {key: True for key in required},
+            'allPassed': True,
+        },
         'turns': turns,
         'usage': {'turns': [], 'total': dict(usage)},
         'compaction': {
-            'localCompactionCount': 1,
+            'localCompactionCount': count,
             'harnessCompactionCount': 0,
-            'totalCompactionCount': 1,
-            'sessionRebuildCount': 1,
+            'totalCompactionCount': count,
+            'sessionRebuildCount': count,
             'events': [],
         },
         'costUsd': 0.0005,
@@ -81,11 +94,16 @@ def _run(script, variables, index):
     }
 
 
-def _receipt(script, *, runs=None, variables=None, dirty=False, approval_id='approved-run'):
+def _receipt(script, *, runs=None, baseline_runs=None, variables=None,
+             dirty=False, approval_id='approved-run'):
     variables = variables or _variables(script, approval_id)
+    baseline_variables = script._baseline_variables(variables)
     if runs is None:
         runs = [_run(script, variables, index) for index in range(3)]
-    costs = [run.get('costUsd') if isinstance(run, dict) else None for run in runs]
+    if baseline_runs is None:
+        baseline_runs = [_run(script, baseline_variables, index) for index in range(3)]
+    all_runs = [*runs, *baseline_runs]
+    costs = [run.get('costUsd') if isinstance(run, dict) else None for run in all_runs]
     total = (round(sum(costs), 6)
              if all(isinstance(value, (int, float)) and not isinstance(value, bool)
                     for value in costs) else None)
@@ -102,13 +120,20 @@ def _receipt(script, *, runs=None, variables=None, dirty=False, approval_id='app
             'turns': len(script.TASK_PROMPTS),
         },
         'variables': variables,
+        'baselineVariables': baseline_variables,
         'runs': runs,
+        'baselineRuns': baseline_runs,
         'cost': {
             'currency': 'USD',
             'runs': [
                 {'run': index + 1,
                  'costUsd': run.get('costUsd') if isinstance(run, dict) else None}
                 for index, run in enumerate(runs)
+            ],
+            'baselineRuns': [
+                {'run': index + 1,
+                 'costUsd': run.get('costUsd') if isinstance(run, dict) else None}
+                for index, run in enumerate(baseline_runs)
             ],
             'totalUsd': total,
         },
@@ -139,7 +164,16 @@ def test_deterministic_receipt_is_reproducible_and_byte_identical(script, monkey
     assert first['task']['allPassed'] is True
     assert first['task']['completionRate'] == 1.0
     assert all(first['task']['checks'].values())
-    assert first['compaction']['localCompactionCount'] >= 1
+    assert first['task']['checks']['providerCredentialRedacted'] is True
+    assert first['task']['checks']['providerCheckpointPreserved'] is True
+    assert first['task']['checks']['mandatoryLedgerValid'] is True
+    assert first['task']['checks']['distinctCompactionCheckpoints'] is True
+    assert first['compaction']['localCompactionCount'] == 3
+    assert len(set(first['compaction']['eventsByTurn'])) == 3
+    triggered = [metric for metric in first['turnMetrics']
+                 if metric['compactionTriggered']]
+    assert len({metric['summaryId'] for metric in triggered}) == 3
+    assert len({metric['throughTurnId'] for metric in triggered}) == 3
     assert first['compaction']['sessionRebuildCount'] == \
         first['compaction']['localCompactionCount']
     assert first['occupancy']['firstTriggered']['compactionTriggered'] is True
@@ -245,7 +279,9 @@ def test_provider_benchmark_runs_three_independent_valid_runs(script, monkeypatc
     monkeypatch.setattr(script, '_git_state', lambda: ('d' * 40, False))
 
     def fake_run(config, approval_id, run_index, variables):
-        calls.append((approval_id, run_index))
+        mode = variables['compaction']['mode']
+        assert config['compaction']['mode'] == mode
+        calls.append((approval_id, run_index, mode))
         return _run(script, variables, run_index)
 
     monkeypatch.setattr(script, 'run_provider_once', fake_run)
@@ -257,12 +293,23 @@ def test_provider_benchmark_runs_three_independent_valid_runs(script, monkeypatc
     }
     receipt, errors = script.run_provider_benchmark(config, 'approved-run')
     assert errors == []
-    assert calls == [('approved-run', 0), ('approved-run', 1), ('approved-run', 2)]
+    assert calls == [
+        ('approved-run', 0, 'local'),
+        ('approved-run', 1, 'local'),
+        ('approved-run', 2, 'local'),
+        ('approved-run', 0, 'off'),
+        ('approved-run', 1, 'off'),
+        ('approved-run', 2, 'off'),
+    ]
     assert len(receipt['runs']) == 3
+    assert len(receipt['baselineRuns']) == 3
+    assert receipt['baselineVariables']['compaction']['mode'] == 'off'
+    assert receipt['baselineVariables']['compaction']['requestedMode'] == 'off'
+    assert receipt['variables']['compaction']['mode'] == 'local'
     assert receipt['validation'] == {'valid': True, 'errors': []}
     assert receipt['variables']['taskDigest'] == script.TASK_DIGEST
     assert receipt['variables']['approvalId'] == 'approved-run'
-    assert receipt['cost']['totalUsd'] == pytest.approx(0.0015)
+    assert receipt['cost']['totalUsd'] == pytest.approx(0.003)
     assert 'rawTrace' not in receipt['runs'][0]
 
 
@@ -337,6 +384,97 @@ def test_provider_benchmark_rejects_non_default_runtime_before_running(script, m
     assert receipt['variables']['model'] == 'gpt-5.1-codex'
     assert receipt['validation']['valid'] is False
 
+
+
+def test_validation_rejects_marker_only_or_missing_quality_checks(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['quality'] = {'checks': {'allMarkersPresent': True}, 'allPassed': True}
+    baseline_runs = [_run(script, script._baseline_variables(variables), index)
+                     for index in range(3)]
+    baseline_runs[1]['quality'] = {'checks': {'allMarkersPresent': True}, 'allPassed': True}
+    errors = script.validate_receipt(
+        _receipt(script, runs=runs, baseline_runs=baseline_runs))
+    assert 'run:1:quality_failed' in errors
+    assert 'baseline:run:2:quality_failed' in errors
+
+
+def test_validation_requires_baseline_runs_and_zero_baseline_compaction(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    receipt = _receipt(script, runs=runs)
+    receipt.pop('baselineRuns')
+    assert 'baseline_runs_invalid' in script.validate_receipt(receipt)
+
+    baseline_runs = [_run(script, script._baseline_variables(variables), index)
+                     for index in range(3)]
+    baseline_runs[0]['compaction']['totalCompactionCount'] = 1
+    errors = script.validate_receipt(_receipt(script, runs=runs, baseline_runs=baseline_runs))
+    assert 'baseline:run:1:compaction_observed' in errors
+
+
+def test_validation_rejects_baseline_variable_drift(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    baseline_runs = [_run(script, script._baseline_variables(variables), index)
+                     for index in range(3)]
+    baseline_runs[2]['variables'] = variables
+    receipt = _receipt(script, runs=runs, baseline_runs=baseline_runs)
+    errors = script.validate_receipt(receipt)
+    assert 'baseline:run:3:variables_mismatch' in errors
+
+    receipt = _receipt(script, runs=runs)
+    receipt['baselineVariables'] = variables
+    assert 'baseline_variables_mismatch' in script.validate_receipt(receipt)
+
+
+def test_provider_benchmark_fails_closed_without_known_model_window(script, monkeypatch):
+    called = []
+    monkeypatch.setattr(script, '_git_state', lambda: ('d' * 40, False))
+    monkeypatch.setattr(script, 'run_provider_once', lambda *args: called.append(args))
+    config = {
+        'modelConfig': {'url': 'http://127.0.0.1/v1', 'modelId': 'fixture-model'},
+        'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
+        'compaction': {'mode': 'local'},
+        'harness': 'fixture-harness',
+    }
+    receipt, errors = script.run_provider_benchmark(config, 'approved-run')
+    assert called == []
+    assert 'compaction_fail_closed:context_window_unknown' in errors
+    assert receipt['variables']['compaction']['mode'] == 'off'
+    assert receipt['variables']['compaction']['requestedMode'] == 'local'
+    assert receipt['validation']['valid'] is False
+
+
+def test_provider_variables_use_model_context_window_and_output_reserve(script):
+    config = {
+        'modelConfig': {
+            'url': 'http://127.0.0.1/v1',
+            'modelId': 'fixture-model',
+            'contextWindowTokens': 100000,
+            'outputReserveTokens': 4000,
+        },
+        'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
+        'compaction': {'mode': 'local'},
+        'harness': 'fixture-harness',
+    }
+    variables = script.provider_variables(config, 'approved-run')
+    assert variables['compaction'] == {
+        'mode': 'local',
+        'requestedMode': 'local',
+        'windowKnown': True,
+        'windowSource': 'model',
+        'failClosedReason': None,
+        'bufferRatio': 0.15,
+        'bufferTokens': 15000,
+        'keepTokens': 15000,
+        'effectiveWindowTokens': 100000,
+        'outputReserveTokens': 4000,
+    }
+    baseline = script._baseline_variables(variables)
+    assert baseline['compaction']['mode'] == 'off'
+    assert baseline['compaction']['requestedMode'] == 'off'
+    assert script._preflight_provider(config, 'approved-run') == []
 
 def test_provider_cli_requires_approval_and_config(tmp_path):
     script_path = Path(__file__).resolve().parents[3] / 'scripts' / 'bench_compaction_calibration.py'
