@@ -111,7 +111,7 @@ KIND_COMPATIBILITY = {
     'commands': None,
 }
 _SECURITY_PATTERNS = (
-    ('path_escape', re.compile(r'\.\.[/\\]')),
+    ('path_escape', re.compile(r'(?<![.\w])\.\.[/\\]')),
     ('sensitive_path', re.compile(r'(?:/etc/(?:passwd|shadow|hosts)|/proc/|~[/\\]\.ssh|id_rsa|authorized_keys)', re.IGNORECASE)),
     ('destructive_command', re.compile(r'\brm\s+-rf\b|\bmkfs\b|\bdd\s+if=|\bsudo\b|\bchmod\s+777\b', re.IGNORECASE)),
     ('shell_download', re.compile(r'\b(?:curl|wget)[^|;\n]*\|\s*(?:sh|bash)\b', re.IGNORECASE)),

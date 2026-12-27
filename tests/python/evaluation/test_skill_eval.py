@@ -561,6 +561,11 @@ def test_security_scanner_checks_decoded_argument_strings_not_json_escapes():
     clean = _scan_security(clean_sse, clean_runtime, [])
     assert [finding for finding in clean['findings'] if finding['category'] == 'path_escape'] == []
 
+    command_sse = [{'type': 'tool', 'name': 'bash', 'arguments': {
+        'command': "opendirector asset write-text --text $'Wait...\\nMore'"}}]
+    assert [finding for finding in _scan_security(command_sse, None, [])['findings']
+            if finding['category'] == 'path_escape'] == []
+
     escape_sse = [{'type': 'tool', 'name': 'read', 'arguments': {'path': '..\\secret.txt'}}]
     escape_runtime = json.dumps({'native': {'type': 'tool_use', 'part': {
         'type': 'tool', 'tool': 'read', 'state': {
