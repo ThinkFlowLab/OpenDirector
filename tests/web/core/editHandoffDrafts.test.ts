@@ -888,3 +888,39 @@ test("a pending attachment prevents handoff and stalled saves have a deadline", 
   stop();
   assert.deepEqual(await prepareWorkspaceHandoff(current, 10), { ok: false, reason: "timeout" });
 });
+
+test("when even marking the older backup fails, reload keeps both choices pending independently", async t => {
+  const project = crypto.randomUUID();
+  const saved = conversation(project);
+  const base = document(project);
+  const first = { ...base, nodes: [createNode("text", undefined, { title: "Older" })] };
+  const second = { ...base, nodes: [createNode("text", undefined, { title: "Latest" })] };
+  const state = { route: "project" };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "history");
+  Object.defineProperty(globalThis, "history", { configurable: true, value: {
+    state, replaceState(value: unknown) { this.state = value; },
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "history", previous);
+    else Reflect.deleteProperty(globalThis, "history");
+  });
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "older line" });
+  assert.ok(writeCanvasDraft(project, first, base));
+  const denied = [sessionStorage, localStorage].map(area =>
+    t.mock.method(area, "setItem", () => { throw new Error("read only"); }));
+  rememberChat(project, { ...saved, draft: "latest line" });
+  assert.equal(writeCanvasDraft(project, second, base), false);
+  for (const method of denied) method.mock.restore();
+  const chat = await import(`../../../apps/web/src/backend/chatDrafts.ts?blocked=${project}`);
+  const canvas = await import(`../../../apps/web/src/backend/workspaceDrafts.ts?blocked=${project}`);
+  assert.equal(chat.primeChatDraft(project, saved).draft, saved.draft);
+  await assert.rejects(chat.flushChatDraft(project), { code: "revision_conflict" });
+  assert.equal(canvas.readCanvasDraft(base)?.stale, true);
+  assert.equal(chat.resolveChatDraft(project, false)?.draft, saved.draft);
+  assert.equal(canvas.readCanvasDraft(base)?.stale, true);
+  assert.ok(canvas.writeCanvasDraft(project, second, base));
+  assert.equal(canvas.readCanvasDraft(base)?.stale, false);
+  assert.deepEqual(history.state, state);
+  assert.ok(canvas.clearCanvasDraft(project));
+});

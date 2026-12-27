@@ -1,5 +1,5 @@
 import { ApiError, clientPartitionId } from "./api.ts";
-import { markDraftStale } from "./draftStorage.ts";
+import { clearReloadMarker, markDraftStale, staleOnReload } from "./draftStorage.ts";
 import { tNow, type MessageKey } from "../i18n/messages.ts";
 import { saveChatDraft, type ChatDraft, type Conversation } from "./chat.ts";
 
@@ -130,8 +130,10 @@ function readStoredBackup(key: string, projectId: string, conversationId: string
       Array.isArray(item.assets) && (item.draftContent == null || Array.isArray(item.draftContent));
     if (record.projectId === projectId && record.clientId === clientPartitionId &&
         typeof record.generation === "string" && (!record.pendingEdits || Array.isArray(record.pendingEdits)) &&
-        valid(record.draft) && (!record.base || valid(record.base)))
+        valid(record.draft) && (!record.base || valid(record.base))) {
+      if (staleOnReload(key, record.generation)) record.stale = true;
       return record;
+    }
   } catch {
   }
 }
@@ -144,6 +146,7 @@ function store(record: Backup, previous?: Backup) {
   const key = backupKey(record.projectId, record.draft.conversationId!);
   try {
     globalThis.localStorage.setItem(key, JSON.stringify({ ...record, stale: false }));
+    clearReloadMarker(key);
     memoryOnly.delete(key);
   } catch {
     const fallback = memoryOnly.get(key);
@@ -163,6 +166,7 @@ function remove(record?: Backup) {
   if (generation && readStoredBackup(key, record.projectId, id)?.generation === generation) {
     try {
       globalThis.localStorage.removeItem(key);
+      clearReloadMarker(key);
     } catch {
       markDraftStale("localStorage", key, generation);
       return false;

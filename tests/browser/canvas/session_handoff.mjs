@@ -616,14 +616,14 @@ try {
           r.request().postDataJSON()?.draft === earlier && r.status() === 503);
         await chatEditor.fill(earlier);
         await rejected;
-        await chatPage.evaluate(marker => {
+        await chatPage.evaluate(() => {
           const original = Storage.prototype.setItem;
           Storage.prototype.setItem = function(key, value) {
-            if (this === localStorage && key.startsWith("opendirector.chatDraft.") && value.includes(marker))
+            if (this === localStorage && key.startsWith("opendirector.chatDraft."))
               throw new DOMException("quota exceeded", "QuotaExceededError");
             return original.call(this, key, value);
           };
-        }, latest);
+        });
         await chatEditor.fill(latest);
         await chatPage.locator("[data-chat-draft-storage-error]").waitFor();
         chatPage.on("request", r => { if (r.isNavigationRequest()) offline = false; });
@@ -669,20 +669,21 @@ try {
           await until(() => canvasDraftBackup(stalePage),
             value => value.includes(olderTitle) && value.includes('"stale":false'),
             `${locale}: the earlier canvas backup must be stored before the quota failure`);
+          const blockMarker = action === "discardBackup";
           await stalePage.evaluate((marker) => {
             const original = Storage.prototype.setItem;
             Storage.prototype.setItem = function(key, value) {
               if (this === window.sessionStorage && String(key).includes("canvasDraft") &&
-                  String(value).includes(marker))
+                  (!marker || String(value).includes(marker)))
                 throw new DOMException("quota exceeded", "QuotaExceededError");
               return original.call(this, key, value);
             };
-          }, newerTitle);
+          }, blockMarker ? null : newerTitle);
           await renameNode(stalePage, olderTitle, newerTitle);
           await stalePage.locator(".cw-toast").filter({ hasText: copy.canvasStorageFailed }).waitFor();
           const keptBackup = await canvasDraftBackup(stalePage);
           assert.ok(keptBackup.includes(olderTitle), `${locale}: the earlier canvas backup must remain stored`);
-          assert.ok(keptBackup.includes('"stale":true'), `${locale}: the earlier canvas backup must be marked stale`);
+          assert.equal(JSON.parse(keptBackup).stale, !blockMarker);
           assert.ok(!keptBackup.includes(newerTitle), `${locale}: the failed newer backup must not replace the earlier one`);
           assert.equal(await readTitle(), "Handoff node");
           stalePage.on("request", request => {
