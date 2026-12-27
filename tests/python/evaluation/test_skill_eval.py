@@ -420,6 +420,33 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     assert generated_artifact['adoptionLinked'] is False
 
 
+def test_hard_checks_select_latest_duplicate_named_asset(tmp_path):
+    stale = b'x\n'
+    fresh = b'# script.md\nopening hook\ncliffhanger\n'
+    stale_asset, _ = _snapshot_with_asset('A', stale)
+    fresh_asset, _ = _snapshot_with_asset('B', fresh)
+    snapshot = {'assets': stale_asset['assets'] + fresh_asset['assets']}
+    case = {
+        'id': 'duplicate-names',
+        'expect': {
+            'objects': ['opening hook', 'cliffhanger'],
+            'commands': [],
+            'artifacts': [{'kind': 'document', 'path': 'script.md', 'textContains': ['opening hook']}],
+        },
+    }
+    run_dir = tmp_path / 'duplicate-run'
+    run_dir.mkdir()
+    checks, passed, objects = _evaluate_hard_checks(
+        case, snapshot, {}, [_receipt('B')], [], 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {'A': stale, 'B': fresh},
+    )
+    assert passed is True
+    assert all(item['passed'] for item in objects)
+    artifact = next(item for item in checks if item['kind'] == 'artifact')
+    assert artifact['assetId'] == 'B'
+    assert artifact['fingerprint'] == 'sha256:' + hashlib.sha256(fresh).hexdigest()
+
+
 def test_ffprobe_assertions_cover_media_metadata():
     probe = {
         'format': {'duration': '4.0', 'format_name': 'mov,mp4,m4a,3gp,3g2,mj2'},

@@ -600,7 +600,7 @@ def _evaluate_hard_checks(case: dict[str, Any], snapshot: dict[str, Any], histor
             details.append('missing artifact asset')
         if incompatible and not matched:
             details.append('asset kind mismatch: ' + ','.join(sorted({_asset_kind(item) for item in incompatible})))
-        selected = matched[0] if matched else None
+        selected = matched[-1] if matched else None
         asset_id = _asset_id(selected) if selected else None
         fingerprint = selected.get('fingerprint') if selected else None
         revision = selected.get('revision') if selected else None

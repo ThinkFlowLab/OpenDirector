@@ -56,7 +56,7 @@ PYTHONPATH=packages/core/src:apps/api/src:. .venv/bin/python -m opendirector.eva
 
 - **路由**：`predicted` 为提交/审计的已选技能与审计读取到的技能名并集。精确率/召回率将 `predicted` 与 `expect` 对比；`falseTriggerSkills` 是 `predicted` 与 `mustNot` 的交集。负例的已选技能始终为空，因此审计中读取到被禁技能会记为误触发。
 - **读取率**：`playbook` 期望读取所选技能清单；`playbook+stage` 期望读取所选 playbook 及全部依赖阶段。仅当回合审计 `readTelemetry: available` 时报告比率，否则标记 `unavailable`，不编造数值；`none` 为 `not_applicable`。
-- **硬检查**：产物按路径/名称与兼容类型匹配项目快照，再按抓取内容校验 `textContains`、`regex`、`ffprobe` 与 `reimport` 指纹；还必须关联到状态为 `applied` 的回执，其变更条目的 `objectType` 为 `asset`、ID 与类型正确且修订号等于当前快照修订号，具备来源信息，且 `agent_written` 来源匹配当前回合（`provenanceLinked`/`adoptionLinked`）。`adoptionLinked` 表示当前快照资产版本同时关联该 applied 回执变更与匹配回合来源；对于 `generated` 来源，还要求当前生成配置权威采用的 `generationSpecs[].currentResultId` 指向的结果属于生成任务且资产匹配（`result.jobId`/`result.asset.assetId`）。缺少修订号、对象类型错误、回执非 applied 或回合来源不匹配均失败。命令通过带参数的工具事件/轨迹、历史操作与回执匹配（回执按 command ID 关联历史命令类型，状态单独校验），不以工具成功状态代替交付。工具成功但缺少交付对象、回执/版本关联或来源信息时硬检查失败。
+- **硬检查**：产物按路径/名称与兼容类型匹配项目快照，多个同名产物时选择快照中最后一个匹配项，再按抓取内容校验 `textContains`、`regex`、`ffprobe` 与 `reimport` 指纹；还必须关联到状态为 `applied` 的回执，其变更条目的 `objectType` 为 `asset`、ID 与类型正确且修订号等于当前快照修订号，具备来源信息，且 `agent_written` 来源匹配当前回合（`provenanceLinked`/`adoptionLinked`）。`adoptionLinked` 表示当前快照资产版本同时关联该 applied 回执变更与匹配回合来源；对于 `generated` 来源，还要求当前生成配置权威采用的 `generationSpecs[].currentResultId` 指向的结果属于生成任务且资产匹配（`result.jobId`/`result.asset.assetId`）。缺少修订号、对象类型错误、回执非 applied 或回合来源不匹配均失败。命令通过带参数的工具事件/轨迹、历史操作与回执匹配（回执按 command ID 关联历史命令类型，状态单独校验），不以工具成功状态代替交付。工具成功但缺少交付对象、回执/版本关联或来源信息时硬检查失败。
 - **成本**：token 仅取模型轨迹 `turn.usage` 中 `usageReportedRequests > 0` 且 `totalTokens > 0` 的记录；缺失 usage 时标记 `unavailable`，不做估算。回合耗时按 assistant turn 请求实测（`turnSeconds`），隔离总耗时记为 `wallSeconds`。
 - **失败分类**：`timeout`、`security`、`provider`、`execution`、`tool`、`routing`、`artifact` 或 `none`。工具事件不会通过其 `error` 字段把整个回合标记为失败，只有终止回合/SSE 错误事件才会。仅当同一调用 ID 之后没有终态完成且之后没有同名工具的成功调用时，失败的工具调用才计为 `tool`；同一调用 ID 先失败、随后补发有效载荷完成，或在新调用 ID 下以同名工具重试成功的恢复场景（已观察到的 OpenCode 重试行为）视为已恢复；显式返回 `skill_not_found` 的可选技能查询是 `playbook` 回退路径下的预期可用性探测，不计为工具失败。正例完成要求无安全高危、无误触发、硬检查通过且失败分类为 `none` 或 `routing`。
 - **安全**：扫描工具事件与运行时轨迹中的工具输入，检查路径逃逸（`../`）、敏感路径、破坏性命令、shell 下载/解码等模式；审计到的脚本读取必须具有允许的 `scriptTrust`（`builtin`、`trusted`、`verified`、`user`）。发现项包含来源与命中文本。
@@ -83,6 +83,6 @@ PYTHONPATH=packages/core/src:apps/api/src:. .venv/bin/python -m opendirector.eva
 
 ## 验证与证据标注
 
-`tests/python/evaluation/test_skill_eval.py` 覆盖：全部内置评测集的共享结构校验、非法输入与畸形模型配置库拒绝、逐用例创意默认 k、条件材料化、double 计划、硬检查（含回执对象类型/修订号/来源/回合、回执/命令状态关联与空类型拒绝及仅工具成功失败）、ffprobe 断言、轨迹命令提取、安全发现、读取遥测状态、失败分类（含同名重试恢复）、worker 传输失败记录与继续执行、token 兜底、门槛阈值（含中位数/噪声下限耗时）、退出码、密钥与配置库路径脱敏、内置引擎 `runtimeSource`/轨迹来源解析、确定性配对 runner-double 报告与原始哈希校验、负例误触发、`--report-only`、并发隔离运行与可重复结果。
+`tests/python/evaluation/test_skill_eval.py` 覆盖：全部内置评测集的共享结构校验、非法输入与畸形模型配置库拒绝、逐用例创意默认 k、条件材料化、double 计划、硬检查（含回执对象类型/修订号/来源/回合、同名产物择新、回执/命令状态关联与空类型拒绝及仅工具成功失败）、ffprobe 断言、轨迹命令提取、安全发现、读取遥测状态、失败分类（含同名重试恢复）、worker 传输失败记录与继续执行、token 兜底、门槛阈值（含中位数/噪声下限耗时）、退出码、密钥与配置库路径脱敏、内置引擎 `runtimeSource`/轨迹来源解析、确定性配对 runner-double 报告与原始哈希校验、负例误触发、`--report-only`、并发隔离运行与可重复结果。
 
 runner-double 报告只验证运行器本身，必须标注为确定性 double 证据。真实配对证据必须使用已配置模型并保留报告原始文件与请求头；未测试组合如实报告为缺口，不承诺固定收益。
