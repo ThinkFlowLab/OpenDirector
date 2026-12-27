@@ -1440,12 +1440,14 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 break
             if not over(messages):
                 return finish(messages, tags, 'compressed_summary', tombstones, recent_tombstones)
+    mandatory_summary_failed = False
     if summary is not None:
-        degradation.append('dropped_summary')
+        mandatory_summary_failed = isinstance(summary.get('mandatory'), dict)
+        degradation.append('mandatory_summary_exceeded' if mandatory_summary_failed else 'dropped_summary')
         fail_summary(ValueError('summary exceeded context budget'))
         summary = None
         summary_changed = False
-    if state_msg is not None:
+    if not mandatory_summary_failed and state_msg is not None:
         note_turns = len(summary_turns) + dropped_recent
         messages, tags, tombstones, recent_tombstones = assemble([], full_latest=full_latest, summary_obj=None,
                                               summary_limit=None, state=state_msg,
@@ -1459,7 +1461,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         degradation.append('dropped_state')
     bare_messages = [current_message]
     note_turns = len(summary_turns) + dropped_recent
-    if not over(bare_messages):
+    if not mandatory_summary_failed and not over(bare_messages):
         for include_note in (True, False):
             if not note_turns and include_note:
                 continue

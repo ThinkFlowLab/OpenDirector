@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from opendirector.agent.budget import ContextBudgetError
+from opendirector.agent.compaction import CompactionConfig
 from opendirector.agent.tools import runtime_instructions
 from opendirector.agent.context_selector import (
     LAYER_ORDER,
@@ -451,6 +452,64 @@ def test_budget_compresses_the_rolling_summary_before_failing(tmp_path):
     assert failure.stats['layers']['current']['tokens'] > 0
     assert failure.stats['layerOrder'] == list(LAYER_ORDER)
     assert too_small.stats['strategy'] == 'compressed_summary'
+
+
+def test_tight_budget_preserves_mandatory_summary_ledger_or_fails(tmp_path):
+    history = [
+        message('user', 'old request', message_id='old-0'),
+        message('assistant', 'old reply', message_id='old-a'),
+        message('user', 'current', message_id='current'),
+    ]
+    sections = {name: '' for name in SUMMARY_SECTIONS}
+    sections['Goal'] = 'G' * 10_000
+    sections['Constraints & Preferences'] = 'never delete main'
+    sections['Critical Context'] = 'reference keep me\ntombstone asset-1: asset_missing'
+    prior = {
+        'id': 'prior',
+        'version': 3,
+        'basis': _summary_basis([history[:2]]),
+        'throughTurnId': 'old-0',
+        'turnCount': 1,
+        'sections': sections,
+        'mandatory': {
+            'references': [],
+            'referenceLines': ['reference keep me'],
+            'vetoes': ['never delete main'],
+            'unfinishedJobs': [],
+            'tombstones': ['tombstone asset-1: asset_missing'],
+            'providerCheckpoints': [],
+        },
+    }
+    config = CompactionConfig(
+        mode='local', buffer_tokens=100, keep_tokens=100, effective_window_tokens=10_000)
+    common = dict(
+        snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', prior_summaries=[prior], compaction=config)
+
+    compressed = select_context(history, budget=1200 + SYSTEM_BYTES, **common)
+    rendered = '\n'.join(item['content'] for item in compressed.messages)
+    assert compressed.stats['strategy'] == 'compressed_summary'
+    assert rendered.startswith('Rolling summary checkpoint:')
+    assert 'never delete main' in rendered
+    assert 'reference keep me' in rendered
+    assert 'tombstone asset-1: asset_missing' in rendered
+    assert 'G' * 100 not in rendered
+    assert compressed.summary_ref is not None
+
+    with pytest.raises(ContextBudgetError) as caught:
+        select_context(history, budget=300 + SYSTEM_BYTES, **common)
+    failure = caught.value
+    assert failure.stats['strategy'] == 'budget_exceeded'
+    assert failure.stats['summaryRef'] is None
+    assert 'mandatory_summary_exceeded' in failure.stats['degradation']
+    assert 'dropped_summary' not in failure.stats['degradation']
+    events = failure.stats['compactionEvents']
+    assert any(event.get('phase') == 'failed'
+               and event.get('error') == 'summary exceeded context budget'
+               for event in events)
+    assert not [event for event in events
+                if event.get('phase') in {'compacted', 'fallback'}
+                or event.get('type') == 'session.rebuild']
 
 
 def test_degraded_prior_summary_inside_recent_window_does_not_duplicate_turns(tmp_path):

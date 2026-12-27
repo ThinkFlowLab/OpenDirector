@@ -133,7 +133,10 @@ Fake Pi harness receipt:
 - Mandatory facts live in a separate uncapped ledger (`references`, `referenceLines`, `vetoes`,
   `unfinishedJobs`, `tombstones`, `providerCheckpoints`) and are never truncated mid-entry.
   Tight summary budgets fail before counting with `SummaryBudgetError` and no successful
-  compaction event; high-cardinality veto/reference/job tests cover whole-line preservation.
+  compaction event; compressed summaries retain every mandatory line, and a budget that cannot
+  fit the mandatory ledger raises `ContextBudgetError` before dispatch instead of dropping the
+  summary and dispatches nothing without those facts. High-cardinality veto/reference/job tests
+  cover whole-line preservation and the fail-closed tight-budget path.
 - Native sessions below the local threshold are reused without rebuild; local mode recomputes
   effective window, output reserve, buffer and keep from the selected model configuration and
   switches behavior when the model changes.

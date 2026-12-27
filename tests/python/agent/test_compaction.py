@@ -2300,29 +2300,20 @@ def test_high_cardinality_mandatory_facts_are_uncapped_and_fail_whole_lines(tmp_
     with pytest.raises(compaction.SummaryBudgetError):
         context_selector._summary_text(summary, limit=low - 1)
 
-    tight_error = None
-    tight_selection = None
-    try:
-        tight_selection = select_context(
+    with pytest.raises(context_selector.ContextBudgetError) as tight:
+        select_context(
             history, snapshot=snapshot, assets={}, directory=tmp_path,
             preferences=None, runtime='deepseek', budget=SYSTEM_BYTES + 800,
             conversation_id=UUID('00000000-0000-0000-0000-000000000044'),
             compaction=config)
-    except Exception as error:
-        tight_error = error
-    assert tight_selection is not None or isinstance(tight_error, Exception)
-    if tight_selection is not None:
-        assert tight_selection.summary is None
-        assert tight_selection.stats['compaction']['triggered'] is False
-        assert not any(event.get('phase') in {'compacted', 'fallback'}
-                       or event.get('type') == 'session.rebuild'
-                       for event in tight_selection.compaction_events)
-    else:
-        stats = getattr(tight_error, 'stats', {})
-        assert stats.get('compaction', {}).get('triggered') is False
-        assert not any(event.get('phase') in {'compacted', 'fallback'}
-                       or event.get('type') == 'session.rebuild'
-                       for event in stats.get('compactionEvents', []))
+    stats = tight.value.stats
+    assert stats['strategy'] == 'budget_exceeded'
+    assert stats['summaryRef'] is None
+    assert 'mandatory_summary_exceeded' in stats['degradation']
+    assert stats.get('compaction', {}).get('triggered') is False
+    assert not any(event.get('phase') in {'compacted', 'fallback'}
+                   or event.get('type') == 'session.rebuild'
+                   for event in stats.get('compactionEvents', []))
 
 
 def test_api_local_below_threshold_reuses_native_session_without_rebuild(
