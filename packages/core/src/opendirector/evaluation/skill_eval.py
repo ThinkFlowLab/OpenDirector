@@ -541,16 +541,10 @@ def _dependency_closure(skill_root: Path, skill: str) -> list[str]:
 
 def _clone_skill_package(skill_root: Path, name: str, destination: Path, *, strip_dependencies: bool) -> None:
     files = _skill_package_files(skill_root, name, strip_dependencies=strip_dependencies)
-    source = skill_root / name
     for relative, data in files.items():
         target = destination / name / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        try:
-            mode = (source / relative).stat().st_mode & 0o777
-        except OSError:
-            mode = 0o644
-        os.chmod(target, mode)
 
 
 def _prepare_builtins(skill_root: Path, skill: str, condition: str, destination: Path) -> list[str]:
