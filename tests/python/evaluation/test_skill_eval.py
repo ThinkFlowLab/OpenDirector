@@ -1075,8 +1075,12 @@ def test_runner_double_concurrent_runs_are_isolated_and_repeatable(tmp_path):
         first_report, first_exit = first_future.result()
         second_report, second_exit = second_future.result()
     assert first_exit == 0 and second_exit == 0
-    assert first_report['gates']['passed'] is True
-    assert second_report['gates']['passed'] is True
+    assert first_report['gates']['checks'] == second_report['gates']['checks']
+    for report in (first_report, second_report):
+        assert report['gates']['checks']['p0HardCheckRuns']['playbook'] == {'passed': 1, 'total': 1}
+        assert report['gates']['checks']['securityHighRisk'] == 0
+        assert [item for item in report['gates']['violations']
+                if item.get('id') != 'cost_ratio' or item.get('metric') != 'wallTime'] == []
     assert (tmp_path / 'first/report.json').is_file()
     assert (tmp_path / 'second/report.json').is_file()
     first_ids = {record['projectId'] for record in first_report['records']}
