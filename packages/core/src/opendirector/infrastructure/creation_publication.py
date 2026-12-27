@@ -317,11 +317,20 @@ class CommitPublication:
                 self._conv_locks[key] = lock
             return lock
 
-    def conversation_asset_references(self, project_id):
-        from opendirector.agent.conversations import conversation_asset_references
+    def conversation_asset_references(self, project_id, asset_ids=None):
+        from opendirector.agent.conversations import (
+            conversation_asset_references,
+            rebuild_asset_references,
+        )
         path, _ = self._published_manifest(project_id)
+        references = child(child(child(path, 'agent-runs'), 'conversations'),
+                           'asset-references.json')
+        if references.exists():
+            return conversation_asset_references(path, asset_ids=asset_ids)
         with self._conv_lock(project_id):
-            return conversation_asset_references(path)
+            if not references.exists():
+                rebuild_asset_references(path)
+            return conversation_asset_references(path, asset_ids=asset_ids)
 
     def _temporary(self, intent):
         # Compact UUIDs retain both identities while keeping Windows staging

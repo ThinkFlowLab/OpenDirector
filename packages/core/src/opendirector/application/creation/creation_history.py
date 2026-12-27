@@ -1,6 +1,7 @@
 """Scoped user history, immutable configuration versions and dependency queries."""
 from collections import OrderedDict
 from copy import deepcopy
+import logging
 import threading
 from uuid import UUID, uuid5
 
@@ -21,6 +22,7 @@ from opendirector.ports.gateway import gateway
 RESTORE_COMMANDS = {'history.undo', 'history.redo', 'generationSpec.restore', 'canvas.applyVersion'}
 HISTORY_INDEX_ENTRIES = 32
 ABSENT = object()
+logger = logging.getLogger(__name__)
 
 
 class Preview(Contract):
@@ -548,8 +550,11 @@ class CreationHistory:
                 for command_id in undo_history[key]:
                     statuses[key]['reasons'].append(dict(type='undo_history', id=command_id))
         try:
-            conversation_refs = self.projects.conversation_asset_references(snapshot.project.id)
+            conversation_refs = self.projects.conversation_asset_references(
+                snapshot.project.id, asset_ids=[str(key) for key in statuses])
         except Exception:
+            logger.exception('creation.asset_usage.conversation_references_failed project_id=%s',
+                             snapshot.project.id)
             conversation_refs = {}
         for key, status in statuses.items():
             for conversation_id in sorted(conversation_refs.get(str(key), ())):

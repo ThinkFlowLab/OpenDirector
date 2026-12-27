@@ -24,26 +24,35 @@ equality with the committed JSON. No network, model or wall-clock identifier is 
   are failed calls, turn 199 is complete.
 - Empty project state with `eventCursor=7`, empty assets, `runtime=deepseek`, preferences
   `agent=model-a`.
-- Budgets 15,000, 3,500, 3,400 and 2,800 bytes, each with zero memory reserve.
+- Runtime system instructions are 5,413 UTF-8 bytes and are admitted against every scenario
+  budget: `budget` is the message budget, `limit = budget + runtimeInstructionsBytes`, and each
+  scenario asserts `totalBytes = bytes + systemBytes <= limit` with zero memory reserve.
+- Budgets 15,000, 4,000, 3,500 and 2,800 bytes.
 
 ## Receipt results
 
-| Budget | Strategy | Degradation | Bytes / limit | Retained turns | Summary / omitted turns | Retained user IDs |
+| Budget | Strategy | Degradation | Message bytes / total / limit | Retained turns | Summary / omitted turns | Retained user IDs |
 | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 15,000 | `summary` | none | 5,428 / 15,000 | 4 | 196 / 196 | `user-196`..`user-199` |
-| 3,500 | `folded_tools` | `folded_tools` | 3,480 / 3,500 | 4 | 196 / 196 | `user-196`..`user-199` |
-| 3,400 | `shrunk_recent` | `folded_tools`, `shrunk_recent` | 3,369 / 3,400 | 3 | 197 / 197 | `user-197`..`user-199` |
-| 2,800 | `compressed_summary` | `folded_tools`, `shrunk_recent`, `compressed_summary` | 1,926 / 2,800 | 0 | 200 / 200 | none |
+| 15,000 | `summary` | none | 5,488 / 10,901 / 20,413 | 4 | 196 / 196 | `user-196`..`user-199` |
+| 4,000 | `folded_tools` | `folded_tools` | 3,540 / 8,953 / 9,413 | 4 | 196 / 196 | `user-196`..`user-199` |
+| 3,500 | `shrunk_recent` | `folded_tools`, `shrunk_recent` | 3,429 / 8,842 / 8,913 | 3 | 197 / 197 | `user-197`..`user-199` |
+| 2,800 | `compressed_summary` | `folded_tools`, `shrunk_recent`, `compressed_summary` | 1,953 / 7,366 / 8,213 | 0 | 200 / 200 | none |
 
-All scenarios remain within budget (`bytes + reserve <= limit`), preserve the current request,
-keep the summary reference on the covered turn boundary, and produce stable message digests.
-The fixed history digest is
+Every scenario records `runtimeInstructionsBytes = systemBytes = 5,413`,
+`totalBytes = bytes + systemBytes`, and remains within its admitted limit
+(`totalBytes + reserve <= limit`), preserves the current request, keeps the summary reference on
+the covered turn boundary, and produces stable message digests. The fixed history digest is
 `sha256:f377616dc175a139be775bc8ae72e7d9e140747f9716d88ac14ed25b13c4a42c`.
 
 The selector tests also cover `queued`, `cancelled` and `streaming` messages staying out of the
-window, `interrupted`/`stopped` status rendering, frozen asset references and tombstones,
-summary persistence and revalidation, and task-input tombstones. API-level queued/cancelled
-request assertions live in [test_assistant_queued_context.py](../../tests/test_assistant_queued_context.py).
+window, `interrupted`/`stopped` status rendering, frozen asset references and tombstones, typed
+Reference Ledger identity for same-name assets and decision Q/A folding, summary `version: 2`
+and `basis` invalidation after covered turn, decision or tool-receipt changes, task-input
+tombstones, and system-instruction budget admission. API-level queued/cancelled request
+assertions live in [test_assistant_queued_context.py](../../tests/test_assistant_queued_context.py);
+runtime input regressions cover delta resume past four turns, persisted-summary revision after
+reload and real NativeRuntime dispatch in [test_assistant_conversations.py](../../tests/python/agent/test_assistant_conversations.py)
+and [test_native_runtime.py](../../tests/python/agent/test_native_runtime.py).
 
 ## Browser evidence
 
@@ -77,7 +86,8 @@ PYTHONPATH=packages/core/src:apps/api/src /home/ubuntu/projects/OpenDirector/.ve
   tests/test_assistant_queued_context.py \
   tests/python/agent/test_assistant_conversations.py \
   tests/python/agent/test_conversation_storage_v3.py \
-  tests/python/agent/test_memory_safety_gates.py -m cpu -q
+  tests/python/agent/test_memory_safety_gates.py \
+  tests/python/agent/test_native_runtime.py -m cpu -q
 npm test
 npm run check:i18n
 npm run build

@@ -1977,6 +1977,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 config_fingerprint=config_fingerprint_value,
                 memory_fingerprint=memory_fingerprint,
                 context_fingerprint=context_fingerprint,
+                context_summary=selection.summary_message,
+                context_state=selection.state_message,
                 image_capability=image_capability,
                 image_attachments=tuple(attachment_plan.selected),
                 observation_audit=observation_audit,

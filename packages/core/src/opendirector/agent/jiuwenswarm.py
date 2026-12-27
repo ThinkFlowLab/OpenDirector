@@ -196,7 +196,7 @@ class JiuwenSwarmRuntime:
                         + CLI_DISCOVERY + SUGGESTED_REPLIES
                         + (('\n' + canvas_link_rule()) if session_id else '')
                         + '\n'
-                        + json.dumps(run.messages[-1:] if session_id else run.messages, ensure_ascii=False)),
+                        + json.dumps(run.resume_messages(saved) if session_id else run.messages, ensure_ascii=False)),
                     'agent': {'name': 'opendirector', 'instructions': SYSTEM,
                         'tools': ['skill_tool', 'list_skill', 'read_file', 'bash']},
                     'skills': run.selected_skills, 'mcp': [], 'host_tools': [],

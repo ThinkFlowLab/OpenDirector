@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ SUMMARY_SECTIONS = (
     'Progress(Done·In Progress·Blocked)',
     'Key Decisions',
     'Next Steps',
+    'Reference Ledger',
     'Critical Context',
 )
 _REFERENCE_INSTRUCTION = (
@@ -55,6 +57,8 @@ class Selection:
     summary_changed: bool
     rebuild: bool
     context_fingerprint: str
+    summary_message: str | None = None
+    state_message: str | None = None
 
 
 def _first_line(value: Any, limit: int = 160) -> str:
@@ -254,6 +258,70 @@ def _render_references(message: dict, assets: dict[str, Any], directory: Path | 
     return ''.join(additions), tombstones
 
 
+def _reference_entries(message: dict, assets: dict[str, Any], directory: Path | None) -> list[dict]:
+    entries: list[dict] = []
+    for raw in message.get('turnReferences') or []:
+        frozen = raw.get('asset') if isinstance(raw, dict) else None
+        frozen = frozen if isinstance(frozen, dict) else {}
+        try:
+            reference = TurnReference.model_validate(raw)
+        except (ValidationError, TypeError, ValueError):
+            asset_id = frozen.get('assetId') or (raw.get('id') if isinstance(raw, dict) else None)
+            entries.append({
+                'type': 'turn_reference',
+                'assetId': str(asset_id) if asset_id is not None else None,
+                'referenceId': str(raw.get('id')) if isinstance(raw, dict) and raw.get('id') is not None else None,
+                'name': raw.get('name') if isinstance(raw, dict) else None,
+                'kind': frozen.get('kind'),
+                'revision': frozen.get('revision'),
+                'fingerprint': frozen.get('fingerprint'),
+                'status': 'tombstone',
+                'reason': 'reference_invalid',
+            })
+            continue
+        asset, problem = _asset_problem(reference.asset.assetId, reference.asset.fingerprint,
+                                        reference.asset.revision, reference.asset.kind, assets)
+        entry = {
+            'type': 'turn_reference',
+            'assetId': str(reference.asset.assetId),
+            'referenceId': str(reference.id),
+            'name': reference.name,
+            'kind': reference.asset.kind,
+            'revision': reference.asset.revision,
+            'fingerprint': reference.asset.fingerprint,
+        }
+        if problem is not None:
+            entry['status'] = 'tombstone'
+            entry['reason'] = problem
+        else:
+            entry['status'] = 'live'
+            entry['path'] = (str((directory / asset.path).resolve())
+                             if directory is not None and asset is not None else (asset.path if asset else None))
+        entries.append(entry)
+    for attachment in message.get('assets') or []:
+        if not isinstance(attachment, dict):
+            continue
+        frozen, asset_id, fingerprint, revision, kind = _attachment_frozen(attachment)
+        asset, problem = _asset_problem(asset_id, fingerprint, revision, kind, assets)
+        entry = {
+            'type': 'attachment',
+            'assetId': str(asset_id) if asset_id is not None else None,
+            'name': attachment.get('name') or (asset.name if asset is not None else None),
+            'kind': kind or attachment.get('kind') or 'unknown',
+            'revision': revision,
+            'fingerprint': fingerprint,
+        }
+        if problem is not None:
+            entry['status'] = 'tombstone'
+            entry['reason'] = problem
+        else:
+            entry['status'] = 'live'
+            entry['path'] = (str((directory / asset.path).resolve())
+                             if directory is not None and asset is not None else (asset.path if asset else None))
+        entries.append(entry)
+    return entries
+
+
 def _message_text(message: dict) -> str:
     text = message.get('text')
     if not isinstance(text, str):
@@ -377,10 +445,36 @@ def _stable_context_digest(messages: list[dict], preferences: dict | None) -> st
 
 
 def _tombstone_line(entry: dict) -> str:
-    return f'tombstone {entry.get("name") or entry.get("id")}: {entry.get("tombstone", {}).get("reason")}'
+    tombstone = entry.get('tombstone') if isinstance(entry.get('tombstone'), dict) else {}
+    asset_ref = tombstone.get('assetRef') if isinstance(tombstone.get('assetRef'), dict) else {}
+    raw_asset = entry.get('asset') if isinstance(entry.get('asset'), dict) else {}
+    asset_id = (asset_ref.get('assetId') or asset_ref.get('id') or raw_asset.get('assetId')
+                or raw_asset.get('id') or entry.get('assetId') or entry.get('id'))
+    name = entry.get('name') or entry.get('id') or 'reference'
+    reason = tombstone.get('reason')
+    return f'tombstone {name} [{asset_id}]: {reason}'
 
 
-def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None) -> dict:
+def _canonical_digest(value: Any) -> str:
+    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'),
+                         default=str).encode('utf-8')
+    return 'sha256:' + sha256(payload).hexdigest()
+
+
+def _summary_basis(turns: list[list[dict]],
+                   decisions_by_message: dict[str, dict] | None = None) -> str:
+    message_ids = [str(message.get('id')) for turn in turns for message in turn
+                   if message.get('id') is not None]
+    decisions = {}
+    if decisions_by_message:
+        for message_id in message_ids:
+            if message_id in decisions_by_message:
+                decisions[message_id] = decisions_by_message[message_id]
+    return _canonical_digest({'turns': turns, 'decisions': decisions})
+
+
+def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None,
+               decisions_by_message: dict[str, dict] | None = None) -> dict:
     user = next((message for message in turn if message.get('role') == 'user'), None)
     assistant = [message for message in turn if message.get('role') == 'assistant']
     user_text = _first_line(user.get('text') if user else '')
@@ -388,6 +482,10 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None)
     blocked = []
     tools = []
     tombstones = []
+    decision_lines = []
+    references = []
+    for message in turn:
+        references.extend(_reference_entries(message, assets, directory))
     for message in assistant:
         text = _first_line(message.get('text'))
         if text:
@@ -395,6 +493,14 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None)
         status = message.get('status')
         if status in _STATUS_ANNOTATED:
             blocked.append(f'{_first_line(message.get("id"))} {status}: {text or "[interrupted]"}')
+        decision = None
+        if decisions_by_message:
+            decision = decisions_by_message.get(str(message.get('id')))
+        if isinstance(decision, dict) and decision.get('status') == 'completed':
+            decision_lines.append(
+                f'decision {decision.get("requestId")}: '
+                f'questions={_collapsed(decision.get("questions", []), 240)} '
+                f'answers={_collapsed(decision.get("answers", {}), 240)}')
         for tool in message.get('tools') or []:
             if not isinstance(tool, dict):
                 continue
@@ -405,8 +511,8 @@ def _turn_info(turn: list[dict], assets: dict[str, Any], directory: Path | None)
         _, found = _render_references(message, assets, directory)
         tombstones.extend(found)
     return {'user': user_text, 'assistant': assistant_text, 'blocked': blocked,
-            'tools': tools, 'tombstones': tombstones,
-            'user_id': _turn_user_id(turn)}
+            'tools': tools, 'tombstones': tombstones, 'decisions': decision_lines,
+            'references': references, 'user_id': _turn_user_id(turn)}
 
 
 def _parse_sections(prior: dict | None) -> dict[str, list[str]]:
@@ -448,9 +554,12 @@ def _unique_append(lines: list[str], values: list[str], limit: int) -> list[str]
 def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: int,
                    assets: dict[str, Any], directory: Path | None,
                    conversation_id: UUID | None,
+                   decisions_by_message: dict[str, dict] | None = None,
                    revalidation_turns: list[list[dict]] | None = None) -> tuple[dict, bool]:
     sections = _parse_sections(prior)
-    infos = [_turn_info(turn, assets, directory) for turn in turns]
+    infos = [_turn_info(turn, assets, directory, decisions_by_message) for turn in turns]
+    basis_turns = revalidation_turns if revalidation_turns is not None else turns
+    basis = _summary_basis(basis_turns, decisions_by_message)
     new_goal = next((info['user'] for info in infos if info['user']), '')
     if sections['Goal'] == [] and new_goal:
         sections['Goal'] = [new_goal]
@@ -471,13 +580,33 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
     sections['Progress(Done·In Progress·Blocked)'] = _unique_append(
         sections['Progress(Done·In Progress·Blocked)'], progress, 24)
     decisions = [info['assistant'] for info in infos if info['assistant']]
-    sections['Key Decisions'] = _unique_append(sections['Key Decisions'], decisions, 12)
+    decision_answers = [line for info in infos for line in info['decisions']]
+    sections['Key Decisions'] = _unique_append(
+        sections['Key Decisions'], [*decisions, *decision_answers], 16)
     blocked = [line for info in infos for line in info['blocked']]
     sections['Progress(Done·In Progress·Blocked)'] = _unique_append(
         sections['Progress(Done·In Progress·Blocked)'],
         [f'blocked: {line}' for line in blocked], 28)
     if infos and infos[-1]['user']:
         sections['Next Steps'] = [infos[-1]['user']]
+    if revalidation_turns is not None:
+        ledger_entries = []
+        for turn in revalidation_turns:
+            for message in turn:
+                ledger_entries.extend(_reference_entries(message, assets, directory))
+        ledger_lines = []
+        seen_ledger = set()
+        for entry in ledger_entries:
+            line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
+            if line not in seen_ledger:
+                seen_ledger.add(line)
+                ledger_lines.append(line)
+        sections['Reference Ledger'] = _unique_append([], ledger_lines, 24)
+    else:
+        ledger_lines = [json.dumps(entry, ensure_ascii=False, sort_keys=True)
+                        for info in infos for entry in info['references']]
+        sections['Reference Ledger'] = _unique_append(
+            sections['Reference Ledger'], ledger_lines, 24)
     critical = [_tool_summary_line(tool) for info in infos for tool in info['tools']]
     if revalidation_turns is not None:
         sections['Critical Context'] = [
@@ -504,17 +633,18 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
         through_id = str(UUID(str(through))) if through else str(UUID(int=0))
     except (TypeError, ValueError):
         through_id = str(through)
-    summary_id = str(uuid5(seed, f'summary:{through_id}'))
+    summary_id = str(uuid5(seed, f'summary:{through_id}:{basis}'))
     stored_sections = {name: '\n'.join(sections[name]) for name in SUMMARY_SECTIONS}
     summary = {
         'id': summary_id,
-        'version': 1,
+        'version': 2,
+        'basis': basis,
         'throughTurnId': str(through) if through else None,
         'turnCount': count,
         'sections': stored_sections,
     }
     changed = not isinstance(prior, dict) or prior.get('id') != summary_id \
-        or prior.get('sections') != stored_sections
+        or prior.get('basis') != basis or prior.get('sections') != stored_sections
     return summary, changed
 
 
@@ -639,6 +769,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     ])
     recent_limit = max(0, recent_turns)
     cutoff = len(historical) - recent_limit if recent_limit else len(historical)
+    basis_invalidated = False
     prior = prior_summaries[-1] if prior_summaries else None
     if prior is not None and not isinstance(prior, dict):
         prior = None
@@ -649,8 +780,15 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                         if _turn_user_id(turn) == str(prior_through)), None)
         if covered is None:
             prior = None
+            basis_invalidated = True
         else:
-            cutoff = max(cutoff, covered + 1)
+            expected_basis = _summary_basis(historical[:covered + 1], decisions_by_message)
+            if prior.get('basis') != expected_basis:
+                prior = None
+                covered = None
+                basis_invalidated = True
+            else:
+                cutoff = max(cutoff, covered + 1)
     cutoff = max(0, min(cutoff, len(historical)))
     summary_turns = historical[:cutoff]
     recent = historical[cutoff:]
@@ -666,6 +804,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             prior, turns_to_summarize,
             total_turns=len(summary_turns) or int((prior or {}).get('turnCount') or 0),
             assets=assets, directory=directory, conversation_id=conversation_id,
+            decisions_by_message=decisions_by_message,
             revalidation_turns=summary_turns if summary_turns else None)
     system_bytes = len(runtime_instructions(runtime).encode('utf-8'))
     state_msg = _state_message(snapshot)
@@ -676,6 +815,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         history, current_segment, reference_message, assets, directory, current_is_last)
     if trailing:
         current = {**current, 'text': (current.get('text') or '') + trailing}
+    current_revision_drift = bool(current.get('revisionOf')) if current_segment is None else False
     current_rendered = _render_message(current, full_tools=False, assets=assets,
                                        directory=directory,
                                        decisions_by_message=decisions_by_message)
@@ -693,10 +833,11 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                  summary_obj: dict | None, summary_limit: int | None,
                  state: dict | None, current_obj: dict = current_message,
                  current_refs: int = current_refs_bytes,
-                 note_turns: int = 0, include_note: bool = True) -> tuple[list[dict], list[tuple[str, int]], int]:
+                 note_turns: int = 0, include_note: bool = True) -> tuple[list[dict], list[tuple[str, int]], int, int]:
         messages: list[dict] = []
         tags: list[tuple[str, int]] = []
         tombstones = len(current_tombstones)
+        recent_tombstones = 0
         if state is not None:
             messages.append(state)
             tags.append(('state', 0))
@@ -715,6 +856,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 messages.append(record['message'])
                 tags.append(('recent', len(record['references'].encode('utf-8'))))
                 tombstones += len(record['tombstones'])
+                recent_tombstones += len(record['tombstones'])
         final_current = dict(current_obj)
         if note_turns and include_note:
             note = omitted_note(note_turns)
@@ -722,15 +864,18 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             final_current['content'] = note if content is None else f'{note}\n{content}'
         messages.append(final_current)
         tags.append(('current', current_refs))
-        return messages, tags, tombstones
+        return messages, tags, tombstones, recent_tombstones
 
     def finish(messages: list[dict], tags: list[tuple[str, int]], strategy: str,
-               tombstones: int) -> Selection:
+               tombstones: int, recent_tombstones: int) -> Selection:
         estimate = estimate_context(messages)
         layers, _ = _layer_stats(messages, tags, system_bytes)
         omitted = len(summary_turns) + dropped_recent
+        total_bytes = estimate.bytes + system_bytes
         stats = {
             'bytes': estimate.bytes,
+            'systemBytes': system_bytes,
+            'totalBytes': total_bytes,
             'tokensEstimate': estimate.tokens,
             'omittedTurns': omitted,
             'reserve': reserved,
@@ -744,29 +889,36 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             'summaryRef': _summary_ref(summary),
             'tombstones': tombstones,
         }
-        rebuild = bool(omitted or degradation or summary)
+        rebuild = bool(degradation or basis_invalidated or recent_tombstones or current_revision_drift)
+        summary_message = next((message['content'] for message in messages
+                                if message.get('role') == 'system'
+                                and str(message.get('content', '')).startswith('Rolling summary checkpoint:')), None)
+        state_message = next((message['content'] for message in messages
+                              if message.get('role') == 'system'
+                              and str(message.get('content', '')).startswith('Unfinished work state: ')), None)
         return Selection(messages=messages, stats=stats, summary=summary, summary_ref=_summary_ref(summary),
                          summary_changed=summary_changed, rebuild=rebuild,
-                         context_fingerprint=_stable_context_digest(messages, preferences))
+                         context_fingerprint=_stable_context_digest(messages, preferences),
+                         summary_message=summary_message, state_message=state_message)
 
     def over(messages: list[dict]) -> bool:
-        return _estimate(messages, reserved) > limit
+        return estimate_context(messages).bytes + system_bytes + reserved > limit
 
     full_latest = True
     strategy = 'summary' if summary else 'full'
-    messages, tags, tombstones = assemble(recent, full_latest=full_latest, summary_obj=summary,
+    messages, tags, tombstones, recent_tombstones = assemble(recent, full_latest=full_latest, summary_obj=summary,
                                           summary_limit=None, state=state_msg)
     if not over(messages):
-        return finish(messages, tags, strategy, tombstones)
+        return finish(messages, tags, strategy, tombstones, recent_tombstones)
     if recent:
         latest_turn = recent[-1]
         if any(message.get('role') == 'assistant' and message.get('tools') for message in latest_turn):
             full_latest = False
             degradation.append('folded_tools')
-            messages, tags, tombstones = assemble(recent, full_latest=full_latest, summary_obj=summary,
+            messages, tags, tombstones, recent_tombstones = assemble(recent, full_latest=full_latest, summary_obj=summary,
                                                   summary_limit=None, state=state_msg)
             if not over(messages):
-                return finish(messages, tags, 'folded_tools', tombstones)
+                return finish(messages, tags, 'folded_tools', tombstones, recent_tombstones)
     while recent:
         dropped = recent.pop(0)
         dropped_recent += 1
@@ -777,15 +929,16 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 summary, turns_to_summarize,
                 total_turns=len(summary_turns) + dropped_recent,
                 assets=assets, directory=directory, conversation_id=conversation_id,
+                decisions_by_message=decisions_by_message,
                 revalidation_turns=summary_revalidation_turns)
             summary_changed = summary_changed or changed
         if 'shrunk_recent' not in degradation:
             degradation.append('shrunk_recent')
         note_turns = 0 if summary is not None else len(summary_turns) + dropped_recent
-        messages, tags, tombstones = assemble(recent, full_latest=full_latest, summary_obj=summary,
+        messages, tags, tombstones, recent_tombstones = assemble(recent, full_latest=full_latest, summary_obj=summary,
                                               summary_limit=None, state=state_msg, note_turns=note_turns)
         if not over(messages):
-            return finish(messages, tags, 'shrunk_recent', tombstones)
+            return finish(messages, tags, 'shrunk_recent', tombstones, recent_tombstones)
     if summary is not None:
         full_text = _summary_text(summary)
         full_bytes = len(full_text.encode('utf-8'))
@@ -800,17 +953,17 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 continue
             if 'compressed_summary' not in degradation:
                 degradation.append('compressed_summary')
-            messages, tags, tombstones = assemble([], full_latest=full_latest, summary_obj=summary,
+            messages, tags, tombstones, recent_tombstones = assemble([], full_latest=full_latest, summary_obj=summary,
                                                   summary_limit=cap, state=state_msg)
             if not over(messages):
-                return finish(messages, tags, 'compressed_summary', tombstones)
+                return finish(messages, tags, 'compressed_summary', tombstones, recent_tombstones)
     if summary is not None:
         degradation.append('dropped_summary')
         summary = None
         summary_changed = False
     if state_msg is not None:
         note_turns = len(summary_turns) + dropped_recent
-        messages, tags, tombstones = assemble([], full_latest=full_latest, summary_obj=None,
+        messages, tags, tombstones, recent_tombstones = assemble([], full_latest=full_latest, summary_obj=None,
                                               summary_limit=None, state=state_msg,
                                               note_turns=note_turns)
         if not over(messages):
@@ -818,7 +971,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 degradation.append('current_only')
             return finish(messages, tags,
                           'shrunk_recent' if dropped_recent
-                          else ('current_only' if note_turns else 'full'), tombstones)
+                          else ('current_only' if note_turns else 'full'), tombstones, recent_tombstones)
         degradation.append('dropped_state')
     bare_messages = [current_message]
     note_turns = len(summary_turns) + dropped_recent
@@ -826,21 +979,24 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         for include_note in (True, False):
             if not note_turns and include_note:
                 continue
-            messages, tags, tombstones = assemble([], full_latest=full_latest, summary_obj=None,
+            messages, tags, tombstones, recent_tombstones = assemble([], full_latest=full_latest, summary_obj=None,
                                                   summary_limit=None, state=None, note_turns=note_turns,
                                                   include_note=include_note)
             if not over(messages):
                 if note_turns and 'current_only' not in degradation:
                     degradation.append('current_only')
-                return finish(messages, tags, 'current_only' if note_turns else strategy, tombstones)
+                return finish(messages, tags, 'current_only' if note_turns else strategy, tombstones, recent_tombstones)
         if note_turns == 0:
-            messages, tags, tombstones = assemble([], full_latest=full_latest, summary_obj=None,
+            messages, tags, tombstones, recent_tombstones = assemble([], full_latest=full_latest, summary_obj=None,
                                                   summary_limit=None, state=None)
-            return finish(messages, tags, strategy, tombstones)
+            return finish(messages, tags, strategy, tombstones, recent_tombstones)
     estimate = estimate_context(bare_messages)
+    total_bytes = estimate.bytes + system_bytes
     layers, _ = _layer_stats(bare_messages, [('current', current_refs_bytes)], system_bytes)
     stats = {
         'bytes': estimate.bytes,
+        'systemBytes': system_bytes,
+        'totalBytes': total_bytes,
         'tokensEstimate': estimate.tokens,
         'omittedTurns': len(summary_turns) + dropped_recent,
         'reserve': reserved,
@@ -855,5 +1011,5 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         'tombstones': len(current_tombstones),
     }
     raise ContextBudgetError(
-        f'本轮上下文约 {format_bytes(estimate.bytes)}，超过请求预算 {format_bytes(limit)}。'
+        f'本轮上下文约 {format_bytes(total_bytes)}，超过请求预算 {format_bytes(limit)}。'
         '请先精简当前消息，或移除部分附件或引用；也可新建对话或清理已归档对话后重试。', stats)

@@ -11,9 +11,11 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(HERE / 'packages/core/src'), str(HERE / 'apps/api/src')]
 
 from opendirector.agent.context_selector import select_context
+from opendirector.agent.tools import runtime_instructions
 
 CONVERSATION_ID = UUID('00000000-0000-4000-8000-000000000581')
-BUDGETS = (15000, 3500, 3400, 2800)
+BUDGETS = (15000, 4000, 3500, 2800)
+SYSTEM_BYTES = len(runtime_instructions('deepseek').encode('utf-8'))
 
 
 def _digest(value) -> str:
@@ -86,7 +88,7 @@ def _context(history, budget):
         directory=None,
         preferences={'agent': 'model-a'},
         runtime='deepseek',
-        budget=budget,
+        budget=budget + SYSTEM_BYTES,
         conversation_id=CONVERSATION_ID,
     )
 
@@ -114,12 +116,15 @@ def build_receipt():
         retained_users = [message['id'] for message in historical[-retained:]] if retained else []
         scenarios[f'budget-{budget}'] = {
             'budget': budget,
+            'messageBudget': budget,
             'strategy': stats['strategy'],
             'degradation': stats['degradation'],
             'bytes': stats['bytes'],
+            'systemBytes': stats['systemBytes'],
+            'totalBytes': stats['totalBytes'],
             'reserve': stats['reserve'],
             'limit': stats['limit'],
-            'withinBudget': stats['bytes'] + stats['reserve'] <= stats['limit'],
+            'withinBudget': stats['totalBytes'] + stats['reserve'] <= stats['limit'],
             'tokensEstimate': stats['tokensEstimate'],
             'retainedTurns': retained,
             'summaryTurns': stats['summaryTurns'],
@@ -144,6 +149,7 @@ def build_receipt():
             'runtime': 'deepseek',
             'snapshot': {'jobs': [], 'generationSpecs': [], 'eventCursor': 7},
             'assets': {},
+            'runtimeInstructionsBytes': SYSTEM_BYTES,
             'budgets': list(BUDGETS),
         },
         'scenarios': scenarios,

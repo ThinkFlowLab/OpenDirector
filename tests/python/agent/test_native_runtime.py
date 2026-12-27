@@ -255,6 +255,48 @@ print(json.dumps({'type':'assistant','session_id':'fixture-session',
     asyncio.run(exercise())
 
 
+
+def test_claude_resume_dispatches_summary_delta_with_latest_turn(tmp_path, monkeypatch):
+    log = tmp_path / 'prompts.jsonl'
+    script = python_cli(tmp_path / 'claude delta fixture', f'''import json,sys
+from pathlib import Path
+prompt = sys.stdin.read()
+with Path({str(log)!r}).open('a', encoding='utf-8') as stream:
+ stream.write(json.dumps({{'argv': sys.argv[1:], 'prompt': prompt}}) + '\\n')
+print(json.dumps({{'type':'assistant','session_id':'fixture-session',
+ 'message':{{'content':[{{'type':'text','text':'completed'}}]}}}}),flush=True)
+''')
+    monkeypatch.setattr(native, 'executable', lambda _: str(script))
+    directory = tmp_path / 'project'
+    directory.mkdir()
+    common = dict(runtime='claude', project_id=uuid4(), session=str(uuid4()),
+        conversation_id=uuid4(), directory=directory, config=None, selected_skills=[], skills=[])
+    summary = 'Rolling summary checkpoint: summary of earlier turns'
+    async def closed(): pass
+    async def exercise():
+        for messages, summary_message in (
+            ([{'role': 'user', 'content': 'OLD HISTORY MUST NOT BE DISPATCHED'}], None),
+            ([{'role': 'system', 'content': summary},
+              {'role': 'user', 'content': 'second request'}], summary),
+        ):
+            run = RunContext(**common, turn_id=uuid4(), messages=messages,
+                             context_summary=summary_message, context_state=None)
+            gateway = SimpleNamespace(close=closed)
+            events = [event async for event in native.NativeRuntime().stream(run, gateway)]
+            assert events == [{'type': 'delta', 'text': 'completed'}]
+    asyncio.run(exercise())
+    calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    first = json.loads(calls[0]['prompt'].splitlines()[-1])
+    second = json.loads(calls[1]['prompt'].splitlines()[-1])
+    assert first == [{'role': 'user', 'content': 'OLD HISTORY MUST NOT BE DISPATCHED'}]
+    assert '--resume' in calls[1]['argv']
+    assert second == [
+        {'role': 'system', 'content': summary},
+        {'role': 'user', 'content': 'second request'},
+    ]
+    assert 'OLD HISTORY MUST NOT BE DISPATCHED' not in calls[1]['prompt']
+
+
 def test_native_selection_surface_tracks_skill_tool_and_runtime_changes(tmp_path, monkeypatch):
     from opendirector.agent import tools as tools_module
     alpha = tmp_path / 'alpha' / 'SKILL.md'

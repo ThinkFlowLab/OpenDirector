@@ -7,13 +7,17 @@ from uuid import uuid4
 import pytest
 
 from opendirector.agent.budget import ContextBudgetError
+from opendirector.agent.tools import runtime_instructions
 from opendirector.agent.context_selector import (
     LAYER_ORDER,
     SUMMARY_SECTIONS,
+    _summary_basis,
     _summary_text,
     _unique_append,
     select_context,
 )
+
+SYSTEM_BYTES = len(runtime_instructions('deepseek').encode('utf-8'))
 
 
 class Metadata:
@@ -125,12 +129,12 @@ def test_a_200_turn_session_summarizes_old_turns_and_folds_execution_receipts(tm
         directory=tmp_path,
         preferences={'agent': 'model-a'},
         runtime='deepseek',
-        budget=15_000,
+        budget=15_000 + SYSTEM_BYTES,
     )
 
     stats = selection.stats
     assert stats['strategy'] == 'summary'
-    assert stats['bytes'] + stats['reserve'] <= stats['limit']
+    assert stats['bytes'] + stats['systemBytes'] + stats['reserve'] <= stats['limit']
     assert stats['recentTurns'] == 4
     assert stats['summaryTurns'] == 196
     assert stats['omittedTurns'] == 196
@@ -152,7 +156,7 @@ def test_a_200_turn_session_summarizes_old_turns_and_folds_execution_receipts(tm
         'turnCount': 196,
     }
     assert selection.summary_changed is True
-    assert selection.rebuild is True
+    assert selection.rebuild is False
 
     messages = selection.messages
     assert messages[-1]['role'] == 'user'
@@ -351,7 +355,7 @@ def test_budget_degrades_tool_receipts_then_shrinks_recent_turns(tmp_path):
                           preferences=None, runtime='deepseek', budget=1_000_000)
     folded = select_context(history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
                             preferences=None, runtime='deepseek',
-                            budget=full.stats['bytes'] - 1000)
+                            budget=full.stats['totalBytes'] - 1000)
     assert folded.stats['strategy'] == 'folded_tools'
     assert folded.stats['degradation'] == ['folded_tools']
     assert 'Tool receipts:' not in '\n'.join(item['content'] for item in folded.messages)
@@ -359,7 +363,7 @@ def test_budget_degrades_tool_receipts_then_shrinks_recent_turns(tmp_path):
 
     shrunk = select_context(history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
                             preferences=None, runtime='deepseek',
-                            budget=folded.stats['bytes'] - 500)
+                            budget=folded.stats['totalBytes'] - 500)
     assert shrunk.stats['strategy'] == 'shrunk_recent'
     assert shrunk.stats['recentTurns'] == 2
     assert shrunk.stats['summaryTurns'] == 6
@@ -408,7 +412,7 @@ def test_budget_compresses_the_rolling_summary_before_failing(tmp_path):
         directory=tmp_path,
         preferences=None,
         runtime='deepseek',
-        budget=1200,
+        budget=1200 + SYSTEM_BYTES,
         prior_summaries=[prior],
     )
     assert selection.stats['strategy'] == 'compressed_summary'
@@ -416,7 +420,7 @@ def test_budget_compresses_the_rolling_summary_before_failing(tmp_path):
     assert selection.messages[0]['role'] == 'system'
     assert selection.messages[0]['content'].startswith('Rolling summary checkpoint:')
     assert selection.messages[0]['content'].endswith('…')
-    assert selection.stats['bytes'] + selection.stats['reserve'] <= selection.stats['limit']
+    assert selection.stats['totalBytes'] + selection.stats['reserve'] <= selection.stats['limit']
 
     too_small = select_context(
         history,
@@ -425,7 +429,7 @@ def test_budget_compresses_the_rolling_summary_before_failing(tmp_path):
         directory=tmp_path,
         preferences=None,
         runtime='deepseek',
-        budget=5000,
+        budget=5000 + SYSTEM_BYTES,
         prior_summaries=[prior],
     )
     with pytest.raises(ContextBudgetError) as caught:
@@ -457,7 +461,7 @@ def test_degraded_prior_summary_inside_recent_window_does_not_duplicate_turns(tm
     full = select_context(history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
                           preferences=None, runtime='deepseek', budget=1_000_000)
     degraded = None
-    for budget in range(full.stats['bytes'], 1000, -100):
+    for budget in range(full.stats['totalBytes'], 1000, -100):
         candidate = select_context(history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
                                    preferences=None, runtime='deepseek', budget=budget)
         if candidate.stats['strategy'] == 'shrunk_recent' and candidate.stats['recentTurns'] == 2:
@@ -619,6 +623,175 @@ def test_prior_summary_revalidates_frozen_references_into_tombstones(tmp_path):
     assert second.summary_changed is True
 
 
+
+def test_summary_reference_ledger_keeps_same_name_identity_and_decision_answers(tmp_path):
+    first = Asset(name='shot.png')
+    second = Asset(name='shot.png', fingerprint='sha256:' + 'b' * 64)
+    decision = {
+        'requestId': 'req-1',
+        'status': 'completed',
+        'questions': [{'id': 'duration', 'question': 'How long?'}],
+        'answers': [{'questionId': 'duration', 'source': 'custom', 'customText': '12 seconds'}],
+    }
+    decisions = {'reply-0': decision}
+
+    def turn(index, assets=None):
+        return [
+            message('user', f'turn {index}', message_id=f'user-{index}', assets=assets or []),
+            message('assistant', f'done {index}', message_id=f'reply-{index}'),
+        ]
+
+    history = []
+    for index in range(5):
+        history.extend(turn(index, [attachment(first), attachment(second)] if index == 0 else None))
+    history.append(message('user', 'current', message_id='current'))
+    first_selection = select_context(
+        history, snapshot=empty_snapshot(), assets={str(first.id): first, str(second.id): second},
+        directory=tmp_path, preferences=None, runtime='deepseek', budget=100_000,
+        decisions_by_message=decisions)
+    assert first_selection.summary is not None
+    summary_text = _summary_text(first_selection.summary)
+    assert 'decision req-1:' in summary_text
+    assert '12 seconds' in summary_text
+    ledger = [json.loads(line) for line in
+              first_selection.summary['sections']['Reference Ledger'].splitlines()]
+    assert {entry['assetId'] for entry in ledger} == {str(first.id), str(second.id)}
+    assert {entry['status'] for entry in ledger} == {'live'}
+    assert all(entry['name'] == 'shot.png' and entry['path'] for entry in ledger)
+
+    extended = history + [
+        message('assistant', 'reply current'),
+        message('user', 'reuse first', message_id='reuse', assets=[attachment(first)]),
+    ]
+    second_selection = select_context(
+        extended, snapshot=empty_snapshot(), assets={str(first.id): first, str(second.id): second},
+        directory=tmp_path, preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[first_selection.summary], decisions_by_message=decisions)
+    ledger = [json.loads(line) for line in
+              second_selection.summary['sections']['Reference Ledger'].splitlines()]
+    assert {entry['assetId'] for entry in ledger} == {str(first.id), str(second.id)}
+    assert {entry['status'] for entry in ledger} == {'live'}
+    assert '12 seconds' in _summary_text(second_selection.summary)
+
+    after_delete = extended + [
+        message('assistant', 'reply reuse'),
+        message('user', 'after delete', message_id='after-delete'),
+    ]
+    third_selection = select_context(
+        after_delete, snapshot=empty_snapshot(), assets={str(first.id): first}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[second_selection.summary], decisions_by_message=decisions)
+    ledger = {entry['assetId']: entry for entry in (json.loads(line) for line in
+              third_selection.summary['sections']['Reference Ledger'].splitlines())}
+    assert ledger[str(first.id)]['status'] == 'live'
+    assert ledger[str(second.id)]['status'] == 'tombstone'
+    assert ledger[str(second.id)]['reason'] == 'asset_missing'
+    text = third_selection.messages[0]['content']
+    assert f'tombstone shot.png [{second.id}]: asset_missing' in text
+    assert f'tombstone shot.png [{first.id}]' not in text
+
+    changed_first = Asset(asset_id=first.id, revision=2, fingerprint='sha256:' + 'c' * 64, name='shot.png')
+    after_change = after_delete + [
+        message('assistant', 'reply delete'),
+        message('user', 'after change', message_id='after-change'),
+    ]
+    fourth_selection = select_context(
+        after_change, snapshot=empty_snapshot(), assets={str(changed_first.id): changed_first},
+        directory=tmp_path, preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[third_selection.summary], decisions_by_message=decisions)
+    ledger = {entry['assetId']: entry for entry in (json.loads(line) for line in
+              fourth_selection.summary['sections']['Reference Ledger'].splitlines())}
+    assert ledger[str(first.id)]['status'] == 'tombstone'
+    assert ledger[str(first.id)]['reason'] == 'fingerprint_mismatch'
+    assert ledger[str(second.id)]['status'] == 'tombstone'
+    assert ledger[str(second.id)]['reason'] == 'asset_missing'
+    text = fourth_selection.messages[0]['content']
+    assert f'tombstone shot.png [{first.id}]: fingerprint_mismatch' in text
+    assert f'tombstone shot.png [{second.id}]: asset_missing' in text
+
+
+@pytest.mark.parametrize('change', ['revision', 'decision', 'receipt'])
+def test_covered_turn_change_invalidates_persisted_summary_basis(tmp_path, change):
+    asset = Asset(name='basis.png')
+    decision = {
+        'requestId': 'req-basis',
+        'status': 'completed',
+        'questions': [{'id': 'q', 'question': 'Which?'}],
+        'answers': [{'questionId': 'q', 'source': 'custom', 'customText': 'OLD-ANSWER'}],
+    }
+    old = 'OLD-REQUEST'
+    new = 'NEW-REQUEST'
+
+    def history(request_text, decision_text, receipt_text):
+        first_reply = message('assistant', 'done 0', message_id='reply-0', tools=[{
+            'id': 'call-0', 'name': 'opendirector generation submit', 'status': 'complete',
+            'result': receipt_text,
+        }])
+        items = [
+            message('user', request_text, message_id='user-0', assets=[attachment(asset)]),
+            first_reply,
+        ]
+        for index in range(1, 5):
+            items.extend([
+                message('user', f'turn {index}', message_id=f'user-{index}'),
+                message('assistant', f'done {index}', message_id=f'reply-{index}'),
+            ])
+        items.append(message('user', 'current', message_id='current'))
+        return items
+
+    base = history(old, 'OLD-ANSWER', 'OLD-RECEIPT')
+    base_decisions = {'reply-0': decision}
+    first = select_context(
+        base, snapshot=empty_snapshot(), assets={str(asset.id): asset}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000, decisions_by_message=base_decisions)
+    assert first.summary is not None
+    assert old in _summary_text(first.summary)
+
+    request_text, receipt_text = old, 'OLD-RECEIPT'
+    decisions = base_decisions
+    if change == 'revision':
+        request_text = new
+    elif change == 'decision':
+        decisions = {'reply-0': {**decision, 'answers': [
+            {'questionId': 'q', 'source': 'custom', 'customText': 'NEW-ANSWER'}]}}
+    else:
+        receipt_text = 'NEW-RECEIPT'
+    changed = history(request_text, 'unused', receipt_text)
+    second = select_context(
+        changed, snapshot=empty_snapshot(), assets={str(asset.id): asset}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000, prior_summaries=[first.summary],
+        decisions_by_message=decisions)
+    assert second.rebuild is True
+    assert second.summary_changed is True
+    rendered = _summary_text(second.summary)
+    if change == 'revision':
+        assert new in rendered and old not in rendered
+    elif change == 'decision':
+        assert 'NEW-ANSWER' in rendered and 'OLD-ANSWER' not in rendered
+    else:
+        assert 'NEW-RECEIPT' in rendered and 'OLD-RECEIPT' not in rendered
+
+
+def test_system_instruction_bytes_are_admitted_against_the_context_budget(tmp_path):
+    history = [message('user', 'small')]
+    probe = select_context(
+        history, snapshot=empty_snapshot(), assets={}, directory=tmp_path, preferences=None,
+        runtime='deepseek', budget=100_000)
+    assert probe.stats['systemBytes'] == SYSTEM_BYTES
+    assert probe.stats['totalBytes'] == probe.stats['bytes'] + SYSTEM_BYTES
+    budget = probe.stats['bytes'] + SYSTEM_BYTES
+    with pytest.raises(ContextBudgetError) as failure:
+        select_context(
+            history, snapshot=empty_snapshot(), assets={}, directory=tmp_path, preferences=None,
+            runtime='deepseek', budget=budget - 1)
+    assert failure.value.stats['systemBytes'] == SYSTEM_BYTES
+    assert failure.value.stats['totalBytes'] == budget
+    fits = select_context(
+        history, snapshot=empty_snapshot(), assets={}, directory=tmp_path, preferences=None,
+        runtime='deepseek', budget=budget)
+    assert fits.stats['totalBytes'] == budget
+    assert fits.stats['limit'] == budget
+
 def test_segment_task_inputs_report_reference_layer_and_tombstones(tmp_path):
     asset = Asset(name='missing.png')
     task = {
@@ -664,20 +837,21 @@ def test_dropped_summary_with_state_keeps_omitted_notice_and_never_reports_summa
         id=uuid4(), kind='video', purpose='generation',
         modelConfigId=uuid4(), prompt='make a clip', currentResultId=None)
     snapshot = SimpleNamespace(jobs=[], generationSpecs=[spec], eventCursor=42)
-    prior = {
-        'id': 'prior',
-        'version': 1,
-        'throughTurnId': 'old-0',
-        'turnCount': 1,
-        'sections': {'Goal': ['G' * 10_000]},
-    }
     history = [
         message('user', 'old request', message_id='old-0'),
         message('assistant', 'old reply'),
         message('user', 'current', message_id='current'),
     ]
+    prior = {
+        'id': 'prior',
+        'version': 2,
+        'basis': _summary_basis([history[:2]]),
+        'throughTurnId': 'old-0',
+        'turnCount': 1,
+        'sections': {'Goal': ['G' * 10_000]},
+    }
     degraded = None
-    for budget in range(1500, 100, -25):
+    for budget in range(1500 + SYSTEM_BYTES, 100, -25):
         try:
             candidate = select_context(
                 history, snapshot=snapshot, assets={}, directory=tmp_path,
@@ -761,19 +935,19 @@ def test_issue_581_context_selector_acceptance_receipt():
     assert stored == receipt
     assert list(receipt['scenarios']) == [
         'budget-15000',
+        'budget-4000',
         'budget-3500',
-        'budget-3400',
         'budget-2800',
     ]
     assert all(item['withinBudget'] for item in receipt['scenarios'].values())
     assert receipt['scenarios']['budget-15000']['strategy'] == 'summary'
-    assert receipt['scenarios']['budget-3500']['strategy'] == 'folded_tools'
-    assert receipt['scenarios']['budget-3400']['strategy'] == 'shrunk_recent'
+    assert receipt['scenarios']['budget-4000']['strategy'] == 'folded_tools'
+    assert receipt['scenarios']['budget-3500']['strategy'] == 'shrunk_recent'
     assert receipt['scenarios']['budget-2800']['strategy'] == 'compressed_summary'
     assert receipt['scenarios']['budget-15000']['retainedTurns'] == 4
-    assert receipt['scenarios']['budget-3400']['retainedTurns'] == 3
+    assert receipt['scenarios']['budget-3500']['retainedTurns'] == 3
     assert receipt['scenarios']['budget-2800']['retainedTurns'] == 0
-    assert receipt['scenarios']['budget-3400']['degradation'] == [
+    assert receipt['scenarios']['budget-3500']['degradation'] == [
         'folded_tools',
         'shrunk_recent',
     ]

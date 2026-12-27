@@ -23,6 +23,12 @@ def context_digest(messages: list[dict]) -> str:
     return 'sha256:' + sha256(payload).hexdigest()
 
 
+def text_digest(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return 'sha256:' + sha256(value.encode('utf-8')).hexdigest()
+
+
 @lru_cache(maxsize=1)
 def _tool_surface_digest() -> str:
     from opendirector.agent.tools import tools
@@ -66,6 +72,8 @@ class RunContext:
     task_stage: str = 'running'
     current_plan: dict[str, JsonValue] | None = None
     rebuild_native_context: bool = False
+    context_summary: str | None = None
+    context_state: str | None = None
     on_dispatched: Callable[[], Awaitable[None]] | None = field(default=None, repr=False, compare=False)
     # Changed editor versions acknowledged by business tools during this turn.
     edited_documents: dict[str, int] = field(default_factory=dict)
@@ -124,15 +132,39 @@ class RunContext:
             return None
         saved = json.loads((directory / 'session.json').read_text(encoding='utf-8'))
         if (
-            saved.get('selection') == selection
-            and saved.get('messages') == len(self.messages) - 1
-            and 'memoryFingerprint' in saved
-            and saved.get('memoryFingerprint') == self.memory_fingerprint
-            and isinstance(saved.get('contextFingerprint'), str)
+            saved.get('selection') != selection
+            or 'memoryFingerprint' not in saved
+            or saved.get('memoryFingerprint') != self.memory_fingerprint
+            or not isinstance(saved.get('contextFingerprint'), str)
+        ):
+            return None
+        if (
+            saved.get('messages') == len(self.messages) - 1
             and saved['contextFingerprint'] == context_digest(self.messages[:saved['messages'] - 1])
         ):
-            return saved
-        return None
+            return {**saved, 'resumeMode': 'append'}
+        if 'summaryDigest' not in saved or 'stateDigest' not in saved:
+            return None
+        dynamic = (saved.get('summaryDigest'), saved.get('stateDigest'),
+                   text_digest(self.context_summary), text_digest(self.context_state))
+        if not any(value is not None for value in dynamic):
+            return None
+        return {**saved, 'resumeMode': 'delta'}
+
+    def resume_messages(self, saved: dict | None) -> list[dict]:
+        if not saved or saved.get('resumeMode') != 'delta':
+            return self.messages[-1:]
+        delta = []
+        current_state = text_digest(self.context_state)
+        if saved.get('stateDigest') != current_state:
+            delta.append({'role': 'system', 'content': self.context_state
+                          if self.context_state is not None else 'Unfinished work state: none'})
+        current_summary = text_digest(self.context_summary)
+        if saved.get('summaryDigest') != current_summary:
+            delta.append({'role': 'system', 'content': self.context_summary
+                          if self.context_summary is not None else 'Rolling summary checkpoint: none'})
+        delta.append(self.messages[-1])
+        return delta
 
     def native_session_directory(self) -> Path | None:
         directory = self.native_session_path()
@@ -182,5 +214,7 @@ class RunContext:
                 'memoryFingerprint': self.memory_fingerprint,
                 'contextFingerprint': (self.context_fingerprint if self.context_fingerprint is not None
                                        else context_digest(self.messages)),
+                'summaryDigest': text_digest(self.context_summary),
+                'stateDigest': text_digest(self.context_state),
                 'workTurnId': str(work_turn_id) if work_turn_id else None,
                 **({'directory': str(engine_directory)} if engine_directory is not None else {})})

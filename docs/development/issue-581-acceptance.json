@@ -3,8 +3,8 @@
     "assets": {},
     "budgets": [
       15000,
+      4000,
       3500,
-      3400,
       2800
     ],
     "conversationId": "00000000-0000-4000-8000-000000000581",
@@ -14,6 +14,7 @@
       "agent": "model-a"
     },
     "runtime": "deepseek",
+    "runtimeInstructionsBytes": 5413,
     "snapshot": {
       "eventCursor": 7,
       "generationSpecs": [],
@@ -24,7 +25,7 @@
   "scenarios": {
     "budget-15000": {
       "budget": 15000,
-      "bytes": 5428,
+      "bytes": 5488,
       "degradation": [],
       "layerOrder": [
         "system",
@@ -37,14 +38,14 @@
       "layers": {
         "current": {
           "bytes": 356,
-          "ratio": 0.032899,
-          "share": 0.032899,
+          "ratio": 0.032718,
+          "share": 0.032718,
           "tokens": 89
         },
         "recent": {
           "bytes": 3192,
-          "ratio": 0.294982,
-          "share": 0.294982,
+          "ratio": 0.293355,
+          "share": 0.293355,
           "tokens": 798
         },
         "references": {
@@ -60,23 +61,24 @@
           "tokens": 0
         },
         "summary": {
-          "bytes": 1860,
-          "ratio": 0.171888,
-          "share": 0.171888,
-          "tokens": 465
+          "bytes": 1920,
+          "ratio": 0.176454,
+          "share": 0.176454,
+          "tokens": 480
         },
         "system": {
           "bytes": 5413,
-          "ratio": 0.500231,
-          "share": 0.500231,
+          "ratio": 0.497473,
+          "share": 0.497473,
           "tokens": 1353
         }
       },
-      "limit": 15000,
+      "limit": 20413,
+      "messageBudget": 15000,
       "messages": [
         {
-          "bytes": 1766,
-          "digest": "sha256:3728e44dbaf0bb11d864df731a6cd11c74a6e811cdaeee11edfcf09f1dfc65bf",
+          "bytes": 1820,
+          "digest": "sha256:593206b4164797917fec5fbe90152e02393c8f5bcbd56773a92b678b43c8d4c2",
           "role": "system"
         },
         {
@@ -125,9 +127,9 @@
           "role": "user"
         }
       ],
-      "messagesDigest": "sha256:4aac96da5af5715b08ba0869b00ac17662fa5c73e193a65753cd82e12cc5c52a",
+      "messagesDigest": "sha256:a0f186c06301f5b9e67ca76d4d4375aebbcef4e5007749aba73dd1f8af7708d1",
       "omittedTurns": 196,
-      "rebuild": true,
+      "rebuild": false,
       "reserve": 0,
       "retainedTurns": 4,
       "retainedUserIds": [
@@ -137,19 +139,21 @@
         "user-199"
       ],
       "strategy": "summary",
-      "summaryDigest": "sha256:3f3e994694d00b72af509b6d79426ab8ec2a72be15a89f92a65b1cbec9f0c533",
+      "summaryDigest": "sha256:f91b32b39e84736df47172ef6a611753b1a9e0109f845873897d26499a9fb13b",
       "summaryRef": {
-        "id": "e523349a-320b-50e3-8529-d248bac3fc24",
+        "id": "22fcd8cf-d97a-5aa5-9972-2e889de338bf",
         "throughTurnId": "user-195",
         "turnCount": 196
       },
       "summaryTurns": 196,
-      "tokensEstimate": 1357,
+      "systemBytes": 5413,
+      "tokensEstimate": 1372,
+      "totalBytes": 10901,
       "withinBudget": true
     },
     "budget-2800": {
       "budget": 2800,
-      "bytes": 1926,
+      "bytes": 1953,
       "degradation": [
         "folded_tools",
         "shrunk_recent",
@@ -166,8 +170,8 @@
       "layers": {
         "current": {
           "bytes": 356,
-          "ratio": 0.048534,
-          "share": 0.048534,
+          "ratio": 0.048356,
+          "share": 0.048356,
           "tokens": 89
         },
         "recent": {
@@ -189,23 +193,24 @@
           "tokens": 0
         },
         "summary": {
-          "bytes": 1566,
-          "ratio": 0.213497,
-          "share": 0.213497,
-          "tokens": 391
+          "bytes": 1593,
+          "ratio": 0.216381,
+          "share": 0.216381,
+          "tokens": 398
         },
         "system": {
           "bytes": 5413,
-          "ratio": 0.737969,
-          "share": 0.737969,
+          "ratio": 0.735262,
+          "share": 0.735262,
           "tokens": 1353
         }
       },
-      "limit": 2800,
+      "limit": 8213,
+      "messageBudget": 2800,
       "messages": [
         {
-          "bytes": 1492,
-          "digest": "sha256:a669ed3b1a38a756b2464f047c36ad7488fe8d4d876c2673c7c5fb921bed23c0",
+          "bytes": 1519,
+          "digest": "sha256:be83f83b45e86d8c4d36c477c5b622434e7e896b5c269da259fca30b6eb6eb97",
           "role": "system"
         },
         {
@@ -214,26 +219,28 @@
           "role": "user"
         }
       ],
-      "messagesDigest": "sha256:58d9aae0e1a758ac0f5bcf1d8f8c47887705358f1bbabb7f119b17181bb3a377",
+      "messagesDigest": "sha256:c56af2822363428b136042d54ab5e7c8a795cef437182824bd2010deadf35192",
       "omittedTurns": 200,
       "rebuild": true,
       "reserve": 0,
       "retainedTurns": 0,
       "retainedUserIds": [],
       "strategy": "compressed_summary",
-      "summaryDigest": "sha256:2cd18023a9ac7e9b2a03e8e5e1e1f40fe515a759f0477a735eab32d1aa6fe0f1",
+      "summaryDigest": "sha256:7099fe5f20c458603bacb4d694752c954f25097aed0fed299ce4a5e32f0e0498",
       "summaryRef": {
-        "id": "77bcfdc0-d6e2-5ce7-9d88-c9ca04c5cb0a",
+        "id": "dc1274f4-f3b7-54cc-ad4a-d97166630336",
         "throughTurnId": "user-199",
         "turnCount": 200
       },
       "summaryTurns": 200,
-      "tokensEstimate": 481,
+      "systemBytes": 5413,
+      "tokensEstimate": 488,
+      "totalBytes": 7366,
       "withinBudget": true
     },
-    "budget-3400": {
-      "budget": 3400,
-      "bytes": 3369,
+    "budget-3500": {
+      "budget": 3500,
+      "bytes": 3429,
       "degradation": [
         "folded_tools",
         "shrunk_recent"
@@ -249,14 +256,14 @@
       "layers": {
         "current": {
           "bytes": 356,
-          "ratio": 0.040611,
-          "share": 0.040611,
+          "ratio": 0.040335,
+          "share": 0.040335,
           "tokens": 89
         },
         "recent": {
           "bytes": 1143,
-          "ratio": 0.13039,
-          "share": 0.13039,
+          "ratio": 0.129504,
+          "share": 0.129504,
           "tokens": 285
         },
         "references": {
@@ -272,23 +279,24 @@
           "tokens": 0
         },
         "summary": {
-          "bytes": 1854,
-          "ratio": 0.211499,
-          "share": 0.211499,
-          "tokens": 463
+          "bytes": 1914,
+          "ratio": 0.216859,
+          "share": 0.216859,
+          "tokens": 478
         },
         "system": {
           "bytes": 5413,
-          "ratio": 0.617499,
-          "share": 0.617499,
+          "ratio": 0.613302,
+          "share": 0.613302,
           "tokens": 1353
         }
       },
-      "limit": 3400,
+      "limit": 8913,
+      "messageBudget": 3500,
       "messages": [
         {
-          "bytes": 1760,
-          "digest": "sha256:ce2ddb7d26683c753a54c499b4a827df066ab6483147dc62698be149f5bb27ed",
+          "bytes": 1814,
+          "digest": "sha256:134527f249bdcda74814fa516f1351b3f6863d5de456be73e58e4f27efc2c706",
           "role": "system"
         },
         {
@@ -327,7 +335,7 @@
           "role": "user"
         }
       ],
-      "messagesDigest": "sha256:83247adf27b6116c54bbc0fa81260f36fc32395a85ae3cfb3382afe4bd3dbb66",
+      "messagesDigest": "sha256:9b6f66e774c1cfe5628876b453a8029f0842fb8cd51d0ab41137d3469ef1628f",
       "omittedTurns": 197,
       "rebuild": true,
       "reserve": 0,
@@ -338,19 +346,21 @@
         "user-199"
       ],
       "strategy": "shrunk_recent",
-      "summaryDigest": "sha256:869d85c67d67e724764c58aac0c94a3653650fa0f021df9786487331571f10e7",
+      "summaryDigest": "sha256:6cb0c83ec03b70204306683eb7bc002eb6e9815500bcd9100d4f1604e9ece504",
       "summaryRef": {
-        "id": "653fe70b-d0b4-5fc7-a9e4-3b8c8f573984",
+        "id": "273f8685-978d-5d9c-8326-c86ea6345875",
         "throughTurnId": "user-196",
         "turnCount": 197
       },
       "summaryTurns": 197,
-      "tokensEstimate": 842,
+      "systemBytes": 5413,
+      "tokensEstimate": 857,
+      "totalBytes": 8842,
       "withinBudget": true
     },
-    "budget-3500": {
-      "budget": 3500,
-      "bytes": 3480,
+    "budget-4000": {
+      "budget": 4000,
+      "bytes": 3540,
       "degradation": [
         "folded_tools"
       ],
@@ -365,14 +375,14 @@
       "layers": {
         "current": {
           "bytes": 356,
-          "ratio": 0.040122,
-          "share": 0.040122,
+          "ratio": 0.039852,
+          "share": 0.039852,
           "tokens": 89
         },
         "recent": {
           "bytes": 1244,
-          "ratio": 0.140201,
-          "share": 0.140201,
+          "ratio": 0.139259,
+          "share": 0.139259,
           "tokens": 311
         },
         "references": {
@@ -388,23 +398,24 @@
           "tokens": 0
         },
         "summary": {
-          "bytes": 1860,
-          "ratio": 0.209625,
-          "share": 0.209625,
-          "tokens": 465
+          "bytes": 1920,
+          "ratio": 0.214933,
+          "share": 0.214933,
+          "tokens": 480
         },
         "system": {
           "bytes": 5413,
-          "ratio": 0.610053,
-          "share": 0.610053,
+          "ratio": 0.605955,
+          "share": 0.605955,
           "tokens": 1353
         }
       },
-      "limit": 3500,
+      "limit": 9413,
+      "messageBudget": 4000,
       "messages": [
         {
-          "bytes": 1766,
-          "digest": "sha256:3728e44dbaf0bb11d864df731a6cd11c74a6e811cdaeee11edfcf09f1dfc65bf",
+          "bytes": 1820,
+          "digest": "sha256:593206b4164797917fec5fbe90152e02393c8f5bcbd56773a92b678b43c8d4c2",
           "role": "system"
         },
         {
@@ -453,7 +464,7 @@
           "role": "user"
         }
       ],
-      "messagesDigest": "sha256:e34bd6b70be2b01d025e32c6610f08405dfd6bd9a04a65cd7e0801152ead4deb",
+      "messagesDigest": "sha256:0041d19dc9fd6a98dab490d33d11d83f537907b3cc46a98a057a00db75e03333",
       "omittedTurns": 196,
       "rebuild": true,
       "reserve": 0,
@@ -465,14 +476,16 @@
         "user-199"
       ],
       "strategy": "folded_tools",
-      "summaryDigest": "sha256:3f3e994694d00b72af509b6d79426ab8ec2a72be15a89f92a65b1cbec9f0c533",
+      "summaryDigest": "sha256:f91b32b39e84736df47172ef6a611753b1a9e0109f845873897d26499a9fb13b",
       "summaryRef": {
-        "id": "e523349a-320b-50e3-8529-d248bac3fc24",
+        "id": "22fcd8cf-d97a-5aa5-9972-2e889de338bf",
         "throughTurnId": "user-195",
         "turnCount": 196
       },
       "summaryTurns": 196,
-      "tokensEstimate": 870,
+      "systemBytes": 5413,
+      "tokensEstimate": 885,
+      "totalBytes": 8953,
       "withinBudget": true
     }
   },
