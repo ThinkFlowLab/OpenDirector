@@ -19,6 +19,7 @@ from opendirector.domain.creation.pipeline import (
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GeneratedArtifact
+from capabilities import requires_ffmpeg
 from test_creation_canvas_service import image_material, media, project, send, text_material, ver, video_material
 
 
@@ -184,8 +185,18 @@ async def test_pipeline_waits_for_unadopted_harness_result_before_running_follow
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('material', ['text', 'image', 'video'])
+@pytest.mark.parametrize('material', ['text', 'image'])
 async def test_a_step_following_a_material_node_is_planned_from_its_asset(project, material):
+    await check_a_step_following_a_material_node_is_planned_from_its_asset(project, material)
+
+
+@pytest.mark.anyio
+@requires_ffmpeg()
+async def test_a_step_following_a_video_material_node_is_planned_from_its_asset(project):
+    await check_a_step_following_a_material_node_is_planned_from_its_asset(project, 'video')
+
+
+async def check_a_step_following_a_material_node_is_planned_from_its_asset(project, material):
     store, pid, session = project
     generation, pipelines, config = _make_runtime(project, StubProvider())
     placed = {'image': image_material, 'video': video_material}
