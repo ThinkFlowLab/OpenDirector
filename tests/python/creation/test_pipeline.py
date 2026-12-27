@@ -458,6 +458,47 @@ async def test_a_downstream_step_uses_the_upstream_job_of_the_same_execution(pro
 
 
 @pytest.mark.anyio
+async def test_a_cached_upstream_follows_a_new_selection_before_the_downstream_submits(project):
+    store, pid, session = project
+    provider = HoldingProvider()
+    generation, pipelines, config = _make_runtime(project, provider)
+    cached, spec = _make_text_node(project, config, 'cached')
+    fresh, _ = _make_text_node(project, config, 'fresh')
+    target, target_spec = _make_text_node(project, config, 'target')
+    _link(project, cached, target, target_spec)
+    _link(project, fresh, target, target_spec, order=1)
+    await generation.start()
+    await pipelines.start()
+    try:
+        first = await generation.execute(_submission(project, spec.id), session=session)
+        original = await generation.wait_for_job(pid, first.jobIds[0])
+        second = await generation.execute(_submission(project, spec.id, adoptionPolicy='candidate_only'), session=session)
+        candidate = await generation.wait_for_job(pid, second.jobIds[0])
+        assert original.adopted and not candidate.adopted and original.asset.assetId != candidate.asset.assetId
+        provider.hold = 'fresh'
+        scope = {'kind': 'selection', 'itemIds': [str(item.id) for item in (cached, fresh, target)]}
+        execution = await _pipeline_command(generation, project, 'pipeline.start', {'scope': scope, 'cachePolicy': 'reuse'})
+        await asyncio.wait_for(provider.held.wait(), timeout=5)
+        snapshot = store.snapshot(pid)
+        current = next(s for s in snapshot.generationSpecs if s.id == spec.id)
+        result = next(r for r in snapshot.results if r.jobId == candidate.id)
+        assert send(store, pid, 'result.select', session=session, versions=[ver('generation_spec', current)],
+                    specId=current.id, resultId=result.id).status == 'applied'
+        provider.release.set()
+        state = await _wait_pipeline(pipelines, pid, execution)
+        assert state['status'] == 'succeeded'
+        step = next(s for s in state['steps'] if s['itemId'] == str(cached.id))
+        assert (step['status'], step['jobId']) == ('cached', str(original.id))
+        produced, downstream = _step_jobs(project, state, (fresh, target))
+        assert _reference_assets(downstream) == [candidate.asset.assetId, produced.asset.assetId]
+        assert downstream.adopted
+    finally:
+        provider.release.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 async def test_a_first_run_continues_from_an_upstream_job_edited_while_it_ran(project):
     pid = project[1]
     provider = HoldingProvider()

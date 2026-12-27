@@ -719,7 +719,8 @@ class PipelineExecutor:
                     step_key = f"pipeline-step:{item_id}:{step['attempt']}"
                     followed = followed_sources(snapshot, spec.id)
                     produced = {upstream['jobId']: upstream['itemId'] for upstream in record['steps']
-                                if upstream['itemId'] in step['upstreamItemIds'] and upstream.get('jobId')}
+                                if upstream['status'] == 'succeeded' and upstream.get('jobId')
+                                and upstream['itemId'] in step['upstreamItemIds']}
                     command = parse_command({
                         'type': 'generation.submit',
                         'projectId': str(project_id),

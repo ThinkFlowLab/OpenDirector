@@ -249,6 +249,8 @@ Changing or clearing the character default affects future character selections. 
 
 Open **Generation history** at the top right to view task progress, results, and failure details.
 
+When a Pipeline step generates a result, the steps that follow that node use the result from this run. You can still change the node or select another result. If the downstream output no longer matches the current inputs, it stays a candidate for you to review. When an upstream step reuses a cached result, selecting another result before the downstream step submits changes what it uses.
+
 If the latest video attempt runs into a problem, the node keeps the previous video and shows the reason and next step, even after a reload. After a timeout the provider may still be generating the video. Choose **Check original task** to check progress. If the video is ready but the download failed, choose **Resume download** to retrieve the original result. Neither action submits a new generation request. If the submission status is unknown, check the provider console before trying again to avoid duplicate charges.
 
 - You can request cancellation of queued or running tasks.

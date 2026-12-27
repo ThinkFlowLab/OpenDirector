@@ -401,9 +401,9 @@ Updates and resizes require the `canvas_item` revision returned by `show`. Recei
 
 Use `group configure-assembly --file assembly.json` to save the group, target timeline, output node, and kept frame ranges. Start the group with `pipeline start`. The Pipeline reuses segments with unchanged inputs, assembles adopted outputs, and preserves the timeline soundtrack. Read the durable execution with `query pipeline.execution.get --object-id EXECUTION_ID` and the `pipelineExecutionId` from the start receipt.
 
-Pipeline 的后续步骤使用本次执行中上游步骤生成的结果作为跟随参考，即使执行期间上游节点被修改或采用了其他结果。此时新结果与节点当前结果不一致，保留为候选，不会自动采用。
+Pipeline 的跟随参考使用本次执行中上游步骤生成的结果。即使运行中修改了上游节点或改选了其他结果，下游仍使用本次生成的结果。下游输出与当前输入不匹配时只保留为候选。上游步骤命中缓存时，如果在下游提交前改选结果，下游会跟随新选择。
 
-A downstream Pipeline step uses the results its upstream steps produced in the same execution for its following references, even when an upstream node is edited or adopts another result while the execution runs. The new result then differs from the nodes' current results, so it stays a candidate and is not adopted automatically.
+For a following reference, the Pipeline uses the result the upstream step generated in this execution, even if you edit that node or select a different result while it runs. A downstream output that no longer matches its current inputs stays a candidate. If the upstream step used the cache, the downstream step follows any new selection you make before it submits.
 
 ## 在 Agent 命令中使用聊天引用
 
