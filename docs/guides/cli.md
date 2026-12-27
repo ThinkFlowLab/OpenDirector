@@ -80,6 +80,21 @@ opendirector mcp config --toolset core --toolset timeline --files-root /absolute
 
 In Agent Shell, select the asset ID from `turnReferences` in `opendirector project show --summary` and run `opendirector asset read --id ASSET_UUID`. In a standalone terminal, use the `--project` form above. The command prints JSON without downloading the original. Plain text returns a string. DOCX returns body text and available headings, tables and picture positions. XLSX returns sheets and cells. CSV returns records with source line numbers. Split files that exceed the existing read limits.
 
+### 分页读取 CSV / Read CSV pages
+
+```bash
+opendirector asset read --id ASSET_UUID --csv-page first
+opendirector asset read --id ASSET_UUID --csv-page NEXT_CURSOR
+```
+
+在 Agent Shell 中，先用 `first`，再用上一页的 `nextCursor` 替换 `NEXT_CURSOR`，直到返回 `null`。独立终端在 `asset` 前加 `--project PROJECT_UUID`。换项目、换素材或改名后从第一页重读。只有读完所有页才能按全文汇总。
+
+In Agent Shell start with `first`, then substitute the previous `nextCursor` for `NEXT_CURSOR` until it is `null`. In a standalone terminal add `--project PROJECT_UUID` before `asset`. Restart after changing projects or assets, or renaming the file. Read all pages before summarizing the whole file.
+
+已登记的 CSV 原件仍限 64 KiB。每次校验全文，返回最多 100 条完整记录和最多 64 KiB 的 JSON。`startRecord`、`endRecord` 从 1 开始，包含两端，表头计入 `totalRecords`。用 `startLine`、`endLine` 引用跨行记录。单条过大时请拆分该条。聊天上传和默认整读仍检查整份结果大小。
+
+Registered CSV files remain limited to 64 KiB. Each call validates the file and returns up to 100 complete records in at most 64 KiB of JSON. The inclusive range `startRecord` through `endRecord` starts at 1. The header counts toward `totalRecords`. Cite multiline records by `startLine` and `endLine`. Split any oversized record. Chat upload and default reads still check the full result size.
+
 ### 逐镜预览 / Preview individual shots
 
 在 Agent Shell 中用下列命令预览。独立终端在 `canvas` 前加 `--project PROJECT_UUID`。用项目素材 ID 替换示例中的 UUID，`locator` 填原文段落、表格坐标或行号。出处由制作者提供，命令只核对素材归属。

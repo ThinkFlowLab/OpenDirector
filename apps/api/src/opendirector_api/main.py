@@ -3,6 +3,7 @@ from dataclasses import replace
 from contextlib import asynccontextmanager
 import logging
 import sqlite3
+import time
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -27,7 +28,7 @@ from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.application.providers.model_catalog import ModelCatalog
 from opendirector.application.providers.model_availability import ModelAvailability
 from opendirector.application.providers.local_engines import (
-    ComfyEngine, H3ImageEngine, LocalEngines, MossEngine, OmniEngine, QwenImageEngine,
+    H3LiteEngine, H3ImageEngine, LocalEngines, MossEngine, OmniEngine, QwenImageEngine,
 )
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.application.preferences import Preferences
@@ -51,9 +52,8 @@ from opendirector_api.motion import motion_routes
 from opendirector_api.library import library_routes
 from opendirector_api.skills import skill_routes
 from opendirector_api.voices import voice_routes
-from opendirector_api.local_h3 import local_h3_routes
-from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import H3ImageManager, MossManager, QwenImageManager
+from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.domain.providers.local_models import local_error
 from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
@@ -138,7 +138,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     creation_generation.tool_tasks = creation_tools
     catalog = ModelCatalog(model_configs, chat_provider or ChatCompletions(), availability)
     motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
-    local_h3 = LocalH3Manager()
+    h3_lite = creation_generation.provider.comfyui.manager if generation_provider is None else H3LiteManager()
     local_image = creation_generation.provider.comfy_image.manager if generation_provider is None else H3ImageManager()
     local_qwen = creation_generation.provider.comfy_qwen.manager if generation_provider is None else QwenImageManager()
     local_moss = creation_generation.provider.comfy_moss.manager if generation_provider is None else MossManager()
@@ -146,7 +146,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     def local_runtime_state(item: dict) -> dict:
         if item.get('protocol') == 'comfyui':
             try:
-                runtime = image_managers.get(item['modelId'], local_h3)
+                runtime = image_managers.get(item['modelId'], h3_lite)
                 port = urlparse(item['url']).port or runtime.supervisor.port
                 item['localRuntimeRunning'] = runtime.supervisor.healthy(port)
             except (ValueError, TypeError):
@@ -165,7 +165,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     backend = local_inference_backend or inference_backend(startup.active.workspace.path)
     local_models = LocalModels(model_configs, backend, catalog=getattr(backend, 'catalog', None), busy=local_model_busy)
 
-    comfy = ComfyEngine(local_h3, local_models)
+    comfy = H3LiteEngine(h3_lite, local_models)
     moss = MossEngine(local_moss, local_models)
     images = (moss, H3ImageEngine(local_image, local_models), QwenImageEngine(local_qwen, local_models))
     image_managers = {engine.model.MODEL_ID: engine.manager for engine in images}
@@ -174,11 +174,26 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     active_agents = {}
     creation_projects.register_activity_checker(active_agents.__contains__)
 
+    comfy_shutdown = None
+
+    def begin_comfy_shutdown():
+        nonlocal comfy_shutdown
+        if comfy_shutdown is None:
+            deadline = time.monotonic() + 15
+            deployments = [engine for engine in (comfy, *images) if engine.recipes()]
+            for engine in deployments:
+                engine.manager.installer.cancel.set()
+            comfy_shutdown = asyncio.gather(
+                *(asyncio.to_thread(engine.shutdown, deadline=deadline) for engine in deployments),
+                return_exceptions=True,
+            )
+
     @asynccontextmanager
     async def lifespan(app):
         if creation_projects.media_bindings is not None:
             await asyncio.to_thread(creation_projects.media_bindings.recover)
         await local_models.start()
+        app.state.begin_comfy_shutdown = begin_comfy_shutdown
         try:
             await asyncio.to_thread(prune_all, store.root, store.state_dir / 'agent-work')
         except Exception:
@@ -193,6 +208,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
             await pipelines.start()
             yield
         finally:
+            begin_comfy_shutdown()
             if linked_imports:
                 await asyncio.to_thread(linked_imports.close)
             agents = [entry.task for runs in list(active_agents.values()) for entry in list(runs.values()) if entry.task is not None]
@@ -210,12 +226,11 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                     availability.probe.close()
                 finally:
                     try:
-                        await local_models.close()
+                        for result in await comfy_shutdown:
+                            if isinstance(result, BaseException):
+                                raise result
                     finally:
-                        await asyncio.to_thread(local_h3.shutdown)
-                        for engine in images:
-                            if engine.recipes():
-                                await asyncio.to_thread(engine.manager.shutdown)
+                        await local_models.close()
 
     app = FastAPI(title="OpenDirector Local API", version="0.1.10", lifespan=lifespan)
     event_hub = ProjectEventHub()
@@ -230,14 +245,14 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     creation_generation.publish_activity = event_hub.publish_job_activity
     app.include_router(update_routes(store.state_dir, desktop_updates))
     app.include_router(creation_routes(creation_projects, creation_generation,
-        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports))
+        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports,
+        local_web=lan_access is None and desktop_updates is None and desktop_media is None))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents, event_hub=event_hub))
     app.include_router(memory_routes(creation_projects))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
     app.include_router(skill_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
-    app.include_router(local_h3_routes(comfy))
     app.include_router(local_model_routes(local_models, engines, *images))
     app.include_router(example_routes)
     app.state.desktop_activity = lambda: dict(
@@ -438,7 +453,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
 
     def check_runtimes():
         from .live_folders import busy
-        for manager in (local_h3, *image_managers.values()):
+        for manager in (h3_lite, *image_managers.values()):
             if manager.supervisor.running():
                 raise busy()
 
