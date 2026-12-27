@@ -123,10 +123,13 @@ Fake Pi harness receipt:
   counted only when the checkpoint boundary advances. Incremental continuation tests verify
   below-threshold pending turns remain verbatim with no events, and each trigger produces a
   distinct advancing checkpoint.
-- Credentials in user, assistant, tool, checkpoint and failure-error input are redacted before
-  summaries, events, rendered context, persisted summaries and provider requests; only typed
-  provider checkpoints with safe scoped identifiers are preserved. A negative test verifies
-  synthetic credentials never reach summaries, traces or provider requests.
+- Credentials in user, assistant, tool, decision, reference, checkpoint and failure-error input
+  are redacted before summaries, events, rendered retained/current context, persisted summaries
+  and provider requests, including legacy off-mode tombstone lines and mandatory reference
+  ledger entries; only typed provider checkpoints with safe scoped identifiers are preserved.
+  Normalized harness `compaction`/`session.rebuild` event reason, error and evidence fields are
+  recursively redacted before timing/trace output. Negative tests verify synthetic credentials
+  never reach summaries, normalized traces or provider requests.
 - Mandatory facts live in a separate uncapped ledger (`references`, `referenceLines`, `vetoes`,
   `unfinishedJobs`, `tombstones`, `providerCheckpoints`) and are never truncated mid-entry.
   Tight summary budgets fail before counting with `SummaryBudgetError` and no successful
@@ -139,7 +142,10 @@ Fake Pi harness receipt:
 - Calibration provider mode requires a dependent 12-step long task with objective completion,
   audit-line and word-count checks plus three paired no-compaction baseline runs; marker-only
   replies, missing baseline runs, baseline compaction, variable drift and quality failures are
-  rejected. Unknown context windows fail closed in preflight.
+  rejected. Unknown context windows and missing output reserves fail closed in preflight
+  (`context_window_unknown`, `output_reserve_unknown`). Validation recomputes objective
+  per-turn evidence, usage totals and compaction counts from recorded turns/events; contradictory
+  self-reported flags and alternate raw-trace payload keys (for example `raw_trace`) are rejected.
 - Default mode is `off` and unknown modes fail closed to `off`; off emits no local compaction
   events while still reading and updating prior summaries in the legacy #581 format. In off mode
   an existing summary keeps its prior unfinished-job snapshot line and ignores newly running

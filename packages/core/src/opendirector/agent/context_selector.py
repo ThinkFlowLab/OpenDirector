@@ -388,7 +388,8 @@ def _render_message(message: dict, *, full_tools: bool, assets: dict[str, Any],
             content += ('\nAsked user decision (' + decision['requestId'] + '): '
                         + json.dumps(decision.get('questions', []), ensure_ascii=False))
     references, tombstones = _render_references(message, assets, directory)
-    content += references
+    content = _safe_line(content + references)
+    references = _safe_line(references)
     return {
         'message': {'role': message.get('role'), 'content': content},
         'references': references,
@@ -412,8 +413,9 @@ def _render_turn(turn: list[dict], *, full_tools: bool, assets: dict[str, Any],
             records.append({
                 'message': {
                     'role': 'user',
-                    'content': ('Previous answers to decision (' + decision['requestId'] + '): '
-                                + json.dumps(decision.get('answers', {}), ensure_ascii=False)),
+                    'content': _safe_line(
+                        'Previous answers to decision (' + decision['requestId'] + '): '
+                        + json.dumps(decision.get('answers', {}), ensure_ascii=False)),
                 },
                 'references': '',
                 'tombstones': [],
@@ -486,7 +488,7 @@ def _tombstone_line(entry: dict) -> str:
                 or raw_asset.get('id') or entry.get('assetId') or entry.get('id'))
     name = entry.get('name') or entry.get('id') or 'reference'
     reason = tombstone.get('reason')
-    return f'tombstone {name} [{asset_id}]: {reason}'
+    return _safe_line(f'tombstone {name} [{asset_id}]: {reason}')
 
 
 def _canonical_digest(value: Any) -> str:
@@ -688,7 +690,7 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
             for turn in revalidation_turns])
         references = _unique_all(
             prior_list('references'),
-            [json.dumps(entry, ensure_ascii=False, sort_keys=True)
+            [_safe_line(json.dumps(entry, ensure_ascii=False, sort_keys=True))
              for info in mandatory_infos for entry in info['references']])
         reference_lines = _unique_all(
             prior_list('referenceLines'),
@@ -761,13 +763,13 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
             ledger_lines = []
             seen_ledger = set()
             for entry in ledger_entries:
-                line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
+                line = _safe_line(json.dumps(entry, ensure_ascii=False, sort_keys=True))
                 if line not in seen_ledger:
                     seen_ledger.add(line)
                     ledger_lines.append(line)
             sections['Reference Ledger'] = _unique_append([], ledger_lines, 24)
         else:
-            ledger_lines = [json.dumps(entry, ensure_ascii=False, sort_keys=True)
+            ledger_lines = [_safe_line(json.dumps(entry, ensure_ascii=False, sort_keys=True))
                             for info in infos for entry in info['references']]
             sections['Reference Ledger'] = _unique_append(
                 sections['Reference Ledger'], ledger_lines, 24)
@@ -790,7 +792,7 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
             sections['Critical Context'], critical, 24)
     else:
         sections['Reference Ledger'] = _unique_all(
-            [line for line in sections['Reference Ledger']
+            [_safe_line(line) for line in sections['Reference Ledger']
              if not line.startswith('… ')],
             mandatory['references'])
         old_mandatory_lines = set(prior_list('referenceLines')) \
@@ -990,7 +992,8 @@ def _state_message(snapshot: Any) -> dict | None:
     if payload is None:
         return None
     return {'role': 'system',
-            'content': 'Unfinished work state: ' + json.dumps(payload, ensure_ascii=False)}
+            'content': _safe_line(
+                'Unfinished work state: ' + json.dumps(payload, ensure_ascii=False))}
 
 
 def _estimate(messages: list[dict], reserve: int) -> int:
@@ -1048,7 +1051,8 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     current_rendered = _render_message(current, full_tools=False, assets=assets,
                                        directory=directory,
                                        decisions_by_message=decisions_by_message)
-    current_content = current_rendered['message']['content'] + _preferences_suffix(preferences)
+    current_content = _safe_line(
+        current_rendered['message']['content'] + _preferences_suffix(preferences))
     current_message = {'role': 'user', 'content': current_content}
     scope_model: dict[str, Any] = {
         'modelConfigId': current.get('modelConfigId'),

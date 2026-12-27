@@ -49,6 +49,21 @@ def redact_credentials(value: object) -> str:
     return CREDENTIAL_PATTERN.sub('[REDACTED]', text)
 
 
+def redact_value(value: object) -> object:
+    if isinstance(value, str):
+        return redact_credentials(value)
+    if isinstance(value, dict):
+        return {
+            redact_credentials(key) if isinstance(key, str) else key: redact_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(redact_value(item) for item in value)
+    return value
+
+
 def normalize_checkpoint(raw: object) -> dict | None:
     if not isinstance(raw, dict):
         return None
@@ -118,6 +133,7 @@ class CompactionConfig:
     keep_tokens: int = DEFAULT_KEEP_TOKENS
     effective_window_tokens: int = DEFAULT_EFFECTIVE_WINDOW_TOKENS
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS
+    output_reserve_known: bool = True
     window_known: bool = True
     window_source: str = 'config'
     requested_mode: str | None = None
@@ -152,6 +168,7 @@ class CompactionConfig:
             'bufferTokens': self.effective_buffer_tokens(),
             'keepTokens': self.effective_keep_tokens(),
             'effectiveWindowTokens': self.effective_window_tokens,
+            'outputReserveKnown': self.output_reserve_known,
             'outputReserveTokens': max(0, self.output_reserve_tokens),
         }
 
@@ -265,6 +282,7 @@ def compaction_config(env=None, model=None) -> CompactionConfig:
     if output_reserve is None:
         output_reserve = _model_int(
             model, ('outputReserveTokens', 'maxOutputTokens', 'output_reserve_tokens'), minimum=0)
+    output_reserve_known = output_reserve is not None
     if output_reserve is None:
         output_reserve = DEFAULT_OUTPUT_RESERVE_TOKENS
     fail_closed_reason = None
@@ -272,6 +290,9 @@ def compaction_config(env=None, model=None) -> CompactionConfig:
     if requested != 'off' and not window_known:
         mode = 'off'
         fail_closed_reason = 'context_window_unknown'
+    elif requested != 'off' and not output_reserve_known:
+        mode = 'off'
+        fail_closed_reason = 'output_reserve_unknown'
     return CompactionConfig(
         mode=mode,
         buffer_ratio=ratio if ratio is not None else DEFAULT_BUFFER_RATIO,
@@ -279,6 +300,7 @@ def compaction_config(env=None, model=None) -> CompactionConfig:
         keep_tokens=keep_tokens,
         effective_window_tokens=effective_window,
         output_reserve_tokens=output_reserve,
+        output_reserve_known=output_reserve_known,
         window_known=window_known,
         window_source=window_source,
         requested_mode=requested,
@@ -523,9 +545,9 @@ def compaction_event(*, source: str, phase: str, harness: str | None = None,
         'source': source,
         'phase': phase,
         'active': active,
-        'reason': reason,
+        'reason': redact_credentials(reason) if isinstance(reason, str) else reason,
         'harness': harness,
-        'evidence': evidence or {'source': source},
+        'evidence': redact_value(evidence) if evidence else {'source': source},
         'sessionRebuild': bool(session_rebuild),
         'counted': bool(counted),
     }
@@ -536,8 +558,8 @@ def compaction_event(*, source: str, phase: str, harness: str | None = None,
     if after_tokens is not None:
         record['afterTokens'] = after_tokens
     if error is not None:
-        record['error'] = error
-    record.update(extra)
+        record['error'] = redact_credentials(error)
+    record.update(redact_value(extra))
     return record
 
 
@@ -549,8 +571,8 @@ def session_rebuild_event(*, source: str, harness: str | None, reason: str | Non
         'event': 'session.rebuild',
         'source': source,
         'harness': harness,
-        'reason': reason,
-        'evidence': evidence or {'source': source},
+        'reason': redact_credentials(reason) if isinstance(reason, str) else reason,
+        'evidence': redact_value(evidence) if evidence else {'source': source},
     }
     if cache_cost_value is not None:
         record['cacheCost'] = cache_cost_value
@@ -1016,6 +1038,7 @@ def compaction_report(events: list[dict], config: CompactionConfig | None = None
         'windowKnown': config.window_known,
         'windowSource': config.window_source,
         'failClosedReason': config.fail_closed_reason,
+        'outputReserveKnown': config.output_reserve_known,
         'outputReserveTokens': max(0, config.output_reserve_tokens),
         'bufferTokens': config.effective_buffer_tokens(),
         'keepTokens': config.effective_keep_tokens(),

@@ -38,6 +38,7 @@ def _variables(script, approval_id='approved-run'):
             'bufferTokens': 150000,
             'keepTokens': 15000,
             'effectiveWindowTokens': 1000000,
+            'outputReserveKnown': True,
             'outputReserveTokens': 0,
         },
         'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
@@ -62,7 +63,7 @@ def _run(script, variables, index):
             'markerPresent': True,
             'auditLineExact': True,
             'wordCount': 1200,
-            'replyChars': 20,
+            'replyChars': 10000,
             'status': 'complete',
             'usage': dict(usage),
         }
@@ -71,6 +72,10 @@ def _run(script, variables, index):
     required = (script.BASELINE_QUALITY_CHECKS if baseline
                 else script.COMPACTED_QUALITY_CHECKS)
     count = 0 if baseline else 1
+    events = [] if baseline else [
+        {'type': 'compaction', 'source': 'local', 'counted': True, 'phase': 'compacted'},
+        {'type': 'session.rebuild', 'source': 'local'},
+    ]
     return {
         'run': index + 1,
         'completed': True,
@@ -80,13 +85,16 @@ def _run(script, variables, index):
             'allPassed': True,
         },
         'turns': turns,
-        'usage': {'turns': [], 'total': dict(usage)},
+        'usage': {
+            'turns': [{'turn': turn['turn'], 'usage': turn['usage']} for turn in turns],
+            'total': script._usage_total(turns),
+        },
         'compaction': {
             'localCompactionCount': count,
             'harnessCompactionCount': 0,
             'totalCompactionCount': count,
             'sessionRebuildCount': count,
-            'events': [],
+            'events': events,
         },
         'costUsd': 0.0005,
         'rawTraceHash': 'sha256:' + 'a' * 64,
@@ -264,7 +272,7 @@ def test_provider_benchmark_rejects_dirty_worktree_before_running(script, monkey
     config = {
         'modelConfig': {'url': 'http://127.0.0.1/v1', 'modelId': 'fixture-model'},
         'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
-        'compaction': {'mode': 'local', 'effectiveWindowTokens': 1000},
+        'compaction': {'mode': 'local', 'effectiveWindowTokens': 1000, 'outputReserveTokens': 0},
         'harness': 'fixture-harness',
     }
     receipt, errors = script.run_provider_benchmark(config, 'approved-run')
@@ -288,7 +296,7 @@ def test_provider_benchmark_runs_three_independent_valid_runs(script, monkeypatc
     config = {
         'modelConfig': {'url': 'http://127.0.0.1/v1', 'modelId': 'fixture-model'},
         'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
-        'compaction': {'mode': 'local', 'effectiveWindowTokens': 1000},
+        'compaction': {'mode': 'local', 'effectiveWindowTokens': 1000, 'outputReserveTokens': 0},
         'harness': 'fixture-harness',
     }
     receipt, errors = script.run_provider_benchmark(config, 'approved-run')
@@ -375,7 +383,7 @@ def test_provider_benchmark_rejects_non_default_runtime_before_running(script, m
         'runtimeModel': 'gpt-5.1-codex',
         'modelConfig': {'url': 'http://127.0.0.1/v1', 'modelId': 'fixture-model'},
         'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
-        'compaction': {'mode': 'local', 'effectiveWindowTokens': 1000},
+        'compaction': {'mode': 'local', 'effectiveWindowTokens': 1000, 'outputReserveTokens': 0},
         'harness': 'codex',
     }
     receipt, errors = script.run_provider_benchmark(config, 'approved-run')
@@ -469,6 +477,7 @@ def test_provider_variables_use_model_context_window_and_output_reserve(script):
         'bufferTokens': 15000,
         'keepTokens': 15000,
         'effectiveWindowTokens': 100000,
+        'outputReserveKnown': True,
         'outputReserveTokens': 4000,
     }
     baseline = script._baseline_variables(variables)
@@ -476,6 +485,67 @@ def test_provider_variables_use_model_context_window_and_output_reserve(script):
     assert baseline['compaction']['requestedMode'] == 'off'
     assert script._preflight_provider(config, 'approved-run') == []
 
+def test_validation_rejects_contradictory_turn_evidence(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['turns'][0]['replyChars'] = 2
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:1:turn_evidence_turn:1:contradiction:markerPresent' in errors
+    assert 'run:1:turn_evidence_turn:1:counts' in errors
+    assert 'run:1:quality_failed' in errors
+
+
+def test_validation_rejects_self_reported_status_and_quality_contradictions(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[1]['turns'][2]['status'] = 'failed'
+    runs[1]['turns'][3]['wordCount'] = 10
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:2:turn_evidence_turn:3:contradiction:completed' in errors
+    assert 'run:2:quality_failed' in errors
+
+
+def test_validation_recomputes_usage_totals(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['usage']['total']['totalTokens'] = 999999
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:1:usage_total_mismatch' in errors
+
+
+def test_validation_recomputes_compaction_counts_from_events(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['compaction']['events'] = []
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:1:compaction_counts_mismatch' in errors
+
+
+def test_validation_rejects_snake_case_raw_trace_payload(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['raw_trace'] = json.dumps([{'type': 'delta', 'text': 'hidden'}])
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:1:raw_trace_embedded' in errors
+
+
+def test_provider_benchmark_fails_closed_without_output_reserve(script, monkeypatch):
+    called = []
+    monkeypatch.setattr(script, '_git_state', lambda: ('d' * 40, False))
+    monkeypatch.setattr(script, 'run_provider_once', lambda *args: called.append(args))
+    config = {
+        'modelConfig': {'url': 'http://127.0.0.1/v1', 'modelId': 'fixture-model',
+                        'contextWindowTokens': 100000},
+        'pricing': {'inputPerMillion': 1.0, 'outputPerMillion': 2.0},
+        'compaction': {'mode': 'local'},
+        'harness': 'fixture-harness',
+    }
+    receipt, errors = script.run_provider_benchmark(config, 'approved-run')
+    assert called == []
+    assert 'compaction_fail_closed:output_reserve_unknown' in errors
+    assert receipt['variables']['compaction']['mode'] == 'off'
+    assert receipt['variables']['compaction']['requestedMode'] == 'local'
+    assert receipt['validation']['valid'] is False
 def test_provider_cli_requires_approval_and_config(tmp_path):
     script_path = Path(__file__).resolve().parents[3] / 'scripts' / 'bench_compaction_calibration.py'
     result = _cli(script_path, '--mode', 'provider')

@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -785,9 +786,16 @@ def _valid_commit_sha(value: object) -> bool:
         and all(char in '0123456789abcdef' for char in value)
 
 
+def _raw_trace_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    normalized = re.sub(r'[^a-z0-9]', '', key.lower())
+    return 'rawtrace' in normalized and not normalized.endswith('hash')
+
+
 def _contains_raw_trace(value: object) -> bool:
     if isinstance(value, dict):
-        return any(key in {'rawTrace', 'rawTraceContent'} for key in value) \
+        return any(_raw_trace_key(key) for key in value) \
             or any(_contains_raw_trace(item) for item in value.values())
     if isinstance(value, list):
         return any(_contains_raw_trace(item) for item in value)
@@ -956,6 +964,124 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
     return errors
 
 
+def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
+    errors = []
+    checks = {
+        'allRepliesComplete': True,
+        'allMarkersPresent': True,
+        'auditLinesExact': True,
+        'wordCountsSufficient': True,
+        'usagePresentEveryTurn': True,
+    }
+    for index, turn in enumerate(turns):
+        step = index + 1
+        label = f'turn:{step}'
+        if turn.get('turn') != step:
+            errors.append(f'{label}:number')
+        marker = f'[CALIBRATION-{step}-DONE]'
+        audit = _audit_line(step)
+        completed = turn.get('completed')
+        status = turn.get('status')
+        marker_present = turn.get('markerPresent')
+        audit_exact = turn.get('auditLineExact')
+        word_count = turn.get('wordCount')
+        reply_chars = turn.get('replyChars')
+        if not isinstance(completed, bool) or not isinstance(marker_present, bool) \
+                or not isinstance(audit_exact, bool) \
+                or not isinstance(status, str) \
+                or not isinstance(word_count, int) or isinstance(word_count, bool) \
+                or not isinstance(reply_chars, int) or isinstance(reply_chars, bool):
+            errors.append(f'{label}:types')
+            continue
+        if word_count < 0 or reply_chars < 0 or word_count > reply_chars:
+            errors.append(f'{label}:counts')
+        if completed is True and (status != 'complete' or reply_chars <= 0):
+            errors.append(f'{label}:contradiction:completed')
+        if marker_present is True and reply_chars < len(marker):
+            errors.append(f'{label}:contradiction:markerPresent')
+        if audit_exact is True and (not marker_present or reply_chars < len(audit)):
+            errors.append(f'{label}:contradiction:auditLineExact')
+        if completed is True and status != 'complete':
+            checks['allRepliesComplete'] = False
+        if not (completed and status == 'complete' and reply_chars > 0):
+            checks['allRepliesComplete'] = False
+        if not marker_present:
+            checks['allMarkersPresent'] = False
+        if not audit_exact:
+            checks['auditLinesExact'] = False
+        if not (word_count >= MIN_REPLY_WORDS and word_count <= reply_chars):
+            checks['wordCountsSufficient'] = False
+        usage = turn.get('usage')
+        if not isinstance(usage, dict) or _usage_missing(usage):
+            checks['usagePresentEveryTurn'] = False
+    return checks, errors
+
+
+def _validate_provider_run_evidence(run: dict, label: str, required_checks: tuple[str, ...],
+                                    errors: list[str]) -> None:
+    turns = run.get('turns')
+    if not isinstance(turns, list) or len(turns) != len(TASK_PROMPTS) \
+            or any(not isinstance(turn, dict) for turn in turns):
+        return
+    computed_checks, turn_errors = _recompute_turn_checks(turns)
+    for error in turn_errors:
+        errors.append(f'{label}:turn_evidence_{error}')
+    usage_total = _usage_total(turns)
+    computed_checks['usageReported'] = usage_total is not None
+    reported_usage = run.get('usage')
+    reported_turns = reported_usage.get('turns') if isinstance(reported_usage, dict) else None
+    reported_total = reported_usage.get('total') if isinstance(reported_usage, dict) else None
+    if not isinstance(reported_usage, dict) or not isinstance(reported_turns, list) \
+            or len(reported_turns) != len(turns):
+        errors.append(f'{label}:usage_mismatch')
+    else:
+        for index, (entry, turn) in enumerate(zip(reported_turns, turns)):
+            if not isinstance(entry, dict) or entry.get('turn') != turn.get('turn') \
+                    or entry.get('usage') != turn.get('usage'):
+                errors.append(f'{label}:usage_mismatch')
+        if usage_total is None or not isinstance(reported_total, dict) \
+                or any(reported_total.get(key) != value
+                       for key, value in usage_total.items()):
+            errors.append(f'{label}:usage_total_mismatch')
+    compaction_report = run.get('compaction')
+    events = compaction_report.get('events') if isinstance(compaction_report, dict) else None
+    if not isinstance(events, list) or any(not isinstance(event, dict) for event in events):
+        errors.append(f'{label}:compaction_events_invalid')
+        computed_report = None
+    else:
+        computed_report = compaction.compaction_report(events)
+        expected = {
+            'localCompactionCount': computed_report['localCompactionCount'],
+            'harnessCompactionCount': computed_report['compactionCount'],
+            'totalCompactionCount': computed_report['totalCompactionCount'],
+            'sessionRebuildCount': computed_report['sessionRebuildCount'],
+        }
+        if not isinstance(compaction_report, dict) or any(
+                compaction_report.get(key) != value for key, value in expected.items()):
+            errors.append(f'{label}:compaction_counts_mismatch')
+    if computed_report is not None:
+        computed_checks['compactionObserved'] = computed_report['totalCompactionCount'] >= 1
+        computed_checks['noCompactionObserved'] = computed_report['totalCompactionCount'] == 0
+    computed_completed = all(
+        turn.get('completed') is True and turn.get('markerPresent') is True
+        for turn in turns)
+    computed_rate = round(sum(
+        1 for turn in turns
+        if turn.get('completed') is True and turn.get('markerPresent') is True) / len(turns), 4)
+    if run.get('completed') is not computed_completed \
+            or run.get('completionRate') != computed_rate:
+        errors.append(f'{label}:completion_mismatch')
+    quality = run.get('quality')
+    checks = quality.get('checks') if isinstance(quality, dict) else None
+    if not isinstance(quality, dict) or quality.get('allPassed') is not True \
+            or not isinstance(checks, dict) \
+            or any(checks.get(key) is not True for key in required_checks) \
+            or any(value is not True for value in checks.values()) \
+            or any(checks.get(key) is not computed_checks.get(key)
+                   for key in required_checks):
+        errors.append(f'{label}:quality_failed')
+
+
 def _validate_provider_runs(runs: list, expected_variables_digest: str | None,
                             required_checks: tuple[str, ...], errors: list[str], *,
                             baseline: bool = False) -> None:
@@ -984,7 +1110,8 @@ def _validate_provider_runs(runs: list, expected_variables_digest: str | None,
         if baseline:
             if not isinstance(compaction_report, dict) or total_compactions != 0 \
                     or int(compaction_report.get('localCompactionCount') or 0) != 0 \
-                    or int(compaction_report.get('harnessCompactionCount') or 0) != 0:
+                    or int(compaction_report.get('harnessCompactionCount') or 0) != 0 \
+                    or int(compaction_report.get('sessionRebuildCount') or 0) != 0:
                 errors.append(f'{label}:compaction_observed')
         elif not isinstance(compaction_report, dict) or total_compactions < 1:
             errors.append(f'{label}:zero_compaction')
@@ -1010,6 +1137,7 @@ def _validate_provider_runs(runs: list, expected_variables_digest: str | None,
             errors.append(f'{label}:raw_trace_hash_invalid')
         if _contains_raw_trace(run):
             errors.append(f'{label}:raw_trace_embedded')
+        _validate_provider_run_evidence(run, label, required_checks, errors)
 
 def validate_receipt(receipt: object) -> list[str]:
     if not isinstance(receipt, dict):

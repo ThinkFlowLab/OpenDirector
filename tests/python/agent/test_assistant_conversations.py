@@ -3150,6 +3150,7 @@ def test_local_compaction_summary_does_not_resurrect_deleted_memory(assistant, m
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     root = _memory_project(client, f'Memory Compaction Delete {uuid4().hex[:8]}')
     path = root + '/assistant'
     directory, pid = _memory_directory(tmp_path, root)
@@ -3239,6 +3240,7 @@ def test_local_compaction_summary_write_failure_after_asset_delete_keeps_tombsto
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '150')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '250')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     monkeypatch.setattr(
         agent.Conversations, 'append_summary',
         lambda *args, **kwargs: (_ for _ in ()).throw(OSError('disk full during summary write')))

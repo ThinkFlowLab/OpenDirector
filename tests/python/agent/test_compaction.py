@@ -1436,6 +1436,7 @@ def test_api_records_local_compaction_timing_trace_and_summary_ref(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     cid = client.get(path).json()['conversationId']
     send_turn(client, path, cid, 'first request ' + 'a' * 600)
     send_turn(client, path, cid, 'second request ' + 'b' * 600)
@@ -1564,6 +1565,7 @@ def test_api_summary_write_failure_keeps_conversation_and_records_event(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
 
     def fail_summary(*args, **kwargs):
         raise OSError('disk full during summary write')
@@ -1643,6 +1645,7 @@ def test_api_summary_failure_rolls_back_compressed_summary_stats(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
 
     def fail_summary(*args, **kwargs):
         raise OSError('disk full during compressed summary write')
@@ -1713,6 +1716,7 @@ def test_api_summary_failure_records_post_rollback_context_fingerprint(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     fingerprints = []
     captured = []
     resumed = []
@@ -1770,6 +1774,7 @@ def test_api_rejected_summary_rolls_back_selection_and_keeps_native_session(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     cid = client.get(path).json()['conversationId']
     send_turn(client, path, cid, 'first request ' + 'a' * 600)
     send_turn(client, path, cid, 'second request ' + 'b' * 600)
@@ -2328,6 +2333,7 @@ def test_api_local_below_threshold_reuses_native_session_without_rebuild(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '5000')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '1500')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '100000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     sessions = []
 
     async def stream(self, run):
@@ -2423,6 +2429,7 @@ def test_api_summary_write_failure_preserves_non_summary_rebuild_reasons(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     monkeypatch.setattr(
         agent.Conversations, 'append_summary',
         lambda *args, **kwargs: (_ for _ in ()).throw(OSError('disk full during summary write')))
@@ -2472,6 +2479,7 @@ def test_api_redacts_credentials_from_summary_trace_and_provider_request(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     credentials = (
         'sk-synthetic-user-123456789', 'synthetic-api-key-value',
         'synthetic-password', 'sk-synthetic-assistant-987654')
@@ -2512,6 +2520,103 @@ def test_api_redacts_credentials_from_summary_trace_and_provider_request(
     trace_records = [json.loads(line) for line in trace_path.read_text().splitlines() if line]
     assert any(record.get('type') == 'compaction' and record.get('source') == 'local'
                for record in trace_records)
+
+
+def test_harness_compaction_event_evidence_redacts_credentials():
+    tracker = compaction.CompactionTracker()
+    tracker.observe('pi', {
+        'type': 'compaction_start',
+        'reason': 'threshold api_key=sk-harness-reason-123456',
+        'tokensBefore': 50000,
+    })
+    tracker.observe('pi', {
+        'type': 'compaction_end',
+        'reason': 'threshold',
+        'firstKeptEntryId': 'entry-1',
+        'aborted': False,
+        'errorMessage': 'password: harness-error-secret',
+    })
+    rendered = json.dumps(tracker.events, ensure_ascii=False)
+    assert 'sk-harness-reason-123456' not in rendered
+    assert 'harness-error-secret' not in rendered
+    assert '[REDACTED]' in rendered
+    assert all('sk-harness-reason-123456' not in json.dumps(event.get('evidence'))
+               for event in tracker.events)
+
+
+def test_rendered_retained_current_and_legacy_tombstones_redact_credentials(tmp_path):
+    history = []
+    for index in range(5):
+        history.append(message(
+            'user',
+            f'request {index} token: sk-retained-user-{index}23456',
+            message_id=f'user-{index}',
+            attachments=[{'id': f'asset-{index}', 'name': f'token: sk-legacy-asset-{index}23456',
+                          'assetRef': {'assetId': f'asset-{index}', 'revision': 1,
+                                       'fingerprint': 'sha256:' + 'a' * 64, 'kind': 'image'}}],
+            turnReferences=[{'id': f'ref-{index}', 'name': f'password: legacy-ref-secret-{index}',
+                             'asset': {'assetId': 'missing', 'revision': 1,
+                                       'fingerprint': 'sha256:' + 'b' * 64, 'kind': 'image'}}]))
+        history.append(message(
+            'assistant',
+            f'reply {index} Authorization: Bearer sk-retained-reply-{index}23456',
+            message_id=f'reply-{index}',
+            tools=[{'id': f'tool-{index}', 'name': 'run',
+                    'arguments': {'apiKey': f'sk-tool-argument-{index}23456'},
+                    'result': f'secret=tool-result-secret-{index}', 'status': 'complete'}]))
+    history.append(message(
+        'user', 'current api_key=sk-current-request-123456', message_id='current'))
+    config = compaction.CompactionConfig(mode='local', buffer_tokens=1, keep_tokens=50,
+                                         effective_window_tokens=10_000)
+    selection = select_context(
+        history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[valid_summary(throughTurnId='user-0', turnCount=1)],
+        compaction=config)
+    rendered = json.dumps([item['content'] for item in selection.messages], ensure_ascii=False)
+    summary = json.dumps(selection.summary, ensure_ascii=False)
+    for index in range(5):
+        for secret in (f'sk-retained-user-{index}23456',
+                       f'sk-retained-reply-{index}23456',
+                       f'sk-legacy-asset-{index}23456',
+                       f'legacy-ref-secret-{index}',
+                       f'sk-tool-argument-{index}23456',
+                       f'tool-result-secret-{index}'):
+            assert secret not in rendered
+            assert secret not in summary
+    assert 'sk-current-request-123456' not in rendered
+    assert '[REDACTED]' in rendered
+    assert compaction.summary_problem(selection.summary) is None
+    off = compaction.CompactionConfig(mode='off', buffer_tokens=1, keep_tokens=0,
+                                      effective_window_tokens=100)
+    rolled_back = select_context(
+        history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[selection.summary], compaction=off)
+    rolled_text = json.dumps(
+        [item['content'] for item in rolled_back.messages]
+        + [rolled_back.summary], ensure_ascii=False)
+    for marker in ('sk-current-request-123456', 'sk-legacy-asset-0', 'legacy-ref-secret-0'):
+        assert marker not in rolled_text
+
+
+def test_compaction_config_fails_closed_without_output_reserve():
+    unknown = compaction.compaction_config({
+        'OPENDIRECTOR_COMPACTION_MODE': 'local',
+        'OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS': '10000',
+    })
+    assert unknown.mode == 'off'
+    assert unknown.requested_mode == 'local'
+    assert unknown.fail_closed_reason == 'output_reserve_unknown'
+    assert unknown.output_reserve_known is False
+    known = compaction.compaction_config({
+        'OPENDIRECTOR_COMPACTION_MODE': 'local',
+        'OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS': '10000',
+        'OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS': '0',
+    })
+    assert known.mode == 'local'
+    assert known.output_reserve_known is True
+    assert known.fail_closed_reason is None
 
 
 def test_issue_582_deterministic_acceptance_receipt(tmp_path, monkeypatch):
