@@ -151,12 +151,12 @@ class GenerationProviders(VolcengineGeneration):
         if kind == 'video' and config.get('protocol') != 'vllm_omni':
             raise ProjectError('视频模型请选择 vLLM-Omni 视频接口。')
 
-    async def _json(self, client, method, url, config, *, continuation=False, job_id=None, **kwargs):
+    async def _json(self, client, method, url, config, *, continuation=False, **kwargs):
         if kwargs.get('files'):
             kwargs['extensions'] = {'model_parameters': {'fields': kwargs.get('data'), 'file_count': len(kwargs['files'])}}
         async with client.stream(method, url, headers=auth_headers(config), **kwargs) as response:
-            if continuation and response.status_code in (_VIDEO_FAILURE_STATUSES if job_id else {400}):
-                await continuation_rejection(response, 'poll' if job_id else 'submit', (config.get('apiKey', ''),), job_id)
+            if continuation and response.status_code in (_VIDEO_FAILURE_STATUSES if method == 'GET' else {400}):
+                await continuation_rejection(response, 'poll' if method == 'GET' else 'submit', (config.get('apiKey', ''),))
             await checked(response, stage='poll' if method == 'GET' else 'submit', secrets=(config.get('apiKey', ''),))
             data = bytearray()
             async for chunk in response.aiter_bytes():
@@ -356,7 +356,7 @@ class GenerationProviders(VolcengineGeneration):
                     task_url = url + '/' + quote(external_id, safe='')
                     while True:
                         value = await self._retry_read(lambda: self._json(client, 'GET', task_url, config,
-                            continuation=task.get('videoMode') == 'continuation', job_id=external_id))
+                            continuation=task.get('videoMode') == 'continuation'))
                         if value.get('status') == 'completed':
                             stage = 'download'
                             content_url = task_url + '/content'

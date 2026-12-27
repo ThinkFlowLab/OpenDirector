@@ -20,7 +20,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
-from opendirector.integrations.generation_errors import _VIDEO_FAILURE_STATUSES, checked, protocol_failure, provider_failure, transport_failure
+from opendirector.integrations.generation_errors import _VIDEO_FAILURE_STATUSES, checked, polled_task_id, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.reference_inputs import generation_references, references
 from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, bounded, endpoint, retry_poll
 from opendirector.media.async_work import blocking
@@ -110,7 +110,7 @@ def _continuation_failure(stage):
         providerStatus='failed' if stage == 'poll' else None), 409)
 
 
-async def continuation_rejection(response, stage, secrets, job_id=None):
+async def continuation_rejection(response, stage, secrets):
     body = bytearray()
     async for chunk in response.aiter_bytes():
         body.extend(chunk[:max(0, 65536 - len(body))])
@@ -120,11 +120,13 @@ async def continuation_rejection(response, stage, secrets, job_id=None):
         value = json.loads(body)
     except (ValueError, UnicodeError):
         value = None
-    polled = job_id is None or isinstance(value, dict) and (
-        value.get('object'), value.get('id'), value.get('status')) == ('video', job_id, 'failed')
-    raise _continuation_failure(stage) if polled and _missing_latents(value) else provider_failure(
-        value, stage=stage, headers=response.headers, http_status=response.status_code, secrets=secrets,
-        expected_task_id=job_id)
+    if stage == 'poll':
+        failure = provider_failure(value, stage=stage, headers=response.headers, http_status=response.status_code,
+            secrets=secrets, expected_task_id=polled_task_id(response, stage, secrets))
+        if failure.details.providerStatus != 'failed' or not _missing_latents(value):
+            raise failure
+    raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
+        value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
 
 
 async def download_omni_video(response, cache, *, secrets=()):
@@ -218,7 +220,7 @@ class VllmOmniGeneration:
                 async def read_status():
                     async with client.stream('GET', url, headers=headers) as response:
                         if response.status_code in _VIDEO_FAILURE_STATUSES and task.get('videoMode') == 'continuation':
-                            await continuation_rejection(response, stage, secrets, external_id)
+                            await continuation_rejection(response, stage, secrets)
                         return json.loads(await bounded(response, stage=stage, secrets=secrets)), response.status_code
                 while True:
                     value, status_code = await retry_poll(read_status, self.retry_delays)

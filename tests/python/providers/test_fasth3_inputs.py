@@ -561,11 +561,29 @@ def check_a_clip_the_service_no_longer_holds_is_explained(answer):
         run(store, task, handle)
 
 
-def failed_job(status, message):
+def failed_job(status, message, job='video_gen_2'):
     if status == 200:
         return httpx.Response(200, json={'status': 'failed', 'error': {'message': message}})
-    return httpx.Response(status, json={'id': 'video_gen_2', 'object': 'video', 'status': 'failed',
+    return httpx.Response(status, json={'id': job, 'object': 'video', 'status': 'failed',
                                         'error': {'code': status, 'message': message}})
+
+
+def fasth3_failure(mode, stage, answer, job='video_gen_2'):
+    store, task = fixture(SOURCE_JOB)
+    task['videoMode'] = mode
+
+    def handle(request):
+        if request.method == 'POST' and stage == 'submit':
+            return answer
+        return httpx.Response(200, json={'id': job}) if request.method == 'POST' else answer
+
+    async def submitted(value):
+        assert value == job
+
+    provider = GenerationProviders(store, httpx.MockTransport(handle), poll_interval=0, retry_delays=(0, 0))
+    with pytest.raises(GenerationError) as failure:
+        asyncio.run(provider.generate(CONFIG, task, submitted))
+    return failure.value.details
 
 
 def test_only_a_missing_continuation_source_is_reported_as_a_lost_cache():
@@ -579,21 +597,15 @@ def test_only_a_missing_continuation_source_is_reported_as_a_lost_cache():
     ]:
         for mode, stage, status in [('continuation', 'submit', 400)] + [
                 (mode, 'poll', status) for mode in ('continuation', 'reference') for status in (400, 500, 200)]:
-            store, task = fixture(SOURCE_JOB)
-            task['videoMode'] = mode
             answer = httpx.Response(400, json={'detail': message}) if stage == 'submit' else failed_job(status, message)
-
-            def handle(request, stage=stage, answer=answer):
-                if request.method == 'POST' and stage == 'submit':
-                    return answer
-                return httpx.Response(200, json={'id': 'video_gen_2'}) if request.method == 'POST' else answer
-
-            with pytest.raises(GenerationError) as failure:
-                run(store, task, handle)
-            details = failure.value.details
+            details = fasth3_failure(mode, stage, answer)
             lost = missing and mode == 'continuation'
             assert ('接续缓存' in details.message) is lost and details.stage == stage, (mode, stage, status, message)
             assert details.providerStatus == (None if stage == 'submit' else 'failed'), (mode, stage, status, message)
+        for status in (400, 500):
+            continuation, reference = (fasth3_failure(mode, 'poll', failed_job(status, message, job='job~odd'), job='job~odd')
+                                       for mode in ('continuation', 'reference'))
+            assert continuation == reference and continuation.providerStatus is None, (status, message)
 
 
 # Fasth3 video edit

@@ -168,6 +168,11 @@ async def checked(response, *, stage, secrets=()):
         value = json.loads(body)
     except (ValueError, UnicodeError):
         value = None
+    raise provider_failure(value, stage=stage, headers=response.headers,
+        http_status=response.status_code, secrets=secrets, expected_task_id=polled_task_id(response, stage, secrets))
+
+
+def polled_task_id(response, stage, secrets=()):
     expected_task_id = None
     if stage == 'poll' and response.status_code in _VIDEO_FAILURE_STATUSES:
         try:
@@ -176,8 +181,7 @@ async def checked(response, *, stage, secrets=()):
             match = None
         if match:
             expected_task_id = _identifier(unquote(match[1]), 200, secrets)
-    raise provider_failure(value, stage=stage, headers=response.headers,
-        http_status=response.status_code, secrets=secrets, expected_task_id=expected_task_id)
+    return expected_task_id
 
 
 def transport_failure(stage, *, timeout=False, status=None, kind=None):

@@ -260,7 +260,7 @@ def failed_video(status, message, job='video_gen_2'):
                                         'error': {'code': status, 'message': message}})
 
 
-def h3_failure(monkeypatch, mode, stage, answer):
+def h3_failure(monkeypatch, mode, stage, answer, job='video_gen_2'):
     monkeypatch.setattr('opendirector.integrations.vllm_omni.generation_references',
                         lambda *args: prepared(continue_from='video_gen_1' if mode == 'continuation' else None, size=(1344, 768)))
 
@@ -268,11 +268,11 @@ def h3_failure(monkeypatch, mode, stage, answer):
         if request.method == 'POST' and stage == 'submit':
             return answer
         if request.method == 'POST':
-            return httpx.Response(200, json={'id': 'video_gen_2', 'object': 'video', 'status': 'queued'})
+            return httpx.Response(200, json={'id': job, 'object': 'video', 'status': 'queued'})
         return answer
 
     async def submitted(external_id):
-        assert external_id == 'video_gen_2'
+        assert external_id == job
 
     adapter = VllmOmniGeneration(None, httpx.MockTransport(handle), poll_interval=0, retry_delays=(0, 0))
     with pytest.raises(GenerationError) as failure:
@@ -308,6 +308,11 @@ def test_only_missing_latents_report_a_lost_continuation_cache(monkeypatch):
                                  (httpx.Response(500, json={'error': {'code': 500, 'message': message}}), 'temporary')]:
             details = h3_failure(monkeypatch, 'continuation', 'poll', answer)
             assert (details.category, details.providerStatus) == (category, None) and '接续缓存' not in details.message, message
+    for message in LOST_SOURCE_TEXTS + OTHER_CONTINUATION_TEXTS:
+        for status in (400, 500):
+            continuation, first_frame = (h3_failure(monkeypatch, mode, 'poll', failed_video(status, message, job='job~odd'), job='job~odd')
+                                         for mode in ('continuation', 'first_frame'))
+            assert continuation == first_frame and continuation.providerStatus is None, (status, message)
 
 
 def test_fasth3_preflight_checks_imported_reference_image_geometry(tmp_path_factory):
