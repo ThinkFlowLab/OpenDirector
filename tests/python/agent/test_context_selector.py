@@ -782,3 +782,8 @@ def test_issue_581_context_selector_acceptance_receipt():
         'shrunk_recent',
         'compressed_summary',
     ]
+    summary_ids = {
+        (item['summaryRef']['throughTurnId'], item['summaryRef']['id'])
+        for item in receipt['scenarios'].values()
+    }
+    assert len(summary_ids) == len({turn for turn, _ in summary_ids}) == 3

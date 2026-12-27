@@ -137,9 +137,9 @@
         "user-199"
       ],
       "strategy": "summary",
-      "summaryDigest": "sha256:603485abdc6e22ce758feb9641da72bc098dd389ba93283730900da44fba4dea",
+      "summaryDigest": "sha256:3f3e994694d00b72af509b6d79426ab8ec2a72be15a89f92a65b1cbec9f0c533",
       "summaryRef": {
-        "id": "f14296f7-15ca-5b0e-8a9c-66baddda86e2",
+        "id": "e523349a-320b-50e3-8529-d248bac3fc24",
         "throughTurnId": "user-195",
         "turnCount": 196
       },
@@ -221,9 +221,9 @@
       "retainedTurns": 0,
       "retainedUserIds": [],
       "strategy": "compressed_summary",
-      "summaryDigest": "sha256:f04134a0e435f0e5b0ee099a15cebc15f2e77cd596b53cc88dc1750ea95102d6",
+      "summaryDigest": "sha256:2cd18023a9ac7e9b2a03e8e5e1e1f40fe515a759f0477a735eab32d1aa6fe0f1",
       "summaryRef": {
-        "id": "f14296f7-15ca-5b0e-8a9c-66baddda86e2",
+        "id": "77bcfdc0-d6e2-5ce7-9d88-c9ca04c5cb0a",
         "throughTurnId": "user-199",
         "turnCount": 200
       },
@@ -338,9 +338,9 @@
         "user-199"
       ],
       "strategy": "shrunk_recent",
-      "summaryDigest": "sha256:387fa6482ba999496b790a71d5d436f3ec0002c6b7f13bb0255e652602695cd9",
+      "summaryDigest": "sha256:869d85c67d67e724764c58aac0c94a3653650fa0f021df9786487331571f10e7",
       "summaryRef": {
-        "id": "f14296f7-15ca-5b0e-8a9c-66baddda86e2",
+        "id": "653fe70b-d0b4-5fc7-a9e4-3b8c8f573984",
         "throughTurnId": "user-196",
         "turnCount": 197
       },
@@ -465,9 +465,9 @@
         "user-199"
       ],
       "strategy": "folded_tools",
-      "summaryDigest": "sha256:603485abdc6e22ce758feb9641da72bc098dd389ba93283730900da44fba4dea",
+      "summaryDigest": "sha256:3f3e994694d00b72af509b6d79426ab8ec2a72be15a89f92a65b1cbec9f0c533",
       "summaryRef": {
-        "id": "f14296f7-15ca-5b0e-8a9c-66baddda86e2",
+        "id": "e523349a-320b-50e3-8529-d248bac3fc24",
         "throughTurnId": "user-195",
         "turnCount": 196
       },

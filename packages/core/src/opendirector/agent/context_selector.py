@@ -501,9 +501,9 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
              else max(previous_count + len(infos), total_turns))
     seed = conversation_id or UUID(int=0)
     try:
-        through_id = UUID(str(through)) if through else UUID(int=0)
+        through_id = str(UUID(str(through))) if through else str(UUID(int=0))
     except (TypeError, ValueError):
-        through_id = UUID(int=0)
+        through_id = str(through)
     summary_id = str(uuid5(seed, f'summary:{through_id}'))
     stored_sections = {name: '\n'.join(sections[name]) for name in SUMMARY_SECTIONS}
     summary = {
