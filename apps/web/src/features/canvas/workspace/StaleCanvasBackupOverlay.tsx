@@ -8,9 +8,11 @@ export function StaleCanvasBackupOverlay({ onRestore, onDiscard }: {
 }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
+  const restore = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    restore.current?.focus();
     return () => element.close();
   }, []);
   return (
@@ -19,8 +21,10 @@ export function StaleCanvasBackupOverlay({ onRestore, onDiscard }: {
       <h2 id="cw-stale-backup-title">{t("canvas.workspace.draft.staleTitle")}</h2>
       <p>{t("canvas.workspace.draft.staleBody")}</p>
       <div className="cw-stale-backup-actions">
-        <button type="button" data-stale-canvas-discard onClick={onDiscard}>{t("canvas.workspace.draft.discard")}</button>
-        <button type="button" data-stale-canvas-restore onClick={onRestore}>{t("canvas.workspace.draft.restore")}</button>
+        <button type="button" className="cw-stale-backup-restore" data-stale-canvas-restore ref={restore}
+          onClick={onRestore}>{t("canvas.workspace.draft.restore")}</button>
+        <button type="button" className="cw-stale-backup-discard" data-stale-canvas-discard
+          onClick={onDiscard}>{t("canvas.workspace.draft.discard")}</button>
       </div>
     </dialog>
   );

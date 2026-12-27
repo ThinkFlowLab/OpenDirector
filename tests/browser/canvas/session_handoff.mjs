@@ -308,6 +308,45 @@ try {
       await busyAlert.waitFor();
       assert.ok((await busyAlert.innerText()).includes(copy.busy));
       assert.equal(await a.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
+      for (const viewport of [{ width: 1280, height: 840 }, { width: 1320, height: 820 }, { width: 1440, height: 900 }]) {
+        await preview1.page.setViewportSize(viewport);
+        await preview1.page.evaluate(() => new Promise(requestAnimationFrame));
+        const metrics = await preview1.root.evaluate((root) => {
+          const status = root.querySelector(".cw-save-status");
+          const alert = root.querySelector('.cw-project-heading [role="alert"]');
+          const topbar = root.querySelector(".cw-topbar");
+          const statusRect = status.getBoundingClientRect();
+          const alertRect = alert.getBoundingClientRect();
+          const topbarRect = topbar.getBoundingClientRect();
+          return {
+            statusText: status.textContent,
+            statusScrollWidth: status.scrollWidth,
+            statusClientWidth: status.clientWidth,
+            statusVisible: statusRect.width > 0,
+            alertScrollWidth: alert.scrollWidth,
+            alertClientWidth: alert.clientWidth,
+            alertVisible: alertRect.width > 0 && alertRect.height > 0,
+            alertRight: alertRect.right,
+            alertTop: alertRect.top,
+            topbarRight: topbarRect.right,
+            topbarBottom: topbarRect.bottom,
+            viewportWidth: window.innerWidth,
+          };
+        });
+        assert.equal(metrics.statusText, copy.mode);
+        assert.equal(metrics.statusVisible, true,
+          `${locale} @ ${viewport.width}x${viewport.height}: preview mode status must be visible: ${JSON.stringify(metrics)}`);
+        assert.ok(metrics.statusScrollWidth <= metrics.statusClientWidth + 1,
+          `${locale} @ ${viewport.width}x${viewport.height}: preview mode status must not be clipped: ${JSON.stringify(metrics)}`);
+        assert.equal(metrics.alertVisible, true,
+          `${locale} @ ${viewport.width}x${viewport.height}: busy alert must be visible: ${JSON.stringify(metrics)}`);
+        assert.ok(metrics.alertScrollWidth <= metrics.alertClientWidth + 1,
+          `${locale} @ ${viewport.width}x${viewport.height}: busy alert must wrap instead of clipping: ${JSON.stringify(metrics)}`);
+        assert.ok(metrics.alertRight <= metrics.topbarRight + 1 && metrics.alertTop >= 0,
+          `${locale} @ ${viewport.width}x${viewport.height}: busy alert must stay inside the top bar: ${JSON.stringify(metrics)}`);
+      }
+      await preview1.page.setViewportSize({ width: 1280, height: 840 });
+      await preview1.page.evaluate(() => new Promise(requestAnimationFrame));
       await a.locator(".cw-toast").filter({ hasText: copy.keptBusy }).waitFor();
       await a.mouse.up();
       await until(() => a.getByTestId("canvas-workspace").getAttribute("data-canvas-interacting"),
@@ -672,8 +711,27 @@ try {
           await reloadForPendingStale();
           await expectPendingStale("after second reload");
           const staleDialog = stalePage.locator(".cw-stale-backup");
+          const restoreButton = staleDialog.getByRole("button", { name: copy.restoreBackup });
+          const discardButton = staleDialog.getByRole("button", { name: copy.discardBackup });
+          assert.equal(await restoreButton.evaluate((button) => button === document.activeElement), true,
+            `${locale} ${action}: the safe restore action must receive initial focus`);
+          const buttonStyles = await staleDialog.evaluate((dialog) => {
+            const restore = dialog.querySelector("[data-stale-canvas-restore]");
+            const discard = dialog.querySelector("[data-stale-canvas-discard]");
+            const style = (element) => {
+              const computed = getComputedStyle(element);
+              return { background: computed.backgroundColor, color: computed.color, border: computed.borderTopColor };
+            };
+            return { restore: style(restore), discard: style(discard) };
+          });
+          assert.notDeepEqual(buttonStyles.discard, buttonStyles.restore,
+            `${locale} ${action}: the destructive action must be visually distinct`);
+          await stalePage.keyboard.press("Escape");
+          await stalePage.waitForTimeout(100);
+          assert.equal(await staleDialog.count(), 1,
+            `${locale} ${action}: Escape must not dismiss the pending stale-backup decision`);
           if (action === "restore") {
-            await staleDialog.getByRole("button", { name: copy.restoreBackup }).click();
+            await stalePage.keyboard.press("Enter");
             await staleDialog.waitFor({ state: "hidden" });
             await stalePage.locator(".cw-node-title").filter({ hasText: olderTitle }).waitFor();
             await stalePage.locator(".cw-toast").filter({ hasText: copy.staleBackup }).waitFor();
@@ -690,7 +748,7 @@ try {
               `${locale}: a restored stale backup must not stay pending after reload`);
             assert.equal(await serverTitle(staleItemId), olderTitle);
           } else {
-            await staleDialog.getByRole("button", { name: copy.discardBackup }).click();
+            await discardButton.click();
             await staleDialog.waitFor({ state: "hidden" });
             await stalePage.waitForTimeout(1200);
             assert.equal(commandPosts, 0, `${locale}: discarding the stale backup must not save anything`);

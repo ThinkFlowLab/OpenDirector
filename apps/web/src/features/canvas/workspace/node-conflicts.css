@@ -57,3 +57,15 @@
   gap: 10px;
 }
 .cw-stale-backup-actions button { margin: 0; }
+.cw-stale-backup-actions .cw-stale-backup-discard {
+  background: transparent;
+  color: #f3a3a3;
+  border: 1px solid #f3a3a355;
+}
+.cw-stale-backup-actions .cw-stale-backup-discard:hover {
+  background: #f3a3a31a;
+}
+.cw-stale-backup-actions .cw-stale-backup-restore:focus-visible {
+  outline: 2px solid #75daca;
+  outline-offset: 2px;
+}
