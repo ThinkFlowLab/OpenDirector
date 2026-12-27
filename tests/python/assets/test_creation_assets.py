@@ -656,6 +656,65 @@ def test_spreadsheet_upload_validates_before_registration(api):
             assert projects.snapshot(project_id).assets == ()
 
 
+def test_csv_page_boundaries_and_revision(api, tmp_path_factory):
+    client, base, projects, pid = api
+    data = ('id,note\r\n' + '07,\r\n' * 98 + '07,"早,安\r\n灯"\r\n07,tail').encode('utf-8-sig')
+    _, _, aid = api_upload(client, base, data=data, name='list.CSV')
+    _, _, other = api_upload(client, base, data=b'other\n' * 101, name='other.csv')
+    url = f'{base}/assets/{aid}/text'
+    before = projects.snapshot(pid)
+    first = client.get(url, params={'csvPage': 'first'}).json()
+    assert first['records'][-1] == dict(startLine=100, endLine=101, fields=['07', '早,安\r\n灯'])
+    cursor = first['nextCursor']
+    last = client.get(url, params={'csvPage': cursor}).json()
+    assert last == dict(startRecord=101, endRecord=101, totalRecords=101, nextCursor=None,
+                        records=[dict(startLine=102, endLine=102, fields=['07', 'tail'])])
+    assert first['records'] + last['records'] == client.get(url).json()['records']
+    for target, token in [(url.replace(aid, other), cursor), (url, 'bad'), (url, ''), (url, cursor + '0')]:
+        error = client.get(target, params={'csvPage': token}, headers={'Accept-Language': 'en-US'})
+        assert error.status_code == 422 and error.json()['code'] == 'csv_cursor'
+        assert 'first page' in error.json()['detail']
+    assert client.get(url, params={'csvPage': 'first', 'canvas': True}).json()['code'] == 'csv_page_input'
+    assert projects.snapshot(pid) == before
+    with make_api_case(make_storage_case(tmp_path_factory.mktemp('other'))) as (peer, root, store, project):
+        _, _, copy = api_upload(peer, root, data=data, name='list.CSV')
+        original = store.snapshot(project)
+        rejected = peer.get(f'{root}/assets/{copy}/text', params={'csvPage': cursor})
+        assert rejected.status_code == 422 and rejected.json()['code'] == 'csv_cursor'
+        assert store.snapshot(project) == original
+    renamed = client.post(base + '/commands', json=dict(type='asset.updateMetadata', commandId=str(uuid4()),
+        projectId=str(pid), payload=dict(assetId=aid, name='revised.csv'),
+        expectedVersions=[dict(objectType='asset', id=aid, revision=1)]))
+    assert renamed.json()['status'] == 'applied'
+    stale = client.get(url, params={'csvPage': cursor}, headers={'Accept-Language': 'zh-CN'})
+    assert stale.status_code == 422 and '第一页' in stale.json()['detail']
+    fresh = client.get(url, params={'csvPage': 'first'}).json()
+    assert fresh['nextCursor'] != cursor and fresh['records'] == first['records']
+
+
+def test_csv_page_byte_budget_and_invalid_tail(api):
+    client, base, projects, pid = api
+    field = '\\' * 17000
+    _, _, aid = api_upload(client, base, data=(field + '\n' + field).encode(), name='escaped.csv')
+    url = f'{base}/assets/{aid}/text'
+    first = client.get(url, params={'csvPage': 'first'}).json()
+    last = client.get(url, params={'csvPage': first['nextCursor']}).json()
+    for page in [first, last]:
+        assert len(json.dumps(page, ensure_ascii=False).encode()) <= 65536
+        assert [r['fields'] for r in page['records']] == [[field]]
+    assert first['endRecord'] == 1 and last['startRecord'] == 2 and last['nextCursor'] is None
+    for name, data, code in [
+        ('large.csv', b'x' * 65536, 'csv_record_limit'),
+        ('invalid.csv', b'07\n' * 101 + b'"open', 'csv_invalid'),
+        ('plain.txt', b'07', 'csv_page_input'),
+    ]:
+        _, _, aid = api_upload(client, base, data=data, name=name)
+        before = projects.snapshot(pid)
+        error = client.get(f'{base}/assets/{aid}/text', params={'csvPage': 'first'})
+        assert error.json()['code'] == code
+        assert projects.snapshot(pid) == before
+
+
 def test_document_canvas_text_preserves_order_and_literal_cells(api):
     client, base, projects, pid = api
     book = BytesIO()
