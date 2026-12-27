@@ -291,6 +291,7 @@ export function AssistantPanel({
     : null;
   const locked =
     readOnly ||
+    !!chat.draftConflict ||
     browsing ||
     !chat.loaded ||
     chat.adding ||
@@ -1031,6 +1032,31 @@ export function AssistantPanel({
           </div>
         )}
         {readOnly && projectAssetsButton}
+        {chat.draftConflict && (
+          <div className="cw-assistant-error cw-assistant-draft-conflict" role="alert" data-chat-draft-conflict>
+            <span>{t(chat.draftConflictMessage)}</span>
+            <textarea readOnly rows={2} aria-label={t("assistant.draft.local")} value={chat.draftConflict.draft} />
+            {!readOnly && <>
+              <button type="button" data-chat-draft-restore onClick={() => chat.resolveDraft(true)}>
+                {t("assistant.draft.restore")}
+              </button>
+              <button type="button" data-chat-draft-discard onClick={() => chat.resolveDraft(false)}>
+                {t("assistant.draft.discard")}
+              </button>
+            </>}
+          </div>
+        )}
+        {(chat.draftError || chat.memoryOnly) && (
+          <div className="cw-assistant-error" role="alert" data-chat-draft-storage-error={chat.memoryOnly || undefined}>
+            <span>
+              {chat.draftError && t("assistant.error.draft", { detail: chat.draftError })}
+              {chat.memoryOnly && <>{chat.draftError && <br />}{t("assistant.draft.memoryOnly")}</>}
+            </span>
+            {!readOnly && !chat.draftConflict && (
+              <button type="button" onClick={() => void chat.saveDraft()}>{t("assistant.sessions.retry")}</button>
+            )}
+          </div>
+        )}
         {chat.error && (
           <div className="cw-assistant-error" role="alert">
             <span>{chat.error}</span>
@@ -1081,7 +1107,7 @@ export function AssistantPanel({
         <form
           className={`cw-assistant-composer${activeExpandedDecision ? " is-answering-question" : ""}`}
           aria-label={t("assistant.panel.composer")}
-          inert={readOnly}
+          inert={readOnly || !!chat.draftConflict}
           onSubmit={(event) => {
             event.preventDefault();
             submitComposer();

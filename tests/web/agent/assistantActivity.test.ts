@@ -1274,9 +1274,9 @@ test("decision tool errors show the action to take in both locales", () => {
     ["task_waiting_input", "Answer the current question before continuing this task.", "请先回答当前问题，再继续任务。"],
     ["plan_confirmation_required", "Confirm the current plan before modifying the project or starting generation.", "请先确认当前计划，再修改工程或发起生成。"],
     ["project_assistant_busy", "A reply is still running. Wait for it to finish and try again.", "当前回复仍在进行中，请等回复结束后重试。"],
-    ["plan_step_reexecution_required", "Choose which completed steps to keep or run again before revising the plan.", "请先选择哪些已完成的步骤要保留或重新执行，再调整计划。"],
+    ["plan_step_reexecution_required", "Choose which completed steps to keep or run again before adjusting the plan.", "请先选择哪些已完成的步骤要保留或重新执行，再调整计划。"],
     ["plan_revision_stale", "The plan changed. Review the latest version before continuing.", "计划已更新，请查看最新版本后再继续。"],
-    ["continuation_status_unknown", "The previous execution status needs verification and was not resent automatically.", "上一轮请求执行状态待核对，未自动重复发送。"],
+    ["continuation_status_unknown", "The last result is unconfirmed. The request was not resent automatically.", "上次结果未确认，未自动重复发送。"],
   ];
   for (const [code, english, chinese] of cases) {
     setActiveLocale("en-US");
