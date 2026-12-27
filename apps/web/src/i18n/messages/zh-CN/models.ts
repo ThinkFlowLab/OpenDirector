@@ -343,6 +343,8 @@ export const models = {
     "三维人体模型为视频脱模重建人物的姿态和位置，不参与视频生成。",
   "models.service.scoreNote":
     "扒谱模型把参照音乐转成乐谱，供 YuE2 参照生成，本身不生成音频。",
+  "models.service.asrNote":
+    "语音识别模型用于音频转录工具，本身不生成音频。此接口类型需要实现 /audio/transcriptions 的 ASR 服务，而不是 http://127.0.0.1:8000 上的默认 vLLM-Omni 服务。",
   "models.service.videoAdapter": "接口类型",
   "models.service.adapterAuto": "自动识别（推荐）",
   "models.service.adapterFastH3": "H3 多模态接口",
@@ -360,6 +362,8 @@ export const models = {
   "models.service.saving": "保存中…",
   "models.service.cancel": "取消",
   "models.service.advancedConnection": "高级连接设置",
+  "models.service.stage": "接口类型",
+  "models.service.stageEndpoints": "接口路径：{paths}",
   "models.service.existingConnections": "已有相同地址的连接",
   "models.service.reuseConnection": "复用已保存连接 · {model}",
   "models.service.reuseHint": "不复用则保存为独立连接。",

@@ -359,6 +359,8 @@ export const models = {
     "3D body models reconstruct people's poses and positions for video blockout; they do not generate video.",
   "models.service.scoreNote":
     "Transcription models convert reference music into a score for YuE2 reference generation; they do not generate audio themselves.",
+  "models.service.asrNote":
+    "Speech recognition models are used by audio transcription tools; they do not generate audio themselves. This stage requires an ASR server that implements /audio/transcriptions, not the default vLLM-Omni server at http://127.0.0.1:8000.",
   "models.service.videoAdapter": "Interface type",
   "models.service.adapterAuto": "Automatic (recommended)",
   "models.service.adapterFastH3": "H3 multimodal",
@@ -382,6 +384,8 @@ export const models = {
   "models.service.saving": "Saving…",
   "models.service.cancel": "Cancel",
   "models.service.advancedConnection": "Advanced connection settings",
+  "models.service.stage": "Stage",
+  "models.service.stageEndpoints": "Endpoints: {paths}",
   "models.service.existingConnections":
     "Connections with the same address",
   "models.service.reuseConnection": "Reuse saved connection · {model}",
