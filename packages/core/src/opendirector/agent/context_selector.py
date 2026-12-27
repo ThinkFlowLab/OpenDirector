@@ -859,9 +859,7 @@ def _summary_mandatory_map(mandatory: object, *, scope: dict | None = None) -> d
     if isinstance(raw_checkpoints, list):
         for item in raw_checkpoints:
             checkpoint = compaction_runtime.normalize_checkpoint(item)
-            if checkpoint is None:
-                continue
-            if scope is not None and not compaction_runtime.checkpoint_scope_matches(checkpoint, scope):
+            if checkpoint is None or not compaction_runtime.checkpoint_scope_matches(checkpoint, scope):
                 continue
             line = compaction_runtime.checkpoint_line(checkpoint)
             if line not in checkpoint_lines:
@@ -1494,6 +1492,12 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                           'shrunk_recent' if dropped_recent
                           else ('current_only' if note_turns else 'full'), tombstones, recent_tombstones)
         degradation.append('dropped_state')
+    fallback_tombstones = (
+        sum(1 for line in mandatory_fallback.splitlines()
+            if line.startswith('tombstone '))
+        if mandatory_fallback else 0)
+    bare_tags = ([('summary', 0)] if mandatory_fallback else []) + [
+        ('current', current_refs_bytes)]
     bare_messages = ([{'role': 'system', 'content': mandatory_fallback}]
                      if mandatory_fallback else []) + [current_message]
     note_turns = len(summary_turns) + dropped_recent
@@ -1514,7 +1518,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             return finish(messages, tags, strategy, tombstones, recent_tombstones)
     estimate = estimate_context(bare_messages)
     total_bytes = estimate.bytes + system_bytes
-    layers, _ = _layer_stats(bare_messages, [('current', current_refs_bytes)], system_bytes)
+    layers, _ = _layer_stats(bare_messages, bare_tags, system_bytes)
     rebuild_reasons = []
     if basis_invalidated:
         rebuild_reasons.append('basis_invalidated')
@@ -1541,7 +1545,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         'recentTurns': 0,
         'summaryTurns': len(summary_turns) + dropped_recent,
         'summaryRef': None,
-        'tombstones': len(current_tombstones),
+        'tombstones': len(current_tombstones) + fallback_tombstones,
         'compaction': compaction_stats(),
         'compactionEvents': [dict(event) for event in events],
         'rebuildReasons': rebuild_reasons,

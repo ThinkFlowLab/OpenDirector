@@ -2476,6 +2476,45 @@ def test_high_cardinality_mandatory_facts_are_uncapped_and_fail_whole_lines(tmp_
     assert not any(event.get('phase') in {'compacted', 'fallback'}
                    or event.get('type') == 'session.rebuild'
                    for event in stats.get('compactionEvents', []))
+    assert sum(layer['bytes'] for layer in stats['layers'].values()) == (
+        stats['bytes'] + stats['systemBytes'] - 4)
+
+
+def test_mandatory_fallback_budget_failure_stats_include_ledger_and_tombstones(tmp_path):
+    veto = '不要删除主分支 ' + 'v' * 40
+    tombstone = 'tombstone asset-9 [asset-9]: asset_missing'
+    t0_user = message('user', veto, message_id='s0')
+    t0_assistant = message('assistant', 'first reply', message_id='sa0')
+    t1_user = message('user', 'request 1 ' + 'u' * 300, message_id='s1')
+    t1_assistant = message('assistant', 'reply 1 ' + 'a' * 300, message_id='sa1')
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=10_000)
+    first = select_context(
+        [t0_user, t0_assistant, t1_user, t1_assistant,
+         message('user', 'second request', message_id='s2')],
+        snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        conversation_id=uuid4(), compaction=config)
+    assert first.summary is not None
+    assert veto in first.summary['mandatory']['vetoes']
+    prior = first.summary
+    prior['mandatory']['tombstones'] = [tombstone]
+    with pytest.raises(context_selector.ContextBudgetError) as tight:
+        select_context(
+            [t0_user, t0_assistant, t1_user, t1_assistant,
+             message('user', 'second request', message_id='s2'),
+             message('assistant', 'second reply', message_id='sa2'),
+             message('user', 'current', message_id='current')],
+            snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+            preferences=None, runtime='deepseek', budget=SYSTEM_BYTES + 40,
+            prior_summaries=[prior], conversation_id=uuid4(), compaction=config)
+    stats = tight.value.stats
+    assert 'mandatory_summary_exceeded' in stats['degradation']
+    assert stats['layers']['summary']['bytes'] > 0
+    assert stats['layers']['current']['bytes'] > 0
+    assert sum(layer['bytes'] for layer in stats['layers'].values()) == (
+        stats['bytes'] + stats['systemBytes'] - 4)
+    assert stats['tombstones'] == 1
 
 
 def test_api_local_below_threshold_reuses_native_session_without_rebuild(

@@ -140,9 +140,10 @@ Fake Pi harness receipt:
 - A summary build or validation failure, API summary write failure, or rejected summary
   preserves the prior mandatory ledger instead of dropping it with the rolling summary; an
   older user veto outside retained turns remains in rendered context as a mandatory summary
-  ledger with no rolling summary checkpoint. Regression tests cover the selector
-  build-failure/validation-failure paths and the API write-failure/rejection paths, including
-  no persisted summary write and no local compaction count on rollback.
+  ledger with no rolling summary checkpoint. Tight-budget failure stats preserve distinct
+  summary-ledger and current layers and include fallback ledger tombstones. Regression tests
+  cover the selector build-failure/validation-failure paths and the API write-failure/rejection
+  paths, including no persisted summary write and no local compaction count on rollback.
 - Native sessions below the local threshold are reused without rebuild; local mode recomputes
   effective window, output reserve, buffer and keep from the selected model configuration and
   switches behavior when the model changes.
