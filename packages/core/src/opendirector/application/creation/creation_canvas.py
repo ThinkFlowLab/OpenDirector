@@ -137,8 +137,7 @@ def resolve_reference(snapshot, reference, upstream=None):
                            *(([(doc.data.voice, 'voice')]) if doc.data.voice else [])]
         else:
             upstream_asset = (upstream or {}).get(item.id)
-            asset = (next((a for a in snapshot.assets if a.id == upstream_asset.assetId), None) if upstream_asset
-                     else current_asset(snapshot, item))
+            asset = assets.get(upstream_asset.assetId) if upstream_asset else current_asset(snapshot, item)
             if asset:
                 sources = [(asset_ref(asset), None)]
     if not sources:

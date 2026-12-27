@@ -905,20 +905,21 @@ class CreationGeneration(GenerationRuntime):
             return self.pipelines.media_scope(command)
         raise ProjectError('无效的任务命令。', 400, code='invalid_input')
 
-    def media_scope(self, command, *, snapshot=None, retained=()):
+    def media_scope(self, command, *, snapshot=None, retained=(), upstream_jobs=()):
         snapshot = snapshot or self.projects.snapshot(command.projectId)
         if command.payload.sourceDraftJobId:
             return None
-        return self.spec_media_scope(snapshot, command.payload.specId, retained=retained)
+        return self.spec_media_scope(snapshot, command.payload.specId, retained=retained,
+                                     upstream=upstream_results(snapshot, command.payload.specId, upstream_jobs))
 
-    def spec_media_scope(self, snapshot, spec_id, *, retained=(), excluded_ids=frozenset()):
+    def spec_media_scope(self, snapshot, spec_id, *, retained=(), excluded_ids=frozenset(), upstream=None):
         spec = next((s for s in snapshot.generationSpecs if s.id == spec_id), None)
         if not spec or not spec.modelConfigId:
             return None
         config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
                                       require_running=True)
         public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
-        resolved = resolved_inputs(snapshot, spec.id, public.inputRules, excluded_ids=excluded_ids)
+        resolved = resolved_inputs(snapshot, spec.id, public.inputRules, excluded_ids=excluded_ids, upstream=upstream)
         return self._media_scope(snapshot, config, resolved, spec=spec, retained=retained)
 
     def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple, *, active_harness=None, harness_model=None) -> dict:
@@ -1271,6 +1272,7 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
+            upstream = upstream_results(before, command.payload.specId, upstream_jobs)
             for slot in range(count):
                 config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
                     intermediate,
@@ -1295,7 +1297,7 @@ class CreationGeneration(GenerationRuntime):
                     check_availability=capability_identity is not None,
                     wrap_provider_validate=False,
                     run_prepare_inputs=run_prepare_inputs,
-                    upstream=upstream_results(before, command.payload.specId, upstream_jobs),
+                    upstream=upstream,
                 )
                 job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
                 if job.inputSnapshot.model.protocol == HARNESS_PROTOCOL:
@@ -1312,7 +1314,7 @@ class CreationGeneration(GenerationRuntime):
         if (initial.references or retained_media) and not command.payload.sourceDraftJobId:
             retained = retained_media['inputs'] if retained_media else ()
             try:
-                scope = self.media_scope(command, snapshot=initial, retained=retained)
+                scope = self.media_scope(command, snapshot=initial, retained=retained, upstream_jobs=upstream_jobs)
             except (ContractError, ValueError):
                 scope = None
             except ProjectError as error:
@@ -1326,7 +1328,8 @@ class CreationGeneration(GenerationRuntime):
                 if source in {'agent', 'ui'}:
                     self.projects.verify_session(command.projectId, session)
                 def same_config():
-                    return scope == self.media_scope(command, snapshot=initial, retained=retained)
+                    return scope == self.media_scope(command, snapshot=initial, retained=retained,
+                                                     upstream_jobs=upstream_jobs)
                 return self.media_inputs.freeze(
                     initial, scope, command, session, accept, same_config, source,
                     preflight=lambda state: accept(state, run_prepare_inputs=False),
