@@ -145,7 +145,16 @@
         </figcaption>
       </figure>
     </div>
-    <div class="reel" aria-hidden="true">{{reel}}</div>
+    <section class="reel" data-reveal>
+      <div class="reel-head">
+        <h2 id="reel-heading">{{reelTitle}}</h2>
+        <button type="button" aria-describedby="reel-heading" hidden>{{reelPause}}</button>
+      </div>
+      <div class="reel-film" role="region" aria-labelledby="reel-heading" tabindex="0">
+        <ol>{{reel}}
+        </ol>
+      </div>
+    </section>
 
     <section class="shell section promo" id="promo" aria-labelledby="promo-heading">
       <div class="section-head" data-reveal>

@@ -112,6 +112,51 @@ if (!reducedMotion.matches && "IntersectionObserver" in window) {
   reducedMotion.addEventListener("change", () => document.documentElement.classList.remove("reveal"));
 }
 
+const reel = document.querySelector(".reel-film");
+const reelSteps = [...reel.querySelectorAll("li")];
+const reelMotion = reel.querySelector("video");
+const reelToggle = document.querySelector(".reel-head button");
+let reelTimer;
+let reelVisible = false;
+let reelHeld = false;
+let reelPaused = false;
+
+function advanceReel() {
+  const atEnd = reel.scrollLeft >= reel.scrollWidth - reel.clientWidth - 8;
+  const offsets = reelSteps.map(step => step.offsetLeft - reelSteps[0].offsetLeft);
+  const left = atEnd ? 0 : offsets.find(offset => offset > reel.scrollLeft + 8);
+  reel.scrollTo({ left, behavior: "smooth" });
+}
+
+function runReel() {
+  clearInterval(reelTimer);
+  reelToggle.hidden = reducedMotion.matches;
+  if (reelPaused || reducedMotion.matches || !reelVisible || document.hidden) reelMotion.pause();
+  else reelMotion.play().catch(() => {});
+  if (reelPaused || reelHeld || reducedMotion.matches || !reelVisible || document.hidden || reel.matches(":focus-visible")) return;
+  reelTimer = setInterval(advanceReel, 2600);
+}
+
+for (const [type, held] of [["pointerenter", true], ["pointerleave", false], ["pointercancel", false]]) {
+  reel.addEventListener(type, () => {
+    reelHeld = held;
+    runReel();
+  });
+}
+reel.addEventListener("focus", runReel);
+reel.addEventListener("blur", runReel);
+reelToggle.addEventListener("click", () => {
+  reelPaused = !reelPaused;
+  reelToggle.textContent = reelPaused ? copy.reelPlay : copy.reelPause;
+  runReel();
+});
+new IntersectionObserver(([entry]) => {
+  reelVisible = entry.isIntersecting;
+  runReel();
+}, { threshold: .5 }).observe(reel);
+document.addEventListener("visibilitychange", runReel);
+reducedMotion.addEventListener("change", runReel);
+
 const guideLink = document.querySelector(".guide-link");
 const guideImage = guideLink?.querySelector(".guide-preview");
 function placeGuideImage() {

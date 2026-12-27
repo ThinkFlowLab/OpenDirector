@@ -52,10 +52,27 @@ function icon(name) {
   return `<span class="icon">${icons[name]}</span>`;
 }
 
-function renderReel(items) {
-  const cells = items.map((item, index) =>
-    `<span class="reel-item"><i>${String(index + 1).padStart(2, "0")}</i>${escapeHtml(item)}</span>`).join("");
-  return `<div class="reel-set">${cells}</div><div class="reel-set">${cells}</div>`;
+function renderReel(copy, siteRoot) {
+  const image = name => `<img src="${siteRoot}reel/${name}.jpg" alt="" width="800" height="450" loading="lazy">`;
+  const clips = ["shot", "clip-1", "clip-2", "clip-3", "clip-4"].map(image).join("");
+  const frames = [
+    ["script", `<p>${escapeHtml(copy.reelScript)}</p>`],
+    ["storyboard", image("storyboard")],
+    ["generate", image("shot")],
+    ["motion", `<video src="${siteRoot}reel/motion.mp4" poster="${siteRoot}reel/motion.jpg" width="800" height="450" muted loop playsinline preload="none"></video>`],
+    ["timeline", `<span class="reel-clips">${clips}</span><span class="reel-audio"></span><span class="reel-audio"></span>`],
+    ["captions", `${image("caption")}<span>${escapeHtml(copy.reelCaption)}</span>`],
+    ["export", `${image("final")}<svg viewBox="0 0 16 16"><path d="M4 2v12l10-6z"/></svg>`],
+  ];
+  return copy.reel.map(({ title, body }, index) => {
+    const [stage, content] = frames[index];
+    return `
+          <li>
+            <div class="reel-frame reel-${stage}" aria-hidden="true" inert>${content}</div>
+            <h3><span aria-hidden="true">${String(index + 1).padStart(2, "0")}</span>${escapeHtml(title)}</h3>
+            <p>${escapeHtml(body)}</p>
+          </li>`;
+  }).join("");
 }
 
 function renderFeatures(features) {
@@ -164,7 +181,7 @@ export function renderDownloadPage(template, installers, locale = "en-US") {
     tvIcon: icon("tv"),
     headlineHtml: `${escapeHtml(copy.headlineStart)}<em>${escapeHtml(copy.headlineAccent)}</em>${escapeHtml(copy.headlineEnd)}`,
     cloudVideoModels: cloudVideoModels.map(model => `<li>${escapeHtml(model)}</li>`).join(""),
-    reel: renderReel(copy.reel),
+    reel: renderReel(copy, values.siteRoot),
     features: renderFeatures(copy.features),
     motionPoints: copy.motionPoints.map(point => `<li>${escapeHtml(point)}</li>`).join(""),
     newsItems: renderNews(copy, latest, locale),

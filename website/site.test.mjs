@@ -571,6 +571,17 @@ try {
       const backdrop = await page.locator(".hero-backdrop").boundingBox();
       assert.equal(backdrop.x, 0);
       assert.equal(backdrop.width, viewport.width, `${locale.lang} hero image leaves a gap at ${viewport.width}px`);
+      const reel = page.locator(".reel-film");
+      const steps = reel.locator("li");
+      assert.deepEqual(await steps.locator("h3").allTextContents(),
+        messages[locale.lang].reel.map(({ title }, index) => `0${index + 1}${title}`));
+      const film = await reel.boundingBox();
+      assert.equal(film.x, 0);
+      assert.equal(film.width, viewport.width, `${locale.lang} film strip leaves a gap at ${viewport.width}px`);
+      assert.equal(await page.locator(".reel-head button").isVisible(), false);
+      await reel.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.waitForFunction(() => document.querySelector(".reel-film").scrollLeft > 0);
       await page.close();
     }
 
@@ -612,6 +623,39 @@ try {
     assert.ok(below.y >= movedLink.y + movedLink.height);
     assert.ok(below.y + below.height <= 900);
     await page.close();
+
+    const moving = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await moving.clock.install();
+    await moving.goto(locale.url);
+    await moving.clock.pauseAt(await moving.evaluate(() => Date.now() + 1000));
+    const strip = moving.locator(".reel-film");
+    const stripLeft = () => strip.evaluate(element => element.scrollLeft);
+    await moving.mouse.move(5, 5);
+    await strip.scrollIntoViewIfNeeded();
+    await moving.waitForFunction(() => !document.querySelector(".reel-motion video").paused);
+    await strip.evaluate(element => {
+      window.reelStops = [0];
+      element.addEventListener("scrollend", () => window.reelStops.push(element.scrollLeft));
+    });
+    let positions = [0];
+    do {
+      await moving.clock.runFor(2600);
+      await moving.waitForFunction(count => window.reelStops.length > count, positions.length, { timeout: 5000 });
+      positions = await moving.evaluate(() => window.reelStops);
+    } while (positions.at(-1) > positions.at(-2));
+    assert.equal(positions.at(-1), 0, `film strip does not rewind: ${positions}`);
+    const stripEnd = await strip.evaluate(element => element.scrollWidth - element.clientWidth);
+    assert.ok(stripEnd - positions.at(-2) < 8, `film strip never reaches Export: ${positions}`);
+    assert.equal(await strip.locator("li").count(), 7);
+    await moving.waitForFunction(() => document.querySelector(".reel-motion video").currentTime > 0);
+    await moving.getByRole("button", { name: messages[locale.lang].reelPause, exact: true }).click();
+    assert.equal(await strip.locator("video").evaluate(video => video.paused), true);
+    const stopped = await stripLeft();
+    await moving.clock.runFor(6000);
+    await moving.waitForTimeout(400);
+    assert.equal(await stripLeft(), stopped);
+    await moving.getByRole("button", { name: messages[locale.lang].reelPlay, exact: true }).waitFor();
+    await moving.close();
 
     const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
     const touchPage = await touch.newPage();
