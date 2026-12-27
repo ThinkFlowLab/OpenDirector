@@ -1431,7 +1431,7 @@ class ConversationIndex:
             else:
                 stored_item = self.data['items'].get(key)
                 new_items[key] = dict(stored_item) if stored_item else self._stored_item(key)
-        references_changed = False
+        references_changed = not self.references_file.exists()
         new_asset_references = self._asset_references
         new_conversation_references = self._conversation_references
         if new_messages is not None and cid is not None:

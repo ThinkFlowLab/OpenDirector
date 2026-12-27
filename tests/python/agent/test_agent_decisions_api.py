@@ -21,7 +21,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api import agent
 from opendirector_api.main import create_app
-from test_assistant_conversations import _memory_directory, _memory_records, _memory_wait, empty_skills, frames
+from test_assistant_conversations import SYSTEM_BYTES, _memory_directory, _memory_records, _memory_wait, empty_skills, frames
 
 pytestmark = pytest.mark.cpu
 
@@ -792,7 +792,7 @@ def test_plan_actions_use_latest_selection(configured_agent, monkeypatch, action
         if removed:
             delete_script(client, pid, root, assets[removed])
         path = root + f"/assistant/tasks/{task['taskId']}/"
-        monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4200')
+        monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', str(4200 + SYSTEM_BYTES))
         result = client.post(path + action, json={'planRevision': 3})
         if removed == 'current':
             assert result.status_code == 409 and result.json()['code'] == 'plan_revision_stale'

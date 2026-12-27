@@ -2767,6 +2767,7 @@ def test_native_session_reuse_with_model_preferences_across_turns(assistant, mon
         saved = run.native_session({})
         calls.append({
             'resumed': saved['sessionId'] if saved else None,
+            'mode': saved.get('resumeMode') if saved else None,
             'last': run.messages[-1]['content'],
         })
         run.save_native_session('native-session', {})
@@ -2779,6 +2780,7 @@ def test_native_session_reuse_with_model_preferences_across_turns(assistant, mon
         assert frames(response)[-1]['error'] is None
     assert calls[0]['resumed'] is None
     assert calls[1]['resumed'] == 'native-session'
+    assert calls[1]['mode'] == 'append'
     assert all('User model preferences for this turn:' in call['last'] for call in calls)
     assert all('"image"' in call['last'] for call in calls)
     messages = client.get(path).json()['messages']
