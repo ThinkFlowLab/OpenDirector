@@ -30,9 +30,10 @@ def test_environment_writes_isolated_launchers(tmp_path):
     cli_bin = work / '.opendirector-bin'
     assert env['PATH'].split(os.pathsep)[0] == str(cli_bin)
     if os.name == 'nt':
-        cmd = (cli_bin / 'opendirector.cmd').read_text(encoding='utf-8')
+        assert env['OPENDIRECTOR_CLI_PYTHON'] == sys.executable
+        cmd = (cli_bin / 'opendirector.cmd').read_text(encoding='ascii')
         wrapper = (cli_bin / 'opendirector').read_text(encoding='utf-8')
-        assert '-I -B -X utf8 -m opendirector.cli' in cmd
+        assert cmd == '@"%OPENDIRECTOR_CLI_PYTHON%" -I -B -X utf8 -m opendirector.cli %*\n'
         assert '-I -B -X utf8 -m opendirector.cli' in wrapper
     else:
         launcher = cli_bin / 'opendirector'
@@ -46,9 +47,11 @@ def test_windows_launchers_include_git_bash_wrapper(tmp_path):
     cli_bin.mkdir()
     cli_transport._write_launchers(
         cli_bin, windows=True, executable=r'C:\Program Files\OpenDirector\python.exe')
-    cmd = (cli_bin / 'opendirector.cmd').read_text(encoding='utf-8')
+    cmd_bytes = (cli_bin / 'opendirector.cmd').read_bytes()
+    assert cmd_bytes.isascii()
+    assert (cli_bin / 'opendirector.cmd').read_text(encoding='ascii') == (
+        '@"%OPENDIRECTOR_CLI_PYTHON%" -I -B -X utf8 -m opendirector.cli %*\n')
     wrapper = (cli_bin / 'opendirector').read_text(encoding='utf-8')
-    assert cmd == '@"C:\\Program Files\\OpenDirector\\python.exe" -I -B -X utf8 -m opendirector.cli %*\n'
     assert wrapper.startswith('#!/bin/sh\nexec ')
     assert "'C:/Program Files/OpenDirector/python.exe' -I -B -X utf8 -m opendirector.cli \"$@\"\n" in wrapper
     assert b'\r' not in (cli_bin / 'opendirector').read_bytes()
@@ -71,8 +74,9 @@ def test_launchers_write_non_ascii_executable_paths_as_utf8(tmp_path, windows, e
     assert expected in wrapper
     assert b'\r' not in wrapper_bytes
     if windows:
-        cmd = (cli_bin / 'opendirector.cmd').read_bytes().decode('utf-8')
-        assert f'@"{executable}" -I -B -X utf8 -m opendirector.cli %*' in cmd
+        cmd = (cli_bin / 'opendirector.cmd').read_bytes()
+        assert cmd.isascii()
+        assert b'@"%OPENDIRECTOR_CLI_PYTHON%" -I -B -X utf8 -m opendirector.cli %*' in cmd
 
 
 def test_generated_launcher_ignores_shadowing_typer(tmp_path):

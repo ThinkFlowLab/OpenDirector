@@ -13,13 +13,14 @@ from opendirector.domain.projects import ProjectError
 
 
 BRIDGE_CLEANUP_TIMEOUT_SECONDS = 0.5
+CLI_PYTHON_ENV = 'OPENDIRECTOR_CLI_PYTHON'
 
 
 def _write_launchers(cli_bin, *, windows, executable=None):
     python = sys.executable if executable is None else executable
     if windows:
         (cli_bin / 'opendirector.cmd').write_text(
-            f'@"{python}" -I -B -X utf8 -m opendirector.cli %*\n', encoding='utf-8')
+            f'@"%{CLI_PYTHON_ENV}%" -I -B -X utf8 -m opendirector.cli %*\n', encoding='ascii')
         wrapper = cli_bin / 'opendirector'
         wrapper.write_text(
             '#!/bin/sh\nexec '
@@ -41,7 +42,10 @@ def environment(work, socket, bridge_env=None):
     env.update(bridge_env or {'OPENDIRECTOR_AGENT_SOCKET': socket})
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
-    _write_launchers(cli_bin, windows=os.name == 'nt')
+    windows = os.name == 'nt'
+    if windows:
+        env[CLI_PYTHON_ENV] = sys.executable
+    _write_launchers(cli_bin, windows=windows)
     env['PATH'] = str(cli_bin) + os.pathsep + env.get('PATH', '')
     return env
 
