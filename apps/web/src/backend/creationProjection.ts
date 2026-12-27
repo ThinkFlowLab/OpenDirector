@@ -766,9 +766,10 @@ export class CreationProjection {
     const update = (nodes: CanvasNode[]) => {
       let changed = false;
       const next = nodes.map((node) => {
-        if (node.type === "text" && node.data.assetState === "loading" && node.data.backendAssetId) {
+        if (node.type === "text" && node.data.backendAssetId &&
+            (node.data.assetState === "loading" || node.data.assetState === "missing")) {
           const body = this.client.projectedText(node.data.backendAssetId);
-          if (!body || body.state === "loading") return node;
+          if (!body || body.state === "loading" || body.state === node.data.assetState) return node;
           changed = true;
           return { ...node, data: { ...node.data, text: body.text, assetState: body.state } };
         }

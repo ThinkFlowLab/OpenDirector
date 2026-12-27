@@ -2237,7 +2237,7 @@ test("creationClient — deferred text failure reports missing state and can ret
     fail = false;
     await client.retryDeferredTexts();
     assert.equal(client.projectedText(text.id)?.state, "ready");
-    const retried = projection.withMediaAvailability(document);
+    const retried = projection.withMediaAvailability(failedDocument);
     const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
     assert.equal(node?.data.text, "retried body");
     assert.equal(node?.data.assetState, "ready");
@@ -2323,7 +2323,7 @@ test("creationClient — deferred text failure after a cursor advance reports mi
     await client.retryDeferredTexts();
     await readySeen;
     assert.equal(readyState, "ready");
-    const retried = projection.withMediaAvailability(document);
+    const retried = projection.withMediaAvailability(failedDocument);
     const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
     assert.equal(node?.data.text, "recovered body");
     assert.equal(node?.data.assetState, "ready");

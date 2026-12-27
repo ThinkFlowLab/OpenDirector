@@ -38,7 +38,7 @@ function failureReason(error: unknown, fallback: HandoffFailureReason): HandoffF
 
 export function workspaceBusy(rt: WorkspaceRuntime) {
   return !rt.ready || hasPendingInput(rt.historyRef.current.present.id) || rt.switchPending.current || rt.switching || rt.projectRenaming ||
-    rt.interacting || Boolean(rt.editing || rt.textWindowId || rt.textEditingId) || Boolean(rt.historyRef.current.transaction) ||
+    rt.interacting || Boolean(rt.rename || rt.editing || rt.textWindowId || rt.textEditingId) || Boolean(rt.historyRef.current.transaction) ||
     Boolean(rt.pointerGesture.current?.active) || rt.editorSaving.current ||
     Boolean(rt.importAbort.current) || rt.subjectLibraryBusy || rt.historyReplaying;
 }

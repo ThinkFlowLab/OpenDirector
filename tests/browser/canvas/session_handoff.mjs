@@ -295,9 +295,22 @@ try {
       await a.mouse.up();
       await until(() => a.getByTestId("canvas-workspace").getAttribute("data-canvas-interacting"),
         (value) => value !== "true", "canvas interaction must end");
+
+      const pendingTitle = locale === "zh-CN" ? "正在改名的节点" : "Rename in progress";
+      await a.locator(".cw-node-title").filter({ hasText: editedTitle }).dblclick();
+      const titleInput = a.locator(".cw-node-title-input");
+      await titleInput.fill(pendingTitle);
+      const renameDecision = a.waitForRequest(confirmPattern);
+      await busyButton.click();
+      assert.equal((await renameDecision).postDataJSON().accepted, false, "do not discard an unfinished node title");
+      await busyAlert.filter({ hasText: copy.busy }).waitFor();
+      assert.equal(await titleInput.inputValue(), pendingTitle);
+      await titleInput.press("Enter");
       await busyButton.click();
       await preview1.page.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
+      const renamed = await read(`/api/creation/projects/${first.id}`);
+      assert.equal(renamed.canvasItems.find(item => item.id === first.itemId).title, pendingTitle);
 
       await a.getByRole("button", { name: copy.request }).click();
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
@@ -319,7 +332,7 @@ try {
       await context.route(draftPattern, failDraftRoute);
       await context.route(canvasPattern, failCanvasRoute);
       await editorA.fill(failedDraft);
-      await renameNode(a, editedTitle, failedTitle);
+      await renameNode(a, pendingTitle, failedTitle);
       await a.waitForTimeout(60);
       const failButton = preview1.root.getByRole("button", { name: copy.request });
       await failButton.click();
