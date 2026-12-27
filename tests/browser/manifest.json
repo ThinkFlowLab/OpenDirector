@@ -1058,6 +1058,14 @@
       "note": "Motion Studio create, template load, duration edit, authoritative save, reload persistence, and zh-CN/en-US UI labels."
     },
     {
+      "file": "motion/motion_editor_titlebar.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "previewSafe": true,
+      "note": "Windows desktop titlebar overlay geometry for the Motion Editor header in normal and fullscreen windows, including close/unsaved confirmation."
+    },
+    {
       "file": "canvas/character_workshop.mjs",
       "fixture": false,
       "previewSafe": false,

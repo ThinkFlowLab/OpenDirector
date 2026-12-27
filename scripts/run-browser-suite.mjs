@@ -101,6 +101,7 @@ const workflows = [
   { name: "first-run image reference", script: "tests/browser/canvas/first_run_image_reference.mjs" },
   { name: "created node focus retry", script: "tests/browser/canvas/created_node_focus_retry.mjs" },
   { name: "session handoff", script: "tests/browser/canvas/session_handoff.mjs" },
+  { name: "motion editor titlebar", script: "tests/browser/motion/motion_editor_titlebar.mjs" },
 ];
 
 const { values } = parseArgs({
