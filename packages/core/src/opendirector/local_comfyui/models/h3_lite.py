@@ -110,7 +110,7 @@ def library_recipe(*, system: str, arch: str) -> Recipe:
     return Recipe(id=RECIPE_ID, model_id=MODEL_ID, name='MiniMax H3 Lite', kind='video',
                   engine='comfyui', backend='cuda', capabilities=CAPABILITY_IDS,
                   actions=('deploy', 'start', 'stop', 'restart', 'remove'),
-                  setup='h3', requirement='Windows x64 · NVIDIA CUDA',
+                  setup='h3', requirement=engine.HOST_REQUIREMENT,
                   platform_supported=supported_host(system, arch),
                   download_bytes=artifact_bytes(artifacts_for(CAPABILITY_IDS)),
                   license=LICENSE)
@@ -169,7 +169,7 @@ def checks(capabilities: list[str] | tuple[str, ...] | None, root: Path,
     devices = local_hardware.nvidia_gpus()
     detected_gpu = largest_gpu(devices or ())
     host = local_hardware.host()
-    is_windows_x64 = supported_host(host.system, host.arch)
+    is_supported_windows = supported_host(host.system, host.arch)
     ram = host.memory_bytes or 0
     models_path = models or root
     try:
@@ -217,9 +217,10 @@ def checks(capabilities: list[str] | tuple[str, ...] | None, root: Path,
         free = needed = 0
         disk_ok = True
     rows = [
-        {'id': 'os', 'ok': is_windows_x64,
-         'detected': 'Windows x64' if is_windows_x64 else f'{host.system} {host.arch}',
-         'required': 'Windows x64'},
+        {'id': 'os', 'ok': is_supported_windows,
+         'detected': f"Windows {'ARM64' if engine.windows_arch(host.arch) == 'arm64' else 'x64'}"
+         if is_supported_windows else f'{host.system} {host.arch}',
+         'required': 'Windows x64 / ARM64'},
         {'id': 'gpu', 'ok': detected_gpu is not None,
          'detected': detected_gpu.name if detected_gpu else '未检测到',
          'required': 'NVIDIA GeForce（驱动 ≥ 580）'},
@@ -435,6 +436,8 @@ class H3LiteManager(ComfyUIManager):
             raise ComfyUIError('local_h3_path', detail='目标目录不为空，请选择空目录。')
         self.supervisor.stop_all()
         self.supervisor.require_stopped()
+        if self.supervisor.has_foreign_activity():
+            raise ComfyUIError('local_model_busy')
         moving = move and current.exists() and any(current.iterdir())
         if moving:
             if existed:

@@ -1,6 +1,7 @@
 """Process lifecycle for the managed ComfyUI server (loopback only)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import ntpath
@@ -117,6 +118,39 @@ def _pid_on_port(port: int) -> int:
     return 0
 
 
+def _pid_exists(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == 'nt':
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return ctypes.get_last_error() == 5
+            try:
+                code = wintypes.DWORD()
+                return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value == 259)
+            finally:
+                kernel32.CloseHandle(handle)
+        except (OSError, AttributeError):
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def _terminate(pid: int) -> None:
     try:
         if os.name == 'nt':
@@ -170,32 +204,111 @@ class Supervisor:
         self._lifecycle = threading.RLock()
         self._generation = 0
         self._shutdown_complete = False
+        self._owned_record: dict[str, object] | None = None
+        self._terminated_pids: set[int] = set()
 
     @property
     def log_path(self) -> Path:
         return self.layout.logs / 'comfyui.log'
 
+    def _owned_state_path(self) -> Path:
+        key = hashlib.sha256(
+            f'{self.layout.root.resolve()}\0{(self.layout.source / "main.py").resolve()}'.encode('utf-8')
+        ).hexdigest()[:12]
+        return self.layout.runtime / f'.runtime-{key}.json'
+
+    @staticmethod
+    def _read_record(path: Path) -> dict[str, object] | None:
+        try:
+            value = json.loads(path.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _custom_probe(self) -> bool:
+        return (
+            getattr(self.healthy, '__func__', None) is not _DEFAULT_HEALTHY
+            or getattr(self._ours, '__func__', None) is not _DEFAULT_OURS
+        )
+
+    def _probe_port(self, port: int, probed: dict[int, tuple[bool, bool]] | None = None,
+                    argvs: dict[int, list[str] | None] | None = None) -> tuple[bool, bool]:
+        if probed is not None and port in probed:
+            return probed[port]
+        if not self._custom_probe():
+            args = self._system_argv(port)
+            if argvs is not None:
+                argvs[port] = args
+            result = (args is not None, bool(args) and self._ours_argv(args))
+        else:
+            is_healthy = self.healthy(port)
+            result = (is_healthy, self._ours(port) if is_healthy else False)
+        if probed is not None:
+            probed[port] = result
+        return result
+
+    def _classify_record(self, value: object, *,
+                         probed: dict[int, tuple[bool, bool]] | None = None,
+                         argvs: dict[int, list[str] | None] | None = None) -> tuple[str, Running | None]:
+        if not isinstance(value, dict):
+            return ('stale', None)
+        try:
+            running = Running(
+                int(value['pid']), int(value['port']),
+                int(value.get('startedAt') or 0), str(value.get('token') or ''),
+            )
+        except (TypeError, ValueError, KeyError):
+            return ('stale', None)
+        entry = value.get('entry')
+        has_entry = isinstance(entry, str) and bool(entry)
+        if has_entry:
+            try:
+                if Path(entry).resolve() != (self.layout.source / 'main.py').resolve():
+                    return ('foreign', running)
+            except OSError:
+                return ('foreign', running)
+        models = value.get('models')
+        if isinstance(models, str) and models:
+            try:
+                if Path(models).resolve() != self.layout.models.resolve():
+                    return ('stale' if has_entry else 'foreign', running)
+            except OSError:
+                return ('stale' if has_entry else 'foreign', running)
+        is_healthy, is_ours = self._probe_port(running.port, probed, argvs)
+        if is_healthy:
+            return ('owned', running) if is_ours else ('foreign', running)
+        if not has_entry:
+            listener_pid = _pid_on_port(running.port)
+            live_pid = listener_pid if listener_pid > 0 else (
+                running.pid if running.pid > 0 and _pid_exists(running.pid) else 0
+            )
+            if live_pid > 0 and live_pid not in self._terminated_pids:
+                owned = self.runtime_pids()
+                if owned is None or live_pid not in owned:
+                    return ('foreign', running)
+        return ('stale', running)
+
     def running(self) -> Running | None:
         with self._lifecycle:
             generation = self._generation
         try:
-            try:
-                value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
-                running = Running(int(value['pid']), int(value['port']),
-                                  int(value.get('startedAt') or 0), str(value.get('token') or ''))
-                cache = value.get('models')
-                matches = (cache is None or Path(cache) == self.layout.models)
-                if matches and (cache is None or self.layout.shared):
-                    matches = self._ours(running.port)
-                if matches and self.healthy(running.port):
+            probed: dict[int, tuple[bool, bool]] = {}
+            for record in (
+                self._read_record(self.layout.runtime_state),
+                self._read_record(self._owned_state_path()),
+                self._owned_record,
+            ):
+                if record is None:
+                    continue
+                state, running = self._classify_record(record, probed=probed)
+                if state == 'owned' and running is not None:
                     owner = _pid_on_port(running.port)
                     changed = owner > 0 and owner != running.pid
                     if changed:
                         running = Running(owner, running.port, running.started_at, running.token)
                     return self._observed(running, generation, save=changed)
-            except (OSError, ValueError, KeyError):
-                pass
-            if not self.healthy(self.port) or not self._ours(self.port):
+            is_healthy, is_ours = self._probe_port(self.port, probed)
+            if not is_healthy or not is_ours:
                 return None
             pid = _pid_on_port(self.port)
             return self._observed(Running(pid, self.port, 0), generation, save=True)
@@ -216,9 +329,23 @@ class Supervisor:
             raise ComfyUIError('local_h3_start', detail=str(error)) from error
 
     def _write_state(self, running: Running) -> None:
-        self.layout.runtime_state.write_text(json.dumps(
-            {'pid': running.pid, 'port': running.port, 'startedAt': running.started_at,
-             'token': running.token, 'models': str(self.layout.models)}), encoding='utf-8')
+        record: dict[str, object] = {
+            'pid': running.pid,
+            'port': running.port,
+            'startedAt': running.started_at,
+            'token': running.token,
+            'models': str(self.layout.models),
+            'entry': str((self.layout.source / 'main.py').resolve()),
+        }
+        payload = json.dumps(record)
+        self._owned_record = record
+        if self.layout.runtime.is_dir():
+            with suppress(OSError):
+                self._owned_state_path().write_text(payload, encoding='utf-8')
+        existing = self._read_record(self.layout.runtime_state)
+        if existing is not None and self._classify_record(existing)[0] == 'foreign':
+            return
+        self.layout.runtime_state.write_text(payload, encoding='utf-8')
 
     def _observed(self, running: Running, generation: int, *, save: bool) -> Running | None:
         with self._lifecycle:
@@ -250,34 +377,70 @@ class Supervisor:
         if cancel is not None and cancel.is_set():
             raise ComfyUICancelled()
 
-    def _ours(self, port: int) -> bool:
-        """Only adopt a listener whose ComfyUI argv points at this deployment root."""
+    def _system_argv(self, port: int, timeout: float = 2.0) -> list[str] | None:
         try:
-            value = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=_remaining(2)).json()
-            args = value.get('system', {}).get('argv') or []
+            response = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=_remaining(timeout))
+            if response.status_code != 200:
+                return None
+            value = response.json()
+            system = value.get('system') if isinstance(value, dict) else None
+            if not isinstance(system, dict):
+                return None
+            argv = system.get('argv')
+            return [str(item) for item in argv] if isinstance(argv, list) else []
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+            return None
+
+    def _args_use_root(self, args: list[str]) -> bool:
+        raw_root = Path(os.path.abspath(self.layout.root))
+        resolved_root = self.layout.root.resolve()
+        for item in args:
+            if item.startswith('-'):
+                if '=' not in item:
+                    continue
+                candidate = item.split('=', 1)[1]
+            else:
+                candidate = item
+            if not candidate or not os.path.isabs(candidate):
+                continue
+            with suppress(OSError, ValueError):
+                if Path(os.path.abspath(candidate)).is_relative_to(raw_root):
+                    return True
+            with suppress(OSError, ValueError):
+                if Path(candidate).resolve().is_relative_to(resolved_root):
+                    return True
+        return False
+
+    def _listener_uses_root(self, port: int) -> bool:
+        args = self._system_argv(port)
+        return bool(args) and self._args_use_root(args)
+
+    def _ours_argv(self, args: list[str]) -> bool:
+        try:
+            if not args or Path(args[0]).resolve() != (self.layout.source / 'main.py').resolve():
+                return False
             if '--models-directory' not in args:
                 return False
             index = args.index('--models-directory') + 1
             if index >= len(args) or Path(args[index]) != self.layout.models:
                 return False
-            argv = ' '.join(args).lower()
-            root = str(self.layout.root).lower()
             if self.layout.shared:
                 if '--user-directory' not in args:
                     return False
                 index = args.index('--user-directory') + 1
                 if index >= len(args) or Path(args[index]) != self.layout.user:
                     return False
-            return root in argv and 'comfyui' in argv
-        except (httpx.HTTPError, ValueError, AttributeError):
+            return self._args_use_root(args) and 'comfyui' in ' '.join(args).lower()
+        except (ValueError, AttributeError, TypeError, OSError):
             return False
 
+    def _ours(self, port: int) -> bool:
+        """Only adopt a listener whose ComfyUI argv points at this deployment root."""
+        args = self._system_argv(port)
+        return bool(args) and self._ours_argv(args)
+
     def healthy(self, port: int, timeout: float = 2.0) -> bool:
-        try:
-            response = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=_remaining(timeout))
-            return response.status_code == 200 and 'system' in response.json()
-        except (httpx.HTTPError, ValueError):
-            return False
+        return self._system_argv(port, timeout) is not None
 
     def start(self, *, timeout: float = DEFAULT_START_TIMEOUT, cuda_uuid: str | None = None,
               vram_args: VramArgs = (),
@@ -320,7 +483,8 @@ class Supervisor:
         self._check_deployment_cancel(cancel)
         port = self.port
         if not _port_available(port):
-            if self.healthy(port) and self._ours(port):
+            is_healthy, is_ours = self._probe_port(port)
+            if is_healthy and is_ours:
                 pid = _pid_on_port(port)
                 adopted = Running(pid, port, 0)
                 with self.while_open(generation):
@@ -377,7 +541,8 @@ class Supervisor:
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise ComfyUIError('local_h3_start', detail=self.log_tail())
-            ready = self.healthy(port)
+            is_healthy, is_ours = self._probe_port(port)
+            ready = is_healthy and is_ours
             with self.while_open(generation):
                 if cancel is not None and cancel.is_set():
                     self.stop()
@@ -422,27 +587,34 @@ class Supervisor:
         process = self._process
         if process is not None and process.poll() is None:
             _terminate(process.pid)
+            self._terminated_pids.add(process.pid)
             try:
                 process.wait(timeout=_remaining(timeout))
             except subprocess.TimeoutExpired:
                 raise ComfyUIError('local_model_busy') from None
-        else:
-            current = self.running()
-            if current is None:
-                return False
-            pid = current.pid or _pid_on_port(current.port)
-            if not pid:
+            return True
+        current = self.running()
+        if current is None:
+            return False
+        pid = current.pid or _pid_on_port(current.port)
+        if not pid:
+            raise ComfyUIError('local_model_busy')
+        _terminate(pid)
+        self._terminated_pids.add(pid)
+        deadline = time.monotonic() + _remaining(timeout)
+        while self.healthy(current.port, timeout=0.5):
+            if time.monotonic() >= deadline:
                 raise ComfyUIError('local_model_busy')
-            _terminate(pid)
-            deadline = time.monotonic() + _remaining(timeout)
-            while self.healthy(current.port, timeout=0.5):
-                if time.monotonic() >= deadline:
-                    raise ComfyUIError('local_model_busy')
-                time.sleep(_remaining(0.5))
+            time.sleep(_remaining(0.5))
         return True
 
     def _forget(self) -> None:
-        self.layout.runtime_state.unlink(missing_ok=True)
+        self._owned_record = None
+        with suppress(OSError):
+            self._owned_state_path().unlink(missing_ok=True)
+        existing = self._read_record(self.layout.runtime_state)
+        if existing is None or self._classify_record(existing)[0] != 'foreign':
+            self.layout.runtime_state.unlink(missing_ok=True)
         self._process = None
         _close_job(self._job)
         self._job = None
@@ -464,6 +636,7 @@ class Supervisor:
             orphans = self._owned_pids()
             for pid in orphans:
                 _terminate(pid)
+                self._terminated_pids.add(pid)
             if orphans:
                 deadline = time.monotonic() + _remaining(2)
                 while self._owned_pids():
@@ -482,6 +655,39 @@ class Supervisor:
         pids = self.runtime_pids()
         if pids is None or self.running() is not None or any(pid != os.getpid() for pid in pids):
             raise ComfyUIError('local_model_busy')
+
+    def has_foreign_activity(self) -> bool:
+        if self.layout.root.is_dir():
+            pids = self.pids_in(self.layout.root)
+            if pids is None or any(pid != os.getpid() for pid in pids):
+                return True
+        existing = self._read_record(self.layout.runtime_state)
+        if existing is None:
+            return False
+        probed: dict[int, tuple[bool, bool]] = {}
+        argvs: dict[int, list[str] | None] = {}
+        if self._classify_record(existing, probed=probed, argvs=argvs)[0] != 'foreign':
+            return False
+        try:
+            port = int(existing['port'])
+            pid = int(existing.get('pid') or 0)
+        except (TypeError, ValueError, KeyError):
+            return False
+        if port in argvs:
+            args = argvs[port]
+            if args is not None:
+                return self._args_use_root(args)
+        elif getattr(self.healthy, '__func__', None) is _DEFAULT_HEALTHY:
+            args = self._system_argv(port)
+            if args is not None:
+                return self._args_use_root(args)
+        else:
+            is_healthy = probed[port][0] if port in probed else self.healthy(port)
+            if is_healthy:
+                return self._listener_uses_root(port)
+        if pid > 0 and (_pid_on_port(port) == pid or _pid_exists(pid)):
+            return True
+        return False
 
     def runtime_pids(self) -> list[int] | None:
         """Match the managed entry point and this deployment's user directory."""
@@ -547,3 +753,7 @@ class Supervisor:
         except OSError:
             return ''
         return ' | '.join(content[-lines:])
+
+
+_DEFAULT_HEALTHY = Supervisor.healthy
+_DEFAULT_OURS = Supervisor._ours

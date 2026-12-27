@@ -42,7 +42,7 @@ export const models = {
 
   "models.localH3.title": "Local H3 runtime",
   "models.localH3.hint": "Run MiniMax H3 on this machine: ComfyUI engine with ModelScope weights, offline after install.",
-  "models.localH3.gpu": "Requires Windows x64 and an NVIDIA GPU; 8 GB of VRAM runs the lite tier",
+  "models.localH3.gpu": "Requires Windows (x64 or ARM64) and an NVIDIA GPU; 8 GB of VRAM runs the lite tier",
   "models.localH3.size": "About {size} of weights",
   "models.localH3.license": "I understand and accept the ComfyUI (GPL-3.0) and MiniMax H3 community licenses",
   "models.localH3.blockerInstalling": "Installation is in progress. Download is available again when it finishes.",

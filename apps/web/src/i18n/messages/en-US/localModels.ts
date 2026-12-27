@@ -1,5 +1,5 @@
 export const localModels = {
-  "localModels.error.cuda": "Check the NVIDIA driver and CUDA availability on Windows x64.",
+  "localModels.error.cuda": "Check the NVIDIA driver and CUDA availability on Windows (x64 or ARM64).",
   "localModels.error.qwenLicense": "Review and accept the Qwen Research License before downloading.",
   "localModels.turbo": "Turbo LoRA",
   "localModels.autoProfile": "Selected by GPU memory",
@@ -10,7 +10,7 @@ export const localModels = {
   "localModels.qwenImageWindows": "Tested on Windows 11 with an RTX 3090 (24 GiB VRAM), 32 GiB RAM and NVIDIA driver 581.80. Setup reuses a compatible ComfyUI environment. For edits, put the image to change first and add up to nine more references. If memory runs out, close other GPU apps and try one reference image at 1024 × 1024.",
   "localModels.qwenLicense": "Qwen Research License",
   "localModels.acceptQwenLicense": "I accept the license for non-commercial research and evaluation only.",
-  "localModels.mossWindows": "Text to image on Windows x64 with NVIDIA CUDA. Setup downloads the weights from Hugging Face. Enabling Turbo LoRA downloads the adapter on first use.",
+  "localModels.mossWindows": "Text to image on Windows (x64 or ARM64) with NVIDIA CUDA. Setup downloads the weights from Hugging Face. Enabling Turbo LoRA downloads the adapter on first use.",
   "localModels.filterLora": "Supports LoRA acceleration",
   "localModels.lora": "Turbo LoRA",
   "localModels.fourSteps": "4 steps",

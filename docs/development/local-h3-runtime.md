@@ -1,15 +1,20 @@
 # Local H3 runtime
 
 On Windows, MiniMax H3 Lite and three image models share the official ComfyUI
-0.49.0 NVIDIA portable build. It includes Python 3.13 and PyTorch 2.14.1+cu130.
-No system Git, Python or pip is required for the desktop app.
+0.49.0 NVIDIA portable build matching the Windows host architecture: x64
+(`ComfyUI_windows_portable_nvidia.7z`, Python 3.13, PyTorch 2.14.1+cu130) or
+ARM64 (`ComfyUI_windows_portable_nvidia_arm64.7z`, Python 3.14,
+PyTorch 2.16.0.dev20261026+cu134). No system Git, Python or pip is required for
+the desktop app.
 
 The shared directory is `engines/comfyui-nvidia-{version}-{sha}` under the
 local inference root. The last component uses the first 12 characters of the
 portable archive’s SHA-256 digest. The file lock
 `engines/.comfyui-portable-{version}.lock` protects setup and verification.
-The installer releases it before downloading weights. Existing private
-installations keep their directories.
+The installer releases it before downloading weights. Existing x64 standalone
+installations keep their directories; Windows ARM64 leaves any existing
+standalone x64 directory untouched, uses the architecture-keyed shared engine,
+and reuses compatible weights.
 
 Each recipe has its own process, port, `state.json`, `runtime.json`, inputs,
 outputs, user settings and logs.
@@ -40,8 +45,8 @@ services have no dependency on a model implementation.
 
 | Component | Source | Size |
 | --- | --- | --- |
-| ComfyUI NVIDIA portable | GitHub Releases or gh-proxy.com | ~2.06 GB download, ~4.6 GB extracted |
-| App-local C++ runtime | Pinned `msvc-runtime 14.51.36231` from PyPI. Verify size and SHA-256 and extract only three DLLs beside embedded Python | ~2 MB download |
+| ComfyUI NVIDIA portable | GitHub Releases or gh-proxy.com | ~2.06 GB download / ~4.6 GB extracted (x64), or ~1.90 GB download / ~4.1 GB extracted (ARM64) |
+| App-local C++ runtime | Pinned `msvc-runtime 14.51.36231` from PyPI (`cp313-win_amd64` on x64, `cp314-win_arm64` on ARM64). Verify size and SHA-256. Extract three DLLs beside embedded Python on x64. On ARM64 also extract `vcomp140.dll` for PyTorch OpenMP support | ~2 MB (x64) or ~3.6 MB (ARM64) download |
 | Diffusion model `minimax_h3_fl2va_pruned_w6a8` | `Comfy-Org/minimax-H3` on ModelScope | 15.98 GB |
 | Text encoder `qwen3vl_32b_minimax_h3_nvfp4_awq` | ModelScope | 15.69 GB |
 | Video VAE `minimax_h3_video_vae_int8_convrot` | ModelScope | 2.81 GB |
@@ -77,8 +82,8 @@ The Windows ComfyUI engine ID is `comfyui-cuda`.
 
 ## H3 Lite requirements
 
-- Windows x64 with an NVIDIA GPU. The hardware check looks for at least
-  8 GiB of VRAM, 30 GiB of RAM and NVIDIA driver version 580 or later.
+- Windows x64 or Windows ARM64 with an NVIDIA GPU. The hardware check looks for
+  at least 8 GiB of VRAM, 30 GiB of RAM and NVIDIA driver version 580 or later.
   The recommended configuration is 16 GiB of VRAM and 64 GiB of RAM.
   PyTorch supplies the CUDA libraries.
 - For a fresh install, allow about 46.5 GiB for `t2v`, `i2v` and `flf2v`
@@ -144,7 +149,9 @@ The image recipes expose their space plans via
 `?accelerated=true` to include its acceleration adapter.
 
 The managed ComfyUI server binds to loopback. Its client sends the per-start
-`X-OpenDirector-Token` stored in `runtime.json` for protected requests. Health
+`X-OpenDirector-Token` stored in `runtime.json` for protected requests. When
+`runtime.json` is owned by another deployment sharing that root, the token is
+stored in the current engine directory's `.runtime-<hash>.json` record. Health
 checks remain readable without that token.
 
 ## Settings and capabilities

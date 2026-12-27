@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -32,10 +31,12 @@ from opendirector.local_comfyui.hardware import (
     require_space, runtime_space, weight_path,
 )
 
-MSVC = catalog.MSVC
 MSVC_LIBRARIES = catalog.MSVC_LIBRARIES
-EXTRACTOR = catalog.EXTRACTOR
-PORTABLE = catalog.PORTABLE
+
+
+def _is_windows_arm64() -> bool:
+    host = local_hardware.host()
+    return host.system == 'Windows' and catalog.windows_arch(host.arch) == 'arm64'
 
 
 class _CancelSignal:
@@ -80,7 +81,7 @@ class Layout:
     def python(self) -> Path: return self.portable / 'python_embeded' / 'python.exe'
 
     def select_runtime(self) -> None:
-        if not self.portable.is_dir():
+        if _is_windows_arm64() or not self.portable.is_dir():
             self.shared = shared_runtime()
 
     def temporary_env(self) -> dict[str, str]:
@@ -171,7 +172,8 @@ def managed_runtime_root(name: str) -> Path:
 
 
 def shared_runtime() -> Path:
-    return managed_runtime_root('engines') / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{PORTABLE.sha256[:12]}'
+    portable = catalog.portable_artifact()
+    return managed_runtime_root('engines') / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{portable.sha256[:12]}'
 
 
 def runtime_lock_path(layout: Layout) -> Path:
@@ -249,6 +251,10 @@ class ComfyUIInstaller:
 
     def __init__(self, root: Path, *, client: httpx.Client | None = None):
         self.layout = Layout(Path(root))
+        self.msvc_libraries = MSVC_LIBRARIES
+        if _is_windows_arm64():
+            self.msvc_libraries = (*MSVC_LIBRARIES, 'vcomp140.dll')
+            self.layout.select_runtime()
         self._client = client
         self.cancel = threading.Event()
         self.on_output: Callable[[str], None] | None = None
@@ -270,7 +276,11 @@ class ComfyUIInstaller:
 
     @property
     def platform_ok(self) -> bool:
-        return catalog.supported_host(platform.system(), platform.machine())
+        host = local_hardware.host()
+        return catalog.supported_host(host.system, host.arch)
+
+    def runtime_artifacts(self) -> tuple[catalog.Artifact, catalog.Artifact, catalog.Artifact]:
+        return catalog.runtime_artifacts()
 
     @property
     def cancel_event(self) -> threading.Event | None:
@@ -617,14 +627,15 @@ class ComfyUIInstaller:
             return self._version()
         directory = layout.portable.parent
         directory.mkdir(parents=True, exist_ok=True)
-        route = SourceRoute(config_root(), 'comfyui-portable', '/' + ORIGINS['github'] + PORTABLE.path)
+        portable_artifact, extractor_artifact, msvc_artifact = self.runtime_artifacts()
+        route = SourceRoute(config_root(), 'comfyui-portable', '/' + ORIGINS['github'] + portable_artifact.path)
 
         def portable(endpoint):
             prefix = ORIGINS['github']
             if endpoint != ORIGINS['comfyui-portable']:
-                prefix = endpoint + '/' + ORIGINS['github']
-            return (self._package(client, prefix, EXTRACTOR, directory, cancel),
-                    self._package(client, prefix, PORTABLE, directory, cancel))
+                prefix = endpoint + '/' + prefix
+            return (self._package(client, prefix, extractor_artifact, directory, cancel),
+                    self._package(client, prefix, portable_artifact, directory, cancel))
 
         try:
             client, owned = self._client_or_new()
@@ -632,8 +643,8 @@ class ComfyUIInstaller:
                 extractor, package = self._from_source(route, portable, cancel)
                 self._check_cancel(cancel)
                 wheel = self._from_source(
-                    SourceRoute(config_root(), 'pypi', ORIGINS['pypi'] + MSVC.path),
-                    lambda prefix: self._package(client, prefix, MSVC, directory, cancel), cancel)
+                    SourceRoute(config_root(), 'pypi', ORIGINS['pypi'] + msvc_artifact.path),
+                    lambda prefix: self._package(client, prefix, msvc_artifact, directory, cancel), cancel)
             finally:
                 if owned:
                     client.close()
@@ -645,7 +656,7 @@ class ComfyUIInstaller:
                 if not (bundle / 'ComfyUI/main.py').is_file() or not (bundle / 'python_embeded/python.exe').is_file():
                     raise ComfyUIError('local_h3_source', detail=package.name)
                 with ZipFile(wheel) as archive:
-                    for name in MSVC_LIBRARIES:
+                    for name in self.msvc_libraries:
                         data = archive.read('msvc_runtime-14.51.36231.data/data/' + name)
                         (bundle / 'python_embeded' / name).write_bytes(data)
                 self._check_cancel(cancel)
@@ -755,7 +766,7 @@ class ComfyUIInstaller:
 
     def env_ready(self) -> bool:
         return (self.layout.python.is_file() and (self.layout.portable / 'ready').is_file()
-                and all(self.layout.python.with_name(name).is_file() for name in MSVC_LIBRARIES))
+                and all(self.layout.python.with_name(name).is_file() for name in self.msvc_libraries))
 
     def ensure_env(self) -> None:
         self._check_cancel()
@@ -887,7 +898,7 @@ class ComfyUIInstaller:
             partial_bytes += self._partial_size(weight_path)
         runtime_partial_bytes = 0 if self.layout.shared else sum(
             self._partial_size(self.layout.portable.parent / artifact.filename)
-            for artifact in catalog.RUNTIME_ARTIFACTS)
+            for artifact in self.runtime_artifacts())
         enabled = self._enabled_capabilities()
         ready = {item.id: item.id in enabled and self.capability_ready(item.id)
                  for item in self.capabilities}
@@ -952,7 +963,9 @@ class ComfyUIInstaller:
                 shutil.rmtree(layout.root / 'runtime')
             if layout.shared:
                 enabled.clear()
-            layout.runtime_state.unlink(missing_ok=True)
+            from opendirector.local_comfyui.supervisor import Supervisor
+            default_port = int(os.environ.get('OPENDIRECTOR_LOCAL_H3_PORT') or 18188)
+            Supervisor(self, port=default_port)._forget()
         if models:
             for artifact in self.all_files:
                 self._remove_artifact(layout.models / artifact.path)
@@ -977,7 +990,7 @@ class ComfyUIInstaller:
             for artifact in self.all_files:
                 self._remove_partial(layout.models / artifact.path)
         if (broad or framework) and not layout.shared:
-            for artifact in catalog.RUNTIME_ARTIFACTS:
+            for artifact in self.runtime_artifacts():
                 self._remove_partial(layout.portable.parent / artifact.filename)
         self._write_enabled(enabled)
         self.clear_interrupted()
@@ -1213,7 +1226,7 @@ class ComfyUIInstaller:
         if (not self.runtime_ready() and runtime_signal
                 and self._owns_runtime_partial(state)):
             directory = layout.portable.parent
-            for artifact in (EXTRACTOR, PORTABLE, MSVC):
+            for artifact in self.runtime_artifacts():
                 progress = self._partial_progress(directory / artifact.filename, artifact,
                                                   step='package', phase='downloading_package',
                                                   label=artifact.filename)

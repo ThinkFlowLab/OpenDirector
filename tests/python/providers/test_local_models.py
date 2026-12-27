@@ -857,8 +857,8 @@ def test_runtime_lock_is_released_across_threads_and_exclusive(tmp_path):
 
 
 @pytest.mark.parametrize('system,arch,h3_supported', [
-    ('Windows', 'AMD64', True), ('Windows', 'x86_64', True), ('Windows', 'ARM64', False),
-    ('Darwin', 'arm64', False), ('Linux', 'x86_64', False), ('Darwin', 'x86_64', False),
+    ('Windows', 'AMD64', True), ('Windows', 'x86_64', True), ('Windows', 'ARM64', True),
+    ('Windows', 'x86', False), ('Darwin', 'arm64', False), ('Linux', 'x86_64', False), ('Darwin', 'x86_64', False),
 ])
 def test_library_reports_platform_support_without_starting_deployments(
     tmp_path: Path, system: str, arch: str, h3_supported: bool,
@@ -1083,6 +1083,8 @@ def test_comfy_recipe_actions_protect_active_jobs(
 def test_windows_cleanup_requires_a_confirmed_empty_process_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str,
 ) -> None:
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     manager = H3LiteManager(tmp_path / 'h3')
     marker = manager.root / 'runtime' / 'marker'
     marker.parent.mkdir(parents=True)
@@ -1274,9 +1276,13 @@ def test_public_inventory_and_control_use_installed_records_only(tmp_path: Path)
         assert response.json()['deployment']['state'] == 'stopped'
 
 
-def test_windows_arm_does_not_advertise_x64_runtime(tmp_path: Path) -> None:
+def test_windows_arm64_advertises_comfyui_and_unsupported_arch_is_rejected(tmp_path: Path) -> None:
     with application(tmp_path) as (client, service, backend):
         service.device.update(platform='Windows', arch='ARM64', supported=False)
+        models = client.get('/api/local-models/catalog').json()['models']
+        supported_ids = {r['id'] for model in models for r in model['recipes'] if r['platformSupported']}
+        assert {'comfyui-h3-lite', 'moss-image-sft-comfyui', 'comfyui-h3-image'} <= supported_ids
+        service.device.update(platform='Windows', arch='x86', supported=False)
         models = client.get('/api/local-models/catalog').json()['models']
         assert not any(r['platformSupported'] for model in models for r in model['recipes'])
         response = client.post('/api/local-models/recipes/comfyui-h3-lite/actions',
@@ -1427,9 +1433,8 @@ def test_cuda_catalog_keeps_metal_visible_without_authorizing_metal(tmp_path, mo
 
 
 @pytest.fixture(autouse=True)
-def isolated_h3_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
-    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))
+def isolated_h3_cache(tmp_path, isolate_host_runtime_env):
+    isolate_host_runtime_env(tmp_path, models_root=tmp_path / 'models-root')
 
 
 def test_memory_endpoint_samples_without_refreshing_catalog(tmp_path, monkeypatch):

@@ -24,6 +24,11 @@ pytestmark = pytest.mark.cpu
 URL = 'http://127.0.0.1:18488'
 
 
+@pytest.fixture(autouse=True)
+def isolated_qwen_env(tmp_path, isolate_host_runtime_env):
+    isolate_host_runtime_env(tmp_path, models_root=tmp_path / 'models-root')
+
+
 def png(color, size=(64, 64)):
     output = BytesIO()
     Image.new('RGB', size, color).save(output, 'PNG')

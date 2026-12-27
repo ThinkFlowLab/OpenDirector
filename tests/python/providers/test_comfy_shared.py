@@ -18,6 +18,7 @@ from PIL import Image
 from generation_helpers import command, new_project, settled
 from test_creation_canvas_service import image_material
 from test_creation_generation_service import anyio_backend  # noqa: F401
+from opendirector import local_hardware
 from opendirector.agent.tools import AgentTools
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.providers.local_engines import H3ImageEngine, H3LiteEngine, LocalEngines, MossEngine
@@ -38,8 +39,15 @@ Installer = ComfyUIInstaller
 pytestmark = pytest.mark.cpu
 
 
+@pytest.fixture(autouse=True)
+def isolated_comfy_shared_env(tmp_path, isolate_host_runtime_env):
+    isolate_host_runtime_env(tmp_path, models_root=tmp_path / 'models-root')
+
+
 def test_existing_windows_deployments_reopen_without_downloading(tmp_path, monkeypatch):
     weights = tmp_path / 'weights'
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     monkeypatch.setenv('HF_HUB_CACHE', str(weights))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
@@ -202,6 +210,242 @@ def test_stale_image_port_cannot_adopt_another_recipe(tmp_path, monkeypatch):
     assert image.supervisor.running().pid == 36
 
 
+def test_arm64_supervisor_does_not_adopt_legacy_x64_or_other_runtime_entrypoint(tmp_path, monkeypatch):
+    from pathlib import Path
+    from opendirector.local_comfyui import supervisor as supervisor_module
+
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='ARM64', memory_bytes=64 << 30))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+
+    explicit_root = tmp_path / 'legacy-h3'
+    manager = H3LiteManager(explicit_root)
+    manager.layout.ensure()
+    manager.layout.runtime.mkdir(parents=True, exist_ok=True)
+    manager.layout.source.mkdir(parents=True, exist_ok=True)
+    (manager.layout.source / 'main.py').touch()
+    manager.layout.python.parent.mkdir(parents=True, exist_ok=True)
+    manager.layout.python.touch()
+    legacy_main = explicit_root / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}' / 'ComfyUI' / 'main.py'
+    other_shared_main = (
+        tmp_path / 'models-root' / 'engines' / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{catalog.PORTABLE_X64.sha256[:12]}'
+        / f'portable-{catalog.COMFYUI_VERSION}' / 'ComfyUI' / 'main.py'
+    )
+    legacy_state = json.dumps({
+        'pid': 77, 'port': 18188, 'models': str(manager.layout.models),
+    })
+    entry_state = json.dumps({
+        'pid': 77, 'port': 18188, 'models': str(manager.layout.models), 'entry': str(other_shared_main.resolve()),
+    })
+    monkeypatch.setattr(supervisor_module, '_pid_on_port', lambda port: 77 if port == 18188 else 0)
+    monkeypatch.setattr(supervisor_module, '_port_available', lambda port: port != 18188)
+    monkeypatch.setattr(supervisor_module, '_guard_child', lambda _proc: None)
+
+    for state_payload, foreign_main in ((legacy_state, legacy_main), (entry_state, other_shared_main)):
+        current_manager = H3LiteManager(explicit_root)
+        current_manager.layout.runtime_state.write_text(state_payload, encoding='utf-8')
+        foreign_argv = [
+            str(foreign_main),
+            '--models-directory', str(current_manager.layout.models),
+            '--user-directory', str(current_manager.layout.user),
+        ]
+        launched = []
+
+        def fake_get(url, foreign_argv=foreign_argv, launched=launched, **kw):
+            if url == 'http://127.0.0.1:18188/system_stats':
+                return httpx.Response(200, json={'system': {'argv': foreign_argv}})
+            if url == 'http://127.0.0.1:18189/system_stats' and launched:
+                return httpx.Response(200, json={'system': {'argv': launched[0][2:]}})
+            raise httpx.ConnectError('closed')
+
+        monkeypatch.setattr(httpx, 'get', fake_get)
+        assert current_manager.supervisor.running() is None
+
+        class FakeProcess:
+            pid = 8888
+
+            def poll(self):
+                return None
+
+        monkeypatch.setattr(current_manager.installer, 'status', lambda *a, **kw: SimpleNamespace(installed=True))
+        monkeypatch.setattr(
+            supervisor_module.subprocess, 'Popen',
+            lambda args, launched=launched, **kw: (launched.append(args), FakeProcess())[1],
+        )
+        monkeypatch.setattr(current_manager.supervisor, '_watch_exit', lambda _proc: None)
+        started = current_manager.start()
+        assert started.pid == 8888
+        assert started.port == 18189
+        assert Path(launched[0][0]) == current_manager.layout.python
+        assert Path(launched[0][2]) == current_manager.layout.source / 'main.py'
+        assert current_manager.supervisor._ours(18189) is True
+        assert current_manager.supervisor.running() == started
+        assert current_manager.layout.runtime_state.read_text(encoding='utf-8') == state_payload
+
+    hijacked_manager = H3LiteManager(explicit_root)
+    hijacked_manager.layout.runtime_state.write_text(entry_state, encoding='utf-8')
+    hijack_argv = [
+        str(other_shared_main),
+        '--models-directory', str(hijacked_manager.layout.models),
+        '--user-directory', str(hijacked_manager.layout.user),
+    ]
+    monkeypatch.setattr(
+        httpx, 'get',
+        lambda url, **kw: httpx.Response(200, json={'system': {'argv': hijack_argv}}),
+    )
+
+    class ExitingProcess:
+        pid = 9999
+        polls = 0
+
+        def poll(self):
+            self.polls += 1
+            return None if self.polls <= 2 else 1
+
+    monkeypatch.setattr(hijacked_manager.installer, 'status', lambda *a, **kw: SimpleNamespace(installed=True))
+    monkeypatch.setattr(supervisor_module.subprocess, 'Popen', lambda args, **kw: ExitingProcess())
+    monkeypatch.setattr(hijacked_manager.supervisor, '_watch_exit', lambda _proc: None)
+    monkeypatch.setattr(hijacked_manager.installer.cancel, 'wait', lambda _s: None)
+    with pytest.raises(ComfyUIError) as failed:
+        hijacked_manager.start()
+    assert failed.value.code == 'local_h3_start'
+    assert hijacked_manager.supervisor.running() is None
+    assert hijacked_manager.layout.runtime_state.read_text(encoding='utf-8') == entry_state
+
+
+def test_standalone_port_reuse_by_unrelated_process_is_foreign_and_probes_once(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import supervisor as supervisor_module
+
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30,
+    ))
+    root = tmp_path / 'standalone-h3'
+    portable = root / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}'
+    (portable / 'ComfyUI').mkdir(parents=True)
+    (portable / 'ComfyUI' / 'main.py').touch()
+    manager = H3LiteManager(root)
+    manager.layout.ensure()
+    assert manager.layout.shared is None
+
+    record = {
+        'pid': 1111,
+        'port': 18188,
+        'startedAt': 1,
+        'token': 'old-token',
+        'models': str(manager.layout.models),
+        'entry': str((manager.layout.source / 'main.py').resolve()),
+    }
+    payload = json.dumps(record)
+    manager.layout.runtime_state.write_text(payload, encoding='utf-8')
+    manager.supervisor._owned_state_path().write_text(payload, encoding='utf-8')
+    manager.supervisor._owned_record = dict(record)
+
+    urls = []
+    terminated = []
+    monkeypatch.setattr(
+        httpx, 'get',
+        lambda url, **kw: (urls.append(url), httpx.Response(200, json={'system': {'argv': ['C:/unrelated/app.py']}}))[1],
+    )
+    monkeypatch.setattr(supervisor_module, '_pid_on_port', lambda port: 2222 if port == 18188 else 0)
+    monkeypatch.setattr(supervisor_module, '_terminate', terminated.append)
+    monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [])
+    monkeypatch.setattr(supervisor_module.Supervisor, 'pids_in', staticmethod(lambda _root: []))
+
+    assert manager.supervisor._classify_record(record)[0] == 'foreign'
+    urls.clear()
+    assert manager.supervisor.has_foreign_activity() is False
+    assert urls == ['http://127.0.0.1:18188/system_stats']
+    urls.clear()
+    assert manager.supervisor.running() is None
+    assert urls == ['http://127.0.0.1:18188/system_stats']
+    assert manager.shutdown() == 0
+    assert terminated == []
+    assert manager.layout.runtime_state.read_text(encoding='utf-8') == payload
+
+
+def test_relocate_allows_sibling_prefix_listener_and_blocks_same_root_listener(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector.local_comfyui import supervisor as supervisor_module
+    from opendirector_api.main import create_app
+
+    workspace = tmp_path / 'workspace'
+    source_root = tmp_path / 'h3'
+    sibling_root = tmp_path / 'h3-backup'
+    target_root = tmp_path / 'h3-moved'
+    target_root.mkdir()
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='ARM64', memory_bytes=64 << 30,
+    ))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    h3_lite.save_root(source_root)
+    manager = H3LiteManager()
+    manager.layout.ensure()
+    sentinel = source_root / 'sentinel.txt'
+    sentinel.write_text('move-me', encoding='utf-8')
+    legacy_payload = json.dumps({
+        'pid': 77,
+        'port': 18188,
+        'startedAt': 1,
+        'models': str(manager.layout.models),
+    })
+    manager.layout.runtime_state.write_text(legacy_payload, encoding='utf-8')
+
+    same_root_argv = [
+        str(source_root / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}' / 'ComfyUI' / 'main.py'),
+        '--listen', '127.0.0.1', '--port', '18188',
+        '--models-directory', str(manager.layout.models),
+        f'--user-directory={source_root / "user"}',
+    ]
+    sibling_argv = [
+        str(sibling_root / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}' / 'ComfyUI' / 'main.py'),
+        '--listen', '127.0.0.1', '--port', '18188',
+        '--models-directory', str(manager.layout.models),
+        f'--user-directory={sibling_root / "user"}',
+    ]
+    monkeypatch.chdir(source_root)
+    assert manager.supervisor._args_use_root(same_root_argv) is True
+    assert manager.supervisor._args_use_root(sibling_argv) is False
+    monkeypatch.chdir(tmp_path)
+
+    active = {'argv': same_root_argv}
+
+    def fake_get(url, **kw):
+        if url == 'http://127.0.0.1:18188/system_stats':
+            return httpx.Response(200, json={'system': {'argv': active['argv']}})
+        raise httpx.ConnectError('closed')
+
+    monkeypatch.setattr(httpx, 'get', fake_get)
+    monkeypatch.setattr(supervisor_module, '_pid_on_port', lambda port: 77 if port == 18188 else 0)
+    monkeypatch.setattr(supervisor_module.Supervisor, 'pids_in', staticmethod(lambda _root: []))
+    monkeypatch.setattr(supervisor_module.Supervisor, 'runtime_pids', lambda self: [])
+
+    with TestClient(create_app(LocalProjects(workspace)), headers={'X-OpenDirector-Request': '1'}) as client:
+        blocked = client.put(
+            f'/api/local-models/recipes/{h3_lite.RECIPE_ID}/root',
+            json={'path': str(target_root), 'move': True},
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert blocked.json()['code'] == 'local_model_busy'
+        assert sentinel.read_text(encoding='utf-8') == 'move-me'
+        assert h3_lite.saved_root() == source_root
+        assert list(target_root.iterdir()) == []
+
+        active['argv'] = sibling_argv
+        moved = client.put(
+            f'/api/local-models/recipes/{h3_lite.RECIPE_ID}/root',
+            json={'path': str(target_root), 'move': True},
+        )
+        assert moved.status_code == 200, moved.text
+
+    assert (target_root / 'sentinel.txt').read_text(encoding='utf-8') == 'move-me'
+    assert h3_lite.saved_root() == target_root
+
+
 @pytest.mark.anyio
 async def test_comfy_image_edit_persists_graph_result(tmp_path):
     project = new_project(tmp_path)
@@ -262,6 +506,8 @@ async def test_comfy_image_edit_persists_graph_result(tmp_path):
 
 @pytest.mark.parametrize('private', [False, True])
 def test_relocate_preserves_comfy_runtime_choice(tmp_path, monkeypatch, private):
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'app'))
@@ -349,7 +595,7 @@ def test_shared_runtime_partials_ignored_by_peer_status_and_removal(tmp_path, mo
     peer = MossManager()
     assert downloading.layout.shared == peer.layout.shared is not None
     runtime = downloading.layout.runtime
-    artifact = catalog.RUNTIME_ARTIFACTS[0]
+    artifact = catalog.runtime_artifacts()[0]
     partial = runtime / (artifact.filename + '.part')
     sidecar = partial.with_name(partial.name + '.json')
     started = threading.Event()
@@ -487,7 +733,7 @@ def test_removed_and_peer_engines_ignore_peer_shared_runtime_partial(tmp_path, m
     peer_h3.layout.state.write_text(json.dumps({'step': 'source', 'artifact': 'stale'}), encoding='utf-8')
     peer_image.layout.state.write_text(json.dumps({
         'step': 'source', 'artifact': 'stale', 'enabledCapabilities': []}), encoding='utf-8')
-    artifact = catalog.RUNTIME_ARTIFACTS[0]
+    artifact = catalog.runtime_artifacts()[0]
     partial = downloading.layout.runtime / (artifact.filename + '.part')
     sidecar = partial.with_name(partial.name + '.json')
     started = threading.Event()
@@ -550,7 +796,7 @@ def _shared_managers(tmp_path, monkeypatch):
 
 
 def _shared_runtime_partial(runtime):
-    artifact = catalog.RUNTIME_ARTIFACTS[0]
+    artifact = catalog.runtime_artifacts()[0]
     partial = runtime / (artifact.filename + '.part')
     partial.parent.mkdir(parents=True, exist_ok=True)
     with partial.open('wb') as stream:
@@ -913,6 +1159,8 @@ def test_reopened_owner_ignores_peer_growth_after_owner_transfer(tmp_path, monke
     assert partial.is_file()
 @pytest.fixture
 def managed_comfy(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
     manager = MossManager(tmp_path)
     manager.layout.ensure()
@@ -1133,6 +1381,8 @@ def test_windows_shutdown_shares_one_deadline_for_kill_wait_and_enumeration(mana
 
 @pytest.mark.parametrize('shared', [False, True])
 def test_shutdown_only_targets_the_deployment_entry_and_user_directory(tmp_path, monkeypatch, shared):
+    import os
+    from pathlib import Path
     import subprocess
     import sys
 
@@ -1147,10 +1397,13 @@ def test_shutdown_only_targets_the_deployment_entry_and_user_directory(tmp_path,
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("import time\nprint('ready', flush=True)\ntime.sleep(60)")
 
+    python = Path(sys.base_prefix) / 'python.exe' if os.name == 'nt' else Path(sys.executable)
+    if not python.is_file():
+        python = Path(sys.executable)
     children = []
 
     def launch(path, user):
-        child = subprocess.Popen([sys.executable, '-s', path, '--listen', '127.0.0.1', '--port',
+        child = subprocess.Popen([str(python), '-s', path, '--listen', '127.0.0.1', '--port',
                                   str(runtime.port + 1), '--user-directory', user],
                                  stdout=subprocess.PIPE, text=True)
         children.append(child)

@@ -42,7 +42,7 @@ export const models = {
 
   "models.localH3.title": "本地 H3 运行时",
   "models.localH3.hint": "在本机运行 MiniMax H3：ComfyUI 引擎、ModelScope 权重，安装后离线生成音视频。",
-  "models.localH3.gpu": "需要 Windows x64 与 NVIDIA 显卡，8 GB 显存可运行轻量档",
+  "models.localH3.gpu": "需要 Windows（x64 / ARM64）与 NVIDIA 显卡，8 GB 显存可运行轻量档",
   "models.localH3.size": "权重约 {size}",
   "models.localH3.license": "我已了解并接受 ComfyUI（GPL-3.0）与 MiniMax H3 社区许可",
   "models.localH3.blockerInstalling": "正在安装，安装完成后可继续下载。",
