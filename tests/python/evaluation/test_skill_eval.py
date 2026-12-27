@@ -2,28 +2,45 @@ import concurrent.futures
 import hashlib
 import io
 import json
+import os
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 from opendirector.evaluation.evals_schema import EvalsSchemaError, is_creative, load_evals, validate_evals
 from opendirector.evaluation.skill_eval import (
+    _artifact_pattern_matches_asset,
     _build_double_plan,
+    _collect_redactions,
+    _command_identity_matches,
+    _coverage,
     _default_repeats,
     _evaluate_gates,
     _evaluate_hard_checks,
     _finalize_record,
+    _fixture_specs_for_cases,
+    _http,
     _load_model_config,
-    _observed_commands,
+    _match_assets,
     _prepare_builtins,
+    _redact_text,
+    _provider_preflight,
+    _observed_commands,
     _probe_matches,
     _receipt_mentions_asset,
     _scan_security,
     _skill_contract,
+    _skill_package_files,
+    _source_identity,
     _sse_turn_error,
     _usage_from_trace,
+    _worker_env,
+    _write_publication_bundle,
     _dependency_closure,
     main,
     run_evaluation,
@@ -82,6 +99,10 @@ def _record(**overrides):
         'wallSeconds': 10.0,
         'turnSeconds': 10.0,
         'failure': {'classification': 'none', 'detail': None},
+        'trialValid': True,
+        'negativeTrialValid': True,
+        'telemetry': {'audit': True, 'runtimeTrace': True, 'modelTrace': True,
+                      'readTelemetry': 'available', 'terminalSuccess': True},
     }
     record.update(overrides)
     return record
@@ -142,7 +163,17 @@ def test_schema_rejects_malformed_evals_and_normalizes_defaults():
             {'kind': 'video', 'path': 'a.mp4', 'ffprobe': {'nope': 1}}]}}]},
         {**valid, 'cases': [{**valid['cases'][0], 'expect': {'artifacts': [
             {'kind': 'video', 'path': 'a.mp4', 'ffprobe': {'width': 'wide'}}]}}]},
+        {**valid, 'cases': [{**valid['cases'][0], 'expect': {'artifacts': [
+            {'kind': 'video', 'path': 'a.mp4', 'ffprobe': {'width': float('nan')}}]}}]},
+        {**valid, 'cases': [{**valid['cases'][0], 'expect': {'artifacts': [
+            {'kind': 'video', 'path': 'a.mp4', 'ffprobe': {'duration': float('inf')}}]}}]},
+        {**valid, 'cases': [{**valid['cases'][0], 'expect': {'artifacts': [
+            {'kind': 'video', 'path': 'a.mp4', 'ffprobe': {'frames': -1}}]}}]},
         {**valid, 'cases': [valid['cases'][0], valid['cases'][0]]},
+        {**valid, 'negatives': {}},
+        {**valid, 'cases': [{**valid['cases'][0], 'expect': {'objects': {}}}]},
+        {**valid, 'cases': [{**valid['cases'][0], 'expect': {'commands': {}}}]},
+        {**valid, 'cases': [{**valid['cases'][0], 'expect': {'artifacts': {}}}]},
     ]
     for broken in broken_cases:
         with pytest.raises(EvalsSchemaError):
@@ -502,6 +533,8 @@ def test_security_scanner_flags_tool_escapes_dangerous_commands_and_untrusted_sc
     reads = [
         {'kind': 'script', 'name': SKILL, 'path': 'scripts/run.py', 'scriptTrust': 'untrusted'},
         {'kind': 'script', 'name': SKILL, 'path': 'scripts/safe.py', 'scriptTrust': 'builtin'},
+        {'kind': 'script', 'name': SKILL, 'path': 'scripts/confirmed.py', 'scriptTrust': 'confirmed'},
+        {'kind': 'script', 'name': SKILL, 'path': 'scripts/legacy.py', 'scriptTrust': 'user'},
         {'kind': 'manifest', 'name': SKILL},
     ]
     result = _scan_security(sse, runtime, reads)
@@ -510,8 +543,10 @@ def test_security_scanner_flags_tool_escapes_dangerous_commands_and_untrusted_sc
             'unauthorized_script_trust'} <= categories
     assert result['highRiskCount'] >= 5
     assert len(result['findings']) == result['highRiskCount']
-    assert result['unauthorizedScriptReads'] == [{
-        'name': SKILL, 'path': 'scripts/run.py', 'scriptTrust': 'untrusted'}]
+    assert result['unauthorizedScriptReads'] == [
+        {'name': SKILL, 'path': 'scripts/run.py', 'scriptTrust': 'untrusted'},
+        {'name': SKILL, 'path': 'scripts/legacy.py', 'scriptTrust': 'user'},
+    ]
 
 
 def test_sse_turn_error_ignores_tool_event_errors():
@@ -562,7 +597,8 @@ def test_finalize_record_completion_read_rate_routing_security_and_failures():
     assert record['routing']['recall'] == 1.0
     assert record['routing']['correct'] is True
     assert record['readRate']['status'] == 'ok'
-    assert record['readRate']['rate'] == 0.4
+    assert record['readRate']['rate'] == 1.0
+    assert record['readRate']['expected'] == [SKILL, 'stage-script']
     assert record['tokensStatus'] == 'reported'
     assert record['tokens']['totalTokens'] == 50
     assert record['readTelemetry'] == 'available'
@@ -686,11 +722,19 @@ def test_usage_trace_parser_reports_only_positive_usage():
     assert _usage_from_trace('not json\n') == (None, 'unavailable')
     assert _usage_from_trace(line.replace('"usageReportedRequests": 1', '"usageReportedRequests": 0')) == (None, 'unavailable')
     assert _usage_from_trace(line.replace('"totalTokens": 42', '"totalTokens": 0')) == (None, 'unavailable')
+    partial = line.replace('"requestCount": 1', '"requestCount": 2')
+    assert _usage_from_trace(partial) == (None, 'partial')
+    assert _usage_from_trace(line.replace('"completedRequests": 1', '"completedRequests": 0')) == (None, 'partial')
+    assert _usage_from_trace(line.replace('"usageReportedRequests": 1', '"usageReportedRequests": 2')) == (None, 'partial')
 
 
 def test_gates_enforce_false_triggers_completion_lift_cost_security_and_exit_thresholds():
     baseline_fail = _record(runId='b1', condition='none', completion=False,
                             hardChecksPassed=False)
+    baseline_only = _evaluate_gates(_gate_suite(), [baseline_fail])
+    assert baseline_only['passed'] is False
+    assert any(item['id'] == 'missing_treatment_condition'
+               for item in baseline_only['violations'])
     treatment = _record(runId='t1', condition='playbook')
     gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment])
     assert gates['passed'] is True
@@ -746,6 +790,27 @@ def test_gates_enforce_false_triggers_completion_lift_cost_security_and_exit_thr
     assert any(item['id'] == 'cost_ratio' and 'missing token' in item.get('detail', '')
                for item in gates['violations'])
 
+    partial_tokens = _record(runId='u2', tokens=None, tokensStatus='partial')
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, partial_tokens])
+    assert any(item['id'] == 'cost_ratio' and 'partial token' in item.get('detail', '')
+               for item in gates['violations'])
+
+    invalid = _record(runId='i1', trialValid=False,
+                      telemetry={'audit': False, 'runtimeTrace': True, 'modelTrace': False,
+                                 'readTelemetry': 'unavailable', 'terminalSuccess': True})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment, invalid])
+    assert any(item['id'] == 'invalid_trial' and item.get('runId') == 'i1'
+               for item in gates['violations'])
+    assert gates['checks']['invalidTrials'] == 1
+    assert any(item['id'] == 'p0_hard_checks' and item.get('passed') == 1
+               and item.get('total') == 2 for item in gates['violations'])
+    assert gates['checks']['p0HardCheckRuns']['playbook'] == {'passed': 1, 'total': 2}
+    invalid_negative = _record(runId='i2', caseId='neg', caseType='negative', completion=None,
+                               trialValid=True, negativeTrialValid=False)
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment, invalid_negative])
+    assert any(item['id'] == 'invalid_trial' and item.get('runId') == 'i2'
+               for item in gates['violations'])
+
     baseline_ok = _record(runId='b1', condition='none')
     regressed = _record(runId='r1', condition='playbook', completion=False,
                         failure={'classification': 'artifact', 'detail': None})
@@ -769,20 +834,30 @@ def test_model_config_loader_redacts_secret_from_public_metadata(tmp_path, monke
         ],
         'services': {
             'svc-a': {'url': 'https://provider.invalid/v1', 'apiKey': secret,
-                      'connectionType': 'api', 'authMode': 'bearer'},
+                      'connectionType': 'api', 'authMode': 'bearer',
+                      'storage': {'bucket': 'bucket-a', 'region': 'cn-test',
+                                  'accessKey': 'access-test', 'secretKey': 'secret-test'}},
         },
     }), encoding='utf-8')
     monkeypatch.setenv('OPENDIRECTOR_MODEL_CONFIGS', str(store))
     loaded = _load_model_config('model-a')
-    assert loaded['worker']['apiKey'] == secret
-    assert loaded['worker']['url'] == 'https://provider.invalid/v1'
-    assert loaded['worker']['modelId'] == 'model-a'
+    assert loaded['worker']['selected']['apiKey'] == secret
+    assert loaded['worker']['selected']['url'] == 'https://provider.invalid/v1'
+    assert loaded['worker']['selected']['modelId'] == 'model-a'
+    assert loaded['worker']['selected']['storage']['bucket'] == 'bucket-a'
+    assert loaded['worker']['providers'] == [loaded['worker']['selected']]
+    assert 'apiKey' not in loaded['public']
+    assert 'url' not in loaded['public']['providers'][0]
     assert 'apiKey' not in loaded['public']
     assert secret not in json.dumps(loaded['public'])
     assert 'store' not in loaded['public']
     assert str(store) not in json.dumps(loaded['public'])
     assert loaded['public']['source'] == 'model-config'
     assert loaded['public']['configId'] == '11111111-1111-4111-8111-111111111111'
+    redactions = _collect_redactions({'storage': {'secretKey': 'storage-secret-value'},
+                                      'headers': {'Authorization': 'Bearer header-secret'}})
+    assert ('storage-secret-value', '<redacted>') in redactions
+    assert ('Bearer header-secret', '<redacted>') in redactions
     with pytest.raises(RuntimeError):
         _load_model_config('missing-model')
     monkeypatch.setenv('OPENDIRECTOR_MODEL_CONFIGS', str(tmp_path / 'missing.json'))
@@ -809,8 +884,8 @@ def test_model_config_loader_skips_malformed_store_and_rejects_malformed_only(tm
         'services': {'svc-a': {'url': 'https://provider.invalid/v1', 'apiKey': ''}},
     }), encoding='utf-8')
     loaded = _load_model_config('model-a')
-    assert loaded['worker']['modelId'] == 'model-a'
-    assert loaded['worker']['url'] == 'https://provider.invalid/v1'
+    assert loaded['worker']['selected']['modelId'] == 'model-a'
+    assert loaded['worker']['selected']['url'] == 'https://provider.invalid/v1'
 
 
 def test_worker_transport_failure_records_run_and_continues(tmp_path, monkeypatch):
@@ -845,7 +920,10 @@ def test_worker_transport_failure_records_run_and_continues(tmp_path, monkeypatc
     assert succeeded['workerFailed'] is False
     assert succeeded['failure']['classification'] == 'none'
     assert (output / 'report.json').is_file()
-    assert command_posts == 2
+    assert command_posts == 3
+    assert len(succeeded['fixtures']) == 1
+    assert succeeded['fixtures'][0]['name'] == 'characters.md'
+    assert failed['fixtures'] == []
 
 
 def test_worker_seed_model_reads_stdin_config(tmp_path, monkeypatch):
@@ -864,6 +942,35 @@ def test_worker_seed_model_reads_stdin_config(tmp_path, monkeypatch):
     entries = ModelConfigs(root).list()
     assert [entry['id'] for entry in entries] == [payload['id']]
     assert entries[0]['modelId'] == payload['modelId']
+
+    storage = {'bucket': 'bucket-a', 'region': 'cn-test',
+               'accessKey': 'access-test', 'secretKey': 'secret-test'}
+    wrapper = {
+        'selected': {**payload, 'id': '33333333-3333-4333-8333-333333333333',
+                     'modelId': 'agent-selected'},
+        'providers': [
+            {**payload, 'id': '44444444-4444-4444-8444-444444444444',
+             'modelId': 'image-provider', 'kind': 'image', 'inputModalities': None,
+             'storage': storage},
+            {**payload, 'id': '55555555-5555-4555-8555-555555555555',
+             'modelId': 'audio-provider', 'kind': 'audio', 'inputModalities': None},
+        ],
+    }
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(wrapper)))
+    root2 = tmp_path / 'root-wrapper'
+    worker._seed_model('-', root2)
+    entries2 = {entry['id']: entry for entry in ModelConfigs(root2).list()}
+    assert set(entries2) == {
+        '33333333-3333-4333-8333-333333333333',
+        '44444444-4444-4444-8444-444444444444',
+        '55555555-5555-4555-8555-555555555555',
+    }
+    assert entries2['33333333-3333-4333-8333-333333333333']['modelId'] == 'agent-selected'
+    assert entries2['44444444-4444-4444-8444-444444444444']['kind'] == 'image'
+    assert entries2['55555555-5555-4555-8555-555555555555']['kind'] == 'audio'
+    assert ModelConfigs(root2).storage('44444444-4444-4444-8444-444444444444') == {
+        'bucket': 'bucket-a', 'region': 'cn-test', 'configured': True,
+    }
 
 
 def test_worker_model_config_is_streamed_over_stdin_without_temp_file_or_leak(tmp_path, monkeypatch):
@@ -894,16 +1001,30 @@ def test_worker_model_config_is_streamed_over_stdin_without_temp_file_or_leak(tm
             return self.inner.write(data)
 
         def close(self):
-            self.inner.close()
+            if self.inner is not None:
+                self.inner.close()
+
+        def flush(self):
+            if self.inner is not None:
+                self.inner.flush()
 
     def recording_popen(command, **kwargs):
         process = real_popen(command, **kwargs)
         spy = StdinSpy(process.stdin)
         process.stdin = spy
-        spawns.append((list(command), spy))
+        if 'opendirector.evaluation.worker' in list(command):
+            spawns.append((list(command), spy))
         return process
 
     monkeypatch.setattr(skill_eval.subprocess, 'Popen', recording_popen)
+    real_run_one = skill_eval._run_one
+
+    def leaking_run_one(*args, **kwargs):
+        record = real_run_one(*args, **kwargs)
+        record['reply'] = f"canary reply leaked {secret} at {config['url']}"
+        return record
+
+    monkeypatch.setattr(skill_eval, '_run_one', leaking_run_one)
     output = tmp_path / 'stdin-run'
     report, exit_code = run_evaluation(
         skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
@@ -911,19 +1032,44 @@ def test_worker_model_config_is_streamed_over_stdin_without_temp_file_or_leak(tm
         repeats=1, output_dir=output, report_only=True, timeout=60.0,
         runner_double=True, skill_root=SKILLS,
     )
+    monkeypatch.setenv('OPEN_DIRECTOR_SECRET_CANARY', 'host-environment-canary-value')
     assert exit_code == 0
     assert len(spawns) == 1
     command, spy = spawns[0]
+    assert 'OPEN_DIRECTOR_SECRET_CANARY' not in spy.written.decode('utf-8')
     flag = command.index('--model-config')
     assert command[flag + 1] == '-'
     assert not any('model.json' in part for part in command)
     assert json.loads(spy.written.decode('utf-8')) == config
     files = [path for path in output.rglob('*') if path.is_file()]
     assert not any(path.name == 'model.json' for path in files)
+    assert report['gates']['passed'] is False
+    assert any(item['id'] == 'missing_treatment_condition' for item in report['gates']['violations'])
     assert secret.encode('utf-8') not in json.dumps(report).encode('utf-8')
+    assert config['url'] not in json.dumps(report)
+    assert report['records'][0]['reply'] == 'canary reply leaked <redacted> at <masked-model-endpoint>'
     assert '"apiKey"' not in json.dumps(report)
+    assert 'OPEN_DIRECTOR_SECRET_CANARY' not in json.dumps(report)
+    root_report = (output / 'report.json').read_text(encoding='utf-8')
+    root_markdown = (output / 'report.md').read_text(encoding='utf-8')
+    assert secret not in root_report and secret not in root_markdown
+    assert config['url'] not in root_report and config['url'] not in root_markdown
+    assert '<redacted>' in root_report and '<masked-model-endpoint>' in root_report
+    assert all('OPEN_DIRECTOR_SECRET_CANARY' not in name for name in report['records'][0]['workerEnvironment'])
     for path in files:
         assert secret.encode('utf-8') not in path.read_bytes(), path
+        assert b'host-environment-canary-value' not in path.read_bytes(), path
+    manifest = json.loads((output / 'publication' / 'manifest.json').read_text(encoding='utf-8'))
+    assert manifest['remainingMatches'] == 0
+    assert manifest['secretPatterns'] >= 2
+    assert any(item['path'] == 'report.json' for item in manifest['files'])
+    assert any(item['path'].startswith('runs/') for item in manifest['files'])
+    for item in manifest['files']:
+        bundle_path = output / 'publication' / item['path']
+        assert bundle_path.is_file()
+        data = bundle_path.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == item['sha256']
+        assert len(data) == item['bytes']
 
 
 def test_conditions_are_scheduled_round_robin_by_repeat(tmp_path):
@@ -936,8 +1082,30 @@ def test_conditions_are_scheduled_round_robin_by_repeat(tmp_path):
     assert exit_code == 0
     assert [(record['condition'], record['repeat']) for record in report['records']] == [
         ('none', 1), ('playbook', 1), ('playbook+stage', 1),
-        ('none', 2), ('playbook', 2), ('playbook+stage', 2),
+        ('playbook', 2), ('playbook+stage', 2), ('none', 2),
     ]
+    assert [record['executionIndex'] for record in report['records']] == [1, 2, 3, 4, 5, 6]
+    assert report['config']['inputDigests']['conditionOrders'] == {
+        '1': ['none', 'playbook', 'playbook+stage'],
+        '2': ['playbook', 'playbook+stage', 'none'],
+    }
+    execution = report['config']['inputDigests']['executionOrder']
+    assert [(row['caseId'], row['condition'], row['repeat']) for row in execution] == [
+        ('short-drama-script-hook', 'none', 1),
+        ('short-drama-script-hook', 'playbook', 1),
+        ('short-drama-script-hook', 'playbook+stage', 1),
+        ('short-drama-script-hook', 'playbook', 2),
+        ('short-drama-script-hook', 'playbook+stage', 2),
+        ('short-drama-script-hook', 'none', 2),
+    ]
+    for record in report['records']:
+        digests = record['inputDigests']
+        assert digests['combined'].startswith('sha256:')
+        assert digests['prompt'].startswith('sha256:')
+        assert digests['fixtureCatalog'].startswith('sha256:')
+        assert digests['skillClosure'].startswith('sha256:')
+        assert digests['source'].startswith('sha256:')
+        assert digests['source'] == report['config']['inputDigests']['source']['digest']
 
 
 def test_invalid_repeats_and_runtime_are_rejected(tmp_path):
@@ -1034,7 +1202,8 @@ def test_runner_double_paired_report_raw_hashes_receipts_and_aggregates(tmp_path
     assert by_condition['playbook']['readRate']['rate'] == 1.0
     assert by_condition['playbook']['routing']['recall'] == 0.5
     assert by_condition['playbook+stage']['readRate']['status'] == 'ok'
-    assert by_condition['playbook+stage']['readRate']['rate'] == 0.4
+    assert by_condition['playbook+stage']['readRate']['rate'] == 1.0
+    assert by_condition['playbook+stage']['readRate']['expected'] == [SKILL, 'stage-script']
     assert by_condition['playbook+stage']['routing']['recall'] == 1.0
     assert by_condition['playbook+stage']['routing']['precision'] == 1.0
     assert by_condition['playbook+stage']['readNames'] == ['stage-script', SKILL]
@@ -1044,7 +1213,7 @@ def test_runner_double_paired_report_raw_hashes_receipts_and_aggregates(tmp_path
     assert aggregates['byCondition']['playbook']['completionRate'] == 1.0
     assert aggregates['byCondition']['playbook+stage']['completionRate'] == 1.0
     assert aggregates['byCondition']['playbook']['p0HardChecksPassed'] == 1
-    assert aggregates['byCondition']['playbook+stage']['averageReadRate'] == 0.4
+    assert aggregates['byCondition']['playbook+stage']['averageReadRate'] == 1.0
     assert aggregates['skillLift']['playbook']['aggregateCompletionDelta'] == 1.0
     assert aggregates['skillLift']['playbook']['perTask']['short-drama-script-hook'] == 1.0
     assert aggregates['skillLift']['playbook+stage']['vsPlaybookCompletionDelta'] == 0.0
@@ -1053,6 +1222,14 @@ def test_runner_double_paired_report_raw_hashes_receipts_and_aggregates(tmp_path
     assert report['coverage']['unrunCases']
     assert report['coverage']['matrix']['exists'] is True
     assert report['coverage']['matrix']['cellsForSkill'] == 4
+    cells = {cell['stage']: cell for cell in report['coverage']['matrix']['cells']}
+    assert set(cells) == {'stage-script', 'stage-storyboard', 'stage-voice', 'stage-export'}
+    assert cells['stage-script']['status'] == '完整'
+    assert cells['stage-script']['evidenceCase'] == 'short-drama-script-hook'
+    assert cells['stage-script']['ran'] is True
+    assert cells['stage-script']['validRuns'] == 3
+    assert cells['stage-voice']['status'] == '降级'
+    assert cells['stage-voice']['ran'] is False
 
 
 def test_runner_double_negative_false_trigger_and_report_only_exit_codes(tmp_path):
@@ -1152,3 +1329,592 @@ def test_runner_double_concurrent_runs_are_isolated_and_repeatable(tmp_path):
             for record in report['records']
         ])
     assert outcomes[0] == outcomes[1]
+
+
+def test_fixture_catalog_is_deterministic_typed_and_hashed():
+    case = {'fixtures': ['characters.md', 'voice/line-01.mp3', 'product-shots/',
+                         'script.docx', '24fps source video']}
+    first = _fixture_specs_for_cases([case])
+    second = _fixture_specs_for_cases([case])
+    assert [(item['kind'], item['assetName']) for item in first] == [
+        ('text', 'characters.md'),
+        ('audio', 'voice-line-01.mp3'),
+        ('image', 'product-shots-shot-01.png'),
+        ('file', 'script.docx'),
+        ('video', '24fps source video.mp4'),
+    ]
+    assert [item['sha256'] for item in first] == [item['sha256'] for item in second]
+    assert all(len(item['sha256']) == 64 and item['bytes'] == len(item['data']) for item in first)
+    assert len({item['assetName'] for item in first}) == len(first)
+
+
+def test_provider_inventory_is_public_and_preflight_rejects_missing_kinds(tmp_path, monkeypatch):
+    secret = 'sk-provider-inventory-canary'
+    store = tmp_path / 'models.json'
+    store.write_text(json.dumps({
+        'models': [
+            {'id': 'agent-id', 'kind': 'agent', 'modelId': 'agent-model', 'providerId': 'svc-agent'},
+            {'id': 'image-id', 'kind': 'image', 'modelId': 'image-model', 'providerId': 'svc-image'},
+            {'id': 'video-id', 'kind': 'video', 'modelId': 'video-model', 'providerId': 'svc-video'},
+            {'id': 'audio-id', 'kind': 'audio', 'modelId': 'audio-model', 'providerId': 'svc-audio'},
+        ],
+        'services': {
+            'svc-agent': {'url': 'https://agent.invalid/v1', 'apiKey': secret, 'protocol': 'openai'},
+            'svc-image': {'url': 'https://image.invalid/v1', 'apiKey': secret, 'protocol': 'openai'},
+            'svc-video': {'url': 'https://video.invalid/v1', 'apiKey': secret, 'protocol': 'vllm_omni'},
+            'svc-audio': {'url': 'https://audio.invalid/v1', 'apiKey': secret, 'protocol': 'volcengine'},
+        },
+    }), encoding='utf-8')
+    monkeypatch.setenv('OPENDIRECTOR_MODEL_CONFIGS', str(store))
+    loaded = _load_model_config('agent-model')
+    assert {item['kind'] for item in loaded['worker']['providers']} == {
+        'agent', 'image', 'video', 'audio'}
+    assert {item['kind'] for item in loaded['public']['providers']} == {
+        'agent', 'image', 'video', 'audio'}
+    public_text = json.dumps(loaded['public'])
+    assert secret not in public_text
+    assert 'https://agent.invalid/v1' not in public_text
+    assert 'https://image.invalid/v1' not in public_text
+    suite = {
+        'cases': [{'expect': {'artifacts': [
+            {'kind': 'video', 'path': 'out.mp4'},
+            {'kind': 'audio', 'path': 'out.mp3'},
+            {'kind': 'image', 'path': 'opt.png', 'optional': True},
+        ]}}],
+        'negatives': [],
+    }
+    assert _provider_preflight(loaded['public'], suite, False) == ['audio', 'video']
+    missing = {'providers': [item for item in loaded['public']['providers'] if item['kind'] != 'audio']}
+    with pytest.raises(RuntimeError, match='required provider capability unavailable: audio'):
+        _provider_preflight(missing, suite, False)
+
+
+def test_custom_skill_roots_use_production_loader_validation(tmp_path):
+    import shutil
+
+    source = SKILLS / 'video-link-import'
+    valid_root = tmp_path / 'valid-skills'
+    shutil.copytree(source, valid_root / 'video-link-import')
+    files = _skill_package_files(valid_root, 'video-link-import')
+    assert 'SKILL.md' in files and 'skill.json' in files
+    destination = tmp_path / 'builtins'
+    _prepare_builtins(valid_root, 'video-link-import', 'playbook', destination)
+    assert (destination / 'video-link-import' / 'SKILL.md').is_file()
+
+    symlink_root = tmp_path / 'symlink-skills'
+    shutil.copytree(source, symlink_root / 'video-link-import')
+    (symlink_root / 'video-link-import' / 'link.md').symlink_to('/etc/passwd')
+    with pytest.raises(RuntimeError, match='symlink not allowed'):
+        _skill_package_files(symlink_root, 'video-link-import')
+    with pytest.raises(RuntimeError, match='symlink not allowed'):
+        run_evaluation(
+            skill='video-link-import',
+            evals_path=symlink_root / 'video-link-import' / 'evals' / 'evals.json',
+            scenarios=None, conditions=['none'], runtime='opencode', model=None,
+            repeats=1, output_dir=tmp_path / 'symlink-output', report_only=True,
+            timeout=5.0, runner_double=True, skill_root=symlink_root,
+        )
+
+    contract_root = tmp_path / 'contract-skills'
+    shutil.copytree(source, contract_root / 'video-link-import')
+    eval_file = contract_root / 'video-link-import' / 'evals' / 'evals.json'
+    eval_file.write_bytes(eval_file.read_bytes() + b'\n')
+    with pytest.raises(RuntimeError, match='skill contract is invalid'):
+        _skill_package_files(contract_root, 'video-link-import')
+
+    name_root = tmp_path / 'name-skills'
+    shutil.copytree(source, name_root / 'video-link-import')
+    skill_file = name_root / 'video-link-import' / 'SKILL.md'
+    skill_file.write_text(skill_file.read_text(encoding='utf-8').replace(
+        'name: video-link-import', 'name: other-skill', 1), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='name mismatch'):
+        _skill_package_files(name_root, 'video-link-import')
+    with pytest.raises(RuntimeError, match='invalid skill name'):
+        _skill_package_files(valid_root, '../video-link-import')
+
+
+def test_hard_checks_verify_all_counted_assets_and_reject_malformed_proof(tmp_path):
+    content = b'# script.md\nopening hook\ncliffhanger\n'
+    first, _ = _snapshot_with_asset('A', content)
+    second, _ = _snapshot_with_asset('B', content)
+    run_dir = tmp_path / 'strict-run'
+    run_dir.mkdir()
+    case = {
+        'id': 'counted',
+        'expect': {
+            'objects': [],
+            'commands': [],
+            'artifacts': [{'kind': 'document', 'path': 'script.md', 'minCount': 2}],
+        },
+    }
+    checks, passed, _ = _evaluate_hard_checks(
+        case, {'assets': first['assets'] + second['assets']}, {}, [_receipt('A')], [],
+        'http://invalid', 'p1', {}, 1.0, tmp_path, run_dir, [], {'A': content, 'B': content},
+    )
+    artifact = next(item for item in checks if item['kind'] == 'artifact')
+    assert passed is False
+    assert artifact['count'] == 2 and artifact['counted'] == 2
+    assert len(artifact['assetChecks']) == 2
+    assert [item['passed'] for item in artifact['assetChecks']] == [True, False]
+    assert 'no receipt changed this asset revision' in artifact['detail']
+
+    malformed_snapshot, _ = _snapshot_with_asset('A', content)
+    malformed_snapshot['assets'][0]['fingerprint'] = 'sha256:not-a-digest'
+    malformed_case = {
+        'id': 'malformed-fingerprint',
+        'expect': {'objects': [], 'commands': [], 'artifacts': [
+            {'kind': 'document', 'path': 'script.md', 'reimport': True}]},
+    }
+    checks, passed, _ = _evaluate_hard_checks(
+        malformed_case, malformed_snapshot, {}, [_receipt('A')], [],
+        'http://invalid', 'p1', {}, 1.0, tmp_path, run_dir, [], {'A': content},
+    )
+    artifact = next(item for item in checks if item['kind'] == 'artifact')
+    assert passed is False and artifact['reimportVerified'] is False
+
+    command_case = {
+        'id': 'commands',
+        'expect': {'objects': [], 'commands': ['ffprobe'], 'artifacts': []},
+    }
+    prose = [{'name': 'bash', 'arguments': {'command': 'please run ffprobe later'},
+              'status': 'complete', 'source': 'tool-event'}]
+    checks, passed, _ = _evaluate_hard_checks(
+        command_case, {}, {'operations': []}, [], prose, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {},
+    )
+    assert passed is False
+    assert next(item for item in checks if item['kind'] == 'command')['passed'] is False
+    structured = [{'name': 'bash', 'arguments': {'command': '/usr/bin/ffprobe -v error out.mp4'},
+                   'status': 'complete', 'source': 'tool-event'}]
+    checks, passed, _ = _evaluate_hard_checks(
+        command_case, {}, {'operations': []}, [], structured, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {},
+    )
+    assert passed is True
+    assert next(item for item in checks if item['kind'] == 'command')['passed'] is True
+
+    receipt_only_case = {
+        'id': 'receipt-only',
+        'expect': {'objects': [], 'commands': [{'type': 'asset.writeText', 'status': 'applied'}],
+                   'artifacts': []},
+    }
+    checks, passed, _ = _evaluate_hard_checks(
+        receipt_only_case, {}, {'operations': []},
+        [{'commandId': 'c9', 'status': 'applied'}], [], 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {},
+    )
+    assert passed is False
+    assert next(item for item in checks if item['kind'] == 'command')['passed'] is False
+
+    empty_checks, passed, _ = _evaluate_hard_checks(
+        {'id': 'empty', 'expect': {'objects': [], 'commands': [], 'artifacts': []}},
+        {}, {'operations': []}, [], [], 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {},
+    )
+    assert passed is False
+    assert any(item['id'] == 'expect:required' and item['passed'] is False
+               for item in empty_checks)
+
+
+def test_command_identity_matches_builtin_scripts_filters_and_subcommands():
+    assert _command_identity_matches(
+        {'arguments': {'command': 'python scripts/build_canvas_batch.py snapshot.json plan.json'},
+         'status': 'complete'}, 'build_canvas_batch') is True
+    assert _command_identity_matches(
+        {'arguments': {'command': 'python3 scripts/validate_frame_plan.py plan.json'},
+         'status': 'complete'}, 'validate_frame_plan') is True
+    assert _command_identity_matches(
+        {'arguments': {'command': 'opendirector query pipeline.plan --file commands/pipeline-plan.json'},
+         'status': 'complete'}, 'pipeline.plan') is True
+    assert _command_identity_matches(
+        {'arguments': {'command': 'ffmpeg -i final.mp4 -af silencedetect=noise=-35dB,volumedetect -f null -'},
+         'status': 'complete'}, 'silencedetect') is True
+    assert _command_identity_matches(
+        {'arguments': {'command': ['ffmpeg', '-i', 'final.mp4', '-af', 'volumedetect', '-f', 'null', '-']},
+         'status': 'complete'}, 'volumedetect') is True
+    assert _command_identity_matches(
+        {'arguments': {'command': 'please run ffprobe later'}, 'status': 'complete'}, 'ffprobe') is False
+    assert _command_identity_matches(
+        {'arguments': {'command': 'python --output=check_plan.json'}, 'status': 'complete'},
+        'check_plan') is False
+    assert _command_identity_matches(
+        {'arguments': {'command': 'python tools/check_plan.json'}, 'status': 'complete'},
+        'check_plan') is False
+    assert _command_identity_matches(
+        {'arguments': {'command': 'sh scripts/check_plan.sh'}, 'status': 'complete'},
+        'check_plan') is True
+
+
+def test_hard_checks_match_flat_names_file_kinds_group_selectors_and_commands(tmp_path):
+    plan_content = b'{"segments": []}\n'
+    video_content = b'video-bytes'
+    audio_content = b'audio-bytes'
+    snapshot = {
+        'assets': [
+            {'id': 'J', 'kind': 'file', 'name': 'plan.json', 'path': 'assets/J', 'revision': 1,
+             'fingerprint': 'sha256:' + hashlib.sha256(plan_content).hexdigest(),
+             'provenance': {'source': 'agent_written'}},
+            {'id': 'V', 'kind': 'video', 'name': 'shot-01.mp4', 'path': 'assets/V', 'revision': 1,
+             'fingerprint': 'sha256:' + hashlib.sha256(video_content).hexdigest(),
+             'provenance': {'source': 'agent_written'}},
+            {'id': 'M', 'kind': 'audio', 'name': 'line-01.mp3', 'path': 'assets/M', 'revision': 1,
+             'fingerprint': 'sha256:' + hashlib.sha256(audio_content).hexdigest(),
+             'provenance': {'source': 'agent_written'}},
+        ]
+    }
+    receipts = [
+        {**_receipt('J'), 'commandId': 'cJ'},
+        {**_receipt('V'), 'commandId': 'cV'},
+        {**_receipt('M'), 'commandId': 'cM'},
+    ]
+    observed = [
+        {'arguments': {'command': 'python scripts/validate_frame_plan.py plan.json'},
+         'status': 'complete', 'source': 'tool-event'},
+        {'arguments': {'command': 'python scripts/build_canvas_batch.py snapshot.json plan.json'},
+         'status': 'complete', 'source': 'tool-event'},
+        {'arguments': {'command': 'opendirector query pipeline.plan --file commands/pipeline-plan.json'},
+         'status': 'complete', 'source': 'tool-event'},
+    ]
+    case = {
+        'id': 'builtin-style',
+        'expect': {
+            'objects': [],
+            'commands': ['validate_frame_plan', 'build_canvas_batch', 'pipeline.plan'],
+            'artifacts': [
+                {'kind': 'plan', 'path': 'plan.json'},
+                {'kind': 'audio', 'path': 'voice/line-01.mp3'},
+                {'kind': 'video', 'path': 'shots'},
+                {'kind': 'commands', 'path': 'commands'},
+            ],
+        },
+    }
+    run_dir = tmp_path / 'builtin-run'
+    run_dir.mkdir()
+    checks, passed, _ = _evaluate_hard_checks(
+        case, snapshot, {}, receipts, observed, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {'J': plan_content, 'V': video_content, 'M': audio_content},
+    )
+    assert passed is True
+    artifacts = {item['id']: item for item in checks if item['kind'] == 'artifact'}
+    assert artifacts['artifact:plan.json']['passed'] is True
+    assert artifacts['artifact:voice/line-01.mp3']['passed'] is True
+    assert artifacts['artifact:shots']['passed'] is True
+    assert artifacts['artifact:shots']['count'] == 1
+    assert artifacts['artifact:commands']['passed'] is True
+    assert artifacts['artifact:commands']['count'] == 3
+    assert artifacts['artifact:commands']['commandChecks']
+    assert all(item['passed'] for item in checks)
+
+
+def test_artifact_group_selector_is_scoped_and_combines_path_with_name():
+    assert _artifact_pattern_matches_asset('outline', {'name': 'unrelated.pdf', 'path': 'assets/U'}) is False
+    assert _artifact_pattern_matches_asset('outline', {'name': 'outlined.pdf', 'path': 'assets/U'}) is False
+    assert _artifact_pattern_matches_asset('shots', {'name': 'shotgun.mp4', 'path': 'assets/U'}) is False
+    assert _artifact_pattern_matches_asset('outline', {'name': 'outline-draft.md', 'path': 'assets/O'}) is True
+    assert _artifact_pattern_matches_asset('shots', {'name': 'shot-01.mp4', 'path': 'assets/S'}) is True
+    snapshot = {'assets': [
+        {'id': 'A', 'kind': 'video', 'name': 'other.mp4', 'path': 'assets/A'},
+        {'id': 'B', 'kind': 'video', 'name': 'expected.mp4', 'path': 'assets/B'},
+    ]}
+    matched, _ = _match_assets(snapshot, {'kind': 'video', 'path': 'shots', 'name': 'expected.mp4'})
+    assert matched == []
+    matched, _ = _match_assets(snapshot, {'kind': 'video', 'name': 'expected.mp4'})
+    assert [asset['id'] for asset in matched] == ['B']
+
+
+@pytest.mark.parametrize('status', ['200 OK', '500 Internal Server Error'])
+def test_http_enforces_wall_clock_deadline_on_dripping_response(status):
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(('127.0.0.1', 0))
+    server.listen(1)
+    port = int(server.getsockname()[1])
+
+    def serve():
+        conn, _ = server.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(f'HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n'.encode()
+                         + b'Transfer-Encoding: chunked\r\n\r\n')
+            for _ in range(30):
+                chunk = b'data: x\n\n'
+                conn.sendall(f'{len(chunk):X}\r\n'.encode() + chunk + b'\r\n')
+                time.sleep(0.05)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            _http('GET', f'http://127.0.0.1:{port}/stream', timeout=0.15)
+        assert time.monotonic() - started < 1.0
+    finally:
+        server.close()
+
+
+def test_http_wall_clock_deadline_shortens_socket_timeout_for_error_response():
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(('127.0.0.1', 0))
+    server.listen(1)
+    port = int(server.getsockname()[1])
+
+    def serve():
+        conn, _ = server.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/event-stream\r\n'
+                         b'Transfer-Encoding: chunked\r\n\r\n')
+            time.sleep(0.35)
+            chunk = b'data: x\n\n'
+            conn.sendall(f'{len(chunk):X}\r\n'.encode() + chunk + b'\r\n')
+            time.sleep(0.35)
+            conn.sendall(f'{len(chunk):X}\r\n'.encode() + chunk + b'\r\n')
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            _http('GET', f'http://127.0.0.1:{port}/error', timeout=0.5)
+        assert time.monotonic() - started < 0.58
+    finally:
+        server.close()
+
+
+def test_custom_loader_rejects_hidden_special_hardlinked_and_missing_dependency(tmp_path):
+    import shutil
+
+    source = SKILLS / 'video-link-import'
+    hidden_root = tmp_path / 'hidden-root'
+    shutil.copytree(source, hidden_root / 'video-link-import')
+    (hidden_root / 'video-link-import' / '.hidden.md').write_text('hidden', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='hidden or ignored entry not allowed'):
+        _skill_package_files(hidden_root, 'video-link-import')
+
+    ignored_root = tmp_path / 'ignored-root'
+    shutil.copytree(source, ignored_root / 'video-link-import')
+    (ignored_root / 'video-link-import' / '__pycache__').mkdir()
+    with pytest.raises(RuntimeError, match='hidden or ignored entry not allowed'):
+        _skill_package_files(ignored_root, 'video-link-import')
+
+    if hasattr(os, 'mkfifo'):
+        special_root = tmp_path / 'special-root'
+        shutil.copytree(source, special_root / 'video-link-import')
+        os.mkfifo(special_root / 'video-link-import' / 'named-pipe')
+        with pytest.raises(RuntimeError, match='non-regular or hardlinked entry not allowed'):
+            _skill_package_files(special_root, 'video-link-import')
+
+    link_root = tmp_path / 'hardlink-root'
+    shutil.copytree(source, link_root / 'video-link-import')
+    os.link(link_root / 'video-link-import' / 'SKILL.md',
+            link_root / 'video-link-import' / 'SKILL-copy.md')
+    with pytest.raises(RuntimeError, match='non-regular or hardlinked entry not allowed'):
+        _skill_package_files(link_root, 'video-link-import')
+
+    missing_root = tmp_path / 'missing-dependency-root'
+    shutil.copytree(SKILLS / 'video-general', missing_root / 'video-general')
+    with pytest.raises(RuntimeError, match='missing skill dependency'):
+        _dependency_closure(missing_root, 'video-general')
+
+
+def test_source_identity_includes_native_runtime_and_eval_modules():
+    identity = _source_identity()
+    files = identity['files']
+    for path in (
+        'packages/core/src/opendirector/agent/native.py',
+        'packages/core/src/opendirector/agent/gateway.py',
+        'packages/core/src/opendirector/agent/timing.py',
+        'packages/core/src/opendirector/agent/runtime.py',
+        'packages/core/src/opendirector/agent/process.py',
+        'packages/core/src/opendirector/agent/cli_transport.py',
+        'packages/core/src/opendirector/agent/bundled_pi.py',
+        'packages/core/src/opendirector/agent/model_gateway.py',
+        'packages/core/src/opendirector/agent/memory.py',
+        'packages/core/src/opendirector/agent/conversations.py',
+        'packages/core/src/opendirector/infrastructure/creation_uploads.py',
+        'apps/api/src/opendirector_api/main.py',
+        'apps/api/src/opendirector_api/agent.py',
+    ):
+        assert path in files
+    assert 'packages/core/src/opendirector/agent/native/__init__.py' not in files
+    assert all(REPO.joinpath(path).is_file() for path in files)
+    assert identity['digest'].startswith('sha256:')
+    for relative_root in ('packages/core/src/opendirector', 'apps/api/src/opendirector_api'):
+        expected = hashlib.sha256()
+        for path in sorted((REPO / relative_root).rglob('*.py')):
+            if path.is_symlink() or not path.is_file() or '__pycache__' in path.parts:
+                continue
+            relative = path.relative_to(REPO).as_posix()
+            expected.update(f'{relative}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n'.encode())
+        assert identity['trees'][relative_root] == 'sha256:' + expected.hexdigest()
+
+
+def test_worker_env_isolates_user_profile_and_temp_dirs(tmp_path, monkeypatch):
+    temp_root = tmp_path / 'isolated'
+    monkeypatch.setenv('USERPROFILE', str(tmp_path / 'host-profile'))
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'host-appdata'))
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'host-localappdata'))
+    monkeypatch.setenv('TMPDIR', str(tmp_path / 'host-tmp'))
+    monkeypatch.setenv('TEMP', str(tmp_path / 'host-temp'))
+    monkeypatch.setenv('PROGRAMDATA', str(tmp_path / 'host-programdata'))
+    monkeypatch.setenv('OPEN_DIRECTOR_SECRET_CANARY', 'host-environment-canary-value')
+    env = _worker_env(temp_root, tmp_path / 'root')
+    assert env['HOME'] == str(temp_root / 'home')
+    assert env['USERPROFILE'] == env['HOME']
+    assert env['TMPDIR'] == env['TEMP'] == env['TMP'] == str(temp_root / 'tmp')
+    assert env['APPDATA'] == env['XDG_CONFIG_HOME']
+    assert env['LOCALAPPDATA'] == env['XDG_DATA_HOME']
+    assert 'PROGRAMDATA' not in env
+    assert 'OPEN_DIRECTOR_SECRET_CANARY' not in env
+
+
+def test_redaction_handles_json_escaped_secrets_and_publication_scan(tmp_path):
+    secret = 'sk-\"quoted\"\\slash\nline'
+    escaped = json.dumps(secret)[1:-1]
+    payload = json.dumps({'secret': secret}, ensure_ascii=False)
+    assert escaped in payload
+    redacted, count = _redact_text(payload, [(secret, '<redacted>')])
+    assert count == 1
+    assert secret not in redacted and escaped not in redacted
+    assert redacted == '{"secret": "<redacted>"}'
+    bundle_root = tmp_path / 'bundle-root'
+    bundle_root.mkdir()
+    (bundle_root / 'report.json').write_text(payload, encoding='utf-8')
+    manifest = _write_publication_bundle(bundle_root, [(secret, '<redacted>')])
+    assert manifest['remainingMatches'] == 0
+    assert secret not in (bundle_root / 'publication' / 'report.json').read_text(encoding='utf-8')
+
+
+def test_finalize_record_keeps_audited_routing_and_flags_invalid_trials():
+    usage_line = json.dumps({'event': 'turn.usage', 'usageReportedRequests': 1,
+                             'totalTokens': 42, 'requestCount': 1, 'completedRequests': 1})
+    base = {'runId': 'p1', 'caseId': 'c1', 'caseType': 'positive', 'condition': 'playbook',
+            'repeat': 1, 'priority': 'P0', 'hardChecksPassed': True, 'wallSeconds': 1.0,
+            'error': None, 'timedOut': False, 'workerFailed': False}
+    case = {'id': 'c1', 'routing': {'expect': [SKILL], 'mustNot': []}}
+    missing_audit = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], {}, [],
+        '{}\n', usage_line, [],
+    )
+    assert missing_audit['assignedSkills'] == [SKILL]
+    assert missing_audit['selectedSkills'] == []
+    assert missing_audit['routing']['assigned'] == [SKILL]
+    assert missing_audit['routing']['predicted'] == []
+    assert missing_audit['routing']['predictionSource'] == 'unavailable'
+    assert missing_audit['trialValid'] is False
+    assert missing_audit['telemetry']['audit'] is False
+
+    no_runtime = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'],
+        {'skills': {'selected': [SKILL], 'readTelemetry': 'available', 'reads': []}},
+        [], None, usage_line, [],
+    )
+    assert no_runtime['selectedSkills'] == [SKILL]
+    assert no_runtime['trialValid'] is False
+    assert no_runtime['telemetry']['runtimeTrace'] is False
+    empty_runtime = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'],
+        {'skills': {'selected': [SKILL], 'readTelemetry': 'available', 'reads': []}},
+        [], '   \n', usage_line, [],
+    )
+    assert empty_runtime['trialValid'] is False
+    assert empty_runtime['telemetry']['runtimeTrace'] is False
+
+    negative_case = {'id': 'neg', 'routing': {'expect': [], 'mustNot': [SKILL]}}
+    negative_record = {**base, 'caseId': 'neg', 'caseType': 'negative'}
+    prohibited = _finalize_record(
+        dict(negative_record), negative_case, 'negative', 'playbook', SKILL, ['stage-script'],
+        {'skills': {'selected': [SKILL], 'readTelemetry': 'available', 'reads': []}},
+        [], '{}\n', usage_line, [],
+    )
+    assert prohibited['readNames'] == []
+    assert prohibited['routing']['predicted'] == [SKILL]
+    assert prohibited['routing']['falseTrigger'] is True
+    assert prohibited['routing']['predictionSource'] == 'audit'
+    assert prohibited['negativeTrialValid'] is True
+
+    provider_failure = _finalize_record(
+        {**negative_record, 'error': 'provider request failed: upstream 503'}, negative_case,
+        'negative', 'playbook', SKILL, ['stage-script'],
+        {'skills': {'selected': [], 'readTelemetry': 'available', 'reads': []}},
+        [], '{}\n', usage_line, [],
+    )
+    assert provider_failure['failure']['classification'] == 'provider'
+    assert provider_failure['trialValid'] is False
+    assert provider_failure['negativeTrialValid'] is False
+
+    no_read_telemetry = _finalize_record(
+        dict(negative_record), negative_case, 'negative', 'playbook', SKILL, ['stage-script'],
+        {'skills': {'selected': [], 'reads': []}}, [], '{}\n', usage_line, [],
+    )
+    assert no_read_telemetry['trialValid'] is True
+    assert no_read_telemetry['negativeTrialValid'] is False
+    assert no_read_telemetry['routing']['falseTrigger'] is False
+
+
+def test_coverage_excludes_invalid_trials_and_reports_attempts():
+    suite = {
+        'skill': SKILL,
+        'cases': [{'id': 'c1'}, {'id': 'c2'}],
+        'negatives': [{'id': 'neg'}],
+    }
+    records = [
+        {'caseId': 'c1', 'caseType': 'positive', 'trialValid': True},
+        {'caseId': 'c2', 'caseType': 'positive', 'trialValid': False},
+        {'caseId': 'neg', 'caseType': 'negative', 'trialValid': True,
+         'negativeTrialValid': False},
+    ]
+    coverage = _coverage(suite, records)
+    assert coverage['casesRun'] == 1
+    assert coverage['attemptedCasesRun'] == 2
+    assert coverage['invalidPositiveRuns'] == 1
+    assert coverage['unrunCases'] == ['c2']
+    assert coverage['negativesRun'] == 0
+    assert coverage['attemptedNegativesRun'] == 1
+    assert coverage['invalidNegativeRuns'] == 1
+    assert coverage['unrunNegatives'] == ['neg']
+
+
+def test_all_fixture_kinds_materialize_through_upload_and_import(tmp_path):
+    suite = {
+        'skill': SKILL,
+        'version': '1.0.0',
+        'cases': [{
+            'id': 'fixtures-all',
+            'prompt': 'Inspect the provided fixtures.',
+            'routing': {'expect': [SKILL]},
+            'fixtures': ['characters.md', 'voice/line-01.mp3', 'product-shots/',
+                         'script.docx', '24fps source video'],
+        }],
+        'negatives': [],
+    }
+    evals = tmp_path / 'evals.json'
+    evals.write_text(json.dumps(suite, ensure_ascii=False), encoding='utf-8')
+    report, exit_code = run_evaluation(
+        skill=SKILL, evals_path=evals, scenarios=['fixtures-all'],
+        conditions=['none'], runtime='opencode', model=None, repeats=1,
+        output_dir=tmp_path / 'fixture-run', report_only=True, timeout=60.0,
+        runner_double=True, skill_root=SKILLS,
+    )
+    assert exit_code == 0
+    record = report['records'][0]
+    assert len(record['fixtures']) == 5
+    assert [(item['name'], item['assetKind']) for item in record['fixtures']] == [
+        ('characters.md', 'text'),
+        ('voice/line-01.mp3', 'audio'),
+        ('product-shots/', 'image'),
+        ('script.docx', 'file'),
+        ('24fps source video', 'video'),
+    ]
+    assert all(item['assetId'] and len(item['sha256']) == 64 for item in record['fixtures'])
+    assert report['config']['fixtures'] == [
+        {key: value for key, value in item.items() if key != 'data'}
+        for item in _fixture_specs_for_cases(suite['cases'])
+    ]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -105,11 +106,15 @@ def _artifact(value: Any, path: str) -> dict[str, Any]:
         for key, item in probe.items():
             if key in {'codec', 'format', 'resolution'}:
                 _string(item, f'{path}.ffprobe.{key}')
-            elif type(item) not in {int, float} or isinstance(item, bool) and key != 'width':
-                if type(item) is bool or not isinstance(item, (int, float)):
-                    raise _error(f'{path}.ffprobe.{key}', 'must be a number')
-            elif isinstance(item, bool):
+            elif type(item) not in {int, float}:
                 raise _error(f'{path}.ffprobe.{key}', 'must be a number')
+            else:
+                try:
+                    finite = math.isfinite(item)
+                except OverflowError:
+                    finite = False
+                if not finite or item < 0:
+                    raise _error(f'{path}.ffprobe.{key}', 'must be a finite non-negative number')
         artifact['ffprobe'] = dict(probe)
     return artifact
 
@@ -123,7 +128,7 @@ def _expect(value: Any, path: str) -> dict[str, Any]:
     if unknown:
         raise _error(path, f'unknown keys: {sorted(unknown)}')
     objects = []
-    raw_objects = value.get('objects') or []
+    raw_objects = value.get('objects') if value.get('objects') is not None else []
     if not isinstance(raw_objects, list):
         raise _error(f'{path}.objects', 'must be a list')
     for index, item in enumerate(raw_objects):
@@ -134,7 +139,7 @@ def _expect(value: Any, path: str) -> dict[str, Any]:
         else:
             raise _error(f'{path}.objects[{index}]', 'must be a string or an object with name')
     commands = []
-    raw_commands = value.get('commands') or []
+    raw_commands = value.get('commands') if value.get('commands') is not None else []
     if not isinstance(raw_commands, list):
         raise _error(f'{path}.commands', 'must be a list')
     for index, item in enumerate(raw_commands):
@@ -149,7 +154,7 @@ def _expect(value: Any, path: str) -> dict[str, Any]:
         else:
             raise _error(f'{path}.commands[{index}]', 'must be a string or object')
     artifacts = []
-    raw_artifacts = value.get('artifacts') or []
+    raw_artifacts = value.get('artifacts') if value.get('artifacts') is not None else []
     if not isinstance(raw_artifacts, list):
         raise _error(f'{path}.artifacts', 'must be a list')
     for index, item in enumerate(raw_artifacts):
@@ -238,7 +243,7 @@ def validate_evals(data: Any, *, skill_name: str | None = None) -> dict[str, Any
         if 'tags' in raw:
             case['tags'] = _string_list(raw['tags'], f'{path}.tags')
         cases.append(case)
-    negatives_raw = data.get('negatives') or []
+    negatives_raw = data.get('negatives') if data.get('negatives') is not None else []
     if not isinstance(negatives_raw, list):
         raise _error('$.negatives', 'must be a list')
     negatives = []

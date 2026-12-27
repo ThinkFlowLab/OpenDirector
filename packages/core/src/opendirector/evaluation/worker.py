@@ -25,6 +25,17 @@ def _seed_model(source: str, root: Path) -> None:
     data = json.loads(text)
     if isinstance(data, list):
         entries = data
+    elif isinstance(data, dict) and isinstance(data.get('providers'), list):
+        entries = []
+        seen = set()
+        for item in [data.get('selected'), *data['providers']]:
+            if not isinstance(item, dict):
+                continue
+            identity = item.get('id') or id(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            entries.append(item)
     else:
         entries = [data]
     configs = ModelConfigs(root)
@@ -38,10 +49,19 @@ def _seed_model(source: str, root: Path) -> None:
             connection_type=entry.get('connectionType', 'api'),
             protocol=entry.get('protocol'),
             auth_mode=entry.get('authMode'),
-            input_modalities=entry.get('inputModalities'),
+            proxy_mode=entry.get('proxyMode'),
+            video_adapter=entry.get('videoAdapter'),
+            video_capabilities=entry.get('videoCapabilities'),
+            capabilities_supplied=entry.get('videoCapabilities') is not None,
+            input_modalities=(entry.get('inputModalities')
+                              if entry.get('kind', 'agent') == 'agent' else None),
             capability_auto_check=False,
+            next_labs_token=entry.get('nextLabsToken'),
+            local_capabilities=entry.get('localCapabilities'),
             _create=True,
         )
+        if entry.get('id') and isinstance(entry.get('storage'), dict):
+            configs.save_storage(entry['id'], entry['storage'])
 
 
 def _install_double(plan: dict) -> None:

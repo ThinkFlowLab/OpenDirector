@@ -517,6 +517,20 @@ def test_audit_and_read_projection_preserve_downgrade_and_telemetry(tmp_path):
         skill_downgrades=[], skill_read_telemetry='unavailable',
     )
     assert unavailable['skills']['readTelemetry'] == 'unavailable'
+    script_read = {
+        'kind': 'script', 'name': 'play', 'path': 'scripts/helper.py',
+        'digest': 'sha256:' + 'd' * 64, 'documentFingerprint': play['documentFingerprint'],
+        'scriptTrust': 'builtin',
+    }
+    script_audit = build_turn_audit(
+        memory_mode='off', memory_context=None, capability=None, runtime='opencode',
+        model=None, config_fingerprint=None, selected_skills=['play'],
+        skill_reads=[script_read], skill_downgrades=[], skill_read_telemetry='available',
+    )
+    script_turn = uuid4()
+    timing.write(tmp_path, script_turn, {}, 1.0, audit=script_audit)
+    script_projected = timing.read_audit(tmp_path, script_turn)
+    assert script_projected['skills']['reads'][0]['scriptTrust'] == 'builtin'
 
 
 def _capture_command(tmp_path, monkeypatch, runtime, events):
