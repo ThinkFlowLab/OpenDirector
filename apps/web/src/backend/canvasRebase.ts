@@ -193,6 +193,15 @@ function install(document: CanvasDocument, nodes: Map<string, CanvasNode>, edges
 
 export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument, remote: CanvasDocument): CanvasRebaseResult {
   const before = byId(base.nodes), mine = byId(local.nodes), theirs = byId(remote.nodes);
+  const revealed = new Set<string>();
+  for (const node of base.hiddenNodes ?? []) {
+    if (!mine.has(node.id) || before.has(node.id)) continue;
+    revealed.add(node.id);
+    before.set(node.id, node);
+  }
+  for (const node of remote.hiddenNodes ?? []) {
+    if (revealed.has(node.id) && !theirs.has(node.id)) theirs.set(node.id, node);
+  }
   const nodes = new Map(theirs), edges = byId(remote.edges);
   const conflicts = new Map<string, NodeRebaseConflict>();
   const conflict = (id: string) => {
@@ -220,7 +229,7 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
     if (!b || !l || !r) {
       if (sameRecoveredNode(l, r) || (!b && l && r && samePastedImage(remote.id, l, r))) continue;
       const changedLinks = b && !sameEdges(connected(base.edges, id), connected(l ? local.edges : remote.edges, id));
-      if ((!equal(l, b) && !equal(r, b)) || changedLinks) {
+      if (revealed.has(id) || (!equal(l, b) && !equal(r, b)) || changedLinks) {
         coupleEdges(id, connected);
       } else if (equal(r, b)) {
         if (l) nodes.set(id, l);

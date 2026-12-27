@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import type { CanvasDocument, GenerationSettings } from "../../../apps/web/src/features/providers/model.ts";
 
 class MemoryStorage {
@@ -363,6 +364,68 @@ test("a recovered canvas conflict keeps the server value pending explicit resolu
   assert.equal(readCanvasDraft(remote)?.conflicts.length, 1);
   assert.equal(readCanvasDraft(chosen), undefined);
   assert.equal(readCanvasDraft(base), undefined);
+});
+
+async function revealHiddenImage(t: test.TestContext) {
+  const fixture = structuredClone(projectFixture) as ProjectSnapshot;
+  const image = fixture.canvasItems.find(item => item.kind === "image")!;
+  const snapshot = { ...fixture, canvasItems: [{ ...image, visible: false, title: "Original" }] };
+  const client = new CreationClient(snapshot.project.id);
+  t.after(() => {
+    client.close();
+    clearCanvasDraft(client.id);
+  });
+  client.view = async () => ({
+    projectId: client.id, clientId: "fixture", viewport: { x: 0, y: 0, zoom: 1 },
+    selectedItemIds: [], activeEditorId: null, playheads: [], generationCounts: {},
+  });
+  client.install(snapshot);
+  const projection = new CreationProjection(client);
+  const base = await projection.read();
+  const shown = applyCommand(base, { type: "add-nodes", nodes: [base.hiddenNodes![0]] });
+  const updated = { ...snapshot.canvasItems[0], revision: 4, title: "Server edit", locked: true };
+  client.install({ ...snapshot, canvasItems: [updated], eventCursor: snapshot.eventCursor + 1 });
+  projection.basis = client.snapshot;
+  const remote = await projection.read();
+  projection.baseline = remote;
+  async function checkShowOnly(merged: CanvasDocument) {
+    assert.equal(merged.nodes[0].data.title, updated.title);
+    assert.equal(merged.nodes[0].locked, true);
+    assert.deepEqual(await projection.prepare(merged), {
+      operations: [{ type: "canvas.show", payload: { item: { ...updated, visible: true } } }],
+      versions: [{ objectType: "canvas_item", id: image.id, revision: 4 }],
+    });
+  }
+  return { base, shown, remote, id: image.id, checkShowOnly };
+}
+
+test("recovering a hidden image keeps the newer server title and lock when showing it", async t => {
+  const { base, shown, remote, checkShowOnly } = await revealHiddenImage(t);
+  assert.ok(writeCanvasDraft(base.id, shown, base));
+  const recovered = readCanvasDraft(remote)!;
+  assert.deepEqual(recovered.conflicts, []);
+  await checkShowOnly(recovered.merged);
+});
+
+test("recovering a hidden image renamed by both editors requires a choice", async t => {
+  const { base, shown, remote, id, checkShowOnly } = await revealHiddenImage(t);
+  const renamed = applyCommand(shown, { type: "update-node", id, patch: { data: { title: "Local edit" } } });
+  assert.ok(writeCanvasDraft(base.id, renamed, base));
+  const rebased = readCanvasDraft(remote)!;
+  assert.deepEqual(rebased.conflicts.map(c => c.nodeId), [id]);
+  assert.equal(rebased.conflicts[0].localNode?.data.title, "Local edit");
+  assert.equal(rebased.conflicts[0].remoteNode?.data.title, "Server edit");
+  const result = await checkConflictChoices({ projectId: base.id, rebased }, { [id]: "takeTheirs" }, remote);
+  assert.deepEqual(result.conflicts, []);
+  await checkShowOnly(result.merged);
+});
+
+test("recovering a hidden image deleted on the server requires a choice before restoring it", async t => {
+  const { base, shown, id } = await revealHiddenImage(t);
+  assert.ok(writeCanvasDraft(base.id, shown, base));
+  const recovered = readCanvasDraft({ ...base, hiddenNodes: [] })!;
+  assert.deepEqual(recovered.conflicts.map(c => c.nodeId), [id]);
+  assert.deepEqual(recovered.merged.nodes, []);
 });
 
 test("canvas recovery protects newer server links and retains a new hidden reference source", () => {
