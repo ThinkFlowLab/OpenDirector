@@ -162,7 +162,7 @@ PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
 PYTHONPATH=packages/core/src:apps/api/src \
   /home/ubuntu/projects/OpenDirector/.venv/bin/python -P scripts/bench_compaction_calibration.py \
   --mode deterministic --raw-out /tmp/compaction-calibration.json
-# exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; codeSha=12d805cccf01a849d4f200d4334fcc49354beca1, worktreeDirty=false
+# exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; codeSha=5fe4937ecdd86eb4991ec68101a22bf8417ad1cf, worktreeDirty=false
 
 npm test
 # 797 passed, 0 failed
