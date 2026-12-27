@@ -308,6 +308,45 @@ try {
       await busyAlert.waitFor();
       assert.ok((await busyAlert.innerText()).includes(copy.busy));
       assert.equal(await a.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
+      for (const viewport of [{ width: 1280, height: 840 }, { width: 1320, height: 820 }, { width: 1440, height: 900 }]) {
+        await preview1.page.setViewportSize(viewport);
+        await preview1.page.evaluate(() => new Promise(requestAnimationFrame));
+        const metrics = await preview1.root.evaluate((root) => {
+          const status = root.querySelector(".cw-save-status");
+          const alert = root.querySelector('.cw-project-heading [role="alert"]');
+          const topbar = root.querySelector(".cw-topbar");
+          const statusRect = status.getBoundingClientRect();
+          const alertRect = alert.getBoundingClientRect();
+          const topbarRect = topbar.getBoundingClientRect();
+          return {
+            statusText: status.textContent,
+            statusScrollWidth: status.scrollWidth,
+            statusClientWidth: status.clientWidth,
+            statusVisible: statusRect.width > 0,
+            alertScrollWidth: alert.scrollWidth,
+            alertClientWidth: alert.clientWidth,
+            alertVisible: alertRect.width > 0 && alertRect.height > 0,
+            alertRight: alertRect.right,
+            alertTop: alertRect.top,
+            topbarRight: topbarRect.right,
+            topbarBottom: topbarRect.bottom,
+            viewportWidth: window.innerWidth,
+          };
+        });
+        assert.equal(metrics.statusText, copy.mode);
+        assert.equal(metrics.statusVisible, true,
+          `${locale} @ ${viewport.width}x${viewport.height}: preview mode status must be visible: ${JSON.stringify(metrics)}`);
+        assert.ok(metrics.statusScrollWidth <= metrics.statusClientWidth + 1,
+          `${locale} @ ${viewport.width}x${viewport.height}: preview mode status must not be clipped: ${JSON.stringify(metrics)}`);
+        assert.equal(metrics.alertVisible, true,
+          `${locale} @ ${viewport.width}x${viewport.height}: busy alert must be visible: ${JSON.stringify(metrics)}`);
+        assert.ok(metrics.alertScrollWidth <= metrics.alertClientWidth + 1,
+          `${locale} @ ${viewport.width}x${viewport.height}: busy alert must wrap instead of clipping: ${JSON.stringify(metrics)}`);
+        assert.ok(metrics.alertRight <= metrics.topbarRight + 1 && metrics.alertTop >= 0,
+          `${locale} @ ${viewport.width}x${viewport.height}: busy alert must stay inside the top bar: ${JSON.stringify(metrics)}`);
+      }
+      await preview1.page.setViewportSize({ width: 1280, height: 840 });
+      await preview1.page.evaluate(() => new Promise(requestAnimationFrame));
       await a.locator(".cw-toast").filter({ hasText: copy.keptBusy }).waitFor();
       await a.mouse.up();
       await until(() => a.getByTestId("canvas-workspace").getAttribute("data-canvas-interacting"),
@@ -705,7 +744,13 @@ try {
             assert.equal(await title.filter({ hasText: olderTitle }).count(), 0);
           }
           const restore = action === "restoreBackup";
-          await decision.getByRole("button", { name: copy[action], exact: true }).click();
+          const restoreButton = decision.getByRole("button", { name: copy.restoreBackup, exact: true });
+          const discardButton = decision.getByRole("button", { name: copy.discardBackup, exact: true });
+          assert.ok(await restoreButton.evaluate(button => button === document.activeElement));
+          const style = button => button.evaluate(el => getComputedStyle(el).backgroundColor);
+          assert.notEqual(await style(restoreButton), await style(discardButton));
+          if (restore) await stalePage.keyboard.press("Enter");
+          else await discardButton.click();
           await decision.waitFor({ state: "hidden" });
           const expected = restore ? olderTitle : "Handoff node";
           await title.filter({ hasText: expected }).waitFor();

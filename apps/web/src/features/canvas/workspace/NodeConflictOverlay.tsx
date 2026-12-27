@@ -13,6 +13,7 @@ export function NodeConflictOverlay({ conflicts, staleBackup, onApply }: {
 }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
+  const restore = useRef<HTMLButtonElement>(null);
   const [choices, setChoices] = useState<Record<string, NodeConflictResolution>>({});
   const applying = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -38,6 +39,7 @@ export function NodeConflictOverlay({ conflicts, staleBackup, onApply }: {
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    restore.current?.focus();
     return () => element.close();
   }, []);
   function preview(node: CanvasNode | undefined, other: CanvasNode | undefined) {
@@ -89,13 +91,14 @@ export function NodeConflictOverlay({ conflicts, staleBackup, onApply }: {
       </div>
       {failure && <p role="alert">{failure}</p>}
       <div className="cw-conflict-actions">
-        {staleBackup && <button type="button" disabled={busy} onClick={() => void apply("discardBackup")}>
-          {t("canvas.workspace.draft.discardBackup")}
-        </button>}
         <button type="button" aria-busy={busy} disabled={busy || conflicts.some(({ nodeId }) => !choices[nodeId])}
-          onClick={() => void apply(choices)}>
+          ref={staleBackup ? restore : undefined} onClick={() => void apply(choices)}>
           {staleBackup ? t("canvas.workspace.draft.restoreBackup") : t("canvas.workspace.conflict.apply")}
         </button>
+        {staleBackup && <button type="button" className="cw-backup-discard" disabled={busy}
+          onClick={() => void apply("discardBackup")}>
+          {t("canvas.workspace.draft.discardBackup")}
+        </button>}
       </div>
     </dialog>
   );

@@ -186,7 +186,7 @@ export function WorkspaceTopbar({
                 <span>{t("canvas.workspace.handoff.preparing")}</span>
               </span>
             )}
-            {editSession.error && <span role="alert">{editSession.error}</span>}
+            {editSession.error && <span className="cw-handoff-error" role="alert">{editSession.error}</span>}
           </>
         ) : editSession.handoffBusy ? (
           <span className="cw-handoff-status" role="status">

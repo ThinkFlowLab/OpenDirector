@@ -39,7 +39,6 @@
 .cw-conflicts input { margin-right: 7px; accent-color: #75daca; }
 .cw-conflicts span { display: block; margin-top: 6px; overflow-wrap: anywhere; max-height: 8em; overflow: auto; }
 .cw-conflict-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
-.cw-conflict-actions button:not(:last-child) { background: #383b45; color: #f6f6f8; }
 .cw-conflicts button {
   display: block;
   border: none;
@@ -52,3 +51,13 @@
   cursor: pointer;
 }
 .cw-conflicts button:disabled { opacity: .45; cursor: default; }
+.cw-conflict-actions .cw-backup-discard {
+  background: transparent;
+  color: #f3a3a3;
+  border: 1px solid #f3a3a355;
+}
+.cw-conflict-actions .cw-backup-discard:hover { background: #f3a3a31a; }
+.cw-conflict-actions button:focus-visible {
+  outline: 2px solid #75daca;
+  outline-offset: 2px;
+}
