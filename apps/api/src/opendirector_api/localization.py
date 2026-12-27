@@ -497,10 +497,10 @@ ENGLISH_BY_CODE = {
     "plan_missing": "The task has no plan to confirm. Save the plan first.",
     "plan_revision_stale": "This turn or plan revision is no longer current. Check the current task status before continuing.",
     "plan_confirmation_required": "Check the current plan status and complete any required confirmation before continuing.",
-    "plan_step_reexecution_required": "This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.",
-    "plan_step_kind_mismatch": "Only inspection steps can record an inspection result.",
-    "continuation_status_unknown": "Verify the status of the previous operation before running a revised plan.",
-    "continuation_resume_failed": "The assistant could not start the continuation. Retry using the saved answer.",
+    "plan_step_reexecution_required": "The adjusted plan may repeat a change. Confirm which completed steps to keep or run again before adjusting the plan.",
+    "plan_step_kind_mismatch": "Only check steps can record a check result.",
+    "continuation_status_unknown": "The last result is unconfirmed. Check it before running the adjusted plan.",
+    "continuation_resume_failed": "The assistant could not continue. Retry using the saved answer.",
     "plan_execution_already_claimed": "Plan execution has already been accepted. Check the original execution segment.",
     "plan_execution_start_failed": "The assistant could not start plan execution. Retry by confirming the plan again.",
     "continuation_plan_missing": "The assistant did not save an updated plan. Retry using the saved answer.",
@@ -542,6 +542,9 @@ ENGLISH_BY_CODE = {
     "model_busy": "The model is busy. Try again shortly.",
     "project_open_elsewhere": "This project is open in another window. Close it there and try again.",
     "session_expired": "This project was closed or its session expired. Reopen it and save again.",
+    "edit_handoff_in_progress": "Another window is already waiting to take over editing. Try again shortly.",
+    "edit_handoff_missing": "This edit handoff request no longer exists or has expired. Try again.",
+    "edit_handoff_forbidden": "This edit handoff request belongs to another window.",
     "local_only": "Only this computer can access the project service.",
     "cross_origin": "File access from another site is not allowed.",
     "invalid_local_request": "This is not a valid local app request.",
@@ -1403,9 +1406,9 @@ def localized_error(
 
 
 DECISION_ERRORS = {
-    "continuation_resume_failed": "接续启动失败，请使用已保存的答案重试。",
+    "continuation_resume_failed": "未能继续，请使用已保存的答案重试。",
     "plan_execution_start_failed": "计划执行启动失败，请重新确认计划后重试。",
-    "continuation_status_unknown": "请先核对上次操作的状态，再继续执行。",
+    "continuation_status_unknown": "上次结果未确认，请先核对，再继续执行。",
     "continuation_plan_missing": "助手未保存新版计划，请使用已保存的答案重试。",
 }
 

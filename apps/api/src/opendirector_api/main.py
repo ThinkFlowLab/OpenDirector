@@ -40,7 +40,7 @@ from opendirector.application.media_tools.creation_tool_assets import CreationTo
 from opendirector.infrastructure.agent_work import prune_all
 from opendirector.infrastructure.timeline_package_imports import TimelinePackageImports
 from opendirector.infrastructure.local_projects import LocalProjects, is_transient_sqlite_error
-from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.creation_projects import CreationProjects, request_session
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.infrastructure.cuda_inference import inference_backend
 from opendirector.integrations.chat_completions import ChatCompletions
@@ -686,7 +686,17 @@ def register_access(app, lan_access):
                     status_code=403,
                     headers=skill_headers,
                 )
-        response = await call_next(request)
+        session = request.headers.get('x-opendirector-session', '')
+        if session:
+            try:
+                session = str(UUID(session))
+            except ValueError:
+                pass
+        token = request_session.set((session, request.headers.get('x-opendirector-page', '')))
+        try:
+            response = await call_next(request)
+        finally:
+            request_session.reset(token)
         if lan_access is not None:
             response.headers['X-Frame-Options'] = 'DENY'
             response.headers['Cache-Control'] = 'no-store'
