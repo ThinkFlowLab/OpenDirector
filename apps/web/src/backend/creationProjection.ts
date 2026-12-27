@@ -40,7 +40,7 @@ import { assemblyResource, staleAssembly } from "../features/media-tools/editorA
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import { ApiError, sessionId } from "./api.ts";
 import { hasCanvasDraft } from "./workspaceDrafts.ts";
-import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
+import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS, pinnedContinuationSource } from "./rules.ts";
 import {
   assetReference,
   committedEventCursor,
@@ -1104,6 +1104,24 @@ export class CreationProjection {
                 : [],
             );
             if (pinned.length) node.data.settings.pinnedFrames = pinned;
+            const [source, ...others] = currentReferences.filter(
+              (ref) => ref.targetSpecId === spec.id && ref.role === "continuation",
+            );
+            if (
+              source &&
+              !others.length &&
+              currentReferences.some(
+                (ref) =>
+                  ref.targetSpecId === spec.id &&
+                  ref.role === "reference" &&
+                  (ref.binding === "pinned"
+                    ? ref.source.kind
+                    : snapshot.canvasItems.find((other) => other.id === ref.source.id)?.kind) === "video",
+              )
+            )
+              node.data.settings.continuationNodeId = source.binding === "follow_current"
+                ? source.source.id
+                : pinnedContinuationSource(source.source.assetId);
           }
           const selected = snapshot.results.find(
             (r) => r.id === spec.currentResultId,

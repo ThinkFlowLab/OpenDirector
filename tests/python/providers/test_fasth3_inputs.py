@@ -22,6 +22,7 @@ from opendirector.domain.providers.capabilities import EditMask, MediaResult, Vi
 from opendirector.integrations.fasth3 import generation_fields, native_prompt, video_parameters
 from opendirector.integrations.model_adapters import FastH3VideoEdit, VllmOmniVideo, adapter_for, capabilities_of
 from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.reference_inputs import generation_references
 from opendirector.integrations.vllm_omni import capability_parameters
 from test_tool_tasks import png
 
@@ -507,6 +508,13 @@ def run(store, task, handle):
 
 
 SOURCE_JOB = {'kind': 'video', 'status': 'succeeded', 'externalTaskId': 'video_gen_1', 'baseURL': CONFIG['url'], 'model': CONFIG['modelId']}
+
+
+def test_an_explicit_reference_video_is_not_taken_as_the_source():
+    store, task = fixture(SOURCE_JOB)
+    roles = [{'assetId': key, 'role': 'reference'} for key in task['referenceIds']]
+    with pytest.raises(ProjectError, match='不支持视频参考'):
+        generation_references(store, {**task, 'referenceRoles': roles}, CONFIG)
 
 
 def test_the_wire_carries_the_job_id_and_not_the_source_video():

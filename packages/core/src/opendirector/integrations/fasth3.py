@@ -63,10 +63,14 @@ def control_parameters(node, records, *, resolution=None):
             'control_type': 'depth', 'control_scale': 1.0}
 
 
+def embedded_soundtracks(sources):
+    return sum(kind == 'video' and bool(meta.get('hasAudio')) for meta, kind in sources)
+
+
 def native_prompt(task, sources):
     """Render each rich reference in place using H3's per-modality ordinals."""
     # H3 places every video's embedded soundtrack before standalone audio refs.
-    audio_offset = sum(kind == 'video' and bool(meta.get('hasAudio')) for meta, kind in sources)
+    audio_offset = embedded_soundtracks(sources)
     counts, tags = {}, {}
     for meta, kind in sources:
         counts[kind] = counts.get(kind, 0) + 1

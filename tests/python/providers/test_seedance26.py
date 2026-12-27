@@ -12,7 +12,11 @@ import pytest
 from generation_helpers import command, new_project, settled
 from opendirector.agent.tools import AgentTools
 from opendirector.application.creation.creation_generation import CreationGeneration
+from opendirector.domain.creation.assets import MediaMetadata
+from opendirector.domain.creation.generation import ResolvedReference, VideoGenerationSpec, validate_generation
+from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.input_rules import input_rules
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
 
@@ -30,6 +34,30 @@ def test_ark_profile_is_scoped():
     assert all(item['durations'] == list(range(4, 31)) for item in rules['videoCapabilities']['outputs'])
     for change in [dict(url='https://example.com/api/v3'), dict(modelId=MODEL + '-flash')]:
         assert input_rules({**config, **change})['profile'] != 'seedance-2.6'
+
+
+def test_reference_clips_must_last_two_to_thirty_seconds():
+    for kind, seconds, accepted in [('video', (2, 28), True), ('audio', (30,), True), ('video', (1.99,), False),
+                                    ('audio', (1.99,), False), ('video', (15, 15.01), False), ('audio', (30.01,), False)]:
+        check_reference_clips_must_last_two_to_thirty_seconds(kind, seconds, accepted)
+
+
+def check_reference_clips_must_last_two_to_thirty_seconds(kind, seconds, accepted):
+    config = dict(kind='video', url=URL, modelId=MODEL, protocol='volcengine', connectionType='api', authMode='bearer')
+    public = ModelConfigPublic(id=uuid4(), inputRules=input_rules(config), **config)
+    spec = VideoGenerationSpec(id=uuid4(), projectId=uuid4(), kind='video', purpose='generation', modelConfigId=public.id,
+                               prompt='Follow the references', parameters={'videoMode': 'reference', 'durationSeconds': 4})
+    mime = {'video': 'video/mp4', 'audio': 'audio/wav'}[kind]
+    references = tuple(ResolvedReference(referenceId=uuid4(), role='reference',
+        asset={'assetId': uuid4(), 'revision': 1, 'fingerprint': 'sha256:' + '1' * 64, 'kind': kind},
+        metadata=MediaMetadata(mimeType=mime, size=100, durationSeconds=value)) for value in seconds)
+    if accepted:
+        validate_generation(spec, public, references, submitting=True)
+        return
+    with pytest.raises(ProjectError) as failure:
+        validate_generation(spec, public, references, submitting=True)
+    assert (str(failure.value), failure.value.status, failure.value.code) == (
+        '参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, 'higgsfield_duration')
 
 
 @pytest.fixture

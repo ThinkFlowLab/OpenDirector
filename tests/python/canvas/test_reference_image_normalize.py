@@ -122,7 +122,7 @@ def test_an_image_over_the_byte_budget_is_shrunk_until_it_fits():
 
 def store_with(data, meta):
     assets = {meta['id']: (data, meta)}
-    return SimpleNamespace(asset=lambda owner, key: assets[key])
+    return SimpleNamespace(asset=lambda owner, key: assets[key], asset_metadata=lambda owner, key: assets[key][1])
 
 
 def task_for(asset_id):
@@ -206,6 +206,7 @@ def submit_and_capture(tmp_path, model_name, task, assets):
                           video_adapter='minimax_h3' if model_name.startswith('MiniMax') else 'fasth3')
     config = configs.resolve(public['id'], 'video')
     store.asset = lambda owner, key: assets[key]
+    store.asset_metadata = lambda owner, key: assets[key][1]
     seen = {}
 
     def handle(request):

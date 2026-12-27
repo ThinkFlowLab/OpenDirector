@@ -407,7 +407,7 @@ export function pasteFragment(
     if (copy.type === "image") copy.data.copiedSourceId = node.id;
     copy.data = remapDataReferences(copy.data, remapped);
     if (copy.data.settings && node.data.settings) {
-      for (const field of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+      for (const field of ["firstFrameNodeId", "lastFrameNodeId", "continuationNodeId"] as const) {
         const original = node.data.settings[field];
         if (
           original &&
