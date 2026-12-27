@@ -548,10 +548,7 @@ class CreationHistory:
                 for command_id in undo_history[key]:
                     statuses[key]['reasons'].append(dict(type='undo_history', id=command_id))
         try:
-            from opendirector.agent.conversations import conversation_asset_references
-            project_path = self.projects._published_manifest(snapshot.project.id)[0]
-            with self.projects._conv_lock(snapshot.project.id):
-                conversation_refs = conversation_asset_references(project_path)
+            conversation_refs = self.projects.conversation_asset_references(snapshot.project.id)
         except Exception:
             conversation_refs = {}
         for key, status in statuses.items():
