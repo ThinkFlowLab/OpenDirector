@@ -1,5 +1,6 @@
 import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../../contracts/generated.ts";
 
+import { PINNED_SOURCE } from "../library/pinnedReferenceAssets.ts";
 import type { VoiceSelection } from "../../backend/voices.ts";
 import type { ImageParameters, VideoReferenceUrl } from "../../contracts/generated.ts";
 import { indexNodes, ancestors, isNodeLocked } from "../canvas/hierarchy.ts";
@@ -328,7 +329,6 @@ export interface CanvasDocument {
   settings: GenerationSettings;
 }
 
-export const PINNED_SOURCE = "pinned-asset:";
 export const MIN_ZOOM = 0.08;
 export const MAX_ZOOM = 8;
 export const LOCAL_DEMO_MODEL = "本地交互演示";
@@ -1261,7 +1261,7 @@ export function mapSettingsNodeReferences(
   let next = settings;
   for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId", "continuationNodeId"] as const) {
     const before = settings[key];
-    if (before === undefined || before.startsWith(PINNED_SOURCE)) continue;
+    if (before === undefined || (key === "continuationNodeId" && before.startsWith(PINNED_SOURCE))) continue;
     const after = resolve(before, key);
     if (after === before) continue;
     if (next === settings) next = { ...settings };

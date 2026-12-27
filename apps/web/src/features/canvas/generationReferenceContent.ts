@@ -1,3 +1,4 @@
+import { PINNED_SOURCE, pinnedAssetKey } from "../library/pinnedReferenceAssets.ts";
 import { nodeByteSize } from "../library/uploadPolicy.ts";
 import type { CanvasDocument, CanvasNode, CanvasNodeData } from "../providers/model.ts";
 import { referenceMaterial } from "./connectionPolicy.ts";
@@ -137,11 +138,16 @@ export function generationEditorPatch(
   const settings = node.data.settings;
   if (!settings) return patch;
   const preset = presetEdited && node.type === "image" ? presetPart(content) : undefined;
+  const selected = settings.continuationNodeId;
+  const removed = selected?.startsWith(PINNED_SOURCE) && !content.some(
+    (part) => part.type === "reference" && part.binding === "asset" && pinnedAssetKey(part.assetId) === selected,
+  );
   return {
     ...patch,
     settings: {
       ...settings,
       prompt: patch.prompt,
+      ...(removed ? { continuationNodeId: undefined } : {}),
       ...(presetEdited && node.type === "image" ? {
         imagePreset: preset?.preset ?? "none",
         faceEmphasis: preset?.preset === "four-view" && preset.faceEmphasis === true,

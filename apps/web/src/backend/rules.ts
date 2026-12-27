@@ -1,7 +1,8 @@
 import { availabilityBlocker, availabilityInputLimit } from "./availability.ts";
 import { voiceIssue, type VoiceCapabilities } from "./voices.ts";
 import { nodeByteSize } from "../features/library/uploadPolicy.ts";
-import { PINNED_SOURCE, type CanvasNode, type GenerationSettings } from "../features/providers/model.ts";
+import { PINNED_SOURCE, pinnedAssetKey } from "../features/library/pinnedReferenceAssets.ts";
+import type { CanvasNode, GenerationSettings } from "../features/providers/model.ts";
 import type { InputRules as CreationInputRules } from "../contracts/generated.ts";
 import {
   RULE_FACTS,
@@ -437,8 +438,6 @@ export function backendReferences(
   });
 }
 
-export const pinnedContinuationSource = (assetId: string) => `${PINNED_SOURCE}${assetId}`;
-
 export const continuationSourceKey = (node: CanvasNode) =>
   node.data.src?.startsWith(PINNED_SOURCE) ? node.data.src : node.id;
 
@@ -457,7 +456,10 @@ export function continuationSourceOptions(
     return null;
   const options: ContinuationSourceOption[] = sources
     .filter((node) => node.data.kind === "video")
-    .map((node) => ({ key: continuationSourceKey(node), title: node.data.title, pinned: continuationSourceKey(node) !== node.id }));
+    .map((node) => {
+      const key = continuationSourceKey(node);
+      return { key, title: node.data.title, pinned: key.startsWith(PINNED_SOURCE) };
+    });
   const chosen = settings.continuationNodeId;
   if (chosen && !options.some((option) => option.key === chosen))
     options.unshift({ key: chosen, pinned: chosen.startsWith(PINNED_SOURCE) });
@@ -525,7 +527,7 @@ export function canvasReferenceRole(
   if (canvasReferenceFrameTime(settings, sourceKind, ref) !== undefined) return "keyframe";
   if (settings?.videoMode === "continuation" && sourceKind === "video") {
     return continuationRole(settings, ref.binding === "follow_current" ? sourceId
-      : "assetId" in ref.source ? pinnedContinuationSource(ref.source.assetId) : undefined);
+      : "assetId" in ref.source ? pinnedAssetKey(ref.source.assetId) : undefined);
   }
   if (settings?.videoMode === "control" && sourceKind === "video") {
     return "control";

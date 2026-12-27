@@ -12,7 +12,8 @@ import type {
   CanvasNodeKind,
   Point,
 } from "../providers/model.ts";
-import { MAX_ZOOM, MIN_ZOOM, PINNED_SOURCE } from "../providers/model.ts";
+import { PINNED_SOURCE } from "../library/pinnedReferenceAssets.ts";
+import { MAX_ZOOM, MIN_ZOOM } from "../providers/model.ts";
 import { tNow } from "../../i18n/messages.ts";
 import { parseAssetSource } from "../../backend/assetSource.ts";
 

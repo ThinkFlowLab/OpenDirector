@@ -733,8 +733,8 @@ def check_h3_segments_require_a_source_before_dispatch_but_allow_incomplete_prev
 def test_native_h3_segments_number_standalone_audio_after_a_sounding_source():
     still = io.BytesIO()
     Image.new('RGB', (320, 320)).save(still, 'PNG')
-    for has_audio, number in [(True, 2), (False, 1)]:
-        assets = {'source': (b'mp4', {'name': 'source.mp4', 'type': 'video/mp4', 'durationMs': 3000, 'hasAudio': has_audio}),
+    for audio, number in [({'hasAudio': True}, 2), ({'hasAudio': False}, 1), ({}, 1)]:
+        assets = {'source': (b'mp4', {'name': 'source.mp4', 'type': 'video/mp4', 'durationMs': 3000, **audio}),
                   'voice': (b'RIFF', {'name': 'voice.wav', 'type': 'audio/wav', 'durationMs': 3000}),
                   'still': (still.getvalue(), {'name': 'still.png', 'type': 'image/png', 'width': 320, 'height': 320})}
 

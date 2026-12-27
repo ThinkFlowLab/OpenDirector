@@ -12,6 +12,11 @@ import {
   serviceGenerationSettings,
   type ModelConfig,
 } from "../../../apps/web/src/backend/rules.ts";
+import { pinnedEditorSource } from "../../../apps/web/src/features/canvas/referenceCandidates.ts";
+import { pinnedReferenceAsset } from "../../../apps/web/src/features/library/pinnedReferenceAssets.ts";
+import { referencePart } from "../../../apps/web/src/features/assistant/chatReferenceContent.ts";
+import { generationEditorPatch } from "../../../apps/web/src/features/canvas/generationReferenceContent.ts";
+import { pinnedPrecheckNodes } from "../../../apps/web/src/features/canvas/workspaceInteraction.ts";
 import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 import { pasteFragment, copySelection } from "../../../apps/web/src/features/canvas/operations.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
@@ -193,10 +198,62 @@ test("disconnecting the chosen source clears it and a stale source fails to load
   assert.ok(pinned.ok && parseDocument(pinned.value).ok);
 });
 
+const snapshotFixture = () => JSON.parse(
+  readFileSync(new URL("../../fixtures/creation-project.json", import.meta.url), "utf8"),
+) as ProjectSnapshot;
+
+test("editing a pinned continuation gives all three upload slots to the references", () => {
+  const asset = snapshotFixture().assets.find((a) => a.kind === "video")!;
+  const native = h3({ requestBytes: 300 });
+  const settings = { ...generationDefaults("video"), videoMode: "continuation" as const, continuationNodeId: `pinned-asset:${asset.id}` };
+  const videos = ["A", "B", "C", "D"].map((title) => createNode("video", undefined, {
+    title, src: "blob:" + title, byteSize: 100, media: { durationSeconds: 5 }, assetState: "ready",
+  }));
+  const saved = { ...pinnedReferenceAsset(asset), size: 1000, durationSeconds: 18 };
+  for (const source of [pinnedEditorSource(saved), pinnedEditorSource(saved, { src: "blob:prepared" })]) {
+    const valid = [source, ...videos.slice(0, 3)];
+    assert.deepEqual(backendReferences(settings, valid, native).map((r) => r.role),
+      ["continuation", "reference", "reference", "reference"]);
+    assert.equal(referenceBudgetIssue(valid, native, settings), null);
+    assert.ok(referenceBudgetIssue(valid, h3({ requestBytes: 299 }), settings));
+    assert.ok(referenceBudgetIssue(valid, h3({ referenceMediaSeconds: 14 }), settings));
+    assert.ok(referenceBudgetIssue([source, ...videos], h3({ referenceMediaSeconds: 30 }), settings));
+  }
+});
+
+test("a loaded pin retains its duration for the editor and submission budget", () => {
+  const { assets } = snapshotFixture();
+  const native = h3();
+  for (const kind of ["video", "audio"]) {
+    const source = assets.find((a) => a.kind === kind)!;
+    const saved = pinnedReferenceAsset(source);
+    assert.equal(saved.durationSeconds, source.metadata.durationSeconds);
+    const target = createNode("video", undefined, { promptContent: [referencePart(saved)] });
+    const settings = { ...generationDefaults("video"), videoMode: "reference" as const };
+    for (const inventory of [assets, [saved]]) {
+      const [pin] = pinnedPrecheckNodes({ node: target, incoming: [], assets: inventory });
+      assert.equal(pin!.data.media?.durationSeconds, source.metadata.durationSeconds);
+      assert.equal(pin!.data.byteSize, source.metadata.size);
+      assert.equal(referenceBudgetIssue([pin!], native, settings), null);
+    }
+  }
+});
+
+test("removing the last mention clears the selected pin and leaves the other source intact", () => {
+  const source = snapshotFixture().assets.find((a) => a.kind === "video")!;
+  const pin = referencePart({ ...pinnedReferenceAsset(source), referenceId: crypto.randomUUID() });
+  const other = referencePart({ ...pinnedReferenceAsset(source), id: crypto.randomUUID(), referenceId: crypto.randomUUID() });
+  const settings = { ...generationDefaults("video"), videoMode: "continuation" as const, continuationNodeId: `pinned-asset:${source.id}` };
+  const node = createNode("video", undefined, { settings, promptContent: [pin, pin, other] });
+  assert.equal(generationEditorPatch(node, [other, pin]).settings?.continuationNodeId, settings.continuationNodeId);
+  assert.equal(generationEditorPatch(node, [pin]).settings?.continuationNodeId, settings.continuationNodeId);
+  assert.equal(generationEditorPatch(node, [other]).settings?.continuationNodeId, undefined);
+  const followed = { ...node, data: { ...node.data, settings: { ...settings, continuationNodeId: "live" } } };
+  assert.equal(generationEditorPatch(followed, []).settings?.continuationNodeId, "live");
+});
+
 test("a canvas save keeps a reference video beside the continuation source it reads back", async () => {
-  const base = JSON.parse(
-    readFileSync(new URL("../../fixtures/creation-project.json", import.meta.url), "utf8"),
-  ) as ProjectSnapshot;
+  const base = snapshotFixture();
   const previous = {
     ...base.canvasItems.find((item) => item.kind === "video" && item.binding.role === "material")!,
     editors: [],
@@ -244,19 +301,41 @@ test("a canvas save keeps a reference video beside the continuation source it re
   await projection.save(next);
   assert.deepEqual(batches.flat().filter((operation) => operation.type === "reference.update"), []);
 
+  const clipAsset = base.assets.find((a) => a.kind === "video")!;
   const pinnedSource = { ...source, binding: "pinned",
-    source: { assetId: base.assets[0]!.id, revision: 1, fingerprint: base.assets[0]!.fingerprint, kind: "video" } };
+    source: { assetId: clipAsset.id, revision: 1, fingerprint: clipAsset.fingerprint, kind: "video" } };
   const pinnedSnapshot = { ...snapshot, references: [pinnedSource, reference] } as unknown as ProjectSnapshot;
   client.install(pinnedSnapshot);
   batches.length = 0;
   const pinnedProjection = new CreationProjection(client);
   const pinnedRestored = await pinnedProjection.read();
   assert.equal(pinnedRestored.nodes.find((item) => item.id === node.id)!.data.settings!.continuationNodeId,
-    `pinned-asset:${base.assets[0]!.id}`);
+    `pinned-asset:${clipAsset.id}`);
   pinnedProjection.baseline = pinnedRestored;
   pinnedProjection.basis = pinnedSnapshot;
   const pinnedNext = structuredClone(pinnedRestored);
   pinnedNext.nodes.find((item) => item.id === node.id)!.data.prompt = "Climb the stairs";
   await pinnedProjection.save(pinnedNext);
   assert.deepEqual(batches.flat().filter((operation) => operation.type === "reference.update"), []);
+
+  for (const restoring of [false, true]) {
+    const pin = { ...pinnedSource, id: crypto.randomUUID(), active: false, role: "reference" };
+    const prior = { ...snapshot, references: restoring ? [reference, pin] : [reference] } as unknown as ProjectSnapshot;
+    client.install(prior);
+    batches.length = 0;
+    const draft = new CreationProjection(client);
+    const before = await draft.read();
+    draft.baseline = before;
+    draft.basis = prior;
+    const edited = structuredClone(before);
+    const target = edited.nodes.find((v) => v.id === node.id)!;
+    const mention = referencePart({ ...pinnedReferenceAsset(clipAsset), referenceId: pin.id });
+    target.data.settings!.continuationNodeId = `pinned-asset:${clipAsset.id}`;
+    Object.assign(target.data, generationEditorPatch(target, [mention, { type: "text", text: " Continue" }]));
+    await draft.save(edited);
+    const added = batches.flat().flatMap((op) => op.type === "reference.add" || op.type === "reference.restore"
+      ? [op.payload.reference] : []).find((r) => r.id === pin.id);
+    assert.equal(added?.role, "continuation");
+    assert.equal(added?.binding, "pinned");
+  }
 });

@@ -1267,7 +1267,10 @@ export function NodeComposer({
             const frameIssue = frameImageLimitIssue(settings, sources);
             if (frameIssue) return frameIssue;
             if (!config) return null;
-            return referenceBudgetIssue(sources, config, settings);
+            const inputs = config.inputRules.profile === "vllm-omni-h3"
+              ? [...new Map([...incomingNodes, ...sources].map((source) => [source.id, source])).values()]
+              : sources;
+            return referenceBudgetIssue(inputs, config, settings);
           }}
           onUpdate={onUpdate}
           running={running || optimizing}

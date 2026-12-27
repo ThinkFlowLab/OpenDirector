@@ -28,7 +28,7 @@ const copy = {
     hop: "Continue from: Hop 1", pinned: "Continue from (pinned): ", blocker: "Choose the previous clip under Continue from.",
   },
 };
-const motion = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=128x72:r=24", "-t", "3",
+const clipBytes = (color) => execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=c=${color}:s=128x72:r=24`, "-t", "3",
   "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"]);
 assert.equal((await call("/api/creation-test-health")).isolated, true);
 const [model] = await call("/api/model-configs/batch", {
@@ -92,7 +92,7 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await loaded("zh-CN");
   await page.getByLabel(copy["zh-CN"].files, { exact: true }).setInputFiles({
-    name: "motion.mp4", mimeType: "video/mp4", buffer: motion,
+    name: "motion.mp4", mimeType: "video/mp4", buffer: clipBytes("orange"),
   });
   const material = (await until(snapshot, (value) => value.canvasItems.some((item) => item.kind === "video"
     && value.assets.some((asset) => asset.id === item.binding.objectRef?.assetId)), "the imported clip")).canvasItems
@@ -216,7 +216,73 @@ try {
   assert.deepEqual(Object.values(final).sort(), ["continuation", "reference"]);
   assert.equal(final[material.id], "reference");
   checks.push("en-US: the saved choice and the pinned clip read back in English; the longer pinned label still opens beside the picker");
+  await page.keyboard.press("Escape");
+  const more = ["blue", "green", "violet"];
+  for (const color of more) {
+    const name = `reference-${color}.mp4`;
+    await page.getByLabel(copy["en-US"].files, { exact: true }).setInputFiles({
+      name, mimeType: "video/mp4", buffer: clipBytes(color),
+    });
+    await until(snapshot, (state) => state.canvasItems.some((item) => state.assets.some((asset) =>
+      asset.id === item.binding.objectRef?.assetId && asset.name === name)), name);
+  }
+  await page.evaluate(async (projectId) => {
+    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+    const client = creationClient(projectId);
+    await client.refresh();
+    const clips = client.snapshot.canvasItems.filter((item) => item.binding.role === "material");
+    const moved = await client.command("canvas.move", {
+      items: clips.map((item, index) => ({ itemId: item.id, position: { x: 550 * index, y: 550 } })),
+    }, clips.map((item) => objectVersion("canvas_item", item)));
+    if (moved.status !== "applied") throw Error(JSON.stringify(moved));
+  }, projectId);
+  await page.reload();
+  await loaded("en-US");
+  await open(nodes.agent.itemId);
+  const prompt = page.getByRole("textbox", { name: "Prompt", exact: true });
+  for (const [index, color] of more.entries()) {
+    await prompt.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await prompt.press("Space");
+    await prompt.press("@");
+    const options = page.locator(".cw-reference-mention-list").getByRole("option");
+    await options.first().waitFor();
+    await shot(`editor-${color}`);
+    const option = options.filter({ hasText: `reference-${color}` }).first();
+    await option.waitFor();
+    if (index === 2) {
+      assert.equal(await option.getAttribute("aria-disabled"), "true", await option.innerText());
+      await prompt.press("Escape");
+      await prompt.press("Backspace");
+      break;
+    }
+    assert.equal(await option.getAttribute("aria-disabled"), "false", await option.innerText());
+    await option.click();
+    await until(() => roles(nodes.agent.specId), (saved) =>
+      Object.values(saved).filter((role) => role === "reference").length === index + 2, `saved reference ${color}`);
+  }
+  await loaded("en-US");
+  await page.reload();
+  await loaded("en-US");
+  await open(nodes.agent.itemId);
+  assert.ok((await pickerState("en-US")).selected.startsWith(copy["en-US"].pinned));
+  assert.deepEqual(Object.values(await roles(nodes.agent.specId)).sort(), ["continuation", "reference", "reference", "reference"]);
+  await shot("en-US-three-references");
+  const pin = page.locator(".cw-reference-thumbnail").filter({ has: page.locator('.cw-reference-chip[title*="pinned version"]') });
+  await pin.hover();
+  await pin.locator(".cw-reference-remove").click();
+  await until(() => roles(nodes.agent.specId), (saved) => Object.keys(saved).length === 3, "pin removal");
+  assert.equal((await pickerState("en-US")).value, "");
+  assert.equal(await page.locator(".cw-run-button").isDisabled(), true);
+  await loaded("en-US");
+  await page.reload();
+  await loaded("en-US");
+  await open(nodes.agent.itemId);
+  assert.equal((await pickerState("en-US")).value, "");
+  checks.push("The editor allows three video references next to a pin, rejects the fourth and clears a removed pin after reload.");
   console.log(JSON.stringify({ passed: true, checks }));
+} catch (error) {
+  await shot("continuation-failure");
+  throw error;
 } finally {
   await browser.close();
 }

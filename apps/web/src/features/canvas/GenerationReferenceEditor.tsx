@@ -19,7 +19,7 @@ import {
   nodeReferenceAsset,
 } from "./generationReferenceContent.ts";
 import { type MentionOption } from "./referenceMentions.ts";
-import { referenceCandidates, assetOptionId } from "./referenceCandidates.ts";
+import { referenceCandidates, assetOptionId, pinnedEditorSource } from "./referenceCandidates.ts";
 import { canSourceReference } from "./connectionPolicy.ts";
 import type {
   ReferenceAsset,
@@ -259,24 +259,7 @@ export function GenerationReferenceEditor({
           if (part.type !== "reference" || part.binding !== "asset") return [];
           const asset = assets.find((asset) => asset.id === part.assetId);
           if (!asset) return [];
-          const source = createNode(
-            assetKind(asset) as CanvasNode["type"],
-            undefined,
-            {
-              title: asset.name,
-              src: "inventory",
-              text: "inventory",
-              byteSize: asset.size,
-              media: {
-                width: asset.width ?? undefined,
-                height: asset.height ?? undefined,
-                durationSeconds: asset.durationSeconds ?? undefined,
-              },
-              mediaRole: "asset",
-            },
-          );
-          source.id = `pinned:${asset.id}`;
-          return [source];
+          return [pinnedEditorSource(asset)];
         })
         .map((source) => [source.id, source]),
     ).values(),
@@ -656,22 +639,7 @@ export function GenerationReferenceEditor({
             )
               throw new Error(t("generation.error.fixedReferenceMissing"));
             const data = await controls.prepareAsset(asset, signal);
-            const source = createNode(
-              assetKind(asset) as CanvasNode["type"],
-              undefined,
-              {
-                ...data,
-                title: asset.name,
-                byteSize: asset.size,
-                media: {
-                  width: asset.width ?? undefined,
-                  height: asset.height ?? undefined,
-                  durationSeconds: asset.durationSeconds ?? undefined,
-                },
-                mediaRole: "asset",
-              },
-            );
-            source.id = `pinned:${asset.id}`;
+            const source = pinnedEditorSource(asset, data);
             const reason = check(source);
             if (reason) throw new Error(reason);
             const existing = value.find(
