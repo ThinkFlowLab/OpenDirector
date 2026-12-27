@@ -330,14 +330,15 @@ def rebuild_asset_references(directory):
     return asset_map
 
 
-def asset_references_index_valid(directory):
+def load_asset_references_index(directory):
     root = Path(directory) / 'agent-runs' / 'conversations'
-    return _read_references_file(root / 'asset-references.json') is not None
+    return _read_references_file(root / 'asset-references.json')
 
 
-def conversation_asset_references(directory, asset_ids=None):
+def conversation_asset_references(directory, asset_ids=None, loaded=None):
     root = Path(directory) / 'agent-runs' / 'conversations'
-    loaded = _read_references_file(root / 'asset-references.json')
+    if loaded is None:
+        loaded = _read_references_file(root / 'asset-references.json')
     if loaded is not None:
         asset_map, _ = loaded
         requested = {str(item) for item in asset_ids} if asset_ids is not None else None

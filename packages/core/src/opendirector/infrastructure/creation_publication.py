@@ -319,17 +319,20 @@ class CommitPublication:
 
     def conversation_asset_references(self, project_id, asset_ids=None):
         from opendirector.agent.conversations import (
-            asset_references_index_valid,
             conversation_asset_references,
+            load_asset_references_index,
             rebuild_asset_references,
         )
         path, _ = self._published_manifest(project_id)
-        if asset_references_index_valid(path):
-            return conversation_asset_references(path, asset_ids=asset_ids)
+        loaded = load_asset_references_index(path)
+        if loaded is not None:
+            return conversation_asset_references(path, asset_ids=asset_ids, loaded=loaded)
         with self._conv_lock(project_id):
-            if not asset_references_index_valid(path):
+            loaded = load_asset_references_index(path)
+            if loaded is None:
                 rebuild_asset_references(path)
-            return conversation_asset_references(path, asset_ids=asset_ids)
+                loaded = load_asset_references_index(path)
+            return conversation_asset_references(path, asset_ids=asset_ids, loaded=loaded)
 
     def _temporary(self, intent):
         # Compact UUIDs retain both identities while keeping Windows staging

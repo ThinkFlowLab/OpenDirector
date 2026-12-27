@@ -1498,6 +1498,27 @@ def test_large_archive_asset_usage_runs_beside_chat_write(project_env, monkeypat
 
 
 
+def test_healthy_asset_reference_lookup_reads_projection_once(project_env, monkeypatch):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    store = store_for(directory, pid)
+    cid = store.active
+    asset_id = str(uuid4())
+    message = user_message('projected reference')
+    message['assets'] = [{'id': asset_id}]
+    store.save({'conversationId': cid, 'messages': [message]})
+    reads = []
+    original = disk_store._read_references_file
+
+    def counted(path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(disk_store, '_read_references_file', counted)
+    assert projects.conversation_asset_references(pid, asset_ids=[asset_id]) == {asset_id: {cid}}
+    assert len(reads) == 1
+
+
 def test_missing_asset_reference_projection_rebuilds_once_under_lock(project_env, monkeypatch):
     projects, pid, session = project_env
     directory, _ = projects._published_manifest(pid)
