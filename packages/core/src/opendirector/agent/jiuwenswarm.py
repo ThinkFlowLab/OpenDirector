@@ -140,7 +140,7 @@ class JiuwenSwarmRuntime:
         if run.thinking != 'auto':
             raise ProjectError('JiuwenSwarm 的思考级别由本机模型配置管理，请选择自动。')
         await query('protocol.capabilities')
-        selection = {'model': run.runtime_model, 'thinking': run.thinking}
+        selection = run.native_selection({'model': run.runtime_model, 'thinking': run.thinking})
         saved = run.native_session(selection)
         runs = run.directory / 'agent-runs'
         work_turn_id = run.turn_id

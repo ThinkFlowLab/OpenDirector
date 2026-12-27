@@ -1,6 +1,8 @@
 """Shared input contract for SDK, CLI and service-backed runtimes."""
 import json
-from collections.abc import Awaitable, Callable
+from functools import lru_cache
+from hashlib import sha256
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -14,6 +16,24 @@ from opendirector.domain.agent_runtime import RuntimeId, StructuredImageCapabili
 from opendirector.infrastructure.local_projects import write_json
 
 AgentEvent = dict[str, JsonValue]
+
+
+def context_digest(messages: list[dict]) -> str:
+    payload = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return 'sha256:' + sha256(payload).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def _tool_surface_digest() -> str:
+    from opendirector.agent.tools import tools
+    payload = json.dumps(tools(), sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    return 'sha256:' + sha256(payload).hexdigest()
+
+
+@lru_cache(maxsize=None)
+def _runtime_instructions_digest(runtime: str) -> str:
+    from opendirector.agent.tools import runtime_instructions
+    return 'sha256:' + sha256(runtime_instructions(runtime).encode('utf-8')).hexdigest()
 
 
 @dataclass(kw_only=True)
@@ -33,6 +53,7 @@ class RunContext:
     conversation_id: UUID | None = None
     config_fingerprint: str | None = None
     memory_fingerprint: str | None = None
+    context_fingerprint: str | None = None
     image_capability: StructuredImageCapability | None = None
     image_attachments: tuple[ImageAttachment, ...] = ()
     observation_audit: list[dict] = field(default_factory=list)
@@ -63,6 +84,38 @@ class RunContext:
     def legacy_work_directory(self, turn_id: UUID) -> Path:
         return (self.directory / 'agent-runs' / str(turn_id) / 'work').resolve()
 
+    def native_selection(self, selection: dict) -> dict:
+        selected = sorted({str(item) for item in (self.selected_skills or ())})
+        catalog = []
+        for item in self.skills or ():
+            if not isinstance(item, Mapping) or item.get('name') is None:
+                continue
+            row = {'name': str(item['name'])}
+            for key in ('source', 'filePath'):
+                if item.get(key) is not None:
+                    row[key] = str(item[key])
+            catalog.append(row)
+        skill_rows = []
+        for name in selected:
+            entry = next((item for item in self.skills or ()
+                          if isinstance(item, Mapping) and str(item.get('name')) == name), None)
+            fingerprint = None
+            if entry and entry.get('filePath'):
+                try:
+                    fingerprint = 'sha256:' + sha256(Path(str(entry['filePath'])).read_bytes()).hexdigest()
+                except OSError:
+                    fingerprint = None
+            skill_rows.append({'name': name, 'fingerprint': fingerprint})
+        surface = {
+            'runtime': self.runtime,
+            'instructions': _runtime_instructions_digest(self.runtime),
+            'tools': _tool_surface_digest(),
+            'availableSkills': sorted(catalog, key=lambda row: (row['name'], row.get('filePath', ''), row.get('source', ''))),
+            'selectedSkills': skill_rows,
+        }
+        encoded = json.dumps(surface, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+        return {**selection, 'surface': 'sha256:' + sha256(encoded).hexdigest()}
+
     def native_session(self, selection: dict) -> dict | None:
         if self.rebuild_native_context:
             return None
@@ -71,10 +124,12 @@ class RunContext:
             return None
         saved = json.loads((directory / 'session.json').read_text(encoding='utf-8'))
         if (
-            saved['selection'] == selection
-            and saved['messages'] == len(self.messages) - 1
+            saved.get('selection') == selection
+            and saved.get('messages') == len(self.messages) - 1
             and 'memoryFingerprint' in saved
-            and saved['memoryFingerprint'] == self.memory_fingerprint
+            and saved.get('memoryFingerprint') == self.memory_fingerprint
+            and isinstance(saved.get('contextFingerprint'), str)
+            and saved['contextFingerprint'] == context_digest(self.messages[:saved['messages'] - 1])
         ):
             return saved
         return None
@@ -125,5 +180,7 @@ class RunContext:
             write_json(directory / 'session.json', {'sessionId': session_id, 'selection': selection,
                 'messages': len(self.messages) + 1,
                 'memoryFingerprint': self.memory_fingerprint,
+                'contextFingerprint': (self.context_fingerprint if self.context_fingerprint is not None
+                                       else context_digest(self.messages)),
                 'workTurnId': str(work_turn_id) if work_turn_id else None,
                 **({'directory': str(engine_directory)} if engine_directory is not None else {})})

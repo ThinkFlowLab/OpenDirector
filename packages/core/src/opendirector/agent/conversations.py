@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import tempfile
+from pathlib import Path
 from contextlib import ExitStack, nullcontext
 from uuid import UUID, uuid4, uuid5
 
@@ -49,6 +50,7 @@ DRAFT_DEFAULTS = {
 STORAGE_KEYS = {'conversationId', 'messages', 'version', 'archivedConversations', '_queueSeq',
                 'queueSeq', 'clientId'}
 DEFAULT_CLIENT = 'default'
+SUMMARY_HISTORY_LIMIT = 4
 CLIENT_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 HASHED_CLIENT_PATTERN = re.compile(r'^h-[0-9a-f]{32}$')
 WINDOWS_RESERVED_NAMES = {'con', 'prn', 'aux', 'nul',
@@ -187,6 +189,73 @@ def _streaming_ids(messages):
             if message.get('role') == 'assistant' and message.get('status') == 'streaming']
 
 
+def _message_asset_ids(message):
+    if message.get('status') in {'queued', 'cancelled'}:
+        return set()
+    ids = set()
+    def take(value):
+        if isinstance(value, dict):
+            value = value.get('assetId') or value.get('id')
+        if value is not None and str(value):
+            ids.add(str(value))
+    for reference in message.get('turnReferences') or []:
+        if isinstance(reference, dict):
+            take(reference.get('asset'))
+    for attachment in message.get('assets') or []:
+        if isinstance(attachment, dict):
+            frozen = attachment.get('assetRef')
+            take(frozen if isinstance(frozen, dict) else attachment)
+    for part in message.get('content') or []:
+        if isinstance(part, dict) and part.get('type') == 'reference':
+            take(part.get('assetId'))
+    published = message.get('publishedAssets')
+    if isinstance(published, dict):
+        for asset in published.get('assets') or []:
+            take(asset)
+    return ids
+
+
+def conversation_asset_references(directory):
+    root = Path(directory) / 'agent-runs' / 'conversations'
+    paths = []
+    streams = root / 'streams'
+    if streams.is_dir():
+        paths.extend((path, path.stem) for path in streams.glob('*.jsonl'))
+    archive = root / 'archive'
+    if archive.is_dir():
+        paths.extend((path, path.parent.name) for path in archive.glob('*/stream.jsonl'))
+    result = {}
+    for path, conversation_id in paths:
+        try:
+            blocks = []
+            for line in path.read_text(encoding='utf-8').splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    blocks.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+            messages, _ = _fold_blocks(blocks)
+        except Exception:
+            continue
+        gone = superseded_turn_ids(messages)
+        reply_ids = set()
+        for turn_id in gone:
+            try:
+                reply_ids.add(str(uuid5(UUID(turn_id), 'assistant')))
+            except (TypeError, ValueError):
+                continue
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            message_id = str(message.get('id'))
+            if message_id in gone or message_id in reply_ids:
+                continue
+            for asset_id in _message_asset_ids(message):
+                result.setdefault(asset_id, set()).add(str(conversation_id))
+    return result
+
+
 def _fold_blocks(blocks):
     messages = []
     summaries = []
@@ -238,6 +307,8 @@ def _fold_blocks(blocks):
                     positions = _index_messages(messages)
         elif kind == 'summary':
             summaries.append(block.get('summary'))
+            if len(summaries) > SUMMARY_HISTORY_LIMIT:
+                del summaries[0]
         else:
             raise _corrupt()
     return messages, summaries
@@ -820,6 +891,17 @@ class ConversationIndex:
                 before = len(raw)
         return path, existed, before
 
+    def _append_compacted_summary(self, cid, keep, new_block):
+        path = self._stream_path(cid)
+        lines = path.read_bytes().split(b'\n')[:-1]
+        blocks = [json.loads(line.decode('utf-8')) for line in lines if line]
+        indexes = [index for index, block in enumerate(blocks)
+                   if isinstance(block, dict) and block.get('type') == 'summary']
+        drop = set(indexes[:max(0, len(indexes) - keep)])
+        kept = [block for index, block in enumerate(blocks) if index not in drop]
+        kept.append(new_block)
+        write_jsonl(path, kept)
+
     def _append_stream(self, path, block, token=None):
         token = token or self._stream_token(path)
         path, existed, before = token
@@ -1360,10 +1442,16 @@ class ConversationIndex:
         cid = self.resolve(conversation_id)
         if cid not in self.data['items'] or cid in self.data['deletingIds']:
             raise ProjectError('对话不存在。', 404)
+        self._messages(cid)
+        summaries = self._summary_blocks.setdefault(cid, [])
         block = {'v': 1, 'type': 'summary', 'summary': copy.deepcopy(summary)}
         with publish_guard if publish_guard is not None else nullcontext():
-            self._append_stream(self._stream_path(cid), block)
-        self._summary_blocks.setdefault(cid, []).append(block['summary'])
+            if len(summaries) >= SUMMARY_HISTORY_LIMIT:
+                self._append_compacted_summary(cid, SUMMARY_HISTORY_LIMIT - 1, block)
+                del summaries[:-(SUMMARY_HISTORY_LIMIT - 1)]
+            else:
+                self._append_stream(self._stream_path(cid), block)
+            summaries.append(block['summary'])
         try:
             sync_directory(self.streams_dir)
         except OSError:

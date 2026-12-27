@@ -19,10 +19,11 @@ import pytest
 from process_helpers import assert_process_exited, python_cli
 
 from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.agent import context as context_module
 from opendirector.agent import native
 from opendirector.agent.skills import skills
 from opendirector.agent.runtime import AgentRuntimes
-from opendirector.agent.context import RunContext
+from opendirector.agent.context import RunContext, context_digest
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -252,6 +253,114 @@ print(json.dumps({'type':'assistant','session_id':'fixture-session',
         assert len(workspaces) == 1
         assert (workspaces[0] / 'plugin/skills/od-native-runtime-test-skill/SKILL.md').read_text() == 'second skill version'
     asyncio.run(exercise())
+
+
+def test_native_selection_surface_tracks_skill_tool_and_runtime_changes(tmp_path, monkeypatch):
+    from opendirector.agent import tools as tools_module
+    alpha = tmp_path / 'alpha' / 'SKILL.md'
+    beta = tmp_path / 'beta' / 'SKILL.md'
+    gamma = tmp_path / 'gamma' / 'SKILL.md'
+    for path, text in ((alpha, 'alpha v1'), (beta, 'beta'), (gamma, 'gamma')):
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding='utf-8')
+    catalog = [
+        {'name': 'alpha', 'filePath': str(alpha)},
+        {'name': 'beta', 'filePath': str(beta)},
+    ]
+    common = dict(runtime='claude', project_id=uuid4(), turn_id=uuid4(), session=str(uuid4()),
+                  directory=tmp_path, config=None, messages=[], selected_skills=['alpha'],
+                  skills=list(catalog))
+
+    def surface(**overrides):
+        return RunContext(**{**common, **overrides}).native_selection(
+            {'model': 'test-model', 'thinking': 'auto'})
+
+    baseline = surface()
+    assert baseline == surface()
+    assert baseline['surface'].startswith('sha256:')
+    alpha.write_text('alpha v2', encoding='utf-8')
+    assert surface()['surface'] != baseline['surface']
+    assert surface(selected_skills=['beta'])['surface'] != surface()['surface']
+    assert surface(runtime='pi')['surface'] != surface()['surface']
+    assert (surface(skills=[*catalog, {'name': 'gamma', 'filePath': str(gamma)}])['surface']
+            != surface()['surface'])
+    assert (surface(skills=[{**catalog[0], 'source': 'global'}, catalog[1]])['surface']
+            != surface()['surface'])
+    try:
+        monkeypatch.setattr(tools_module, 'tools', lambda: [{'name': 'first'}])
+        context_module._tool_surface_digest.cache_clear()
+        first_tools = surface()['surface']
+        monkeypatch.setattr(tools_module, 'tools', lambda: [{'name': 'second'}])
+        context_module._tool_surface_digest.cache_clear()
+        assert surface()['surface'] != first_tools
+        monkeypatch.setattr(tools_module, 'runtime_instructions',
+                            lambda runtime: 'first instructions')
+        context_module._runtime_instructions_digest.cache_clear()
+        first_instructions = surface()['surface']
+        monkeypatch.setattr(tools_module, 'runtime_instructions',
+                            lambda runtime: 'second instructions')
+        context_module._runtime_instructions_digest.cache_clear()
+        assert surface()['surface'] != first_instructions
+    finally:
+        monkeypatch.setattr(tools_module, 'tools', lambda: [])
+        monkeypatch.setattr(tools_module, 'runtime_instructions', lambda runtime: '')
+        context_module._tool_surface_digest.cache_clear()
+        context_module._runtime_instructions_digest.cache_clear()
+
+
+def test_claude_resume_is_reset_when_selected_skill_surface_changes(tmp_path, monkeypatch):
+    log = tmp_path / 'calls.jsonl'
+    script = python_cli(tmp_path / 'claude skill fixture', f'''import json,sys
+from pathlib import Path
+prompt = sys.stdin.read()
+with Path({str(log)!r}).open('a', encoding='utf-8') as stream:
+ stream.write(json.dumps({{'argv': sys.argv[1:]}}) + '\\n')
+print(json.dumps({{'type':'assistant','session_id':'fixture-session',
+ 'message':{{'content':[{{'type':'text','text':'completed'}}]}}}}),flush=True)
+''')
+    monkeypatch.setattr(native, 'executable', lambda _: str(script))
+    directory = tmp_path / 'project'
+    directory.mkdir()
+    alpha = tmp_path / 'skills' / 'alpha' / 'SKILL.md'
+    beta = tmp_path / 'skills' / 'beta' / 'SKILL.md'
+    gamma = tmp_path / 'skills' / 'gamma' / 'SKILL.md'
+    for path, text in ((alpha, 'alpha v1'), (beta, 'beta'), (gamma, 'gamma')):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+    catalog = [
+        {'name': 'alpha', 'filePath': str(alpha)},
+        {'name': 'beta', 'filePath': str(beta)},
+    ]
+    common = dict(runtime='claude', project_id=uuid4(), session=str(uuid4()),
+        conversation_id=uuid4(), directory=directory, config=None, selected_skills=['alpha'],
+        skills=list(catalog))
+    async def closed(): pass
+    async def exercise():
+        messages = []
+        steps = [
+            ('alpha v1', 'alpha', list(catalog)),
+            ('stable', 'alpha', list(catalog)),
+            ('alpha v2', 'alpha', list(catalog)),
+            ('stable', 'alpha', list(catalog)),
+            ('switch selected', 'beta', list(catalog)),
+            ('stable', 'beta', list(catalog)),
+            ('add catalog skill', 'beta', [*catalog, {'name': 'gamma', 'filePath': str(gamma)}]),
+        ]
+        for index, (version, selected, skills) in enumerate(steps):
+            if version.startswith('alpha v'):
+                alpha.write_text(version, encoding='utf-8')
+            messages.append({'role': 'user', 'content': f'turn {index}'})
+            run = RunContext(**{**common, 'selected_skills': [selected], 'skills': skills},
+                             turn_id=uuid4(), messages=list(messages))
+            gateway = SimpleNamespace(close=closed)
+            events = [event async for event in native.NativeRuntime().stream(run, gateway)]
+            assert events == [{'type': 'delta', 'text': 'completed'}]
+            messages.append({'role': 'assistant', 'content': 'completed'})
+    asyncio.run(exercise())
+    calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    assert len(calls) == 7
+    resumed = ['--resume' in call['argv'] for call in calls]
+    assert resumed == [False, True, False, True, False, True, False]
 
 
 def test_claude_resume_is_reset_when_memory_fingerprint_changes(tmp_path, monkeypatch):
@@ -523,7 +632,8 @@ def test_opencode_resume_rejects_unexpected_or_changing_session_ids(tmp_path, mo
     engine_directory = tmp_path / 'agent-runs' / str(uuid4()) / 'work'
     engine_directory.mkdir(parents=True)
     previous = dict(sessionId='original', messages=2, directory=str(engine_directory),
-                    selection=dict(model='test-model', thinking='auto'), memoryFingerprint=None)
+                    selection=run.native_selection(dict(model='test-model', thinking='auto')),
+                    memoryFingerprint=None, contextFingerprint=context_digest(run.messages[:1]))
     saved.write_text(json.dumps(previous))
     source = 'import json; ' + '; '.join('print(' + repr(json.dumps(dict(
         type='text', sessionID=identity, part=dict(text='output')))) + ')' for identity in identities)

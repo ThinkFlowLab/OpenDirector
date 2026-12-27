@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import threading
 import time
+from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
 
 from fastapi.testclient import TestClient
@@ -1026,6 +1027,132 @@ def check_image_reference_reaches_runtime_with_media_metadata(assistant):
     conversation_id = client.get(path).json()['conversationId']
     assert frames(send(client, path, conversation_id, '继续使用刚才的参考'))[-1]['error'] is None
     assert contexts[-1][0]['content'].split('\nReferenced project assets: ', 1)[1].split('\n', 1)[0] == json.dumps(references, ensure_ascii=False)
+
+
+def test_selector_persists_rolling_summary_and_records_author_and_frozen_reference(assistant, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from opendirector.agent.context_selector import SUMMARY_SECTIONS
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (11, 6), 'orange').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'frozen.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': 'frozen.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset, = client.get(base).json()['assets']
+    cid = client.get(path).json()['conversationId']
+    seen = []
+
+    async def stream(self, run):
+        seen.append(run.messages)
+        yield {'type': 'delta', 'text': f'reply {len(seen)}'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    headers = {'X-OpenDirector-Client-Partition': 'client-alpha'}
+    user_ids = []
+    for index in range(1, 8):
+        turn_id = str(uuid4())
+        user_ids.append(turn_id)
+        response = client.post(path + '/turns', headers=headers, json={
+            'id': turn_id, 'runtime': 'default', 'conversationId': cid,
+            'text': f'turn {index}',
+            **({'assets': [asset['id']]} if index == 1 else {}),
+        })
+        assert response.status_code == 200, response.text
+        assert frames(response)[-1]['error'] is None
+
+    messages = client.get(path).json()['messages']
+    first_user, first_reply = messages[0], messages[1]
+    assert first_user['author'] == 'client-alpha'
+    assert first_reply['author'] == 'assistant'
+    assert first_user['assets'][0]['assetRef'] == {
+        'assetId': asset['id'],
+        'revision': asset['revision'],
+        'fingerprint': asset['fingerprint'],
+        'kind': 'image',
+    }
+    assert first_user['assets'][0]['revision'] == asset['revision']
+    assert first_user['assets'][0]['kind'] == 'image'
+    summary_blocks = [block['summary'] for block in (
+        json.loads(line) for line in conversation_stream_path(tmp_path).read_text(encoding='utf-8').splitlines())
+        if block.get('type') == 'summary']
+    assert len(summary_blocks) == 2
+    assert summary_blocks[0]['throughTurnId'] == user_ids[0]
+    assert summary_blocks[0]['turnCount'] == 1
+    assert set(summary_blocks[0]['sections']) == set(SUMMARY_SECTIONS)
+    assert summary_blocks[1]['throughTurnId'] == user_ids[1]
+    assert summary_blocks[1]['turnCount'] == 2
+    assert any('turn 1' in line for line in summary_blocks[1]['sections']['Goal'].splitlines())
+    assert messages[-1]['summaryRef'] == {
+        'id': summary_blocks[1]['id'],
+        'throughTurnId': user_ids[1],
+        'turnCount': 2,
+    }
+    assert seen[-1][0]['role'] == 'system'
+    assert 'Rolling summary checkpoint:' in seen[-1][0]['content']
+    assert 'turn 1' in seen[-1][0]['content']
+
+
+def test_deleted_chat_referenced_asset_is_reported_and_rendered_as_tombstone(assistant, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (8, 8), 'teal').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'chat-ref.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': 'chat-ref.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset, = client.get(base).json()['assets']
+    cid = client.get(path).json()['conversationId']
+    first = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid,
+        'text': 'use this', 'assets': [asset['id']]})
+    assert first.status_code == 200 and frames(first)[-1]['error'] is None
+    preview = client.post(base + '/asset-delete-preview', json={'assetIds': [asset['id']]})
+    assert preview.status_code == 200, preview.text
+    impact = preview.json()
+    assert impact['canDelete'] is True
+    usage = impact['usage'][0]
+    assert usage['used'] is True
+    assert {'type': 'conversation_reference', 'id': cid} in usage['reasons']
+    deleted = client.post(base + '/commands', json={
+        'type': 'asset.delete', 'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'assetIds': [asset['id']], 'clearHistory': impact['clearsAllUndoRedo']},
+        'expectedVersions': [{'objectType': 'asset', 'id': asset['id'], 'revision': asset['revision']}],
+        'expectedPreview': impact['fingerprint'],
+    })
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['status'] == 'applied'
+    seen = []
+
+    async def stream(self, run):
+        seen.append(run.messages)
+        yield {'type': 'delta', 'text': 'after delete'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    second = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': 'what happened?'})
+    assert second.status_code == 200 and frames(second)[-1]['error'] is None
+    prompt = '\n'.join(item['content'] for item in seen[-1])
+    assert 'tombstone' in prompt
+    assert 'asset_missing' in prompt
+    assert asset['id'] in prompt
+    assert asset['fingerprint'] in prompt
+    assert 'Referenced project assets:' in prompt
 
 
 @pytest.mark.parametrize('failure', ['timeout', 'nonzero', 'still_running', 'bridge_open', 'bridge_stalled'])
@@ -2464,6 +2591,110 @@ def check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch
     assert len(calls[2]['messages']) > len(calls[0]['messages'])
     saved = json.loads((directory / 'agent-runs' / 'default-sessions' / cid / 'session.json').read_text())
     assert saved['memoryFingerprint'] is None
+
+
+def test_native_session_reuse_resets_when_state_or_asset_tombstone_changes(assistant, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    pid = base.rsplit('/', 1)[-1]
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (9, 9), 'navy').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'state-ref.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': pid,
+        'payload': {'uploadHandle': handle, 'name': 'state-ref.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset, = client.get(base).json()['assets']
+    cid = client.get(path).json()['conversationId']
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'resumed': saved['sessionId'] if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': f'reply {len(calls)}'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    spec = SimpleNamespace(id=uuid4(), kind='video', purpose='generation',
+        modelConfigId=None, prompt='keep this', currentResultId=None)
+    state = {'cursor': 40}
+    original = agent.select_context
+
+    def select(history, *, snapshot, **kwargs):
+        return original(history, snapshot=SimpleNamespace(
+            jobs=(), generationSpecs=(spec,), eventCursor=state['cursor']), **kwargs)
+
+    monkeypatch.setattr(agent, 'select_context', select)
+
+    def turn(text, **extra):
+        response = client.post(path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid,
+            'text': text, **extra})
+        assert response.status_code == 200, response.text
+        assert frames(response)[-1]['error'] is None
+
+    turn('first', assets=[asset['id']])
+    state['cursor'] = 41
+    turn('second')
+    turn('third')
+    preview = client.post(base + '/asset-delete-preview', json={'assetIds': [asset['id']]})
+    assert preview.status_code == 200, preview.text
+    impact = preview.json()
+    assert impact['canDelete'] is True
+    deleted = client.post(base + '/commands', json={
+        'type': 'asset.delete', 'commandId': str(uuid4()), 'projectId': pid,
+        'payload': {'assetIds': [asset['id']], 'clearHistory': impact['clearsAllUndoRedo']},
+        'expectedVersions': [{'objectType': 'asset', 'id': asset['id'], 'revision': asset['revision']}],
+        'expectedPreview': impact['fingerprint'],
+    })
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['status'] == 'applied'
+    turn('fourth')
+    assert calls[0]['resumed'] is None
+    assert '"eventCursor": 40' in calls[0]['messages'][0]['content']
+    assert calls[1]['resumed'] is None
+    assert '"eventCursor": 41' in calls[1]['messages'][0]['content']
+    assert calls[2]['resumed'] == 'native-session'
+    assert calls[3]['resumed'] is None
+    prompt = '\n'.join(item['content'] for item in calls[3]['messages'])
+    assert 'tombstone' in prompt
+    assert 'asset_missing' in prompt
+
+
+def test_native_session_reuse_with_model_preferences_across_turns(assistant, monkeypatch):
+    client, path, _ = assistant
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'resumed': saved['sessionId'] if saved else None,
+            'last': run.messages[-1]['content'],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    for text in ['first preference turn', 'second preference turn']:
+        response = _memory_turn(client, path, cid, text, modelSelections={'image': 'cfg-a'})
+        assert frames(response)[-1]['error'] is None
+    assert calls[0]['resumed'] is None
+    assert calls[1]['resumed'] == 'native-session'
+    assert all('User model preferences for this turn:' in call['last'] for call in calls)
+    assert all('"image"' in call['last'] for call in calls)
+    messages = client.get(path).json()['messages']
+    assert messages[0]['text'] == 'first preference turn'
+    assert all('User model preferences' not in (message.get('text') or '') for message in messages)
 
 
 def test_legacy_native_session_without_memory_fingerprint_is_not_resumed(assistant, monkeypatch, tmp_path):

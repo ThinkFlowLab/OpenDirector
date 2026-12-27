@@ -473,6 +473,11 @@ class CreationHistory:
         asset_id = UUID(str(asset_id))
         return self._usage_many(snapshot, [asset_id], include_history=include_history)[asset_id]
 
+    def usage_many(self, snapshot, asset_ids, *, include_history=True):
+        ids = [UUID(str(asset_id)) for asset_id in asset_ids]
+        statuses = self._usage_many(snapshot, ids, include_history=include_history)
+        return [statuses[asset_id] for asset_id in ids]
+
     def _usage_many(self, snapshot, asset_ids, *, include_history=True, records=None, records_version=None, history_summary=None):
         """Build dependencies once per query; never cache mutable usage across requests."""
         statuses = {key: dict(assetId=str(key), used=False, reasons=[], hiddenItemIds=[]) for key in asset_ids}
@@ -542,6 +547,18 @@ class CreationHistory:
             for key in statuses.keys() & undo_history.keys():
                 for command_id in undo_history[key]:
                     statuses[key]['reasons'].append(dict(type='undo_history', id=command_id))
+        try:
+            from opendirector.agent.conversations import conversation_asset_references
+            project_path = self.projects._published_manifest(snapshot.project.id)[0]
+            with self.projects._conv_lock(snapshot.project.id):
+                conversation_refs = conversation_asset_references(project_path)
+        except Exception:
+            conversation_refs = {}
+        for key, status in statuses.items():
+            for conversation_id in sorted(conversation_refs.get(str(key), ())):
+                reason = dict(type='conversation_reference', id=conversation_id)
+                if reason not in status['reasons']:
+                    status['reasons'].append(reason)
         for status in statuses.values():
             status['used'] = bool(status['reasons'])
         return statuses
@@ -559,7 +576,9 @@ class CreationHistory:
                                     records=records, records_version=version)
         usage = [statuses[key] for key in ids]
         fingerprint = digest(Preview(snapshot=snapshot, assetIds=ids, clearHistory=clear_history))
-        return dict(fingerprint=fingerprint, usage=usage, canDelete=not any(item['used'] for item in usage),
+        blocking = any(reason['type'] != 'conversation_reference'
+                       for item in usage for reason in item['reasons'])
+        return dict(fingerprint=fingerprint, usage=usage, canDelete=not blocking,
                     clearsAllUndoRedo=clear_history, hiddenItemIds=[key for item in usage for key in item['hiddenItemIds']])
 
     def _delete(self, command, *, session=None, source='ui'):

@@ -426,7 +426,7 @@ class NativeRuntime:
         directory, config, context = run.directory, run.config, run.messages
         selected, thinking = run.selected_skills, run.thinking
         runtime, runtime_model, catalog = (bundled_engine() if run.runtime == 'default' else run.runtime), run.runtime_model, run.skills
-        selection = {'model': runtime_model, 'thinking': thinking}
+        selection = run.native_selection({'model': runtime_model, 'thinking': thinking})
         embedded_pi = run.runtime == 'default' and runtime == 'pi'
         if embedded_pi:
             selection['engine'] = runtime
