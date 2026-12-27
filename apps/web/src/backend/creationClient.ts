@@ -1,5 +1,5 @@
 import type { AgentRuntime } from "./chat.ts";
-import { installEditingState, parseEditingState } from "./editSession.ts";
+import { type EditingState, idleClaimHeaders, installEditingState, parseEditingState } from "./editSession.ts";
 import type {
   Asset,
   AssetRef,
@@ -154,8 +154,8 @@ export class CreationClient {
   private viewState: ViewState | undefined;
   private viewPersisted = false;
   private viewRead: Promise<ViewState> | undefined;
-  private lastEditingState?: { mode: "edit" | "preview" };
-  private editSessionListeners = new Set<(state: { mode: "edit" | "preview" }) => void>();
+  private lastEditingState?: EditingState;
+  private editSessionListeners = new Set<(state: EditingState) => void>();
   private assistantRunsListeners = new Set<(runs: unknown) => void>();
   private livePhases = new Map<string, string>();
   private jobPhaseListeners = new Set<(jobId: string, phase: string | null) => void>();
@@ -214,7 +214,7 @@ export class CreationClient {
       for (const listener of this.jobActivityListeners) listener(id, activity);
     }
   }
-  listenEditSession(listener: (state: { mode: "edit" | "preview" }) => void) {
+  listenEditSession(listener: (state: EditingState) => void) {
     this.editSessionListeners.add(listener);
     if (this.lastEditingState) listener(this.lastEditingState);
     return () => {
@@ -343,6 +343,7 @@ export class CreationClient {
           method: "POST",
           priority: "high",
           headers: {
+            ...idleClaimHeaders,
             "X-OpenDirector-Allow-Preview": "true",
             "X-OpenDirector-Defer-Texts": "true",
             "X-OpenDirector-View-Client": viewClientId,
@@ -678,7 +679,7 @@ export class CreationClient {
         try {
           const response = await fetch(
             `/api${creationPath(this.id)}/subscribe?after=${this.snapshot.eventCursor}&protocol=2`,
-            { headers, signal: AbortSignal.any([controller.signal, attempt.signal]) },
+            { headers: { ...headers, ...idleClaimHeaders }, signal: AbortSignal.any([controller.signal, attempt.signal]) },
           );
           if (!response.ok || !response.body)
             throw new Error(tNow("errors.backend.subscribeFailed"));
@@ -750,7 +751,7 @@ export class CreationClient {
       case "bootstrap": {
         const payload = data as {
           eventCursor?: number;
-          editSession?: { mode: "edit" | "preview" } | null;
+          editSession?: EditingState | null;
           assistantRuns?: unknown;
           jobPhases?: Record<string, string | null>;
           jobActivity?: Record<string, LiveJobActivity | null>;

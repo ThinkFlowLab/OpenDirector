@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -394,6 +395,16 @@ class ComfyEngine:
         self.failure: str | None = None
         self.lock = asyncio.Lock()
 
+    def shutdown(self, *, deadline: float) -> None:
+        try:
+            self.manager.shutdown(deadline=deadline)
+        finally:
+            for worker in (self.worker, self.runtime_worker):
+                if worker is not None and worker.is_alive():
+                    worker.join(max(0, deadline - time.monotonic()))
+                    if worker.is_alive():
+                        raise ComfyUIError('local_model_busy')
+
     def _bind_logs(self) -> None:
         self.logs = DeploymentLogs(self.manager.layout.logs, self.model.RECIPE_ID, comfy=True)
         self.manager.installer.on_output = self.logs.append_runtime_line
@@ -516,8 +527,9 @@ class ComfyEngine:
                 }.get(code, code)
                 self.runtime_stage = None
 
-        self.runtime_worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
-        self.runtime_worker.start()
+        with self.manager.supervisor.while_open():
+            self.runtime_worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
+            self.runtime_worker.start()
         return next((item for item in self.frameworks() if item['id'] == framework_id), None)
 
     def remove_framework(self, framework_id: str) -> dict[str, object] | None:
@@ -612,11 +624,12 @@ class ComfyEngine:
             error = ComfyUIError('local_h3_not_installed')
             raise ProjectError(str(error), 409, code=error.code)
         existing = next(iter(self.connections()), None)
-        saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
-                                 existing['id'] if existing else None, connection_type='self_hosted',
-                                 protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
-        self.catalog_revision += 1
-        return saved
+        with self.manager.supervisor.while_open():
+            saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
+                                     existing['id'] if existing else None, connection_type='self_hosted',
+                                     protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
+            self.catalog_revision += 1
+            return saved
 
     async def stop(self) -> None:
         async with self.lock:
@@ -669,8 +682,9 @@ class H3LiteEngine(ComfyEngine):
                 self.failure = error.code if getattr(error, 'code', None) == 'local_runtime_in_use' else str(error)
                 self.logs.mark('failed', error=self.failure_code)
 
-        self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
-        self.worker.start()
+        with self.manager.supervisor.while_open():
+            self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
+            self.worker.start()
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
@@ -836,9 +850,10 @@ class ComfyImageEngine(ComfyEngine):
                 await asyncio.to_thread(self.manager.installer.select_profile)
                 self.failure = None
                 self.install_accelerated = bool(recipe.acceleration) and command.accelerated is not False
-                self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
-                                               name=f'{recipe.id}-install', daemon=True)
-                self.worker.start()
+                with self.manager.supervisor.while_open():
+                    self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
+                                                   name=f'{recipe.id}-install', daemon=True)
+                    self.worker.start()
                 return
             self.failure = None
             self.starting = True
@@ -870,7 +885,7 @@ class MossEngine(ComfyImageEngine):
             id=moss.RECIPE_ID, model_id=moss.MODEL_ID, name='MOSS-Image-SFT', kind='image',
             engine='comfyui', backend='cuda', capabilities=('t2i',), acceleration='available',
             actions=('deploy', 'start', 'stop', 'restart', 'remove'), platform_supported=True,
-            requirement='Windows x64 · NVIDIA CUDA', download_bytes=catalog.artifact_bytes(self.manager.installer.profile.artifacts),
+            requirement=catalog.HOST_REQUIREMENT, download_bytes=catalog.artifact_bytes(self.manager.installer.profile.artifacts),
             memory_profile=self.manager.memory_profile,
             adapter_bytes=moss.LORA.size,
         )]
@@ -890,7 +905,7 @@ class FixedImageEngine(ComfyImageEngine):
             id=self.directory_key, model_id=self.model.MODEL_ID, name=self.model.MODEL_ID.split('/')[-1], kind='image',
             engine='comfyui', backend='cuda', capabilities=self.model.CAPABILITIES,
             actions=('deploy', 'start', 'stop', 'restart', 'remove'), platform_supported=True,
-            requirement='Windows x64 · NVIDIA CUDA', download_bytes=catalog.artifact_bytes(self.model.ARTIFACTS),
+            requirement=catalog.HOST_REQUIREMENT, download_bytes=catalog.artifact_bytes(self.model.ARTIFACTS),
             experimental=True, license=self.license,
         )]
 
