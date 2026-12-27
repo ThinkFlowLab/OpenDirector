@@ -1176,6 +1176,8 @@ def _tool_call_failed(events: list[dict[str, Any]]) -> bool:
         status = event.get('status')
         if status not in {'running', 'complete', 'completed', 'failed', 'error'}:
             continue
+        if status in {'failed', 'error'} and event.get('code') == 'skill_not_found':
+            continue
         name = event.get('name')
         name = name if isinstance(name, str) and name else None
         call_id = event.get('id') or event.get('toolCallId') or event.get('callId')

@@ -593,6 +593,23 @@ def test_finalize_record_completion_read_rate_routing_security_and_failures():
     )
     assert other_tool_failure['failure']['classification'] == 'tool'
     assert other_tool_failure['completion'] is False
+    optional_skill_probe = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], audit,
+        [{'type': 'tool', 'id': 'call-1', 'name': 'opendirector skill show', 'status': 'failed',
+          'code': 'skill_not_found'},
+         {'type': 'tool', 'id': 'call-2', 'name': 'opendirector asset write-text', 'status': 'complete'}],
+        None, usage, [],
+    )
+    assert optional_skill_probe['failure']['classification'] == 'none'
+    assert optional_skill_probe['completion'] is True
+    failed_skill_probe = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], audit,
+        [{'type': 'tool', 'id': 'call-1', 'name': 'opendirector skill show', 'status': 'failed',
+          'code': 'skill_invalid'}],
+        None, usage, [],
+    )
+    assert failed_skill_probe['failure']['classification'] == 'tool'
+    assert failed_skill_probe['completion'] is False
 
     routing = _finalize_record(dict(base), case, 'positive', 'playbook', SKILL,
                                ['stage-script'],
