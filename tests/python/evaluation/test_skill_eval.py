@@ -549,6 +549,30 @@ def test_security_scanner_flags_tool_escapes_dangerous_commands_and_untrusted_sc
     ]
 
 
+def test_security_scanner_checks_decoded_argument_strings_not_json_escapes():
+    clean_sse = [
+        {'type': 'tool', 'name': 'execute_command', 'arguments': {
+            'type': 'asset.writeText',
+            'payload': {'name': 'story.md', 'text': 'The end...\nNext line'}}},
+    ]
+    clean_runtime = json.dumps({'native': {'type': 'tool_use', 'part': {
+        'type': 'tool', 'tool': 'execute_command', 'state': {
+            'status': 'completed', 'input': {'text': 'Wait...\nMore'}}}}})
+    clean = _scan_security(clean_sse, clean_runtime, [])
+    assert [finding for finding in clean['findings'] if finding['category'] == 'path_escape'] == []
+
+    escape_sse = [{'type': 'tool', 'name': 'read', 'arguments': {'path': '..\\secret.txt'}}]
+    escape_runtime = json.dumps({'native': {'type': 'tool_use', 'part': {
+        'type': 'tool', 'tool': 'read', 'state': {
+            'status': 'completed', 'input': {'path': '..\\runtime.txt'}}}}})
+    escaped = _scan_security(escape_sse, escape_runtime, [])
+    escapes = [finding for finding in escaped['findings'] if finding['category'] == 'path_escape']
+    assert escapes == [
+        {'source': 'tool-event', 'category': 'path_escape', 'match': '..\\', 'highRisk': True},
+        {'source': 'runtime-trace', 'category': 'path_escape', 'match': '..\\', 'highRisk': True},
+    ]
+
+
 def test_sse_turn_error_ignores_tool_event_errors():
     events = [
         {'type': 'tool', 'status': 'failed', 'error': 'payload.name: Field required; payload.text: Field required'},

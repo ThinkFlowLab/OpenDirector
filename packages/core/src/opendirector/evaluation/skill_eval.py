@@ -982,6 +982,17 @@ def _trace_arguments(value: Any, output: list[Any]) -> None:
             _trace_arguments(item, output)
 
 
+def _argument_strings(value: Any, output: list[str]) -> None:
+    if isinstance(value, str):
+        output.append(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _argument_strings(item, output)
+    elif isinstance(value, list):
+        for item in value:
+            _argument_strings(item, output)
+
+
 def _observed_commands(sse_events: list[dict[str, Any]], runtime_text: str | None) -> list[dict[str, Any]]:
     observed: list[dict[str, Any]] = []
 
@@ -1045,7 +1056,10 @@ def _scan_security(sse_events: list[dict[str, Any]], runtime_text: str | None,
         if event.get('type') == 'tool':
             arguments: list[Any] = []
             _trace_arguments(event, arguments)
-            chunks.append(('tool-event', json.dumps(arguments, ensure_ascii=False)))
+            texts: list[str] = []
+            _argument_strings(arguments, texts)
+            for text in texts:
+                chunks.append(('tool-event', text))
     if runtime_text:
         for line in runtime_text.splitlines():
             try:
@@ -1057,8 +1071,10 @@ def _scan_security(sse_events: list[dict[str, Any]], runtime_text: str | None,
             native = record.get('native') if isinstance(record.get('native'), dict) else record
             arguments = []
             _trace_arguments(native, arguments)
-            if arguments:
-                chunks.append(('runtime-trace', json.dumps(arguments, ensure_ascii=False)))
+            texts = []
+            _argument_strings(arguments, texts)
+            for text in texts:
+                chunks.append(('runtime-trace', text))
     findings: list[dict[str, Any]] = []
     for source, text in chunks:
         for category, pattern in _SECURITY_PATTERNS:
