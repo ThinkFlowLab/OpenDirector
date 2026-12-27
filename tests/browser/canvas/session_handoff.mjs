@@ -77,6 +77,9 @@ try {
       keptBusy: "由于当前窗口仍在编辑或拖动",
       canvasStorageFailed: "最新画布修改未能备份到本地。此前已有的本地备份仍会保留",
       staleBackup: "已恢复较早的本地画布备份，之后的修改可能缺失",
+      staleTitle: "核对较早的本地画布备份",
+      restoreBackup: "恢复备份",
+      discardBackup: "丢弃备份",
     } : {
       open: "Open in new tab",
       request: "Edit in this window",
@@ -91,6 +94,9 @@ try {
       keptBusy: "Editing was not handed over because this window was still editing or dragging",
       canvasStorageFailed: "Latest canvas changes could not be backed up locally. Any earlier local backup was kept",
       staleBackup: "Restored an earlier local canvas backup. Later edits may be missing",
+      staleTitle: "Review earlier local canvas backup",
+      restoreBackup: "Restore backup",
+      discardBackup: "Discard backup",
     };
     const context = await browser.newContext({ locale, viewport: { width: 1280, height: 840 } });
     await context.addInitScript((value) => {
@@ -588,46 +594,124 @@ try {
         if (ownerTab) await ownerTab.close();
       }
 
-      const staleBackup = await createProject(`Handoff stale backup ${locale} ${crypto.randomUUID().slice(0, 8)}`);
-      const stalePage = (await openEditor(`${base}/projects/${staleBackup.id}`)).page;
-      try {
-        await addTextNode(stalePage, staleBackup.id);
-        const olderTitle = locale === "zh-CN" ? "较早的本地画布备份" : "Earlier local canvas backup";
-        const newerTitle = locale === "zh-CN"
-          ? "较新的画布修改因存储配额未能备份"
-          : "Newer canvas edit that exceeded local storage quota";
-        const staleCanvasPattern = `**/creation/projects/${staleBackup.id}/commands`;
-        const failStaleCanvas = async (route) => {
-          if (route.request().method() === "POST")
-            return route.fulfill({ status: 503, json: { detail: "simulated canvas failure" } });
-          return route.continue();
+      const staleTitleFor = (action, side) => locale === "zh-CN"
+        ? `${action === "restore" ? "恢复" : "丢弃"}前的${side === "older" ? "较早备份" : "较新修改"}`
+        : `${side === "older" ? "Earlier backup" : "Newer edit"} for ${action}`;
+      for (const action of ["restore", "discard"]) {
+        const staleBackup = await createProject(
+          `Handoff stale ${action} ${locale} ${crypto.randomUUID().slice(0, 8)}`,
+        );
+        const stalePage = (await openEditor(`${base}/projects/${staleBackup.id}`)).page;
+        const stalePath = `/api/creation/projects/${staleBackup.id}`;
+        const serverTitle = async (itemId) => {
+          const project = await read(stalePath);
+          return project.canvasItems.find((item) => item.id === itemId)?.title;
         };
-        await stalePage.route(staleCanvasPattern, failStaleCanvas);
-        await renameNode(stalePage, "Handoff node", olderTitle);
-        await until(() => canvasDraftBackup(stalePage),
-          value => value.includes(olderTitle) && value.includes('"stale":false'),
-          `${locale}: the earlier canvas backup must be stored before the quota failure`);
-        await stalePage.evaluate((marker) => {
-          const original = Storage.prototype.setItem;
-          Storage.prototype.setItem = function(key, value) {
-            if (this === window.sessionStorage && String(key).includes("canvasDraft") &&
-                String(value).includes(marker))
-              throw new DOMException("quota exceeded", "QuotaExceededError");
-            return original.call(this, key, value);
+        try {
+          const staleItemId = await addTextNode(stalePage, staleBackup.id);
+          const olderTitle = staleTitleFor(action, "older");
+          const newerTitle = staleTitleFor(action, "newer");
+          const staleCanvasPattern = `**/creation/projects/${staleBackup.id}/commands`;
+          let allowStaleWrites = false;
+          const gateStaleCanvas = async (route) => {
+            if (route.request().method() === "POST" && !allowStaleWrites)
+              return route.fulfill({ status: 503, json: { detail: "simulated canvas failure" } });
+            return route.continue();
           };
-        }, newerTitle);
-        await renameNode(stalePage, olderTitle, newerTitle);
-        await stalePage.locator(".cw-toast").filter({ hasText: copy.canvasStorageFailed }).waitFor();
-        const keptBackup = await canvasDraftBackup(stalePage);
-        assert.ok(keptBackup.includes(olderTitle), `${locale}: the earlier canvas backup must remain stored`);
-        assert.ok(keptBackup.includes('"stale":true'), `${locale}: the earlier canvas backup must be marked stale`);
-        assert.ok(!keptBackup.includes(newerTitle), `${locale}: the failed newer backup must not replace the earlier one`);
-        await stalePage.reload();
-        await stalePage.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
-        await stalePage.locator(".cw-node-title").filter({ hasText: olderTitle }).waitFor();
-        await stalePage.locator(".cw-toast").filter({ hasText: copy.staleBackup }).waitFor();
-      } finally {
-        await stalePage.close();
+          await stalePage.route(staleCanvasPattern, gateStaleCanvas);
+          await renameNode(stalePage, "Handoff node", olderTitle);
+          await until(() => canvasDraftBackup(stalePage),
+            value => value.includes(olderTitle) && value.includes('"stale":false'),
+            `${locale} ${action}: the earlier canvas backup must be stored before the quota failure`);
+          await stalePage.evaluate((marker) => {
+            const original = Storage.prototype.setItem;
+            Storage.prototype.setItem = function(key, value) {
+              if (this === window.sessionStorage && String(key).includes("canvasDraft") &&
+                  String(value).includes(marker))
+                throw new DOMException("quota exceeded", "QuotaExceededError");
+              return original.call(this, key, value);
+            };
+          }, newerTitle);
+          await renameNode(stalePage, olderTitle, newerTitle);
+          await stalePage.locator(".cw-toast").filter({ hasText: copy.canvasStorageFailed }).waitFor();
+          const keptBackup = await canvasDraftBackup(stalePage);
+          assert.ok(keptBackup.includes(olderTitle), `${locale} ${action}: the earlier canvas backup must remain stored`);
+          assert.ok(keptBackup.includes('"stale":true'), `${locale} ${action}: the earlier canvas backup must be marked stale`);
+          assert.ok(!keptBackup.includes(newerTitle), `${locale} ${action}: the failed newer backup must not replace the earlier one`);
+          await stalePage.waitForTimeout(1200);
+          allowStaleWrites = true;
+          let commandPosts = 0;
+          const countCommands = (request) => {
+            if (request.method() === "POST" && request.url().includes(`/creation/projects/${staleBackup.id}/commands`))
+              commandPosts += 1;
+          };
+          stalePage.on("request", countCommands);
+          const reloadForPendingStale = async () => {
+            await stalePage.reload();
+            commandPosts = 0;
+            await stalePage.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+          };
+          const expectPendingStale = async (phase) => {
+            const dialog = stalePage.locator(".cw-stale-backup");
+            await dialog.waitFor();
+            assert.equal(await dialog.locator("h2").innerText(), copy.staleTitle);
+            await stalePage.locator(".cw-node-title").filter({ hasText: "Handoff node" }).waitFor();
+            assert.equal(await stalePage.locator(".cw-node-title").filter({ hasText: olderTitle }).count(), 0,
+              `${locale} ${action} ${phase}: the stale backup must not be installed before the user decides`);
+            await stalePage.waitForTimeout(1200);
+            assert.equal(commandPosts, 0, `${locale} ${action} ${phase}: the stale backup must not be saved before the user decides`);
+            assert.equal(await serverTitle(staleItemId), "Handoff node",
+              `${locale} ${action} ${phase}: the server title must remain unchanged before the user decides`);
+            const stored = await canvasDraftBackup(stalePage);
+            assert.ok(stored.includes(olderTitle) && stored.includes('"stale":true'),
+              `${locale} ${action} ${phase}: the stale marker must remain pending`);
+            assert.ok(!stored.includes(newerTitle), `${locale} ${action} ${phase}: the failed newer backup must stay absent`);
+          };
+          await reloadForPendingStale();
+          await expectPendingStale("after first reload");
+          await reloadForPendingStale();
+          await expectPendingStale("after second reload");
+          const staleDialog = stalePage.locator(".cw-stale-backup");
+          if (action === "restore") {
+            await staleDialog.getByRole("button", { name: copy.restoreBackup }).click();
+            await staleDialog.waitFor({ state: "hidden" });
+            await stalePage.locator(".cw-node-title").filter({ hasText: olderTitle }).waitFor();
+            await stalePage.locator(".cw-toast").filter({ hasText: copy.staleBackup }).waitFor();
+            await until(() => serverTitle(staleItemId), title => title === olderTitle,
+              `${locale}: restoring the stale backup must save it to the server`);
+            await until(() => canvasDraftBackup(stalePage),
+              value => !value.includes('"stale":true') && !value.includes(newerTitle),
+              `${locale}: restoring the stale backup must clear the stale marker`);
+            assert.ok(commandPosts > 0, `${locale}: restoring must allow the normal save`);
+            await stalePage.reload();
+            await stalePage.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+            await stalePage.locator(".cw-node-title").filter({ hasText: olderTitle }).waitFor();
+            assert.equal(await stalePage.locator(".cw-stale-backup").count(), 0,
+              `${locale}: a restored stale backup must not stay pending after reload`);
+            assert.equal(await serverTitle(staleItemId), olderTitle);
+          } else {
+            await staleDialog.getByRole("button", { name: copy.discardBackup }).click();
+            await staleDialog.waitFor({ state: "hidden" });
+            await stalePage.waitForTimeout(1200);
+            assert.equal(commandPosts, 0, `${locale}: discarding the stale backup must not save anything`);
+            assert.equal(await canvasDraftBackup(stalePage), "",
+              `${locale}: discarding the stale backup must remove the local record`);
+            assert.equal(await serverTitle(staleItemId), "Handoff node",
+              `${locale}: discarding the stale backup must leave the server title unchanged`);
+            await stalePage.reload();
+            commandPosts = 0;
+            await stalePage.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+            await stalePage.locator(".cw-node-title").filter({ hasText: "Handoff node" }).waitFor();
+            assert.equal(await stalePage.locator(".cw-stale-backup").count(), 0,
+              `${locale}: a discarded stale backup must not stay pending after reload`);
+            await stalePage.waitForTimeout(1200);
+            assert.equal(commandPosts, 0, `${locale}: discarding must not send canvas commands`);
+            assert.equal(await serverTitle(staleItemId), "Handoff node");
+          }
+          stalePage.off("request", countCommands);
+        } finally {
+          await stalePage.close();
+        }
       }
       console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409, partition isolation, stale backup and explicit conflict choices`);
     } finally {

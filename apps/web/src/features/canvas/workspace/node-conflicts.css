@@ -50,3 +50,10 @@
   cursor: pointer;
 }
 .cw-conflicts button:disabled { opacity: .45; cursor: default; }
+
+.cw-stale-backup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.cw-stale-backup-actions button { margin: 0; }

@@ -25,6 +25,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import type { NodeConflictResolution } from "../../../backend/canvasRebase.ts";
 import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
+import { StaleCanvasBackupOverlay } from "./StaleCanvasBackupOverlay.tsx";
 import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
 import { settleChatDraft } from "../../../backend/chatDrafts.ts";
 import { clearCanvasDraft } from "../../../backend/workspaceDrafts.ts";
@@ -361,6 +362,18 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     getPendingRebase,
     getPendingRebase,
   );
+  const handleRestoreStaleBackup = useCallback(() => {
+    if (!pendingRebase?.stale || pendingRebase.projectId !== doc.id) return;
+    const { projectId, rebased } = pendingRebase;
+    setPendingRebase(rebased.conflicts.length ? { projectId, rebased } : null);
+    installDocument(rebased.merged);
+    notify(t("canvas.workspace.draft.restoredCanvasStale"));
+  }, [pendingRebase, doc.id, installDocument, notify, t]);
+  const handleDiscardStaleBackup = useCallback(() => {
+    if (!pendingRebase?.stale || pendingRebase.projectId !== doc.id) return;
+    setPendingRebase(null);
+    clearCanvasDraft(doc.id);
+  }, [pendingRebase, doc.id]);
   const handleApplyRebaseConflicts = useCallback(
     async (choices: Record<string, NodeConflictResolution>) => {
       if (!pendingRebase || pendingRebase.projectId !== doc.id) return;
@@ -2529,12 +2542,17 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         framePicker={framePicker}
         onClearFramePicker={() => setFramePicker(undefined)}
       />
-      {!readOnly && pendingRebase && pendingRebase.projectId === doc.id && (
+      {!readOnly && pendingRebase && pendingRebase.projectId === doc.id && (pendingRebase.stale ? (
+        <StaleCanvasBackupOverlay
+          onRestore={handleRestoreStaleBackup}
+          onDiscard={handleDiscardStaleBackup}
+        />
+      ) : (
         <NodeConflictOverlay
           conflicts={pendingRebase.rebased.conflicts}
           onApply={handleApplyRebaseConflicts}
         />
-      )}
+      ))}
       {!ready && (
         <div className="canvas-loading-screen" role="status">
           {initializationError ? (

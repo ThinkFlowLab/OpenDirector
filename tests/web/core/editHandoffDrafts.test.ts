@@ -645,6 +645,11 @@ test("undo clears a canvas draft and a failed replacement keeps the older draft 
     assert.equal(recovered.stale, true);
     assert.deepEqual(recovered.conflicts, []);
     assert.deepEqual(recovered.merged.nodes.map((node: { id: string }) => node.id), [older.id]);
+    assert.equal(hasCanvasDraft(projectId), true);
+    const conflicting = readCanvasDraft({ ...base, nodes: [{ ...older, data: { ...older.data, title: "Remote rename" } }] })!;
+    assert.equal(conflicting.stale, true);
+    assert.equal(conflicting.conflicts.length, 1);
+    assert.equal(hasCanvasDraft(projectId), true);
   } finally {
     Reflect.deleteProperty(sessionStorage, "setItem");
     clearCanvasDraft(projectId);
@@ -679,6 +684,8 @@ test("a second canvas backup that hits quota keeps the older draft marked stale 
     const recovered = reloaded.readCanvasDraft(base)!;
     assert.equal(recovered.stale, true);
     assert.deepEqual(recovered.merged.nodes.map((node: { id: string }) => node.id), [older.id]);
+    assert.equal(hasCanvasDraft(projectId), true);
+    assert.ok(sessionStorage.getItem(key)!.includes('"stale":true'));
     quota = false;
     assert.equal(writeCanvasDraft(projectId, newerDocument, base), true);
     assert.ok(sessionStorage.getItem(key)!.includes('"stale":false'));

@@ -5,6 +5,7 @@ export interface PendingCanvasRebase {
   projectId: string;
   rebased: CanvasRebaseResult;
   partial?: Promise<boolean>;
+  stale?: boolean;
 }
 
 export async function checkConflictChoices(
