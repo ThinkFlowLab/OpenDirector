@@ -298,3 +298,12 @@ def test_skill_asset_import_kinds_and_eval_artifact_kinds_are_valid():
             artifacts = case.get('expect', {}).get('artifacts', [])
             for artifact in artifacts:
                 assert artifact['kind'] in eval_kinds, (folder.name, case['id'], artifact)
+
+
+def test_shared_skill_eval_prompts_name_expected_objects():
+    for name in sorted(PLAYBOOKS | SHARED_STAGES):
+        evals = json.loads((SKILLS / name / 'evals' / 'evals.json').read_text(encoding='utf-8'))
+        for case in evals['cases']:
+            for item in case['expect']['objects']:
+                needle = item if isinstance(item, str) else item['name']
+                assert needle.casefold() in case['prompt'].casefold(), (name, case['id'], needle)
