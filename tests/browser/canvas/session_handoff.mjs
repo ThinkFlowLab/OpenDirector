@@ -607,8 +607,9 @@ try {
         const ownerSave = ownerTab.waitForRequest(r => r.method() === "PUT" && r.postDataJSON()?.draft === ownerDraft);
         await ownerEditor.fill(ownerDraft);
         await ownerSave;
-        const backupKeys = await ownerTab.evaluate((projectId) => Object.keys(localStorage)
-          .filter(key => key.includes(projectId) && key.includes("opendirector.chatDraft.v1")), writers.id);
+        const writerBackups = () => ownerTab.evaluate((projectId) => Object.keys(localStorage)
+          .filter(key => key.includes(projectId) && key.includes("opendirector.chatDraft.v1")).sort(), writers.id);
+        const backupKeys = await writerBackups();
         assert.equal(backupKeys.length, 2,
           `${locale}: tabs in one partition must keep separate recovery records`);
         releaseWriterDrafts.resolve();
@@ -618,11 +619,13 @@ try {
         const restoredStale = (await assistantEditor(staleTab, false)).editor;
         await until(() => restoredStale.textContent(), text => (text ?? "").includes(staleDraft),
           `${locale}: stale tab must restore its own draft after reload`);
+        await staleTab.goto("about:blank");
         await ownerTab.reload();
         await ownerTab.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
         const restoredOwner = (await assistantEditor(ownerTab)).editor;
         await until(() => restoredOwner.textContent(), text => (text ?? "").includes(ownerDraft),
           `${locale}: new owner tab must restore its own draft after reload`);
+        assert.deepEqual(await writerBackups(), backupKeys, `${locale}: both writer backups must survive reload`);
         const unsavedWriterChat = await read(`/api/creation/projects/${writers.id}/assistant`, writersPartition);
         assert.equal(unsavedWriterChat.draft, "");
       } finally {
