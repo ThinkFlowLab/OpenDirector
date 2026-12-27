@@ -59,6 +59,15 @@ AUTHORIZATION_PATTERN = re.compile(
 )
 BEARER_PATTERN = re.compile(
     r'(?i)\bbearer\s*(?:[:=：]\s*|\s+)[A-Za-z0-9._~+/=-]+')
+OPAQUE_TOKEN_VALUE = (
+    r'(?=[A-Za-z0-9._~+/=-]*(?:[0-9_+/=-]|[a-z][A-Z]|[A-Z][a-z]))'
+    r'[A-Za-z0-9._~+/=-]{8,}')
+BASIC_SCHEME_PATTERN = re.compile(
+    rf'(?i:\bbasic)\s+{OPAQUE_TOKEN_VALUE}')
+TOKEN_SCHEME_PATTERN = re.compile(
+    rf'(?i:\btoken)\s+{OPAQUE_TOKEN_VALUE}')
+DIGEST_SCHEME_PATTERN = re.compile(
+    r'(?i:\bdigest)\s+[A-Za-z0-9_-]+\s*=\s*[^\r\n]+')
 SK_PATTERN = re.compile(r'(?i)\bsk-[A-Za-z0-9_-]{8,}')
 CREDENTIAL_KEY_PATTERN = re.compile(rf'(?i)^{CREDENTIAL_KEY}$')
 
@@ -85,6 +94,9 @@ def redact_credentials(value: object) -> str:
     text = UNQUOTED_CREDENTIAL_PATTERN.sub(
         lambda match: f"{match.group('key')}{match.group('sep')}[REDACTED]", text)
     text = BEARER_PATTERN.sub('[REDACTED]', text)
+    text = BASIC_SCHEME_PATTERN.sub('[REDACTED]', text)
+    text = TOKEN_SCHEME_PATTERN.sub('[REDACTED]', text)
+    text = DIGEST_SCHEME_PATTERN.sub('[REDACTED]', text)
     return SK_PATTERN.sub('[REDACTED]', text)
 
 

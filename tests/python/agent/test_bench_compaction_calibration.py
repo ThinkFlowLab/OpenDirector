@@ -611,6 +611,15 @@ def test_usage_validator_requires_exact_components_and_ordering(script):
         'invalid:totalTokens'
     assert script._usage_problem({**valid, 'cacheHitRate': float('nan')}) == \
         'invalid:cacheHitRate'
+    assert script._usage_problem({
+        **valid, 'cachedPromptTokens': 40, 'cacheMissPromptTokens': 60,
+    }) is None
+    assert script._usage_problem({
+        **valid, 'cachedPromptTokens': 100, 'cacheMissPromptTokens': 100,
+    }) == 'cache_components_mismatch'
+    assert script._usage_problem({
+        **valid, 'cachedPromptTokens': 120, 'cacheMissPromptTokens': 0,
+    }) is None
     variables = _variables(script)
     runs = [_run(script, variables, index) for index in range(3)]
     runs[0]['turns'][0]['usage']['totalTokens'] = 999
@@ -668,6 +677,19 @@ def test_validation_rejects_deterministic_schema_and_claim_tampering(script, mon
     assert mutate(lambda item: item['turnMetrics'][0].__setitem__('raw_trace', 'x'))
     assert mutate(lambda item: item['determinism'].__setitem__('runs', 3.0))
 
+    def later_first_trigger(changed):
+        metrics = changed['turnMetrics']
+        triggered = [index for index, metric in enumerate(metrics)
+                     if metric.get('compactionTriggered') is True]
+        assert len(triggered) >= 2
+        target = triggered[1]
+        changed['occupancy']['firstTriggered'] = json.loads(
+            json.dumps(metrics[target]))
+        changed['occupancy']['beforeTrigger'] = json.loads(
+            json.dumps(metrics[target - 1]))
+
+    assert mutate(later_first_trigger)
+
 
 def test_validation_rejects_compaction_variable_and_raw_trace_schema_tampering(script):
     variables = _variables(script)
@@ -679,6 +701,18 @@ def test_validation_rejects_compaction_variable_and_raw_trace_schema_tampering(s
     errors = script.validate_receipt(receipt)
     assert 'variables_mismatch:compaction:mode' in errors
     assert 'variables_mismatch:compaction:requestedMode' in errors
+
+    contradictory = _variables(script)
+    contradictory['compaction']['mode'] = 'native'
+    contradictory['compaction']['requestedMode'] = 'local'
+    assert script._provider_compaction_variables_errors(
+        contradictory['compaction'], active=True) == [
+            'variables_mismatch:compaction:requestedMode']
+    contradictory['compaction']['mode'] = 'local'
+    contradictory['compaction']['requestedMode'] = 'native'
+    assert script._provider_compaction_variables_errors(
+        contradictory['compaction'], active=True) == [
+            'variables_mismatch:compaction:requestedMode']
 
     for key, value in (
         ('windowKnown', False),
@@ -709,6 +743,13 @@ def test_validation_rejects_compaction_variable_and_raw_trace_schema_tampering(s
     changed = _receipt(script)
     changed['runs'][0]['payload'] = 'unknown payload field'
     assert 'run:1:schema_invalid' in script.validate_receipt(changed)
+    changed = _receipt(script)
+    changed['runs'][0]['compaction']['events'][0]['payload'] = 'RAW PROVIDER TRACE'
+    assert 'run:1:compaction_events_invalid' in script.validate_receipt(changed)
+    changed = _receipt(script)
+    changed['runs'][0]['compaction']['events'][0]['evidence'] = {
+        'raw': 'RAW PROVIDER TRACE'}
+    assert 'run:1:compaction_events_invalid' in script.validate_receipt(changed)
     changed = _receipt(script)
     changed['cost']['totalUsd'] = float('nan')
     assert 'cost_total_missing' in script.validate_receipt(changed)

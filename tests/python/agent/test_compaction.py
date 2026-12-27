@@ -2663,6 +2663,12 @@ def test_redaction_handles_authorization_schemes_env_keys_escaped_nesting_and_di
         'Authorization: Basic dXNlcjpwYXNz',
         'Authorization: Digest username="u", response="secret-response"',
         'Authorization: Token abcDEF123456',
+        'Basic c3RhbmRhbG9uOnNlY3JldA==',
+        'Token standaloneTOKEN9876',
+        'Digest username="standalone", response="standalone-response"',
+        'sk-standaloneSECRET1234',
+        'basic authentication works',
+        'token classification is fine',
         'Bearer: abcDEF123456',
         'OPENAI_API_KEY=secretvalue1',
         'secret_key=secretvalue2',
@@ -2677,8 +2683,13 @@ def test_redaction_handles_authorization_schemes_env_keys_escaped_nesting_and_di
         'dXNlcjpwYXNz', 'secret-response', 'abcDEF123456', 'secretvalue1',
         'secretvalue2', 'secretvalue3', 'secretvalue4', 'secretvalue5',
         'secretvalue6', 'longsecret with spaces',
+        'c3RhbmRhbG9uOnNlY3JldA==', 'standaloneTOKEN9876',
+        'standalone-response', 'sk-standaloneSECRET1234',
     ):
         assert secret not in redacted
+    assert 'basic authentication works' in redacted
+    assert 'token classification is fine' in redacted
+    assert '[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED]' in redacted
     assert 'Authorization: [REDACTED]' in redacted
     assert 'Bearer: abc' not in redacted
     assert 'password: [REDACTED]' in redacted

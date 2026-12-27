@@ -87,6 +87,21 @@ PROVIDER_COMPACTION_KEYS = {
     'localCompactionCount', 'harnessCompactionCount', 'totalCompactionCount',
     'sessionRebuildCount', 'events',
 }
+COMPACTION_EVENT_KEYS = {
+    'type', 'event', 'source', 'phase', 'active', 'reason', 'harness', 'evidence',
+    'sessionRebuild', 'counted', 'cacheCost', 'beforeTokens', 'afterTokens', 'error',
+}
+SESSION_REBUILD_EVENT_KEYS = {
+    'type', 'event', 'source', 'harness', 'reason', 'evidence', 'cacheCost',
+}
+COMPACTION_EVIDENCE_KEYS = {
+    'source', 'mode', 'fallbackReason', 'bufferTokens', 'keepTokens',
+    'effectiveWindowTokens', 'summaryId', 'throughTurnId', 'turnCount', 'kind',
+    'phase', 'active', 'reason', 'rawType', 'tokensBefore', 'tokensAfter',
+    'firstKeptEntryId', 'aborted', 'willRetry', 'errorMessage', 'partType',
+    'partId', 'blockType', 'messageId', 'sessionId', 'timeCompacting',
+    'itemType', 'itemId', 'subtype', 'blockIndex', 'eventId', 'cacheCost', 'error',
+}
 TASK_PROMPTS = tuple(
     f'Calibration step {index + 1} [{STEP_CODES[index]}]: write a detailed production note '
     f'of at least 1200 words about workflow stage {index + 1} for a short animated film. '
@@ -531,26 +546,18 @@ def _turn_usage(project_directory: Path, turn_id: UUID) -> dict | None:
 
 
 def _usage_total(turns: list[dict]) -> dict | None:
-    totals = {
-        'requestCount': 0,
-        'completedRequests': 0,
-        'usageReportedRequests': 0,
-        'promptTokens': 0,
-        'completionTokens': 0,
-        'totalTokens': 0,
-        'cachedPromptTokens': 0,
-        'cacheWritePromptTokens': 0,
-        'cacheMissPromptTokens': 0,
-        'reasoningTokens': 0,
-    }
+    totals = {key: 0 for key in USAGE_COUNT_KEYS}
     for turn in turns:
         usage = turn.get('usage')
         if _usage_problem(usage) is not None:
             return None
-        for key in totals:
+        for key in USAGE_COUNT_KEYS:
+            totals[key] += usage[key]
+        for key in USAGE_TOKEN_KEYS:
             value = usage.get(key)
             if value is None:
                 continue
+            totals.setdefault(key, 0)
             if not _is_int(value):
                 return None
             totals[key] += value
@@ -896,6 +903,39 @@ def _raw_trace_key(key: object) -> bool:
     return 'trace' in normalized or normalized in {'rawpayload', 'rawpayloads'}
 
 
+def _compaction_event_schema_ok(event: object) -> bool:
+    if not isinstance(event, dict):
+        return False
+    kind = event.get('type')
+    if kind == 'compaction':
+        allowed = COMPACTION_EVENT_KEYS
+    elif kind == 'session.rebuild':
+        allowed = SESSION_REBUILD_EVENT_KEYS
+    else:
+        return False
+    if not set(event) <= allowed:
+        return False
+    for key in ('event', 'source', 'phase', 'harness', 'reason', 'error'):
+        if key in event and event[key] is not None and not isinstance(event[key], str):
+            return False
+    for key in ('active', 'sessionRebuild', 'counted'):
+        if key in event and not isinstance(event[key], bool):
+            return False
+    for key in ('beforeTokens', 'afterTokens'):
+        if key in event and event[key] is not None \
+                and (not _is_int(event[key]) or event[key] < 0):
+            return False
+    if 'cacheCost' in event and event['cacheCost'] is not None \
+            and not isinstance(event['cacheCost'], dict):
+        return False
+    if 'evidence' in event and event['evidence'] is not None:
+        evidence = event['evidence']
+        if not isinstance(evidence, dict) \
+                or set(evidence) - COMPACTION_EVIDENCE_KEYS:
+            return False
+    return True
+
+
 def _contains_raw_trace(value: object) -> bool:
     if isinstance(value, dict):
         return any(_raw_trace_key(key) for key in value) \
@@ -1147,6 +1187,22 @@ def _validate_deterministic(receipt: dict) -> list[str]:
             last = metrics[-1]
             if not isinstance(last, dict) or not _same_json(final, last):
                 errors.append('occupancy_invalid:final')
+        first_trigger_index = next((
+            index for index, metric in enumerate(metrics)
+            if isinstance(metric, dict)
+            and metric.get('compactionTriggered') is True), None)
+        expected_first = (
+            metrics[first_trigger_index] if first_trigger_index is not None else None)
+        expected_before = (
+            metrics[first_trigger_index - 1]
+            if first_trigger_index is not None and first_trigger_index > 0 else None)
+        if not isinstance(expected_first, dict) or not isinstance(first, dict) \
+                or not _same_json(first, expected_first):
+            errors.append('occupancy_invalid:firstTriggered')
+        if expected_before is not None and (
+                not isinstance(before, dict)
+                or not _same_json(before, expected_before)):
+            errors.append('occupancy_invalid:beforeTrigger')
     cache = receipt.get('cacheRebuildCost')
     if not isinstance(cache, dict):
         errors.append('cache_rebuild_cost_invalid')
@@ -1231,6 +1287,11 @@ def _usage_problem(usage: object) -> str | None:
         return 'reported_exceeds_requests'
     if total != prompt + completion:
         return 'total_mismatch'
+    cached = usage.get('cachedPromptTokens')
+    cache_miss = usage.get('cacheMissPromptTokens')
+    if cached is not None and cache_miss is not None \
+            and cache_miss != max(0, prompt - cached):
+        return 'cache_components_mismatch'
     return None
 
 
@@ -1250,7 +1311,7 @@ def _provider_compaction_variables_errors(
     if active:
         if mode not in {'local', 'native'}:
             errors.append('variables_mismatch:compaction:mode')
-        if requested not in {'local', 'native'}:
+        if requested not in {'local', 'native'} or requested != mode:
             errors.append('variables_mismatch:compaction:requestedMode')
     elif mode != 'off' or requested != 'off':
         errors.append('variables_mismatch:compaction:mode')
@@ -1487,7 +1548,9 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
                     or entry.get('turn') != turn.get('turn') \
                     or not _same_json(entry.get('usage'), turn.get('usage')):
                 errors.append(f'{label}:usage_mismatch')
-        if usage_total is None or not _schema_keys(reported_total, set(USAGE_TOTAL_KEYS)) \
+        if usage_total is None or not _schema_keys(
+                reported_total, set(USAGE_REQUIRED_KEYS),
+                set(USAGE_TOTAL_KEYS) - set(USAGE_REQUIRED_KEYS)) \
                 or not _same_json(reported_total, usage_total):
             errors.append(f'{label}:usage_total_mismatch')
     compaction_report = run.get('compaction')
@@ -1495,7 +1558,7 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
     if not isinstance(compaction_report, dict) \
             or set(compaction_report) != PROVIDER_COMPACTION_KEYS \
             or not isinstance(events, list) \
-            or any(not isinstance(event, dict) for event in events):
+            or any(not _compaction_event_schema_ok(event) for event in events):
         errors.append(f'{label}:compaction_events_invalid')
         computed_report = None
     elif _contains_raw_trace(events):
