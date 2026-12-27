@@ -328,7 +328,7 @@ def conversation_asset_references(directory, asset_ids=None):
         asset_map, _ = loaded
         requested = {str(item) for item in asset_ids} if asset_ids is not None else None
         return {asset_id: set(cids) for asset_id, cids in asset_map.items()
-                if not requested or asset_id in requested}
+                if requested is None or asset_id in requested}
     result = _scan_asset_references(root)
     requested = {str(item) for item in asset_ids} if asset_ids is not None else None
     if requested is not None:

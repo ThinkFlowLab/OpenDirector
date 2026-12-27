@@ -474,6 +474,7 @@ def test_asset_reference_projection_tracks_save_changes_and_reopen(tmp_path):
     assert store.asset_references() == expected
     assert store.asset_references([second_asset, third_asset]) == {second_asset: {cid}}
     assert conversation_asset_references(tmp_path, asset_ids=[first_asset]) == {first_asset: {cid}}
+    assert conversation_asset_references(tmp_path, asset_ids=[]) == {}
 
     third = user_message('third')
     third['assets'] = [{'id': third_asset}]
