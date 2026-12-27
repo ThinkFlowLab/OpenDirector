@@ -22,6 +22,20 @@ type DraftState = {
 const latest = new Map<string, DraftState>();
 const pending = new Map<string, Promise<void>>();
 const memoryOnly = new Map<string, { record: Backup; prior?: string }>();
+const writerKey = "opendirector.chatDraftWriter.v1";
+const writerId = (() => {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return "";
+    const existing = storage.getItem(writerKey);
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    storage.setItem(writerKey, id);
+    return id;
+  } catch {
+    return "";
+  }
+})();
 
 /**
  * The draft endpoint validates strictly and rejects unknown members, so send
@@ -48,7 +62,7 @@ export function draftOf(value: Conversation): ChatDraft {
 }
 
 function backupKey(projectId: string, conversationId: string) {
-  return `opendirector.chatDraft.v1:${clientPartitionId}:${projectId}:${conversationId}`;
+  return `opendirector.chatDraft.v1:${clientPartitionId}:${projectId}:${conversationId}${writerId ? `:${writerId}` : ""}`;
 }
 
 function readBackup(projectId: string, conversationId?: string): Backup | undefined {

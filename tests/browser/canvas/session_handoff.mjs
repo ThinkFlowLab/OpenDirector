@@ -484,6 +484,90 @@ try {
       await a.locator("[data-chat-draft-restore]").click();
       await until(() => read(path + "/assistant", partition), value => value.draft === lateDraft,
         "the old line may be saved only after choosing it");
+      const writers = await createProject(`Handoff tab writers ${locale} ${crypto.randomUUID().slice(0, 8)}`);
+      const staleTab = (await openEditor(`${base}/projects/${writers.id}`)).page;
+      const writerDraftPattern = `**/creation/projects/${writers.id}/assistant/draft`;
+      const staleDraft = locale === "zh-CN" ? "旧标签页自己的草稿" : "The stale tab keeps its own draft";
+      const ownerDraft = locale === "zh-CN" ? "新标签页自己的草稿" : "The new owner tab keeps its own draft";
+      const releaseWriterDrafts = Promise.withResolvers();
+      const writerRoutes = [];
+      const holdWriterDraft = async (route) => {
+        if (route.request().method() !== "PUT") return route.continue();
+        const draftText = route.request().postDataJSON()?.draft;
+        if (draftText !== staleDraft && draftText !== ownerDraft) return route.continue();
+        const handled = releaseWriterDrafts.promise
+          .then(() => route.fulfill({ status: 503, json: { detail: "simulated draft failure" } }))
+          .catch(() => {});
+        writerRoutes.push(handled);
+        await handled;
+      };
+      let ownerTab;
+      try {
+        await context.route(writerDraftPattern, holdWriterDraft);
+        const staleEditor = (await assistantEditor(staleTab)).editor;
+        const staleSave = staleTab.waitForRequest(r => r.method() === "PUT" && r.postDataJSON()?.draft === staleDraft);
+        await staleEditor.fill(staleDraft);
+        const staleRequest = await staleSave;
+        const staleHeaders = staleRequest.headers();
+        const oldSession = staleHeaders["x-opendirector-session"];
+        const writersPartition = await partitionFor(staleTab);
+        const released = await fetch(api + "/api/creation/sessions/" + oldSession, {
+          method: "DELETE",
+          headers: {
+            ...headers, "X-OpenDirector-Session": oldSession,
+            "X-OpenDirector-Page": staleHeaders["x-opendirector-page"],
+            "X-OpenDirector-Client-Partition": writersPartition,
+          },
+        });
+        if (!released.ok) assert.fail(await released.text());
+        const replacementSession = crypto.randomUUID();
+        const replacementHeaders = {
+          ...headers,
+          "X-OpenDirector-Session": replacementSession,
+          "X-OpenDirector-Client-Partition": writersPartition,
+        };
+        const ownerSession = await fetch(`${api}/api/creation/projects/${writers.id}/edit-session`, {
+          method: "POST", headers: replacementHeaders,
+        });
+        if (!ownerSession.ok) assert.fail(await ownerSession.text());
+        assert.equal((await ownerSession.json()).mode, "edit");
+        ownerTab = await context.newPage();
+        ownerTab.setDefaultTimeout(20000);
+        await ownerTab.addInitScript((session) => {
+          sessionStorage.setItem("opendirector.session.v1", session);
+        }, replacementSession);
+        await ownerTab.goto(`${base}/projects/${writers.id}`);
+        await ownerTab.getByText(copy.saved, { exact: true }).waitFor({ state: "attached" });
+        await ownerTab.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+        const ownerEditor = (await assistantEditor(ownerTab)).editor;
+        const ownerSave = ownerTab.waitForRequest(r => r.method() === "PUT" && r.postDataJSON()?.draft === ownerDraft);
+        await ownerEditor.fill(ownerDraft);
+        await ownerSave;
+        const backupKeys = await ownerTab.evaluate((projectId) => Object.keys(localStorage)
+          .filter(key => key.includes(projectId) && key.includes("opendirector.chatDraft.v1")), writers.id);
+        assert.equal(backupKeys.length, 2,
+          `${locale}: tabs in one partition must keep separate recovery records`);
+        releaseWriterDrafts.resolve();
+        await Promise.allSettled(writerRoutes);
+        await staleTab.reload();
+        await staleTab.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
+        const restoredStale = (await assistantEditor(staleTab, false)).editor;
+        await until(() => restoredStale.textContent(), text => (text ?? "").includes(staleDraft),
+          `${locale}: stale tab must restore its own draft after reload`);
+        await ownerTab.reload();
+        await ownerTab.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+        const restoredOwner = (await assistantEditor(ownerTab)).editor;
+        await until(() => restoredOwner.textContent(), text => (text ?? "").includes(ownerDraft),
+          `${locale}: new owner tab must restore its own draft after reload`);
+        const unsavedWriterChat = await read(`/api/creation/projects/${writers.id}/assistant`, writersPartition);
+        assert.equal(unsavedWriterChat.draft, "");
+      } finally {
+        releaseWriterDrafts.resolve();
+        await Promise.allSettled(writerRoutes);
+        await context.unroute(writerDraftPattern, holdWriterDraft);
+        await staleTab.close();
+        if (ownerTab) await ownerTab.close();
+      }
       console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409, partition isolation and explicit conflict choices`);
     } finally {
       await context.close();

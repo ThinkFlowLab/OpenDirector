@@ -284,3 +284,84 @@ test("a queued undo preserves pending fields and leaves unchanged server fields 
   assert.equal(local.draft, saved.draft);
   assert.deepEqual(local.modelSelections, { image: "local" });
 });
+
+function tabSession() {
+  const records = new Map<string, string>();
+  return {
+    getItem: (key: string) => records.get(key) ?? null,
+    setItem: (key: string, value: string) => records.set(key, String(value)),
+    removeItem: (key: string) => records.delete(key),
+  };
+}
+
+function restoreSessionStorage(previous: PropertyDescriptor | undefined) {
+  if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+  else Reflect.deleteProperty(globalThis, "sessionStorage");
+}
+
+test("each tab keeps its own chat recovery record for the same conversation", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  const conversationId = saved.conversationId!;
+  const sessionA = tabSession();
+  const sessionB = tabSession();
+  const previousSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const module = "../../../apps/web/src/backend/chatDrafts.ts";
+  const sentB = deferred();
+  const releaseB = deferred();
+  t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const init = args[1];
+    assert.equal(JSON.parse(String(init?.body)).draft, "C");
+    sentB.resolve();
+    await releaseB.promise;
+    return Response.json({});
+  });
+  let flushB: Promise<void> | undefined;
+  try {
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionA });
+    const a = await import(`${module}?writer=a-${project}`);
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionB });
+    const b = await import(`${module}?writer=b-${project}`);
+    const writerA = sessionA.getItem("opendirector.chatDraftWriter.v1");
+    const writerB = sessionB.getItem("opendirector.chatDraftWriter.v1");
+    assert.ok(writerA);
+    assert.ok(writerB);
+    assert.notEqual(writerA, writerB);
+    a.primeChatDraft(project, saved);
+    b.primeChatDraft(project, saved);
+    b.rememberChat(project, { ...saved, draft: "C" });
+    flushB = b.flushChatDraft(project);
+    await sentB.promise;
+    a.rememberChat(project, { ...saved, draft: "D" });
+    assert.equal([...items.keys()].filter(key => key.includes(project) && key.includes(conversationId)).length, 2);
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionB });
+    const bReloaded = await import(`${module}?writer=b-reload-${project}`);
+    assert.equal(bReloaded.primeChatDraft(project, saved).draft, "C");
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionA });
+    const aReloaded = await import(`${module}?writer=a-reload-${project}`);
+    assert.equal(aReloaded.primeChatDraft(project, saved).draft, "D");
+    releaseB.resolve();
+    await flushB;
+    assert.equal(aReloaded.readChatDraftBackup(project, saved.conversationId)?.draft, "D");
+
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() { throw new Error("denied"); },
+    });
+    const fallbackProject = crypto.randomUUID();
+    const fallbackSaved = conversation("fallback server");
+    const fallbackConversationId = fallbackSaved.conversationId!;
+    const fallback = await import(`${module}?fallback=first-${fallbackProject}`);
+    fallback.primeChatDraft(fallbackProject, fallbackSaved);
+    fallback.rememberChat(fallbackProject, { ...fallbackSaved, draft: "fallback draft" });
+    const fallbackKeys = [...items.keys()].filter(key => key.includes(fallbackProject) && key.includes(fallbackConversationId));
+    assert.equal(fallbackKeys.length, 1);
+    assert.equal(fallbackKeys[0]!.split(":").length, 4);
+    const fallbackReload = await import(`${module}?fallback=reload-${fallbackProject}`);
+    assert.equal(fallbackReload.primeChatDraft(fallbackProject, fallbackSaved).draft, "fallback draft");
+  } finally {
+    releaseB.resolve();
+    await flushB?.catch(() => {});
+    restoreSessionStorage(previousSession);
+  }
+});
