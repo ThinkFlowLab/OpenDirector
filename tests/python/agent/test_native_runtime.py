@@ -120,16 +120,20 @@ def test_native_line_replaces_unpaired_surrogates():
 
 def test_run_queue_replaces_unpaired_surrogates_in_tool_events():
     async def exercise():
-        queue = native._RunQueue(maxsize=2)
+        queue = native._RunQueue(maxsize=3)
         await queue.put({'type': 'tool', 'id': 'cli:1', 'status': 'complete',
                          'result': {'nested': ['before\udcaaafter']}})
+        await queue.put({'type': 'tool', 'id': 'cli:2', 'status': 'complete',
+                         'result': {'tuple': ('tuple\ud800', {'键\ud801': 'value\udc00'})}})
         await queue.put(None)
-        return await queue.get(), await queue.get()
+        return await queue.get(), await queue.get(), await queue.get()
 
-    event, sentinel = asyncio.run(exercise())
+    event, tuple_event, sentinel = asyncio.run(exercise())
     assert sentinel is None
     assert event == {'type': 'tool', 'id': 'cli:1', 'status': 'complete',
                      'result': {'nested': ['before?after']}}
+    assert tuple_event == {'type': 'tool', 'id': 'cli:2', 'status': 'complete',
+                           'result': {'tuple': ('tuple?', {'键?': 'value?'})}}
 
 
 def test_cli_bridge_preserves_utf8_with_legacy_stdio_encoding():

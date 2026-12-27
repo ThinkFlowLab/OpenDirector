@@ -310,6 +310,53 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     assert _receipt_mentions_asset([wrong_type], 'A', 1) is False
     assert _receipt_mentions_asset([rejected], 'A', 1) is False
 
+    receipt_case = {
+        'id': 'receipt-commands',
+        'expect': {
+            'objects': [],
+            'commands': [
+                {'type': 'asset.writeText', 'status': 'complete'},
+                {'type': 'asset.import', 'status': 'applied'},
+                {'type': 'canvas.show', 'status': 'rejected'},
+            ],
+            'artifacts': [],
+        },
+    }
+    history_with_commands = {'operations': [
+        {'commandId': 'c1', 'type': 'asset.writeText'},
+        {'commandId': 'c2', 'type': 'asset.import'},
+        {'commandId': 'c3', 'type': 'canvas.show'},
+    ]}
+    receipt_checks, _, _ = _evaluate_hard_checks(
+        receipt_case, {}, history_with_commands, [
+            {'commandId': 'c1', 'status': 'applied'},
+            {'commandId': 'c2', 'status': 'applied'},
+            {'commandId': 'c3', 'status': 'rejected'},
+        ], [], 'http://invalid', 'p1', {}, 1.0, tmp_path, run_dir, [], {},
+    )
+    receipt_results = {item['id']: item for item in receipt_checks if item['kind'] == 'command'}
+    assert receipt_results['command:asset.writeText:complete']['passed'] is True
+    assert receipt_results['command:asset.import:applied']['passed'] is True
+    assert receipt_results['command:canvas.show:rejected']['passed'] is True
+    assert receipt_results['command:asset.writeText:complete']['matches'] == 1
+
+    empty_history = {'operations': [{'commandId': 'c0', 'type': ''}]}
+    empty_checks, passed, _ = _evaluate_hard_checks(
+        {'id': 'empty-history', 'expect': {'objects': [], 'commands': [
+            {'type': 'asset.writeText', 'status': 'complete'}, 'asset.import'], 'artifacts': []}},
+        {}, empty_history, [], [], 'http://invalid', 'p1', {}, 1.0, tmp_path, run_dir, [], {},
+    )
+    assert passed is False
+    assert all(item['passed'] is False for item in empty_checks if item['kind'] == 'command')
+
+    rejected_checks, _, _ = _evaluate_hard_checks(
+        {'id': 'rejected-command', 'expect': {'objects': [], 'commands': [
+            {'type': 'asset.writeText', 'status': 'complete'}], 'artifacts': []}},
+        {}, history_with_commands, [{'commandId': 'c1', 'status': 'rejected'}], [],
+        'http://invalid', 'p1', {}, 1.0, tmp_path, run_dir, [], {},
+    )
+    assert next(item for item in rejected_checks if item['kind'] == 'command')['passed'] is False
+
     turn_snapshot = _snapshot_with_asset()[0]
     turn_snapshot['assets'][0]['provenance'] = {'source': 'agent_written', 'agentRunId': 'turn-1'}
     turned_checks, passed, _ = _evaluate_hard_checks(
@@ -697,6 +744,64 @@ def test_model_config_loader_redacts_secret_from_public_metadata(tmp_path, monke
     monkeypatch.setenv('OPENDIRECTOR_MODEL_CONFIGS', str(tmp_path / 'missing.json'))
     with pytest.raises(RuntimeError):
         _load_model_config('model-a')
+
+
+def test_model_config_loader_skips_malformed_store_and_rejects_malformed_only(tmp_path, monkeypatch):
+    import opendirector.evaluation.skill_eval as skill_eval
+
+    monkeypatch.setattr(skill_eval, 'REPO_ROOT', tmp_path / 'repo')
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path / 'home'))
+    malformed = tmp_path / 'malformed.json'
+    for payload in ('[]', '{"models":"not-a-list"}'):
+        malformed.write_text(payload, encoding='utf-8')
+        monkeypatch.setenv('OPENDIRECTOR_MODEL_CONFIGS', str(malformed))
+        with pytest.raises(RuntimeError):
+            _load_model_config('model-a')
+    valid = tmp_path / 'home' / '.opendirector' / '.opendirector' / 'models.json'
+    valid.parent.mkdir(parents=True)
+    valid.write_text(json.dumps({
+        'models': [{'id': 'configuration-id', 'kind': 'agent', 'modelId': 'model-a',
+                    'providerId': 'svc-a'}],
+        'services': {'svc-a': {'url': 'https://provider.invalid/v1', 'apiKey': ''}},
+    }), encoding='utf-8')
+    loaded = _load_model_config('model-a')
+    assert loaded['worker']['modelId'] == 'model-a'
+    assert loaded['worker']['url'] == 'https://provider.invalid/v1'
+
+
+def test_worker_transport_failure_records_run_and_continues(tmp_path, monkeypatch):
+    import opendirector.evaluation.skill_eval as skill_eval
+
+    real_http_json = skill_eval._http_json
+    command_posts = 0
+
+    def flaky_http_json(method, url, **kwargs):
+        nonlocal command_posts
+        if method == 'POST' and url.endswith('/commands'):
+            command_posts += 1
+            if command_posts == 1:
+                raise ConnectionResetError('worker died after startup')
+        return real_http_json(method, url, **kwargs)
+
+    monkeypatch.setattr(skill_eval, '_http_json', flaky_http_json)
+    output = tmp_path / 'transport-failure'
+    report, exit_code = run_evaluation(
+        skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
+        conditions=['none', 'playbook'], runtime='opencode', model=None,
+        repeats=1, output_dir=output, report_only=True, timeout=60.0,
+        runner_double=True, skill_root=SKILLS,
+    )
+    assert exit_code == 0
+    assert len(report['records']) == 2
+    failed, succeeded = report['records']
+    assert failed['workerFailed'] is True
+    assert 'worker request failed: worker died after startup' in failed['error']
+    assert failed['failure']['classification'] == 'execution'
+    assert failed['turnId'] is None and failed['hardChecks'] == []
+    assert succeeded['workerFailed'] is False
+    assert succeeded['failure']['classification'] == 'none'
+    assert (output / 'report.json').is_file()
+    assert command_posts == 2
 
 
 def test_worker_seed_model_reads_stdin_config(tmp_path, monkeypatch):

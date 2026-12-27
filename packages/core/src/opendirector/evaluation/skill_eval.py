@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -111,13 +112,15 @@ def _load_model_config(model: str | None) -> dict[str, Any]:
     ]
     store = None
     for candidate in candidates:
-        if str(candidate) and candidate.is_file():
-            try:
-                store = _read_json(candidate)
-            except (OSError, json.JSONDecodeError):
-                continue
-            if isinstance(store, dict) and isinstance(store.get('models'), list):
-                break
+        if not str(candidate) or not candidate.is_file():
+            continue
+        try:
+            loaded = _read_json(candidate)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(loaded, dict) and isinstance(loaded.get('models'), list):
+            store = loaded
+            break
     if store is None:
         raise RuntimeError('no model configuration store found for real model runs')
     models = [item for item in store.get('models', []) if isinstance(item, dict)
@@ -578,8 +581,15 @@ def _evaluate_hard_checks(case: dict[str, Any], snapshot: dict[str, Any], histor
     operations = history.get('operations') if isinstance(history, dict) else history
     if not isinstance(operations, list):
         operations = []
-    history_types = [str(op.get('type') or '') for op in operations if isinstance(op, dict)]
-    receipt_statuses = [str(receipt.get('status') or '') for receipt in receipts if isinstance(receipt, dict)]
+    history_types = [str(op.get('type') or '') for op in operations
+                     if isinstance(op, dict) and str(op.get('type') or '')]
+    history_command_types = {
+        str(op.get('commandId') or op.get('command_id')): str(op.get('type'))
+        for op in operations
+        if isinstance(op, dict) and str(op.get('type') or '')
+        and (op.get('commandId') or op.get('command_id'))
+    }
+    status_aliases = {'applied': 'complete', 'completed': 'complete', 'ok': 'complete', 'success': 'complete'}
 
     for artifact in expect.get('artifacts', []):
         matched, incompatible = _match_assets(snapshot, artifact)
@@ -746,15 +756,30 @@ def _evaluate_hard_checks(case: dict[str, Any], snapshot: dict[str, Any], histor
                 continue
             if expected_status is not None:
                 normalized = str(item.get('status') or '').casefold()
-                aliases = {'applied': 'complete', 'completed': 'complete', 'ok': 'complete', 'success': 'complete'}
-                if aliases.get(normalized, normalized) != aliases.get(str(expected_status).casefold(), str(expected_status).casefold()):
+                if status_aliases.get(normalized, normalized) != status_aliases.get(
+                        str(expected_status).casefold(), str(expected_status).casefold()):
                     continue
             matched_tools.append(item)
-        passed = bool(matched_ops or matched_tools)
-        if not passed and any(expected_type and (expected_type in item or item in expected_type) for item in history_types):
-            passed = expected_status is None
-        if not passed and expected_status is not None:
-            passed = expected_type in receipt_statuses and expected_status in receipt_statuses
+        matched_receipts = []
+        if needle:
+            expected_normalized = status_aliases.get(str(expected_status or '').casefold(),
+                                                     str(expected_status or '').casefold())
+            for receipt in receipts:
+                if not isinstance(receipt, dict):
+                    continue
+                command_id = receipt.get('commandId') or receipt.get('command_id')
+                if str(history_command_types.get(str(command_id)) or '').casefold() != needle:
+                    continue
+                normalized = status_aliases.get(str(receipt.get('status') or '').casefold(),
+                                                 str(receipt.get('status') or '').casefold())
+                if expected_status is None:
+                    if normalized != 'rejected':
+                        matched_receipts.append(receipt)
+                elif normalized == expected_normalized:
+                    matched_receipts.append(receipt)
+        passed = bool(matched_ops or matched_tools or matched_receipts)
+        if not passed and expected_status is None and needle:
+            passed = any(item.casefold() == needle for item in history_types)
         checks.append({
             'id': f'command:{expected_type}' + (f':{expected_status}' if expected_status else ''),
             'kind': 'command',
@@ -762,7 +787,7 @@ def _evaluate_hard_checks(case: dict[str, Any], snapshot: dict[str, Any], histor
             'expectedStatus': expected_status,
             'passed': passed,
             'detail': 'command observed in traces/history' if passed else 'command not observed in traces/history/receipts',
-            'matches': len(matched_ops) + len(matched_tools),
+            'matches': len(matched_ops) + len(matched_tools) + len(matched_receipts),
             'sources': sorted({str(item.get('source')) for item in matched_tools}),
         })
 
@@ -890,6 +915,9 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
     model_trace = None
     runtime_trace = None
     fetched_content: dict[str, bytes] = {}
+    project_id = None
+    conversation_id = None
+    turn_id = None
     try:
         root = temp_root / 'data'
         builtins = temp_root / 'builtins'
@@ -1105,16 +1133,9 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
                         })
                         record['_hard_checks_evaluated'] = True
                         record['_runtime_trace'] = runtime_trace
-        if 'turnId' not in record:
-            record.update({
-                'turnId': None,
-                'projectId': None,
-                'conversationId': None,
-                'reply': None,
-                'hardChecks': [],
-                'hardChecksPassed': False,
-                'objects': [],
-            })
+    except (OSError, http.client.HTTPException) as failure:
+        worker_failed = True
+        turn_error = turn_error or f'worker request failed: {failure}'
     finally:
         if process is not None:
             _stop_process(process)
@@ -1122,6 +1143,16 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
             worker_text = worker_log.read_text(encoding='utf-8', errors='replace')
             raw.append(_record_raw(run_dir, output_dir, 'worker-log', 'worker.log', worker_text.encode('utf-8')))
         shutil.rmtree(temp_root, ignore_errors=True)
+    if 'turnId' not in record:
+        record.update({
+            'turnId': turn_id,
+            'projectId': project_id,
+            'conversationId': conversation_id,
+            'reply': None,
+            'hardChecks': [],
+            'hardChecksPassed': False,
+            'objects': [],
+        })
     wall_seconds = round(time.monotonic() - started, 4)
     record['wallSeconds'] = wall_seconds
     record['turnSeconds'] = turn_seconds
