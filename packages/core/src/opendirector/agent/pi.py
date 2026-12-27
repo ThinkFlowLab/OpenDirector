@@ -51,8 +51,13 @@ def has_session(work: Path, session_id: str) -> bool:
     return False
 
 
-def command(binary: str, *, session_dir, system: str, model: str | None = None, bundled: bool = False) -> list[str]:
+def command(binary: str, *, session_dir, system: str, model: str | None = None,
+            bundled: bool = False, prompt_dir: Path | None = None) -> list[str]:
     session_dir.mkdir(parents=True, exist_ok=True)
+    prompt_dir = Path(prompt_dir) if prompt_dir is not None else session_dir.parent
+    prompt_dir.mkdir(parents=True, exist_ok=True)
+    prompt_file = prompt_dir / 'pi-system-prompt.txt'
+    prompt_file.write_text(system + '\n\n' + APPENDIX, encoding='utf-8', newline='\n')
     args = [binary, '--mode', 'json', '--print']
     if bundled:
         args += ['--no-approve', '--no-extensions', '--no-mcp', '--no-skills',
@@ -61,7 +66,7 @@ def command(binary: str, *, session_dir, system: str, model: str | None = None, 
     else:
         args += ['--approve', '--tools', TOOLS]
     args += ['-e', str(COMPACTION_EXTENSION)]
-    args += ['--session-dir', str(session_dir), '--append-system-prompt', system + '\n\n' + APPENDIX]
+    args += ['--session-dir', str(session_dir), '--append-system-prompt', str(prompt_file)]
     if model:
         args += ['--model', model]
     return args

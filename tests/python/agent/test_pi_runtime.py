@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 from contextlib import aclosing
 from pathlib import Path
 from uuid import uuid4
@@ -16,7 +17,7 @@ from opendirector.agent.context import RunContext
 from opendirector.agent.model_gateway import ModelGateway
 from opendirector.agent.runtime import AgentRuntimes, runtime_readiness, runtime_spec
 from opendirector.domain.projects import ProjectError
-from process_helpers import python_cli
+from process_helpers import assert_process_exited, python_cli
 
 # Pi runtime
 
@@ -49,8 +50,19 @@ if args[:2] == ['auth', 'check']:
     provider = args[args.index('--provider') + 1]
     raise SystemExit(0 if provider == os.environ.get('PI_READY_PROVIDER', 'acme') else 1)
 prompt = sys.stdin.read()
+prompt_arg = args[args.index('--append-system-prompt') + 1]
+prompt_path = Path(prompt_arg)
+prompt_file = False
+prompt_content = prompt_arg
+try:
+    prompt_file = prompt_path.is_file()
+    if prompt_file:
+        prompt_content = prompt_path.read_text(encoding='utf-8')
+except OSError:
+    pass
 Path(os.environ['PI_RECORD']).write_text(json.dumps(
-    {'argv': args, 'prompt': prompt, 'cwd': os.getcwd(), 'session_dir_exists': Path(args[args.index('--session-dir') + 1]).is_dir()}))
+    {'argv': args, 'prompt': prompt, 'cwd': os.getcwd(), 'session_dir_exists': Path(args[args.index('--session-dir') + 1]).is_dir(),
+     'system_prompt_file': prompt_file, 'system_prompt': prompt_content}))
 def emit(value):
     print(json.dumps(value), flush=True)
 def message(role, stop='stop', text='', error=None):
@@ -64,7 +76,16 @@ def end(stop='stop', error=None, content=None, will_retry=False):
     if content is not None:
         msg['content'] = content
     return {'type': 'agent_end', 'messages': [msg], 'willRetry': will_retry}
-emit({'type': 'session', 'version': 3, 'id': 'pi-session-1', 'cwd': os.getcwd()})
+session_id = os.environ.get('OD_TEST_PI_SESSION_ID', 'pi-session-1')
+if mode == 'session_mismatch':
+    import subprocess, time
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+    Path(os.environ['OD_TEST_PI_CHILD_PID']).write_text(str(child.pid))
+    print('pi mismatch diagnostic ' + os.environ.get('OD_TEST_PI_STDERR_MARKER', ''), file=sys.stderr, flush=True)
+    emit({'type': 'session', 'version': 3, 'id': session_id, 'cwd': os.getcwd()})
+    time.sleep(60)
+    raise SystemExit(0)
+emit({'type': 'session', 'version': 3, 'id': session_id, 'cwd': os.getcwd()})
 emit({'type': 'agent_start'})
 emit(message('start'))
 if mode == 'error':
@@ -168,8 +189,21 @@ emit({'type': 'agent_settled'})
 '''
 
 
-def make_cli_case(tmp_path, monkeypatch):
-    binary = python_cli(tmp_path / 'pi', FAKE)
+def make_cmd_cli(tmp_path, source):
+    script = tmp_path / 'pi_fake.py'
+    script.write_text(source, encoding='utf-8')
+    shim = tmp_path / 'pi.cmd'
+    if os.name == 'nt':
+        shim.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding='utf-8')
+    else:
+        import shlex
+        shim.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, str(script)]) + ' "$@"\n', encoding='utf-8')
+        shim.chmod(0o755)
+    return shim
+
+
+def make_cli_case(tmp_path, monkeypatch, *, cmd=False):
+    binary = make_cmd_cli(tmp_path, FAKE) if cmd else python_cli(tmp_path / 'pi', FAKE)
     monkeypatch.setattr('opendirector.agent.native.executable', lambda _: str(binary))
     monkeypatch.setattr('opendirector.agent.catalog.executable', lambda _: str(binary))
     record = tmp_path / 'record.json'
@@ -275,7 +309,11 @@ def test_turn_streams_argv_and_finalizes_text_once(cli, tmp_path):
     assert '--thinking' not in argv
     extension = Path(argv[argv.index('-e') + 1])
     assert extension.name == 'pi_compaction.js' and extension.is_file()
-    system = argv[argv.index('--append-system-prompt') + 1]
+    prompt_file = argv[argv.index('--append-system-prompt') + 1]
+    assert Path(prompt_file).name == 'pi-system-prompt.txt'
+    assert all('\n' not in arg and '\r' not in arg for arg in argv)
+    assert record['system_prompt_file'] is True
+    system = record['system_prompt']
     assert 'opendirector' in system and 'text and images only' in system
     assert 'use the native read tool on image files' in system
     assert 'PNG inspection copy' in system
@@ -297,6 +335,129 @@ def test_thinking_and_skill_reach_the_cli(cli, tmp_path):
     assert argv[argv.index('--thinking') + 1] == 'high'
     prompt = json.loads(cli.read_text())['prompt']
     assert '.agents/skills/example/SKILL.md' in prompt
+
+
+def test_windows_cmd_launch_stages_complete_prompt_and_resumes_session(tmp_path, monkeypatch):
+    conversation = uuid4()
+    record_path = make_cli_case(tmp_path, monkeypatch, cmd=True)
+    first = collect(run(tmp_path, conversation=conversation))
+    assert ''.join(event['text'] for event in first if event['type'] == 'delta') == 'Hello. More'
+    record = json.loads(record_path.read_text())
+    argv = record['argv']
+    assert all('\n' not in arg and '\r' not in arg for arg in argv)
+    prompt_file = argv[argv.index('--append-system-prompt') + 1]
+    assert Path(prompt_file).name == 'pi-system-prompt.txt'
+    assert record['system_prompt_file'] is True
+    prompt = record['system_prompt']
+    assert prompt.startswith('You are OpenDirector, a video creation assistant.\n')
+    assert 'Unless the turn specifies ASK MODE' in prompt
+    assert 'Video creation work belongs to the OpenDirector project' in prompt
+    assert 'Pass --operation-id to every command that changes project content.' in prompt
+    assert 'For local visual inspection, use the native read tool on image files.' in prompt
+    assert 'PNG inspection copy' in prompt
+    assert '--session-id' not in argv
+    work = record['cwd']
+    later = run(tmp_path, conversation=conversation, messages=[
+        {'role': 'user', 'content': 'Make a video'},
+        {'role': 'assistant', 'content': 'Hello. More'},
+        {'role': 'user', 'content': 'And a title'},
+    ])
+    collect(later)
+    resumed = json.loads(record_path.read_text())
+    assert resumed['argv'][resumed['argv'].index('--session-id') + 1] == 'pi-session-1'
+    assert all('\n' not in arg and '\r' not in arg for arg in resumed['argv'])
+    assert resumed['cwd'] == work
+    assert resumed['system_prompt_file'] is True
+    assert 'Video creation work belongs to the OpenDirector project' in resumed['system_prompt']
+    assert 'PNG inspection copy' in resumed['system_prompt']
+
+
+def test_session_mismatch_terminates_tree_and_preserves_diagnostics(tmp_path, monkeypatch):
+    conversation = uuid4()
+    directory = tmp_path / 'project'
+    context = RunContext(runtime='pi', project_id=uuid4(), turn_id=uuid4(), session='test',
+        conversation_id=conversation, directory=directory,
+        config={'id': 'cfg', 'modelId': 'acme/think-fast', 'apiKey': 'top-secret-key'},
+        messages=[{'role': 'user', 'content': 'Make a video'},
+                  {'role': 'assistant', 'content': 'Hello. More'},
+                  {'role': 'user', 'content': 'Continue'}],
+        runtime_model='acme/think-fast', thinking='auto', selected_skills=[], skills=[])
+    engine_directory = directory / 'agent-runs' / str(uuid4()) / 'work'
+    engine_directory.mkdir(parents=True)
+    saved = context.native_session_path() / 'session.json'
+    saved.parent.mkdir(parents=True)
+    previous = {
+        'sessionId': 'pi-session-1',
+        'selection': {'model': 'acme/think-fast', 'thinking': 'auto',
+                      'config': 'cfg', 'modelId': 'acme/think-fast'},
+        'messages': 2,
+        'memoryFingerprint': None,
+        'directory': str(engine_directory),
+    }
+    saved.write_text(json.dumps(previous), encoding='utf-8')
+    make_cli_case(tmp_path, monkeypatch)
+    monkeypatch.setenv('PI_TEST', 'session_mismatch')
+    monkeypatch.setenv('OD_TEST_PI_SESSION_ID', 'unexpected-session')
+    monkeypatch.setenv('OD_TEST_PI_STDERR_MARKER', 'top-secret-key')
+    child_pid = tmp_path / 'child.pid'
+    monkeypatch.setenv('OD_TEST_PI_CHILD_PID', str(child_pid))
+    started = time.monotonic()
+    with pytest.raises(ProjectError, match='会话 ID') as error:
+        collect(context)
+    assert time.monotonic() - started < 5
+    message = str(error.value)
+    assert 'pi-session-1' in message and 'unexpected-session' in message
+    assert 'pi mismatch diagnostic [redacted]' in message
+    assert 'top-secret-key' not in message
+    assert json.loads(saved.read_text(encoding='utf-8')) == previous
+    trace = next(directory.rglob('*.pi.jsonl')).read_text(encoding='utf-8')
+    assert trace.strip()
+    assert 'pi-session-1' in trace and 'unexpected-session' in trace
+    assert 'pi mismatch diagnostic [redacted]' in trace
+    assert 'top-secret-key' not in trace
+    assert child_pid.is_file()
+    pid = int(child_pid.read_text(encoding='utf-8'))
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            assert_process_exited(pid)
+            break
+        except AssertionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
+def test_windows_tree_cleanup_timeout_and_failed_signal_do_not_kill_wrapper(monkeypatch):
+    import subprocess
+    from opendirector.agent import process
+
+    timeouts = []
+    def run(command, **kwargs):
+        timeouts.append(kwargs['timeout'])
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(process, 'WINDOWS', True)
+    monkeypatch.setattr(process.subprocess, 'run', run)
+    process._signal_tree(type('Target', (), {'pid': 123})(), force=True)
+    assert timeouts and timeouts[0] > 0.25
+
+    killed = []
+    class Target:
+        pid = 123
+        returncode = None
+        async def wait(self):
+            await asyncio.Event().wait()
+        def kill(self):
+            killed.append(True)
+
+    def failed_signal(target, *, force):
+        raise subprocess.CalledProcessError(1, 'taskkill')
+
+    monkeypatch.setattr(process, '_signal_tree', failed_signal)
+    with pytest.raises(process.ProcessCleanupError):
+        asyncio.run(process.terminate(Target(), group=True))
+    assert killed == []
 
 
 def test_resume_keeps_the_workspace_and_skips_history(cli, tmp_path):
