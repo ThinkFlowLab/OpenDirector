@@ -22,7 +22,7 @@
 | 工具集 | `Bash`, `Read`, `Skill`（`--strict-mcp-config`，空 MCP，`--setting-sources ''`） |
 | 已加载插件 | `opendirector@inline (0.1.7)`、`cc-plugin-agents-md@builtin`、`cc-plugin-telemetry@builtin`、`cc-plugin-privacy@builtin`、`cc-plugin-plugin-authoring@builtin` |
 | Skills | 24 个（OpenDirector 插件 6 个，Claude Code 内置 18 个） |
-| 隔离方式 | `OPENDIRECTOR_ROOT=<WS_ROOT>`（`/tmp` 下，无父仓库 `AutoMem`）；`OPENDIRECTOR_API_URL=http://127.0.0.1:8051`；每轮前 `/open` 续租约 |
+| 隔离方式 | `OPENDIRECTOR_ROOT=<WS_ROOT>`（`/tmp` 下独立工作区，无父仓库）；`OPENDIRECTOR_API_URL=http://127.0.0.1:8051`；每轮前 `/open` 续租约 |
 | 采样方式 | 起点：`claude -p "/context" --no-session-persistence --verbose --system-prompt ... --output-format stream-json --plugin-dir ... --tools Skill,Bash,Read --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources '' --model claude-opus-5-5`；各轮末增加 `--resume <session_id> --fork-session --no-session-persistence`，旁路采样 `duration_api_ms=0`，不向主对话追加消息 |
 
 工作负载为同一四轮中文画布创作场景，每轮结束后核对工程内容：

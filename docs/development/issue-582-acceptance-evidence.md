@@ -14,7 +14,7 @@ closing #582's long-task calibration criterion and for promoting the provisional
   `test_issue_582_deterministic_acceptance_receipt` in
   [test_compaction.py](../../tests/python/agent/test_compaction.py)
 - Reproduce:
-  `PYTHONPATH=packages/core/src:apps/api/src /home/ubuntu/projects/OpenDirector/.venv/bin/python -m pytest tests/python/agent/test_compaction.py -q`
+  `PYTHONPATH=packages/core/src:apps/api/src python -m pytest tests/python/agent/test_compaction.py -q`
 
 The verifier recomputes the receipt from fixed inputs and requires equality with the committed
 JSON file. It uses no network, no external model and no wall-clock or random identifiers. The
@@ -202,7 +202,7 @@ Contract-regeneration commit `cbab2200813e17c04b95ca200771ad04133ad275` was veri
 
 ```bash
 PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
-  /home/ubuntu/projects/OpenDirector/.venv/bin/python -P -m pytest \
+  python -P -m pytest \
   tests/python/agent/test_compaction.py tests/python/agent/test_context_selector.py \
   tests/python/agent/test_native_runtime.py tests/python/providers/test_model_gateway.py \
   tests/python/agent/test_assistant_conversations.py tests/python/agent/test_memory_safety_gates.py \
@@ -213,7 +213,7 @@ PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
 # on 9b6aad4a7 focused suite: 124 passed in 93.31s
 
 PYTHONPATH=packages/core/src:apps/api/src \
-  /home/ubuntu/projects/OpenDirector/.venv/bin/python -P scripts/bench_compaction_calibration.py \
+  python -P scripts/bench_compaction_calibration.py \
   --mode deterministic --raw-out /tmp/compaction-calibration.json
 # exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; worktreeDirty=false
 
@@ -223,17 +223,17 @@ npm test
 npm run check:i18n
 # on 1d1447dfa: 5352 keys, 0 problem(s), 169 Chinese source lines (baseline 170)
 
-PYTHONPATH=packages/core/src:apps/api/src /home/ubuntu/projects/OpenDirector/.venv/bin/lint-imports
+PYTHONPATH=packages/core/src:apps/api/src lint-imports
 # on 1d1447dfa: Contracts: 5 kept, 0 broken.
 
 npm run build
 # on 1d1447dfa: succeeded (tsc --noEmit + vite build)
 
-/home/ubuntu/projects/OpenDirector/.venv/bin/python scripts/generate_contracts.py --check
+python scripts/generate_contracts.py --check
 # on cbab22008: Creation contracts verified
 
 PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
-  /home/ubuntu/projects/OpenDirector/.venv/bin/python -m pytest \
+  python -m pytest \
   tests/python/core/test_creation_contracts.py::test_generated_schemas_are_current_and_distinguish_defaults -q
 # on cbab22008: 1 passed in 5.58s
 ```
