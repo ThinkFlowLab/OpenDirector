@@ -141,11 +141,16 @@ Fake Pi harness receipt:
   records the readable failure event (`counted: false`), rolls back timing/trace compaction
   claims, preserves the native session, and leaves saved conversation messages intact.
 - When summary persistence fails and rolls back, the recorded context fingerprint and the saved
-  native session fingerprint match the post-rollback messages, the failed compaction event is
-  recorded with `counted: false`, `localCompactionCount` remains `0`, `sessionRebuildCount`
-  remains `0`, and the run reports no native rebuild. The existing synchronous summary rollback
-  also restores `shrunk_recent` / `current_only` selection with the omitted-turn note and
-  `compaction.triggered=false`.
+  native session fingerprint match the post-rollback messages, `context_summary` and the saved
+  `summaryDigest` use only the post-rollback omitted-turn note, resuming a prior native session
+  does not dispatch the rejected summary, `totalBytes` reflects rolled-back bytes, the failed
+  compaction event is recorded with `counted: false`, `localCompactionCount` remains `0`,
+  `sessionRebuildCount` remains `0`, and the run reports no native rebuild. The existing
+  synchronous summary rollback also restores `shrunk_recent` / `current_only` selection with the
+  omitted-turn note and `compaction.triggered=false`.
+- Antigravity `compact` / `compaction` events are accepted by the native event filter and follow
+  the runtime path into normalized compaction/session-rebuild records, trace output, dedupe and
+  session invalidation.
 
 ## Validation commands and results
 
@@ -157,12 +162,12 @@ PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
   tests/python/agent/test_assistant_conversations.py tests/python/agent/test_memory_safety_gates.py \
   tests/test_assistant_queued_context.py tests/python/agent/test_conversation_storage_v3.py \
   tests/python/agent/test_bench_compaction_calibration.py -m cpu -q --tb=short
-# 371 passed, 10 skipped
+# 373 passed, 10 skipped
 
 PYTHONPATH=packages/core/src:apps/api/src \
   /home/ubuntu/projects/OpenDirector/.venv/bin/python -P scripts/bench_compaction_calibration.py \
   --mode deterministic --raw-out /tmp/compaction-calibration.json
-# exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; codeSha=5fe4937ecdd86eb4991ec68101a22bf8417ad1cf, worktreeDirty=false
+# exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; codeSha=8611cc38b2941c4ddddda3b697358e57870a3291, worktreeDirty=false
 
 npm test
 # 797 passed, 0 failed
