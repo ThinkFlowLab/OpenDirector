@@ -30,7 +30,7 @@
 现有删除与会话沉降链路：
 
 - `DELETE /projects/{project_id}/agent/conversations/{conversation_id}`（[agent.py](../../apps/api/src/opendirector_api/agent.py#L1390)）先停止正在生成的运行、取消排队消息，再进入 `Conversations.delete`（[agent.py](../../apps/api/src/opendirector_api/agent.py#L788)）。删除会拒绝正在删除的会话上的新消息，删除后提升保留会话或为最后一个会话建立空替换，清理 harness session 目录，并在 `memory/.lock` 内移除该会话的 journal 与游标；工程级 records 保留，`off` 模式不触碰 sidecar。
-- 会话存储 v3 将归档、草稿与消息 stream 分开，删除通过 journal 同步归档目标并支持失败恢复；`ConversationIndex.settle_streaming`（[conversations.py](../../packages/core/src/opendirector/agent/conversations.py#L1625)）在读取/删除路径把遗留的 `streaming` 回复沉降为 `interrupted`，避免删除后留下永远流式状态。
+- 会话存储 v3 将归档、草稿与消息 stream 分开，删除通过 journal 同步归档目标并支持失败恢复；`ConversationIndex.settle_streaming`（[conversations.py](../../packages/core/src/opendirector/agent/conversations.py#L1637)）在读取/删除路径把遗留的 `streaming` 回复沉降为 `interrupted`，避免删除后留下永远流式状态。
 - 删除/抑制后的记忆 tombstone 门禁在 `tests/python/agent/test_memory_render.py` 与 `tests/python/agent/test_memory_api.py` 中；会话删除与存储恢复的既有回归包括 `test_delete_an_archived_conversation_keeps_the_active_one`、`test_delete_a_generating_conversation_stops_the_run_first`、`check_delete_the_last_conversation_starts_a_fresh_one`、`test_deleting_a_conversation_keeps_its_traces_and_project_assets`、`check_memory_conversation_delete_removes_journal_and_state_cursor`、`test_delete_syncs_archive_target_before_journal_removal`、`test_crash_during_delete_restores_archived_conversation`（`tests/python/agent/test_assistant_conversations.py`、`tests/python/agent/test_conversation_storage_v3.py`）。
 
 因此 D5 以删除路径和现有测试为证据关闭；后续若产品要求「自动归档旧会话」或「列表分页/清理提示」，属于新的 UI/产品需求，不是本 RFC 的未实现项。
@@ -41,8 +41,8 @@
 
 ### 现状约束与证据
 
-- **会话属于工程，而不是人。** `ConversationIndex` 默认会话 id 由工程 id 派生（`uuid5(project_id, 'assistant')`，[conversations.py](../../packages/core/src/opendirector/agent/conversations.py#L559)），`activeId`、命名会话与历史消息都存放在工程目录的会话存储中。
-- **草稿按客户端分区，但消息历史共享。** 存储 v3 将草稿写到按 `clientId` 分区的文件（`_draft_path`，[conversations.py](../../packages/core/src/opendirector/agent/conversations.py#L590)）；会话与消息没有经过认证的用户所有权维度。
+- **会话属于工程，而不是人。** `ConversationIndex` 默认会话 id 由工程 id 派生（`uuid5(project_id, 'assistant')`，[conversations.py](../../packages/core/src/opendirector/agent/conversations.py#L566)），`activeId`、命名会话与历史消息都存放在工程目录的会话存储中。
+- **草稿按客户端分区，但消息历史共享。** 存储 v3 将草稿写到按 `clientId` 分区的文件（`_draft_path`，[conversations.py](../../packages/core/src/opendirector/agent/conversations.py#L598)）；会话与消息没有经过认证的用户所有权维度。
 - **记忆按工程存与查。** `MemoryRecord.projectId`、记录 id 与 sidecar 目录都以工程为边界，`scope` 当前只有 `project`；证据引用 `conversationId`，不记录用户。即使会话按人拆分，只要抽取结果仍写入工程级 active 记录，其他协作者仍可检索到该内容。
 - **协作当前是串行编辑。** 同一工程同时只有一个编辑者（`take_edit_ownership`，[local_projects.py](../../packages/core/src/opendirector/infrastructure/local_projects.py#L539)），其他会话自动转 preview；本地/LAN 入口目前没有多用户账号身份。没有稳定用户身份时无法定义「每人」的 owner。
 

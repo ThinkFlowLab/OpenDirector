@@ -157,7 +157,7 @@ PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
   tests/python/agent/test_assistant_conversations.py tests/python/agent/test_memory_safety_gates.py \
   tests/test_assistant_queued_context.py tests/python/agent/test_conversation_storage_v3.py \
   tests/python/agent/test_bench_compaction_calibration.py -m cpu -q --tb=short
-# 367 passed, 10 skipped in 435.32s
+# 371 passed, 10 skipped
 
 PYTHONPATH=packages/core/src:apps/api/src \
   /home/ubuntu/projects/OpenDirector/.venv/bin/python -P scripts/bench_compaction_calibration.py \
