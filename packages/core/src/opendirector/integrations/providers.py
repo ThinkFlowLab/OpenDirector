@@ -20,7 +20,7 @@ from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.reference_inputs import generation_references, references
 from opendirector.integrations.volcengine import VolcengineGeneration, bounded, endpoint
-from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
+from opendirector.integrations.generation_errors import _VIDEO_FAILURE_STATUSES, checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.minimax_video import MinimaxVideoGeneration
 from opendirector.integrations.runninghub import RunningHubGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
@@ -151,12 +151,12 @@ class GenerationProviders(VolcengineGeneration):
         if kind == 'video' and config.get('protocol') != 'vllm_omni':
             raise ProjectError('视频模型请选择 vLLM-Omni 视频接口。')
 
-    async def _json(self, client, method, url, config, *, continuation=False, **kwargs):
+    async def _json(self, client, method, url, config, *, continuation=False, job_id=None, **kwargs):
         if kwargs.get('files'):
             kwargs['extensions'] = {'model_parameters': {'fields': kwargs.get('data'), 'file_count': len(kwargs['files'])}}
         async with client.stream(method, url, headers=auth_headers(config), **kwargs) as response:
-            if continuation and response.status_code == 400:
-                await continuation_rejection(response, 'submit', (config.get('apiKey', ''),))
+            if continuation and response.status_code in (_VIDEO_FAILURE_STATUSES if job_id else {400}):
+                await continuation_rejection(response, 'poll' if job_id else 'submit', (config.get('apiKey', ''),), job_id)
             await checked(response, stage='poll' if method == 'GET' else 'submit', secrets=(config.get('apiKey', ''),))
             data = bytearray()
             async for chunk in response.aiter_bytes():
@@ -355,7 +355,8 @@ class GenerationProviders(VolcengineGeneration):
                     stage = 'poll'
                     task_url = url + '/' + quote(external_id, safe='')
                     while True:
-                        value = await self._retry_read(lambda: self._json(client, 'GET', task_url, config))
+                        value = await self._retry_read(lambda: self._json(client, 'GET', task_url, config,
+                            continuation=task.get('videoMode') == 'continuation', job_id=external_id))
                         if value.get('status') == 'completed':
                             stage = 'download'
                             content_url = task_url + '/content'
