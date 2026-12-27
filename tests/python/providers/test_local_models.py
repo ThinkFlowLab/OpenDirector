@@ -1006,12 +1006,16 @@ def test_h3_cli_starts_an_installed_deployment_by_recipe_id(tmp_path, monkeypatc
     with application(tmp_path) as (api, service, _):
         service.device.update(platform='Windows', arch='AMD64', supported=False)
         recipe = 'comfyui-h3-lite'
-        engine, _ = api.app.state.local_engines.resolve(recipe)
+        engine, definition = api.app.state.local_engines.resolve(recipe)
         start = Mock(return_value=SimpleNamespace(pid=123, port=8188))
         monkeypatch.setattr(engine.manager, 'start', start)
         monkeypatch.setattr(engine.manager, 'status', lambda: dict(installed=True, running=start.called,
                             capabilities={'t2v': True}, env_ready=True, weights_bytes=123))
-        monkeypatch.setattr(engine, 'connect', AsyncMock())
+        connection = Mock(return_value={
+            'kind': 'video', 'url': 'http://127.0.0.1:8188', 'modelId': definition.model_id,
+            'localCapabilities': ['t2v'],
+        })
+        monkeypatch.setattr(engine.manager, 'connection', connection)
         client = Mock(live=False, opened=False, _http=None)
         client.request.side_effect = lambda method, path, **kw: api.request(method, path, **kw).raise_for_status().json()
         monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
@@ -1028,6 +1032,7 @@ def test_h3_cli_starts_an_installed_deployment_by_recipe_id(tmp_path, monkeypatc
         assert run('local', '--action', 'start', '--recipe', recipe, '--deployment', recipe)['state'] == 'running'
         assert run(*status)['state'] == 'running'
         start.assert_called_once_with()
+        connection.assert_called_once_with(None, require_running=True)
         help_text = runner.invoke(cli.app, ['model', 'deploy', '--help']).output
         assert 'vLLM-Omni' in help_text and 'UUID' in help_text
 
