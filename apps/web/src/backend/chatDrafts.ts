@@ -23,18 +23,64 @@ const latest = new Map<string, DraftState>();
 const pending = new Map<string, Promise<void>>();
 const memoryOnly = new Map<string, { record: Backup; prior?: string }>();
 const writerKey = "opendirector.chatDraftWriter.v1";
-const writerId = (() => {
+
+function writerFromName(name: unknown) {
+  return typeof name === "string" && name ? name : "";
+}
+
+function writeWriterName(target: Window, id: string) {
   try {
-    const storage = globalThis.sessionStorage;
-    if (!storage) return "";
-    const existing = storage.getItem(writerKey);
-    if (existing) return existing;
-    const id = crypto.randomUUID();
-    storage.setItem(writerKey, id);
-    return id;
+    if (typeof target.name !== "string") return false;
+    target.name = id;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sessionWriter() {
+  try {
+    return globalThis.sessionStorage?.getItem(writerKey) ?? "";
   } catch {
     return "";
   }
+}
+
+function storeSessionWriter(id: string) {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return false;
+    storage.setItem(writerKey, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const writerId = (() => {
+  let target: Window | undefined;
+  try {
+    target = globalThis.window;
+  } catch {
+    target = undefined;
+  }
+  if (target) {
+    const existing = writerFromName(target.name);
+    if (existing) {
+      storeSessionWriter(existing);
+      return existing;
+    }
+    const id = crypto.randomUUID();
+    if (writeWriterName(target, id)) {
+      storeSessionWriter(id);
+      return id;
+    }
+  }
+  const existing = sessionWriter();
+  if (existing) return existing;
+  const id = crypto.randomUUID();
+  if (storeSessionWriter(id)) return id;
+  return "";
 })();
 
 /**

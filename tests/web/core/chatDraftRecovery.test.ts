@@ -285,12 +285,13 @@ test("a queued undo preserves pending fields and leaves unchanged server fields 
   assert.deepEqual(local.modelSelections, { image: "local" });
 });
 
-function tabSession() {
-  const records = new Map<string, string>();
+function tabSession(seed?: Map<string, string>) {
+  const records = new Map(seed);
   return {
     getItem: (key: string) => records.get(key) ?? null,
     setItem: (key: string, value: string) => records.set(key, String(value)),
     removeItem: (key: string) => records.delete(key),
+    snapshot: () => new Map(records),
   };
 }
 
@@ -363,5 +364,71 @@ test("each tab keeps its own chat recovery record for the same conversation", as
     releaseB.resolve();
     await flushB?.catch(() => {});
     restoreSessionStorage(previousSession);
+  }
+});
+
+test("an opener-created tab with copied session storage keeps its own chat recovery record", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  const conversationId = saved.conversationId!;
+  const module = "../../../apps/web/src/backend/chatDrafts.ts";
+  const previousSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const windowA = { name: "opener-tab" };
+  const windowB = { name: "" };
+  const sessionA = tabSession();
+  const sentB = deferred();
+  const releaseB = deferred();
+  t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const init = args[1];
+    assert.equal(JSON.parse(String(init?.body)).draft, "C");
+    sentB.resolve();
+    await releaseB.promise;
+    return Response.json({});
+  });
+  let flushB: Promise<void> | undefined;
+  try {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: windowA });
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionA });
+    const a = await import(`${module}?opener=a-${project}`);
+    const writerA = sessionA.getItem("opendirector.chatDraftWriter.v1");
+    assert.ok(writerA);
+    assert.equal(writerA, "opener-tab");
+    assert.equal(windowA.name, "opener-tab");
+    const copied = sessionA.snapshot();
+    assert.equal(copied.get("opendirector.chatDraftWriter.v1"), writerA);
+    const sessionB = tabSession(copied);
+    Object.defineProperty(globalThis, "window", { configurable: true, value: windowB });
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionB });
+    const b = await import(`${module}?opener=b-${project}`);
+    const writerB = sessionB.getItem("opendirector.chatDraftWriter.v1");
+    assert.ok(writerB);
+    assert.notEqual(writerB, writerA);
+    assert.equal(windowB.name, writerB);
+    a.primeChatDraft(project, saved);
+    b.primeChatDraft(project, saved);
+    b.rememberChat(project, { ...saved, draft: "C" });
+    flushB = b.flushChatDraft(project);
+    await sentB.promise;
+    a.rememberChat(project, { ...saved, draft: "D" });
+    assert.equal([...items.keys()].filter(key => key.includes(project) && key.includes(conversationId)).length, 2);
+    Object.defineProperty(globalThis, "window", { configurable: true, value: windowA });
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionA });
+    const aReloaded = await import(`${module}?opener=a-reload-${project}`);
+    assert.equal(sessionA.getItem("opendirector.chatDraftWriter.v1"), writerA);
+    assert.equal(aReloaded.primeChatDraft(project, saved).draft, "D");
+    Object.defineProperty(globalThis, "window", { configurable: true, value: windowB });
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: sessionB });
+    const bReloaded = await import(`${module}?opener=b-reload-${project}`);
+    assert.equal(sessionB.getItem("opendirector.chatDraftWriter.v1"), writerB);
+    assert.equal(bReloaded.primeChatDraft(project, saved).draft, "C");
+    releaseB.resolve();
+    await flushB;
+  } finally {
+    releaseB.resolve();
+    await flushB?.catch(() => {});
+    restoreSessionStorage(previousSession);
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
   }
 });

@@ -542,14 +542,22 @@ try {
         });
         if (!ownerSession.ok) assert.fail(await ownerSession.text());
         assert.equal((await ownerSession.json()).mode, "edit");
-        ownerTab = await context.newPage();
+        const ownerOpened = context.waitForEvent("page");
+        await staleTab.evaluate(() => { window.open("about:blank", "_blank"); });
+        ownerTab = await ownerOpened;
         ownerTab.setDefaultTimeout(20000);
-        await ownerTab.addInitScript((session) => {
+        await ownerTab.evaluate((session) => {
           sessionStorage.setItem("opendirector.session.v1", session);
         }, replacementSession);
         await ownerTab.goto(`${base}/projects/${writers.id}`);
         await ownerTab.getByText(copy.saved, { exact: true }).waitFor({ state: "attached" });
         await ownerTab.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+        const writerIds = await Promise.all([staleTab, ownerTab].map((page) => page.evaluate(
+          () => sessionStorage.getItem("opendirector.chatDraftWriter.v1"),
+        )));
+        assert.ok(writerIds[0] && writerIds[1], `${locale}: both tabs must have a writer identity`);
+        assert.notEqual(writerIds[0], writerIds[1],
+          `${locale}: an opener-created tab must not reuse its opener's copied writer identity`);
         const ownerEditor = (await assistantEditor(ownerTab)).editor;
         const ownerSave = ownerTab.waitForRequest(r => r.method() === "PUT" && r.postDataJSON()?.draft === ownerDraft);
         await ownerEditor.fill(ownerDraft);
