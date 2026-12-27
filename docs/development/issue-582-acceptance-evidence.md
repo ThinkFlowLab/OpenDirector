@@ -190,6 +190,16 @@ Fake Pi harness receipt:
 
 ## Validation commands and results
 
+Provenance: the 443-test Python run, full `npm test`, `check:i18n`, `lint-imports` and
+`npm run build` below were recorded on an earlier branch commit (`1d1447dfa`, which is not an
+ancestor of the final head; subsequent review-fix commits changed default-window handling and
+added coverage, so the final-head validation is the focused run recorded in the PR body).
+The 124-test focused run was recorded on review-fix head `9b6aad4a7f0ecd59f2505ef98e81347b6f117a55`.
+Contract-regeneration commit `cbab2200813e17c04b95ca200771ad04133ad275` was verified with
+`scripts/generate_contracts.py --check` (`Creation contracts verified`) and
+`tests/python/core/test_creation_contracts.py::test_generated_schemas_are_current_and_distinguish_defaults`
+(`1 passed`). This documentation-only follow-up does not change code or contracts.
+
 ```bash
 PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
   /home/ubuntu/projects/OpenDirector/.venv/bin/python -P -m pytest \
@@ -199,7 +209,8 @@ PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
   tests/test_assistant_queued_context.py tests/python/agent/test_conversation_storage_v3.py \
   tests/python/agent/test_bench_compaction_calibration.py \
   tests/python/providers/test_model_configs.py -m cpu -q --tb=short
-# 443 passed, 10 skipped in 598.14s
+# on 1d1447dfa: 443 passed, 10 skipped in 598.14s
+# on 9b6aad4a7 focused suite: 124 passed in 93.31s
 
 PYTHONPATH=packages/core/src:apps/api/src \
   /home/ubuntu/projects/OpenDirector/.venv/bin/python -P scripts/bench_compaction_calibration.py \
@@ -207,16 +218,24 @@ PYTHONPATH=packages/core/src:apps/api/src \
 # exit 0; validation.valid=true; determinism.runs=3, byteIdentical=true; worktreeDirty=false
 
 npm test
-# 797 passed, 0 failed
+# on 1d1447dfa: 797 passed, 0 failed
 
 npm run check:i18n
-# 5352 keys, 0 problem(s), 169 Chinese source lines (baseline 170)
+# on 1d1447dfa: 5352 keys, 0 problem(s), 169 Chinese source lines (baseline 170)
 
 PYTHONPATH=packages/core/src:apps/api/src /home/ubuntu/projects/OpenDirector/.venv/bin/lint-imports
-# Contracts: 5 kept, 0 broken.
+# on 1d1447dfa: Contracts: 5 kept, 0 broken.
 
 npm run build
-# succeeded (tsc --noEmit + vite build)
+# on 1d1447dfa: succeeded (tsc --noEmit + vite build)
+
+/home/ubuntu/projects/OpenDirector/.venv/bin/python scripts/generate_contracts.py --check
+# on cbab22008: Creation contracts verified
+
+PYTHONPATH=packages/core/src:apps/api/src:tests/support:tests/python/agent \
+  /home/ubuntu/projects/OpenDirector/.venv/bin/python -m pytest \
+  tests/python/core/test_creation_contracts.py::test_generated_schemas_are_current_and_distinguish_defaults -q
+# on cbab22008: 1 passed in 5.58s
 ```
 
 The worktree linked the repository's installed `node_modules` while running the broader suite so
