@@ -301,15 +301,15 @@ def _scan_asset_references(root):
     return result
 
 
-def rebuild_asset_references(directory):
-    root = Path(directory) / 'agent-runs' / 'conversations'
-    asset_map = _scan_asset_references(root)
-    if not (root / 'state.json').is_file():
-        return asset_map
+def _conversation_reference_map(asset_map):
     conversation_map = {}
     for asset_id, cids in asset_map.items():
         for cid in cids:
             conversation_map.setdefault(cid, set()).add(asset_id)
+    return conversation_map
+
+
+def _persist_asset_references(root, asset_map, conversation_map):
     try:
         root.mkdir(parents=True, exist_ok=True)
         with staged_json(root / 'asset-references.json',
@@ -318,6 +318,15 @@ def rebuild_asset_references(directory):
         sync_directory(root)
     except (OSError, ProjectError):
         pass
+
+
+def rebuild_asset_references(directory):
+    root = Path(directory) / 'agent-runs' / 'conversations'
+    asset_map = _scan_asset_references(root)
+    if not (root / 'state.json').is_file():
+        return asset_map
+    conversation_map = _conversation_reference_map(asset_map)
+    _persist_asset_references(root, asset_map, conversation_map)
     return asset_map
 
 
@@ -707,10 +716,9 @@ class ConversationIndex:
         loaded = _read_references_file(self.references_file)
         if loaded is None:
             self._asset_references = _scan_asset_references(self.root)
-            self._conversation_references = {}
-            for asset_id, cids in self._asset_references.items():
-                for cid in cids:
-                    self._conversation_references.setdefault(cid, set()).add(asset_id)
+            self._conversation_references = _conversation_reference_map(self._asset_references)
+            _persist_asset_references(self.root, self._asset_references,
+                                      self._conversation_references)
         else:
             self._asset_references, self._conversation_references = loaded
         self._initialized = True

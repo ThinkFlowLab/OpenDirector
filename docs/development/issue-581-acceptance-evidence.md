@@ -53,6 +53,11 @@ assertions live in [test_assistant_queued_context.py](../../tests/test_assistant
 runtime input regressions cover delta resume past four turns, persisted-summary revision after
 reload and real NativeRuntime dispatch in [test_assistant_conversations.py](../../tests/python/agent/test_assistant_conversations.py)
 and [test_native_runtime.py](../../tests/python/agent/test_native_runtime.py).
+Storage regressions cover append-only summary checkpoints, transactional projection
+save/replace/remove/reopen, missing-projection rebuild once on index load and locked publication
+query across live and archived streams, uninitialized-store safety, empty-filter semantics, and
+concurrent usage beside chat writes in
+[test_conversation_storage_v3.py](../../tests/python/agent/test_conversation_storage_v3.py).
 
 ## Browser evidence
 

@@ -1525,6 +1525,41 @@ def test_missing_asset_reference_projection_rebuilds_once_under_lock(project_env
     assert len(calls) == 1
 
 
+def test_missing_asset_reference_projection_rebuilds_once_on_index_load(project_env, monkeypatch):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    store = store_for(directory, pid)
+    cid = store.active
+    asset_id = str(uuid4())
+    message = user_message('live reference')
+    message['assets'] = [{'id': asset_id}]
+    store.save({'conversationId': cid, 'messages': [message]})
+    archived = str(uuid4())
+    archived_store = store_for(directory, pid, client_id='client-b')
+    archived_message = user_message('archived reference')
+    archived_message['assets'] = [{'id': asset_id}]
+    archived_store.save({'conversationId': archived, 'messages': [archived_message]}, activate=True)
+    assert Conversations(projects).delete(pid, UUID(archived), session)['activeId'] == cid
+    assert (store.archive_dir / archived / 'stream.jsonl').is_file()
+    projection = store.references_file
+    projection.unlink()
+    calls = []
+    original = disk_store._scan_asset_references
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
+    reopened = store_for(directory, pid)
+    assert reopened.asset_references([asset_id]) == {asset_id: {cid, archived}}
+    assert projection.is_file()
+    assert len(calls) == 1
+    reopened_again = store_for(directory, pid)
+    assert reopened_again.asset_references([asset_id]) == {asset_id: {cid, archived}}
+    assert len(calls) == 1
+
+
 def test_asset_reference_projection_does_not_corrupt_uninitialized_store(project_env):
     projects, pid, session = project_env
     directory, _ = projects._published_manifest(pid)
