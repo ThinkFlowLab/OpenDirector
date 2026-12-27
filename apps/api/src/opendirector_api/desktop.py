@@ -157,7 +157,7 @@ async def serve(preferred_port: int | None = None, migration_token: str | None =
             app = create_app(desktop_updates=desktop_updates)
         else:
             store = LocalProjects(data_root(), Path(projects_root) if projects_root is not None else None)
-            app = create_app(store, desktop_updates=desktop_updates)
+            app = create_app(store=store, desktop_updates=desktop_updates)
         store = app.state.project_store
     legacy = legacy_workspace() if store else None
     migration = DesktopMigration(store.repository, legacy, migration_token, projects_root=store.root) if store else None
