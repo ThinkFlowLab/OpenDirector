@@ -93,11 +93,14 @@ def reference_upload(data, mime, name):
     return name + '.' + suffix, data, mime
 
 
+_MISSING_SOURCE = re.compile(r"continue_from video '[^']*' is unknown\b")
+
+
 def _missing_latents(value):
     error = value.get('error') if isinstance(value, dict) else None
     message = (error or {}).get('message') if isinstance(error, dict) else (value or {}).get('detail') if isinstance(value, dict) else None
     return (isinstance(message, str) and 'continue_from' in message
-            and ('cached latents' in message or 'is unknown or has not completed' in message))
+            and ('cached latents' in message or _MISSING_SOURCE.search(message) is not None))
 
 
 def _continuation_failure(stage):
