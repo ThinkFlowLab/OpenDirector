@@ -509,6 +509,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                                  model_options=model_options(value), append_only=value.appendOnly,
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
                                  next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                                 context_window_tokens=value.contextWindowTokens,
+                                 output_reserve_tokens=value.outputReserveTokens,
                                  storage=value.storage.model_dump() if value.storage is not None else None)
 
     @app.post('/api/model-configs/connect-tool', response_model=ModelConfigPublic)
