@@ -708,7 +708,13 @@ try {
             writes++;
             return route.continue();
           });
-          await renameNode(stalePage, "Handoff node", olderTitle);
+          const failRename = async (current, next) => {
+            const rejected = stalePage.waitForResponse(r => r.url().endsWith(`/${staleBackup.id}/commands`) &&
+              r.request().postData()?.includes(next) && r.status() === 503);
+            await renameNode(stalePage, current, next);
+            await rejected;
+          };
+          await failRename("Handoff node", olderTitle);
           await until(() => canvasDraftBackup(stalePage),
             value => value.includes(olderTitle) && value.includes('"stale":false'),
             `${locale}: the earlier canvas backup must be stored before the quota failure`);
@@ -722,7 +728,7 @@ try {
               return original.call(this, key, value);
             };
           }, blockMarker ? null : newerTitle);
-          await renameNode(stalePage, olderTitle, newerTitle);
+          await failRename(olderTitle, newerTitle);
           await stalePage.locator(".cw-toast").filter({ hasText: copy.canvasStorageFailed }).waitFor();
           const keptBackup = await canvasDraftBackup(stalePage);
           assert.ok(keptBackup.includes(olderTitle), `${locale}: the earlier canvas backup must remain stored`);
