@@ -223,6 +223,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - The subject-library and video-review checks in Nightly run 45572808123 reached their persisted-state assertions before the lazy previews were ready. After fitting the canvas, wait for the target image to load or the video to load metadata, then verify the dimensions or duration. [Nightly run 45572808123](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/45572808123/job/139063347523)
 - [Nightly run 46322961844](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/46322961844/job/141535114491) reached a subject image fingerprint check after the element mounted but before its source was ready. Wait for a nonempty source and decode before reading bytes. The same run's history dialog test intercepted a save on a clean canvas. Make a real edit before testing the pending or failed save states, since the save queue skips unchanged content.
 
+## One-shot Playwright routes can orphan module requests across a reload
+
+- **Trigger:** A browser test registers `page.route(..., { times: 1 })`, delays the matched request with `waitForTimeout`, and reloads a Vite page while the page fetches its module graph.
+- **Evidence:** Issue #1417 (`welcome_draft_preview.mjs` `checkLateRelease`) timed out 3/20 reloads on Playwright 1.58.2 Chromium 145 headless shell. CDP network events showed individual Vite module requests (for example `NodeInfoButton.tsx` and `ProjectSelector.tsx`) staying pending with no response while the one-shot route was removed, which Playwright's `page.on("request")` did not report; Vite logged no transform error and React `Suspense` stayed on the loading fallback. Removing interception or delaying `fetch("/open-canvas")` through `addInitScript` passed 25/25 runs, while the system Chromium 156 did not reproduce the failure.
+- **Check:** Delay the target application fetch from an init script instead of using a one-shot Playwright route across reload, and assert that the delay ran. When a module graph times out, include CDP pending network requests and browser-visible Vite errors in the failure diagnostics.
+
 ## Keyboard picker tests need an established event subscription
 
 - **Trigger:** A test starts `waitForEvent("filechooser")` alongside an immediate keyboard activation.
