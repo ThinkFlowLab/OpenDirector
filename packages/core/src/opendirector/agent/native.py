@@ -272,7 +272,7 @@ EVENT_TYPES = {
            'message_start', 'message_update', 'message_end', 'tool_execution_start',
            'tool_execution_update', 'tool_execution_end', 'compaction_start',
            'compaction_end', 'compaction', 'auto_retry_start', 'auto_retry_end'},
-    'antigravity': {'init', 'step_update', 'result', 'error'},
+    'antigravity': {'init', 'step_update', 'result', 'error', 'compact', 'compaction'},
 }
 
 

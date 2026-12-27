@@ -13,7 +13,7 @@ import pytest
 from opendirector.agent import compaction
 from opendirector.agent import context_selector
 from opendirector.agent import native
-from opendirector.agent.context import RunContext, context_digest
+from opendirector.agent.context import RunContext, context_digest, text_digest
 from opendirector.agent.context_selector import SUMMARY_SECTIONS, select_context
 from opendirector.agent.model_gateway import ModelGateway
 from opendirector.agent.tools import runtime_instructions
@@ -834,6 +834,16 @@ HARNESS_COMPACTION_FIXTURES = [
         'deepseek.compaction_update',
         False,
     ),
+    (
+        'antigravity',
+        [
+            {'event': 'compact', 'id': 'agy-compact-1', 'reason': 'context_window'},
+            {'event': 'compaction', 'id': 'agy-compact-1', 'reason': 'context_window'},
+        ],
+        1,
+        'antigravity.compaction',
+        True,
+    ),
 ]
 
 
@@ -1249,6 +1259,62 @@ def test_native_opencode_compaction_events_runtime_path_and_trace(tmp_path, monk
                    for record in records)
 
 
+ANTIGRAVITY_COMPACTION_CLI = r'''import json, os, sys
+sys.stdin.read()
+def emit(value):
+    print(json.dumps(value), flush=True)
+emit({'event': 'init', 'conversation_id': 'agy-compact-session',
+      'init': {'cwd': os.getcwd(), 'tools': []}})
+emit({'event': 'compact', 'id': 'agy-compact-1', 'reason': 'context_window'})
+emit({'event': 'compaction', 'id': 'agy-compact-1', 'reason': 'context_window'})
+emit({'event': 'result', 'result': {'conversation_id': 'agy-compact-session',
+      'status': 'SUCCESS', 'response': 'ok', 'num_turns': 1}})
+'''
+
+
+def test_native_antigravity_compaction_runtime_path_and_trace(tmp_path, monkeypatch):
+    binary = python_cli(tmp_path / 'agy', ANTIGRAVITY_COMPACTION_CLI)
+    monkeypatch.setattr('opendirector.agent.native.executable', lambda _: str(binary))
+    monkeypatch.setattr('opendirector.agent.catalog.executable', lambda _: str(binary))
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    directory = tmp_path / 'project'
+    run = RunContext(
+        runtime='antigravity', project_id=uuid4(), turn_id=uuid4(), session='s',
+        directory=directory, config=None, messages=[{'role': 'user', 'content': 'hi'}],
+        selected_skills=[], conversation_id=uuid4(), runtime_model='test-model', thinking='auto',
+        session_fingerprint={'turnCount': 1}, resume_fingerprint={'turnCount': 1})
+
+    async def collect():
+        events = []
+        async with aclosing(AgentRuntimes(None, None, None).stream(run)) as stream:
+            async for event in stream:
+                events.append(event)
+        return events
+
+    events = asyncio.run(collect())
+    assert any(event.get('type') == 'delta' and event['text'] == 'ok' for event in events)
+    assert [event['type'] for event in run.compaction_events] == [
+        'compaction', 'session.rebuild', 'compaction']
+    assert run.compaction_events[0]['source'] == 'harness'
+    assert run.compaction_events[0]['counted'] is True
+    assert run.compaction_events[0]['evidence']['kind'] == 'antigravity.compaction'
+    assert run.compaction_events[2]['counted'] is False
+    assert not (run.native_session_path() / 'session.json').exists()
+    trace = next(directory.glob(
+        f'agent-runs/{run.turn_id}.antigravity.jsonl')).read_text().splitlines()
+    records = [json.loads(line) for line in trace]
+    assert sum(1 for record in records
+               if record.get('native', {}).get('event') in {'compact', 'compaction'}) == 2
+    assert sum(1 for record in records if record.get('type') == 'compaction'
+               and record.get('source') == 'harness') == 2
+    assert sum(1 for record in records if record.get('type') == 'session.rebuild') == 1
+    assert not any(record.get('native', {}).get('type') == 'diagnostic'
+                   for record in records)
+
+
 async def empty_skills(*args):
     return []
 
@@ -1597,10 +1663,13 @@ def test_api_summary_failure_records_post_rollback_context_fingerprint(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
     fingerprints = []
     captured = []
+    resumed = []
 
     async def stream(self, run):
         captured.append(run)
         fingerprints.append((run.context_fingerprint, len(run.messages)))
+        saved_session = run.native_session({})
+        resumed.append((saved_session, run.resume_messages(saved_session)))
         run.save_native_session('native-rollback-fingerprint', {})
         yield {'type': 'delta', 'text': 'ok'}
 
@@ -1623,7 +1692,20 @@ def test_api_summary_failure_records_post_rollback_context_fingerprint(
     assert len(failures) == 1
     assert captured[-1].rebuild_native_context is False
     assert fingerprints[-1][0] == context_digest(captured[-1].messages)
+    fallback_summary = next(
+        item['content'] for item in captured[-1].messages
+        if 'omitted after summary failure' in str(item.get('content') or ''))
+    assert captured[-1].context_summary == fallback_summary
+    saved_before, resume_messages = resumed[-1]
+    assert saved_before is not None
+    assert saved_before['resumeMode'] == 'delta'
+    assert any(item.get('content') == fallback_summary for item in resume_messages)
+    assert not any('Rolling summary checkpoint:' in str(item.get('content') or '')
+                   for item in resume_messages)
+    budget = timing['summary']['contextBudget']
+    assert budget['totalBytes'] == budget['bytes'] + budget['systemBytes']
     saved = json.loads((captured[-1].native_session_path() / 'session.json').read_text())
+    assert saved['summaryDigest'] == text_digest(fallback_summary)
     assert saved['contextFingerprint'] == context_digest(captured[-1].messages)
     assert saved['messages'] == len(captured[-1].messages) + 1
     assert fingerprints[-1][1] == len(captured[-1].messages)

@@ -1970,6 +1970,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     nested_compaction['events'] = [dict(event) for event in snapshot_events]
                 omitted = int(selection.stats.get('summaryTurns') or 0)
                 summary_bytes = 0
+                summary_message = None
                 old_summary_tombstones = 0
                 for index, item in enumerate(context):
                     if (item.get('role') == 'system'
@@ -1981,6 +1982,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                             label = 'turn' if omitted == 1 else 'turns'
                             item['content'] = (
                                 f'Earlier {omitted} {label} omitted after summary failure.')
+                            summary_message = item['content']
                             summary_bytes = len(json.dumps(item, ensure_ascii=False).encode('utf-8'))
                         else:
                             del context[index]
@@ -1988,6 +1990,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 estimate = estimate_context(context)
                 selection.stats['bytes'] = estimate.bytes
                 selection.stats['tokensEstimate'] = estimate.tokens
+                selection.stats['totalBytes'] = (
+                    estimate.bytes + int(selection.stats.get('systemBytes') or 0))
                 selection.stats['summaryTurns'] = 0
                 selection.stats['tombstones'] = max(
                     0, int(selection.stats.get('tombstones') or 0) - old_summary_tombstones)
@@ -2013,7 +2017,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         entry['share'] = share
                         entry['ratio'] = share
                 context_fingerprint = stable_context_digest(context, preferences)
-                selection = replace(selection, context_fingerprint=context_fingerprint)
+                selection = replace(
+                    selection, context_fingerprint=context_fingerprint,
+                    summary_message=summary_message)
 
             if selection.summary_changed and selection.summary and chain.conversation_id:
                 problem = compaction.summary_problem(selection.summary)
