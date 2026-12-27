@@ -54,19 +54,24 @@ async function checkLateRelease(locale) {
     assert.equal(await mode(original), "edit");
     assert.equal(await mode(await session(page)), "preview");
 
-    let delayOpen = true;
-    const delayOpenOnce = async route => {
-      if (!delayOpen) return route.continue();
-      delayOpen = false;
-      await owner.waitForTimeout(300);
-      await route.continue();
-    };
-    await owner.route("**/open-canvas", delayOpenOnce);
+    await owner.addInitScript(() => {
+      window.__openCanvasDelayCount = 0;
+      const nativeFetch = window.fetch;
+      window.fetch = async (...args) => {
+        const input = args[0];
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/open-canvas")) {
+          window.__openCanvasDelayCount += 1;
+          await new Promise(resolve => setTimeout(resolve, 300));
+        }
+        return nativeFetch(...args);
+      };
+    });
     const reopened = owner.waitForResponse(response => response.url().endsWith(path + "/open-canvas"));
     await owner.reload();
     const reopenedResponse = await reopened;
     assert.equal((await reopenedResponse.json()).editing.mode, "edit");
-    await owner.unroute("**/open-canvas", delayOpenOnce);
+    assert.equal(await owner.evaluate(() => window.__openCanvasDelayCount), 1);
     await owner.locator('[data-edit-mode="edit"]').waitFor();
     assert.equal(await mode(await session(page)), "preview");
     assert.deepEqual(claims, []);
