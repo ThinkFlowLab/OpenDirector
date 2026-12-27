@@ -1525,7 +1525,7 @@ def test_missing_asset_reference_projection_rebuilds_once_under_lock(project_env
     assert len(calls) == 1
 
 
-def test_missing_asset_reference_projection_rebuilds_once_on_index_load(project_env, monkeypatch):
+def test_missing_asset_reference_projection_loads_in_memory_and_publishes_on_save(project_env, monkeypatch):
     projects, pid, session = project_env
     directory, _ = projects._published_manifest(pid)
     store = store_for(directory, pid)
@@ -1553,11 +1553,51 @@ def test_missing_asset_reference_projection_rebuilds_once_on_index_load(project_
     monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
     reopened = store_for(directory, pid)
     assert reopened.asset_references([asset_id]) == {asset_id: {cid, archived}}
-    assert projection.is_file()
+    assert not projection.exists()
     assert len(calls) == 1
     reopened_again = store_for(directory, pid)
     assert reopened_again.asset_references([asset_id]) == {asset_id: {cid, archived}}
-    assert len(calls) == 1
+    assert not projection.exists()
+    assert len(calls) == 2
+    reopened_again.save()
+    assert projection.is_file()
+    assert len(calls) == 2
+    final = store_for(directory, pid)
+    assert final.asset_references([asset_id]) == {asset_id: {cid, archived}}
+    assert len(calls) == 2
+
+
+def test_missing_asset_reference_projection_rejected_save_leaves_store_unchanged(project_env):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    store = store_for(directory, pid)
+    cid = store.active
+    asset_id = str(uuid4())
+    message = user_message('existing reference')
+    message['assets'] = [{'id': asset_id}]
+    store.save({'conversationId': cid, 'messages': [message]})
+    store.references_file.unlink()
+    before = {path.relative_to(store.root): path.read_bytes()
+              for path in store.root.rglob('*') if path.is_file()}
+    reopened = store_for(directory, pid)
+
+    class RejectGuard:
+        def __enter__(self):
+            raise ProjectError('会话已过期。', 409, code='session_expired')
+
+        def __exit__(self, *args):
+            return False
+
+    with pytest.raises(ProjectError) as exc:
+        reopened.save(publish_guard=RejectGuard())
+    assert exc.value.code == 'session_expired'
+    after = {path.relative_to(reopened.root): path.read_bytes()
+             for path in reopened.root.rglob('*') if path.is_file()}
+    assert after == before
+    assert not reopened.references_file.exists()
+    reopened.save()
+    assert reopened.references_file.is_file()
+    assert store_for(directory, pid).asset_references([asset_id]) == {asset_id: {cid}}
 
 
 def test_asset_reference_projection_does_not_corrupt_uninitialized_store(project_env):

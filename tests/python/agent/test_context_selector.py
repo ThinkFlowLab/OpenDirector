@@ -444,7 +444,9 @@ def test_budget_compresses_the_rolling_summary_before_failing(tmp_path):
             prior_summaries=[prior],
         )
     failure = caught.value
-    assert failure.code == 'context_budget_exceeded'
+    assert failure.code == 'context_budget_overhead_exceeded'
+    assert '提高请求预算' in str(failure)
+    assert '精简当前消息' not in str(failure)
     assert failure.stats['strategy'] == 'budget_exceeded'
     assert failure.stats['layers']['current']['tokens'] > 0
     assert failure.stats['layerOrder'] == list(LAYER_ORDER)

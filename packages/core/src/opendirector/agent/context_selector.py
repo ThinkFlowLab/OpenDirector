@@ -13,9 +13,9 @@ from pydantic import ValidationError
 from opendirector.agent.context import context_digest
 from opendirector.agent.budget import (
     ContextBudgetError,
+    budget_error_message,
     context_budget_bytes,
     estimate_context,
-    format_bytes,
     omitted_note,
 )
 from opendirector.agent.references import TurnReference
@@ -1010,6 +1010,4 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
         'summaryRef': None,
         'tombstones': len(current_tombstones),
     }
-    raise ContextBudgetError(
-        f'本轮上下文约 {format_bytes(total_bytes)}，超过请求预算 {format_bytes(limit)}。'
-        '请先精简当前消息，或移除部分附件或引用；也可新建对话或清理已归档对话后重试。', stats)
+    raise ContextBudgetError(budget_error_message(stats), stats)

@@ -2444,6 +2444,10 @@ def test_context_budget_returns_a_diagnosable_error(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     with pytest.MonkeyPatch.context() as monkeypatch:
         with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_context_budget_overhead_error_is_localized(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
             check_context_budget_drops_old_turns_before_streaming(assistant, monkeypatch, tmp_path)
     tmp_path = tmp_path_factory.mktemp('case')
     with pytest.MonkeyPatch.context() as monkeypatch:
@@ -2483,6 +2487,20 @@ def check_context_budget_error_is_localized_in_english(assistant, monkeypatch):
     assert 'Shorten the current message' in reply['error']
     assert 'start a new conversation' in reply['error']
     assert 'clear archived conversations' in reply['error']
+    assert contexts == []
+
+
+def check_context_budget_overhead_error_is_localized(assistant, monkeypatch):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '100')
+    cid = client.get(path).json()['conversationId']
+    events = frames(send(client, path, cid, 'brief', headers={'Accept-Language': 'en-US'}))
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_overhead_exceeded'
+    assert 'request budget' in reply['error']
+    assert 'Increase the request budget' in reply['error']
+    assert 'Shorten the current message' not in reply['error']
     assert contexts == []
 
 

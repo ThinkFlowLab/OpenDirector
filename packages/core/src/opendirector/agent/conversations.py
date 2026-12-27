@@ -717,8 +717,6 @@ class ConversationIndex:
         if loaded is None:
             self._asset_references = _scan_asset_references(self.root)
             self._conversation_references = _conversation_reference_map(self._asset_references)
-            _persist_asset_references(self.root, self._asset_references,
-                                      self._conversation_references)
         else:
             self._asset_references, self._conversation_references = loaded
         self._initialized = True
