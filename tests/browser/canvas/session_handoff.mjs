@@ -651,10 +651,14 @@ try {
           writes.push(route.request().postDataJSON().draft);
           return route.continue();
         });
-        const rejected = chatPage.waitForResponse(r => r.url().endsWith(path + "/draft") &&
-          r.request().postDataJSON()?.draft === earlier && r.status() === 503);
-        await chatEditor.fill(earlier);
-        await rejected;
+        const failSave = async text => {
+          const rejected = chatPage.waitForResponse(r => r.url().endsWith(path + "/draft") &&
+            r.request().postDataJSON()?.draft === text && r.status() === 503);
+          await chatEditor.fill(text);
+          await rejected;
+          assert.equal(await readLine(), saved);
+        };
+        await failSave(earlier);
         await chatPage.evaluate(() => {
           const original = Storage.prototype.setItem;
           Storage.prototype.setItem = function(key, value) {
@@ -663,7 +667,7 @@ try {
             return original.call(this, key, value);
           };
         });
-        await chatEditor.fill(latest);
+        await failSave(latest);
         await chatPage.locator("[data-chat-draft-storage-error]").waitFor();
         chatPage.on("request", r => { if (r.isNavigationRequest()) offline = false; });
         await chatPage.reload();
