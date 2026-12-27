@@ -27,7 +27,11 @@ def test_deploy_writes_official_only_download_policy_before_startup(tmp_path, mo
     workspace = tmp_path / '工程 data'
     observed = []
 
-    def exercise(captured, weights, received):
+    def exercise(captured, weights, received, expected_arch, browser_env):
+        assert expected_arch == 'x64'
+        assert os.environ['HOME'] == str(tmp_path)
+        assert os.environ['OPENDIRECTOR_ROOT'] == str(captured)
+        assert isinstance(browser_env, dict)
         policy_path = captured / '.opendirector' / 'local-inference' / 'download-sources.toml'
         assert policy_path.read_text(encoding='utf-8') == '[policy]\nmode = "official-only"\n'
         config_dir = local_download_sources.config_root()
@@ -50,11 +54,11 @@ def test_deploy_writes_official_only_download_policy_before_startup(tmp_path, mo
         observed.append(policy_path)
 
     monkeypatch.setattr(module, 'exercise', exercise)
-    module.deploy(tmp_path, tmp_path / 'OpenDirector.exe')
+    module.deploy(tmp_path, tmp_path / 'OpenDirector.exe', 'x64')
     assert observed == [workspace / '.opendirector' / 'local-inference' / 'download-sources.toml']
 
 
-def test_cleanup_permission_error_does_not_mask_deploy_timeout(monkeypatch):
+def test_cleanup_permission_error_does_not_mask_deploy_timeout(tmp_path, monkeypatch):
     module = load_smoke_moss()
     modes = []
     steps = []
@@ -64,7 +68,7 @@ def test_cleanup_permission_error_does_not_mask_deploy_timeout(monkeypatch):
             modes.append(ignore_cleanup_errors)
 
         def __enter__(self):
-            return '/tmp/smoke-root'
+            return str(tmp_path)
 
         def __exit__(self, exc_type, exc, tb):
             if not modes[-1]:
@@ -73,7 +77,8 @@ def test_cleanup_permission_error_does_not_mask_deploy_timeout(monkeypatch):
     def quit_install(root):
         steps.append('quit')
 
-    def timeout_deploy(root, desktop):
+    def timeout_deploy(root, desktop, expected_arch):
+        assert expected_arch == 'x64'
         steps.append('deploy')
         raise subprocess.TimeoutExpired(['node', 'smoke-moss.mjs'], 960)
 
@@ -81,7 +86,7 @@ def test_cleanup_permission_error_does_not_mask_deploy_timeout(monkeypatch):
     monkeypatch.setattr(module, 'quit_during_install', quit_install)
     monkeypatch.setattr(module, 'deploy', timeout_deploy)
     with pytest.raises(subprocess.TimeoutExpired):
-        module.main(Path('/desktop'))
+        module.main(Path('/desktop'), 'x64')
     assert modes == [True, True]
     assert steps == ['quit', 'deploy']
 
@@ -95,6 +100,7 @@ def test_exercise_timeout_prints_download_diagnostics(tmp_path, monkeypatch, cap
         source=tmp_path / 'missing-source',
         python=tmp_path / 'missing-python',
         state=tmp_path / 'state.json',
+        models=(workspace.parent / 'weights' / 'hub').resolve(),
         portable=tmp_path / 'runtime' / 'portable-test',
         logs=tmp_path / 'logs',
     )
@@ -124,7 +130,7 @@ def test_exercise_timeout_prints_download_diagnostics(tmp_path, monkeypatch, cap
     monkeypatch.setattr(module.uvicorn, 'Server', lambda config: server)
     monkeypatch.setattr(module.subprocess, 'run', timeout)
     with pytest.raises(subprocess.TimeoutExpired):
-        module.exercise(workspace, (), [])
+        module.exercise(workspace, (), [], 'x64', {})
     output = capsys.readouterr().out
     assert 'source=gh-proxy.com' in output
     assert 'artifact=ComfyUI_windows_portable_nvidia.7z' in output
@@ -208,6 +214,7 @@ def test_exercise_timeout_preserves_original_error_when_diagnostics_fail(tmp_pat
         source=tmp_path / 'missing-source',
         python=tmp_path / 'missing-python',
         state=tmp_path / 'state.json',
+        models=(workspace.parent / 'weights' / 'hub').resolve(),
         portable=tmp_path / 'runtime' / 'portable-test',
         logs=tmp_path / 'logs',
     )
@@ -232,7 +239,7 @@ def test_exercise_timeout_preserves_original_error_when_diagnostics_fail(tmp_pat
     monkeypatch.setattr(module.subprocess, 'run', timeout)
     monkeypatch.setattr(module, 'failure_diagnostics', broken_diagnostics)
     with pytest.raises(subprocess.TimeoutExpired):
-        module.exercise(workspace, (), [])
+        module.exercise(workspace, (), [], 'x64', {})
     output = capsys.readouterr().out
     assert 'Download diagnostics unavailable' in output
     assert 'supervisor log tail' in output
@@ -250,6 +257,7 @@ def test_exercise_preserves_official_only_download_policy(tmp_path, monkeypatch)
         source=tmp_path / 'missing-source',
         python=tmp_path / 'missing-python',
         state=tmp_path / 'state.json',
+        models=(workspace.parent / 'weights' / 'hub').resolve(),
         portable=tmp_path / 'runtime' / 'portable-test',
         logs=tmp_path / 'logs',
     )
@@ -270,7 +278,7 @@ def test_exercise_preserves_official_only_download_policy(tmp_path, monkeypatch)
     monkeypatch.setattr(module.uvicorn, 'Server', lambda config: server)
     monkeypatch.setattr(module.subprocess, 'run', timeout)
     with pytest.raises(subprocess.TimeoutExpired):
-        module.exercise(workspace, (), [])
+        module.exercise(workspace, (), [], 'x64', {})
     assert policy_path.read_text(encoding='utf-8') == '[policy]\nmode = "official-only"\n'
     policy = local_download_sources.policy_for(layout.root.parent)
     assert policy.mode == 'official-only'
