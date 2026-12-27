@@ -405,10 +405,21 @@ def test_session_mismatch_terminates_tree_and_preserves_diagnostics(tmp_path, mo
     with pytest.raises(ProjectError, match='会话 ID') as error:
         collect(context)
     assert time.monotonic() - started < 5
+    assert error.value.code == 'agent_cli_session_mismatch'
     message = str(error.value)
     assert 'pi-session-1' in message and 'unexpected-session' in message
     assert 'pi mismatch diagnostic [redacted]' in message
     assert 'top-secret-key' not in message
+    from opendirector_api.localization import localized_error_for_language
+    assert localized_error_for_language(
+        'zh-CN', chinese=message, status=error.value.status, code=error.value.code,
+    ) == message
+    english = localized_error_for_language(
+        'en-US', chinese=message, status=error.value.status, code=error.value.code,
+    )
+    assert 'pi-session-1' in english and 'unexpected-session' in english
+    assert 'pi mismatch diagnostic [redacted]' in english
+    assert all(label not in english for label in ('期望', '实际', 'CLI 输出'))
     assert json.loads(saved.read_text(encoding='utf-8')) == previous
     trace = next(directory.rglob('*.pi.jsonl')).read_text(encoding='utf-8')
     assert trace.strip()
@@ -426,6 +437,25 @@ def test_session_mismatch_terminates_tree_and_preserves_diagnostics(tmp_path, mo
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.05)
+
+
+def test_pi_session_mismatch_error_is_localized_in_both_languages():
+    from opendirector_api.localization import localized_error_for_language
+
+    chinese = 'Harness 返回了不同的会话 ID。期望：expected-id，实际：actual-id。 CLI 输出：stderr detail'
+    code = 'agent_cli_session_mismatch'
+    assert localized_error_for_language(
+        'zh-CN', chinese=chinese, status=502, code=code,
+    ) == chinese
+    english = localized_error_for_language('en-US', chinese=chinese, status=502, code=code)
+    assert 'different session ID' in english
+    assert 'expected-id' in english and 'actual-id' in english
+    assert 'stderr detail' in english
+    assert '期望' not in english and '实际' not in english and 'CLI 输出' not in english
+    no_detail = 'Harness 返回了不同的会话 ID。期望：expected-id，实际：actual-id。'
+    translated = localized_error_for_language('en-US', chinese=no_detail, status=502, code=code)
+    assert 'expected-id' in translated and 'actual-id' in translated
+    assert 'CLI output' not in translated
 
 
 def test_windows_tree_cleanup_timeout_and_failed_signal_do_not_kill_wrapper(monkeypatch):

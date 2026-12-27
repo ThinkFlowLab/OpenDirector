@@ -727,7 +727,7 @@ class NativeRuntime:
                                                f'实际：{reported_session}。')
                                     if detail:
                                         message += f' CLI 输出：{detail}'
-                                    raise ProjectError(message, 502)
+                                    raise ProjectError(message, 502, code='agent_cli_session_mismatch')
                                 await queue.put({'native': raw})
                                 if hasattr(gateway, 'attempted_after_waiting') and gateway.attempted_after_waiting.is_set():
                                     terminated_for_waiting = True
