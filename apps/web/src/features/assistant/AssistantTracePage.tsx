@@ -8,7 +8,7 @@ import { turnTiming, TURN_STATUS_KEYS } from "./turnTiming.ts";
 import { initialTurn, runtimeName, traceRuntime, traceSources, type ConversationTurn } from "./traceTurns.ts";
 
 import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
-import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
+import TraceEvidence from "./TraceEvidence.tsx";
 import { EMPTY_TURN_AUDIT, hasTurnAudit, readTurnAudit, type TurnAudit } from "./traceAudit.ts";
 import TraceAudit from "./TraceAudit.tsx";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
@@ -205,28 +205,6 @@ const TraceEntries = memo(function TraceEntries({ traces, rawModel }: {
   });
 });
 
-function TraceJobs({ jobs }: { jobs: TurnJob[] }) {
-  const t = useT();
-  return (
-    <section className="cw-trace-jobs" aria-label={t("trace.jobs.title")}>
-      <h2>{t("trace.jobs.title")}</h2>
-      {jobs.map((job) => {
-        const view = turnJobView(job, t);
-        return (
-          <div key={view.key} className="cw-trace-row cw-trace-job">
-            <span className={`cw-trace-badge is-job-${view.status}`}>{view.statusText}</span>
-            <span className="cw-trace-preview">
-              <code>{job.jobId}</code>
-              {[view.assetText, view.adoptedText, view.cancelText, view.errorText]
-                .filter(Boolean).map((text) => ` · ${text}`).join("")}
-            </span>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 function TurnTrace({ project, turn, runtime, traceEngine, live }: {
   project: string; turn: string; runtime: string; traceEngine?: "pi"; live: boolean;
 }) {
@@ -238,7 +216,6 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
   const rawModel = hasModel && showModel;
   const [status, setStatus] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(live);
-  const [jobs, setJobs] = useState<TurnJob[]>([]);
   const [audit, setAudit] = useState<TurnAudit>(EMPTY_TURN_AUDIT);
   const t = useT();
 
@@ -256,7 +233,6 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
     }).catch(() => {});
     setStatus(null);
     setTraces([]);
-    setJobs([]);
     setAudit(EMPTY_TURN_AUDIT);
     let timer: number | undefined;
     let polling = live;
@@ -282,15 +258,8 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           delay = 0;
           return;
         }
-        const [nextJobs, nextAudit] = await Promise.all([
-          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
-            .then(readTurnJobs, () => null),
-          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/audit`, options)
-            .then(readTurnAudit, () => null),
-        ]);
-        if (!controller.signal.aborted && nextJobs) {
-          setJobs((previous) => JSON.stringify(previous) === JSON.stringify(nextJobs) ? previous : nextJobs);
-        }
+        const nextAudit = await fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/audit`, options)
+          .then(readTurnAudit, () => null);
         if (!controller.signal.aborted && nextAudit) {
           setAudit((previous) => JSON.stringify(previous) === JSON.stringify(nextAudit) ? previous : nextAudit);
         }
@@ -331,7 +300,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           t("trace.loadFailed")}</p>
       )}
       {hasTurnAudit(audit) && <TraceAudit audit={audit} />}
-      {jobs.length > 0 && <TraceJobs jobs={jobs} />}
+      <TraceEvidence key={`${project}:${turn}`} project={project} turn={turn} live={live} />
     </>
   );
 }

@@ -243,6 +243,16 @@ English summary: the trace page lists every executed turn of a conversation, exp
 
 The trace viewer reads append-only log bytes from `GET .../traces/{turn_id}/{source}?cursor=…`. An empty cursor starts at the beginning, and each response returns the next cursor and at most 512 KiB. The browser carries incomplete UTF-8 and JSONL records across responses and merges updates to the same message or tool call. It stops polling after the turn ends and the remaining bytes have been read. The same route serves the original file when the cursor is omitted.
 
+### 执行证据 / Execution evidence
+
+展开轮次后，Trace 单独请求 `GET /api/creation/projects/{project_id}/assistant/turns/{turn_id}/evidence`。按命令列出已提交回执、全部关联 Job、结果版本和当前选择。已保存的工具回执和计划记录可以证明跨轮引用，Job 保留原始轮次。带轮次来源的 Agent 文本素材可以通过创建事件核对。未保存的操作可能无法枚举，因此覆盖范围始终标记为部分。空列表、查询失败、证据冲突和提交未知都不能作为重发依据。
+
+The evidence endpoint observes an existing published head without running journal recovery, Plan reconciliation, conversation migration or provider work. Pending project publication or a moving head causes a conflict response. Missing or inconsistent optional sources leave a gap alongside verified rows. Trace refreshes live or pending Jobs independently of the log cursor. A manual refresh only reissues this query. These guarantees apply to the evidence request, not startup or other Trace routes. The original Jobs endpoint and archive format are unchanged.
+
+查询只回显规范的 CLI 操作 UUID，普通工具调用 ID 仅用于内部关联。尚未派发的 Plan 预留不能证明本轮执行。不同文件不构成原子快照，展示结果仅供核对。当前保护上限为提交目录 4,096 项或 256 MiB。超过上限或历史不可读时，只返回可信当前快照中属于该轮的 Job，并标明历史对账不可用，不推断命令或回执。单个 Plan、会话索引或消息流超过 16 MiB 时仅标记该来源不可用。
+
+Only canonical CLI operation IDs are echoed. A reserved Plan entry alone cannot prove dispatch. The read is observational across files. When the commit directory exceeds 4,096 entries or 256 MiB, or history cannot be read, the response keeps only Jobs from the trusted current snapshot that belong to the turn and marks history reconciliation unavailable. It does not infer commands or receipts. A Plan file, conversation index or stream above 16 MiB leaves an optional-source gap. These are local scan limits, not latency guarantees.
+
 ### 原始轨迹归档 / Original trace archive
 
 “下载原始轨迹”由前端读取原始文件并生成，复用 `src/canvas/zipArchive.ts` 的 `createZip()`（`compress: false`，保留原始字节）与 `downloadFile()`。流程：先重新请求 `GET .../conversations/{conversation_id}/trace`，任何轮次为 `streaming` 即拒绝；随后对每轮按其运行时逐个请求 `GET .../traces/{turn_id}/{source}`（404 记为 `missing`，其他非 2xx、超时、响应提前结束一律失败），读完后再次校验轮次状态，不一致则失败。除超限被省略外，任何失败都不产出 ZIP。因此归档是逐来源读取的结果，不是跨文件原子快照，`manifest.json` 的 `snapshot` 字段如实说明。容量上限为 64 MiB，含每个条目的本地头、中央目录项、结束记录和 manifest，没有单文件上限。放不下剩余额度的来源整体省略（响应声明的长度超限时不读取正文，否则读到超限即取消），在 `manifest.json` 记为 `status: "omitted"`、`reason: "exceeds-remaining-budget"`，并给出原始字节数 `bytes`（响应没有长度时只给已读到的下限 `bytesAtLeast`）；其余来源照常打包，页面在下载后列出被省略的轮次、来源与大小。manifest 自身也计入额度，放不下时从最大的已打包来源开始改为省略，直到放下；只有 manifest 单独也放不下才失败。每个请求和整个导出都有超时，用户可取消，读取流在失败、超限、取消时被取消并释放。内容不脱敏，`model.jsonl` 原样包含（内联 base64 媒体除外，见下）；`manifest.json` 区分 Job 为空（`jobs: []`）与查询失败（`jobs: null`、`jobsStatus: "unavailable"`）。
