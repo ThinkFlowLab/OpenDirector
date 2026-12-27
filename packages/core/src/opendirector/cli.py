@@ -1960,13 +1960,16 @@ def optimize_prompt(ctx: typer.Context,
 
 
 @group("asset").command("read", help="Read project text, DOCX, XLSX or CSV as JSON without downloading a file.")
-def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")]) -> None:
+def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")],
+               csv_page: Annotated[str | None, typer.Option(
+                   help="CSV only. Start with first, then pass nextCursor until null. Up to 100 records per page.")] = None) -> None:
     client = ctx.obj
     client.command = ctx.command_path
+    params = {"csvPage": csv_page} if csv_page is not None else {}
     if client.live:
-        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}"}, identity=client.operation_id)
+        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}", **params}, identity=client.operation_id)
     else:
-        value = client.request("GET", client.path(f"/assets/{id}/text"))
+        value = client.request("GET", client.path(f"/assets/{id}/text"), params=params)
     emit(value, compact=True)
 
 
