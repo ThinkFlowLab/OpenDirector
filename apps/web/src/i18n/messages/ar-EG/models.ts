@@ -14,7 +14,7 @@ export const models = {
   "models.localH3.hint":
     "شغّل MiniMax H3 على هذا الجهاز: محرك ComfyUI بأوزان ModelScope، دون اتصال بعد التثبيت.",
   "models.localH3.gpu":
-    "يتطلب Windows x64 وبطاقة رسوميات NVIDIA؛ 8 GB من VRAM تشغّل المستوى الخفيف",
+    "يتطلب Windows (x64 أو ARM64) وبطاقة رسوميات NVIDIA؛ 8 GB من VRAM تشغّل المستوى الخفيف",
   "models.localH3.size": "نحو {size} من الأوزان",
   "models.localH3.license":
     "أفهم وأقبل تراخيص ComfyUI (GPL-3.0) ومجتمع MiniMax H3",
