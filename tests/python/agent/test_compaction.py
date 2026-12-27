@@ -703,6 +703,77 @@ def test_native_mode_without_fallback_delegates_summary_and_rebuild_to_harness(t
     assert 'Rolling summary checkpoint:' not in rendered
 
 
+def test_summary_build_failure_preserves_prior_mandatory_ledger(tmp_path, monkeypatch):
+    veto = '不要删除主分支 ' + 'v' * 40
+    t0_user = message('user', veto, message_id='u0')
+    t0_assistant = message('assistant', 'first reply', message_id='a0')
+    t1_user = message('user', 'request 1 ' + 'u' * 300, message_id='u1')
+    t1_assistant = message('assistant', 'reply 1 ' + 'a' * 300, message_id='a1')
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=10_000)
+    first = select_context(
+        [t0_user, t0_assistant, t1_user, t1_assistant, message('user', 'second request', message_id='u2')],
+        snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        conversation_id=uuid4(), compaction=config)
+    assert first.summary is not None
+    assert veto in first.summary['mandatory']['vetoes']
+    monkeypatch.setattr(
+        context_selector, '_build_summary',
+        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('summary build failed')))
+    failed = select_context(
+        [t0_user, t0_assistant, t1_user, t1_assistant,
+         message('user', 'second request', message_id='u2'),
+         message('assistant', 'second reply', message_id='a2'),
+         message('user', 'current', message_id='current')],
+        snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[first.summary], conversation_id=uuid4(), compaction=config)
+    assert failed.summary is None
+    assert failed.mandatory_ledger is not None
+    assert veto in failed.mandatory_ledger
+    rendered = '\n'.join(item['content'] for item in failed.messages)
+    assert 'Mandatory summary ledger:' in rendered
+    assert veto in rendered
+    assert not any('Rolling summary checkpoint:' in item['content']
+                   for item in failed.messages)
+
+
+def test_summary_validation_failure_preserves_prior_mandatory_ledger(tmp_path, monkeypatch):
+    veto = '不要删除主分支 ' + 'w' * 40
+    t0_user = message('user', veto, message_id='v0')
+    t0_assistant = message('assistant', 'first reply', message_id='va0')
+    t1_user = message('user', 'request 1 ' + 'u' * 300, message_id='v1')
+    t1_assistant = message('assistant', 'reply 1 ' + 'a' * 300, message_id='va1')
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=10_000)
+    first = select_context(
+        [t0_user, t0_assistant, t1_user, t1_assistant, message('user', 'second request', message_id='v2')],
+        snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        conversation_id=uuid4(), compaction=config)
+    assert first.summary is not None
+    monkeypatch.setattr(
+        context_selector, '_build_summary',
+        lambda *args, **kwargs: ({'broken': True}, True))
+    failed = select_context(
+        [t0_user, t0_assistant, t1_user, t1_assistant,
+         message('user', 'second request', message_id='v2'),
+         message('assistant', 'second reply', message_id='va2'),
+         message('user', 'current', message_id='current')],
+        snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        prior_summaries=[first.summary], conversation_id=uuid4(), compaction=config)
+    assert failed.summary is None
+    assert failed.mandatory_ledger is not None
+    assert veto in failed.mandatory_ledger
+    rendered = '\n'.join(item['content'] for item in failed.messages)
+    assert 'Mandatory summary ledger:' in rendered
+    assert veto in rendered
+    assert not any('Rolling summary checkpoint:' in item['content']
+                   for item in failed.messages)
+
+
 def test_summary_failure_after_initial_summary_removes_local_rebuild_events(
         tmp_path, monkeypatch):
     history = []
@@ -1558,6 +1629,46 @@ def test_api_off_mode_rejected_summary_emits_no_local_events(
     assert all(not message.get('summaryRef') for message in saved['messages'])
 
 
+def test_api_summary_write_failure_preserves_mandatory_ledger_with_older_veto(
+        compression_assistant, monkeypatch, tmp_path):
+    client, path, contexts, runs = compression_assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
+    monkeypatch.setattr(
+        agent.Conversations, 'append_summary',
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError('disk full during summary write')))
+    cid = client.get(path).json()['conversationId']
+    veto = '不要删除主分支 ' + 'v' * 40
+    send_turn(client, path, cid, veto + ' ' + 'a' * 600)
+    send_turn(client, path, cid, 'second request ' + 'b' * 600)
+    turn_id = str(uuid4())
+    response = send_turn(client, path, cid, 'third request ' + 'c' * 600, turn_id=turn_id)
+    events = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith('data: ')]
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert 'summaryRef' not in reply
+    system = '\n'.join(str(item.get('content') or '') for item in contexts[-1]
+                       if item.get('role') == 'system')
+    assert 'Mandatory summary ledger:' in system
+    assert veto in system
+    assert not any('Rolling summary checkpoint:' in str(item.get('content') or '')
+                   for item in contexts[-1])
+    assert any('omitted after summary failure' in str(item.get('content') or '')
+               for item in contexts[-1])
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert budget['summaryRef'] is None
+    assert budget['compaction']['triggered'] is False
+    report = timing['summary']['compaction']
+    assert report['localCompactionCount'] == 0
+    assert any(event.get('phase') == 'failed' for event in report['events'])
+
+
 def test_api_summary_write_failure_keeps_conversation_and_records_event(
         compression_assistant, monkeypatch, tmp_path):
     client, path, contexts, runs = compression_assistant
@@ -1847,6 +1958,57 @@ def test_api_rejected_summary_rolls_back_selection_and_keeps_native_session(
             if message['role'] == 'user'] == [
         'first request ' + 'a' * 600, 'second request ' + 'b' * 600,
         'third request ' + 'c' * 600]
+
+
+def test_api_rejected_summary_preserves_mandatory_ledger_with_older_veto(
+        compression_assistant, monkeypatch, tmp_path):
+    client, path, contexts, runs = compression_assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
+    writes = []
+    monkeypatch.setattr(
+        agent.Conversations, 'append_summary',
+        lambda *args, **kwargs: writes.append((args, kwargs)))
+    real_select = agent.select_context
+
+    def select_with_unpersistable_summary(*args, **kwargs):
+        selection = real_select(*args, **kwargs)
+        assert selection.summary is not None
+        bad = {**selection.summary, 'complete': False}
+        return replace(selection, summary=bad, summary_ref={
+            'id': bad['id'], 'throughTurnId': bad['throughTurnId'],
+            'turnCount': bad['turnCount']}, summary_changed=True)
+
+    monkeypatch.setattr(agent, 'select_context', select_with_unpersistable_summary)
+    cid = client.get(path).json()['conversationId']
+    veto = '不要删除主分支 ' + 'v' * 40
+    send_turn(client, path, cid, veto + ' ' + 'a' * 600)
+    send_turn(client, path, cid, 'second request ' + 'b' * 600)
+    turn_id = str(uuid4())
+    response = send_turn(client, path, cid, 'third request ' + 'c' * 600, turn_id=turn_id)
+    events = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith('data: ')]
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert 'summaryRef' not in reply
+    assert writes == []
+    system = '\n'.join(str(item.get('content') or '') for item in contexts[-1]
+                       if item.get('role') == 'system')
+    assert 'Mandatory summary ledger:' in system
+    assert veto in system
+    assert not any('Rolling summary checkpoint:' in str(item.get('content') or '')
+                   for item in contexts[-1])
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert budget['summaryRef'] is None
+    assert budget['compaction']['triggered'] is False
+    report = timing['summary']['compaction']
+    assert report['localCompactionCount'] == 0
+    assert any(event.get('phase') == 'rejected' for event in report['events'])
 
 
 ACCEPTANCE_CONVERSATION_ID = UUID('00000000-0000-0000-0000-000000000582')

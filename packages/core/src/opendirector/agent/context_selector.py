@@ -63,6 +63,7 @@ class Selection:
     compaction_events: tuple[dict, ...] = ()
     summary_message: str | None = None
     state_message: str | None = None
+    mandatory_ledger: str | None = None
 
 
 def _first_line(value: Any, limit: int = 160) -> str:
@@ -844,6 +845,48 @@ def _render_summary_sections(sections: dict[str, list[str]]) -> str:
     return '\n'.join(lines)
 
 
+def _summary_mandatory_map(mandatory: object, *, scope: dict | None = None) -> dict[str, list[str]]:
+    if not isinstance(mandatory, dict):
+        return {}
+
+    def mandatory_strings(key: str) -> list[str]:
+        value = mandatory.get(key)
+        return [_safe_line(item) for item in value
+                if isinstance(item, str) and item] if isinstance(value, list) else []
+
+    checkpoint_lines = []
+    raw_checkpoints = mandatory.get('providerCheckpoints')
+    if isinstance(raw_checkpoints, list):
+        for item in raw_checkpoints:
+            checkpoint = compaction_runtime.normalize_checkpoint(item)
+            if checkpoint is None:
+                continue
+            if scope is not None and not compaction_runtime.checkpoint_scope_matches(checkpoint, scope):
+                continue
+            line = compaction_runtime.checkpoint_line(checkpoint)
+            if line not in checkpoint_lines:
+                checkpoint_lines.append(line)
+    return {
+        'Constraints & Preferences': _unique_all(mandatory_strings('vetoes')),
+        'Reference Ledger': _unique_all(mandatory_strings('references')),
+        'Critical Context': _unique_all(
+            mandatory_strings('referenceLines'), mandatory_strings('tombstones'),
+            mandatory_strings('unfinishedJobs'), checkpoint_lines),
+    }
+
+
+def mandatory_ledger_text(summary: dict | None, *, scope: dict | None = None) -> str | None:
+    mandatory = summary.get('mandatory') if isinstance(summary, dict) else None
+    mandatory_map = _summary_mandatory_map(mandatory, scope=scope)
+    lines = ['Mandatory summary ledger:']
+    for name in ('Constraints & Preferences', 'Reference Ledger', 'Critical Context'):
+        entries = mandatory_map.get(name, [])
+        if entries:
+            lines.append(f'[{name}]')
+            lines.extend(entries)
+    return '\n'.join(lines) if len(lines) > 1 else None
+
+
 def _summary_text(summary: dict, *, limit: int | None = None,
                   scope: dict | None = None) -> str:
     sections = summary.get('sections') if isinstance(summary, dict) else None
@@ -861,29 +904,7 @@ def _summary_text(summary: dict, *, limit: int | None = None,
             else:
                 values = [str(value)]
             lines_by_section[name] = [_safe_line(line) for line in values]
-
-        def mandatory_strings(key: str) -> list[str]:
-            value = mandatory.get(key)
-            return [_safe_line(item) for item in value
-                    if isinstance(item, str) and item] if isinstance(value, list) else []
-
-        checkpoint_lines = []
-        raw_checkpoints = mandatory.get('providerCheckpoints')
-        if isinstance(raw_checkpoints, list):
-            for item in raw_checkpoints:
-                checkpoint = compaction_runtime.normalize_checkpoint(item)
-                if checkpoint is None or not compaction_runtime.checkpoint_scope_matches(checkpoint, scope):
-                    continue
-                line = compaction_runtime.checkpoint_line(checkpoint)
-                if line not in checkpoint_lines:
-                    checkpoint_lines.append(line)
-        mandatory_map = {
-            'Constraints & Preferences': mandatory_strings('vetoes'),
-            'Reference Ledger': mandatory_strings('references'),
-            'Critical Context': _unique_all(
-                mandatory_strings('referenceLines'), mandatory_strings('tombstones'),
-                mandatory_strings('unfinishedJobs'), checkpoint_lines),
-        }
+        mandatory_map = _summary_mandatory_map(mandatory, scope=scope)
         mandatory_sets: dict[str, set[str]] = {}
         for name in SUMMARY_SECTIONS:
             extra = mandatory_map.get(name, [])
@@ -1155,6 +1176,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     summary_changed = False
     summary_revalidation_turns = list(summary_turns)
     summary_failure = None
+    mandatory_fallback = None
     compaction_counted = False
 
     def local_compaction_success(event: dict) -> bool:
@@ -1165,6 +1187,11 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
 
     def fail_summary(error: Exception) -> None:
         nonlocal summary, summary_changed, summary_failure, local_event, compaction_counted
+        nonlocal mandatory_fallback
+        source = summary if isinstance(summary, dict) else prior
+        ledger = mandatory_ledger_text(source, scope=scope)
+        if ledger:
+            mandatory_fallback = ledger
         summary = None
         summary_changed = False
         local_event = None
@@ -1275,6 +1302,11 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 tags.append(('summary', 0))
                 tombstones += sum(1 for line in text.splitlines()
                                   if line.startswith('tombstone '))
+        elif mandatory_fallback:
+            messages.append({'role': 'system', 'content': mandatory_fallback})
+            tags.append(('summary', 0))
+            tombstones += sum(1 for line in mandatory_fallback.splitlines()
+                              if line.startswith('tombstone '))
         for index, turn in enumerate(recent_list):
             is_latest = full_latest and index == len(recent_list) - 1
             rendered_turn = _without_empty_assistants(turn) if active_local else turn
@@ -1362,7 +1394,10 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                          summary_changed=summary_changed, rebuild=rebuild,
                          context_fingerprint=stable_context_digest(messages, preferences),
                          compaction_events=tuple(dict(event) for event in events),
-                         summary_message=summary_message, state_message=state_message)
+                         summary_message=summary_message, state_message=state_message,
+                         mandatory_ledger=(
+                             mandatory_ledger_text(summary, scope=scope)
+                             if summary is not None else mandatory_fallback))
 
     def over(messages: list[dict]) -> bool:
         estimate = estimate_context(messages)
@@ -1459,7 +1494,8 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                           'shrunk_recent' if dropped_recent
                           else ('current_only' if note_turns else 'full'), tombstones, recent_tombstones)
         degradation.append('dropped_state')
-    bare_messages = [current_message]
+    bare_messages = ([{'role': 'system', 'content': mandatory_fallback}]
+                     if mandatory_fallback else []) + [current_message]
     note_turns = len(summary_turns) + dropped_recent
     if not mandatory_summary_failed and not over(bare_messages):
         for include_note in (True, False):

@@ -1946,6 +1946,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 if compaction_config.mode == 'off':
                     selection = replace(selection, rebuild=True)
                     return
+                mandatory_ledger = selection.mandatory_ledger
                 local_compaction_events[:] = [
                     event for event in local_compaction_events
                     if not (event.get('source') == 'local' and (
@@ -1976,17 +1977,27 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 summary_bytes = 0
                 summary_message = None
                 old_summary_tombstones = 0
+                ledger_tombstones = 0
                 for index, item in enumerate(context):
                     if (item.get('role') == 'system'
                             and str(item.get('content') or '').startswith('Rolling summary checkpoint:')):
                         old_summary_tombstones = sum(
                             1 for line in str(item.get('content') or '').splitlines()
                             if line.startswith('tombstone '))
+                        if mandatory_ledger:
+                            ledger_tombstones = sum(
+                                1 for line in mandatory_ledger.splitlines()
+                                if line.startswith('tombstone '))
                         if omitted > 0:
                             label = 'turn' if omitted == 1 else 'turns'
+                            content = f'Earlier {omitted} {label} omitted after summary failure.'
                             item['content'] = (
-                                f'Earlier {omitted} {label} omitted after summary failure.')
+                                f'{content}\n{mandatory_ledger}' if mandatory_ledger else content)
                             summary_message = item['content']
+                            summary_bytes = len(json.dumps(item, ensure_ascii=False).encode('utf-8'))
+                        elif mandatory_ledger:
+                            item['content'] = mandatory_ledger
+                            summary_message = mandatory_ledger
                             summary_bytes = len(json.dumps(item, ensure_ascii=False).encode('utf-8'))
                         else:
                             del context[index]
@@ -1998,7 +2009,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     estimate.bytes + int(selection.stats.get('systemBytes') or 0))
                 selection.stats['summaryTurns'] = 0
                 selection.stats['tombstones'] = max(
-                    0, int(selection.stats.get('tombstones') or 0) - old_summary_tombstones)
+                    0, int(selection.stats.get('tombstones') or 0)
+                    - old_summary_tombstones + ledger_tombstones)
                 degradation = selection.stats.get('degradation')
                 if isinstance(degradation, list):
                     degradation[:] = [
