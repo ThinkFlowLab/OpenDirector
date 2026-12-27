@@ -27,7 +27,7 @@ In the local web app, keep the preview in the foreground. When the editing windo
 
 If another window is editing, select **Edit in this window**. The original window saves its assistant draft and canvas changes before transferring editing access. If it is dragging, has a conflict, cannot save or does not respond, return to that window and resolve the problem before trying again. Losing the connection alone does not release the project.
 
-The browser tries to keep unsaved edits locally. Each tab keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
+The browser tries to keep unsaved edits locally. Each tab keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If a newer local backup cannot be written, the earlier backup is kept and marked older; review the warning that later edits may be missing before relying on it after refresh. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
 
 ## Connect models
 

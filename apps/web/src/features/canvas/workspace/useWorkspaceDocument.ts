@@ -396,7 +396,8 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     const recovered = readCanvasDraft(server);
     setPendingRebase(recovered?.conflicts.length ? { projectId: server.id, rebased: recovered } : null);
     installDocument(recovered?.merged ?? server, fit);
-    if (recovered && !recovered.conflicts.length) notify(t("canvas.workspace.draft.restoredCanvas"));
+    if (recovered?.stale) notify(t("canvas.workspace.draft.restoredCanvasStale"));
+    else if (recovered && !recovered.conflicts.length) notify(t("canvas.workspace.draft.restoredCanvas"));
   }, [installDocument, notify]);
 
   const switchDocument = useCallback(
@@ -615,7 +616,10 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     if (!baseline) return;
     const submitted = saveQueue.current?.activeSave?.snapshot;
     if (submitted || !sameCanvasContent(doc, baseline)) backUp(doc, baseline, submitted);
-    else clearCanvasDraft(doc.id);
+    else {
+      clearCanvasDraft(doc.id);
+      storageFailed.current = false;
+    }
   }, [doc.id, doc.nodes, doc.hiddenNodes, doc.edges, ready, switching, interacting, rt.history.transaction, readOnly]);
   useEffect(() => {
     if (!ready || workshopOpen) return;

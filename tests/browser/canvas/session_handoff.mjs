@@ -75,6 +75,8 @@ try {
       keptFailed: "保存失败，未交接编辑权",
       busy: "另一个窗口正在编辑或操作中",
       keptBusy: "由于当前窗口仍在编辑或拖动",
+      canvasStorageFailed: "最新画布修改未能备份到本地。此前已有的本地备份仍会保留",
+      staleBackup: "已恢复较早的本地画布备份，之后的修改可能缺失",
     } : {
       open: "Open in new tab",
       request: "Edit in this window",
@@ -87,6 +89,8 @@ try {
       keptFailed: "Saving failed, so editing was not handed over",
       busy: "The other window is busy editing or dragging",
       keptBusy: "Editing was not handed over because this window was still editing or dragging",
+      canvasStorageFailed: "Latest canvas changes could not be backed up locally. Any earlier local backup was kept",
+      staleBackup: "Restored an earlier local canvas backup. Later edits may be missing",
     };
     const context = await browser.newContext({ locale, viewport: { width: 1280, height: 840 } });
     await context.addInitScript((value) => {
@@ -125,6 +129,13 @@ try {
       return { page, panel, editor };
     };
     const partitionFor = (page) => page.evaluate(() => localStorage.getItem("opendirector.clientPartition.v1") ?? "");
+    const canvasDraftBackup = (page) => page.evaluate(() => {
+      for (let index = 0; index < sessionStorage.length; index += 1) {
+        const key = sessionStorage.key(index);
+        if (key?.includes("canvasDraft")) return sessionStorage.getItem(key) ?? "";
+      }
+      return "";
+    });
     const openPreview = async (page) => {
       await page.locator(".cw-project-chevron").click();
       const row = page.locator(".cw-project-row").filter({ has: page.locator('[aria-checked="true"]') });
@@ -568,7 +579,49 @@ try {
         await staleTab.close();
         if (ownerTab) await ownerTab.close();
       }
-      console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409, partition isolation and explicit conflict choices`);
+
+      const staleBackup = await createProject(`Handoff stale backup ${locale} ${crypto.randomUUID().slice(0, 8)}`);
+      const stalePage = (await openEditor(`${base}/projects/${staleBackup.id}`)).page;
+      try {
+        await addTextNode(stalePage, staleBackup.id);
+        const olderTitle = locale === "zh-CN" ? "较早的本地画布备份" : "Earlier local canvas backup";
+        const newerTitle = locale === "zh-CN"
+          ? "较新的画布修改因存储配额未能备份"
+          : "Newer canvas edit that exceeded local storage quota";
+        const staleCanvasPattern = `**/creation/projects/${staleBackup.id}/commands`;
+        const failStaleCanvas = async (route) => {
+          if (route.request().method() === "POST")
+            return route.fulfill({ status: 503, json: { detail: "simulated canvas failure" } });
+          return route.continue();
+        };
+        await stalePage.route(staleCanvasPattern, failStaleCanvas);
+        await renameNode(stalePage, "Handoff node", olderTitle);
+        await until(() => canvasDraftBackup(stalePage),
+          value => value.includes(olderTitle) && value.includes('"stale":false'),
+          `${locale}: the earlier canvas backup must be stored before the quota failure`);
+        await stalePage.evaluate((marker) => {
+          const original = Storage.prototype.setItem;
+          Storage.prototype.setItem = function(key, value) {
+            if (this === window.sessionStorage && String(key).includes("canvasDraft") &&
+                String(value).includes(marker))
+              throw new DOMException("quota exceeded", "QuotaExceededError");
+            return original.call(this, key, value);
+          };
+        }, newerTitle);
+        await renameNode(stalePage, olderTitle, newerTitle);
+        await stalePage.locator(".cw-toast").filter({ hasText: copy.canvasStorageFailed }).waitFor();
+        const keptBackup = await canvasDraftBackup(stalePage);
+        assert.ok(keptBackup.includes(olderTitle), `${locale}: the earlier canvas backup must remain stored`);
+        assert.ok(keptBackup.includes('"stale":true'), `${locale}: the earlier canvas backup must be marked stale`);
+        assert.ok(!keptBackup.includes(newerTitle), `${locale}: the failed newer backup must not replace the earlier one`);
+        await stalePage.reload();
+        await stalePage.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+        await stalePage.locator(".cw-node-title").filter({ hasText: olderTitle }).waitFor();
+        await stalePage.locator(".cw-toast").filter({ hasText: copy.staleBackup }).waitFor();
+      } finally {
+        await stalePage.close();
+      }
+      console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409, partition isolation, stale backup and explicit conflict choices`);
     } finally {
       await context.close();
     }

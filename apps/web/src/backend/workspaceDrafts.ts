@@ -12,9 +12,11 @@ type CanvasDraft = {
   layout: (Placement | CanvasNode)[];
   hidden: Change<CanvasNode>[];
   edges: Change<CanvasEdge>[];
+  stale?: boolean;
 };
 
 const canvasDraftKey = (projectId: string) => `opendirector.canvasDraft.v2:${clientPartitionId}:${projectId}`;
+const staleDrafts = new Set<string>();
 
 function changeId<T extends { id: string }>(change: Change<T>) {
   return (change.before ?? change.after ?? change.submitted)!.id;
@@ -135,16 +137,39 @@ export function writeCanvasDraft(
       layout: affectedLayout(baseline.nodes, nodes),
       hidden: changes(baseline.hiddenNodes ?? [], document.hiddenNodes ?? [], sameCanvasNode, pending && (pending.hiddenNodes ?? [])),
       edges: nodes.length ? changes(baseline.edges, document.edges, sameCanvasEdge, pending?.edges, incidentEdges(nodes)) : edges,
+      stale: false,
     };
+    const key = canvasDraftKey(projectId);
     if (!draft.nodes.length && !draft.hidden.length && !draft.edges.length) {
-      sessionStorage.removeItem(canvasDraftKey(projectId));
+      sessionStorage.removeItem(key);
+      staleDrafts.delete(key);
       return true;
     }
-    sessionStorage.setItem(canvasDraftKey(projectId), JSON.stringify(draft));
+    sessionStorage.setItem(key, JSON.stringify(draft));
+    staleDrafts.delete(key);
     return true;
   } catch {
-    clearCanvasDraft(projectId);
+    markCanvasDraftStale(projectId);
     return false;
+  }
+}
+
+function markCanvasDraftStale(projectId: string) {
+  const key = canvasDraftKey(projectId);
+  staleDrafts.add(key);
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return;
+    const draft = JSON.parse(raw) as CanvasDraft;
+    if (draft.stale === true) return;
+    draft.stale = true;
+    try {
+      sessionStorage.setItem(key, JSON.stringify(draft));
+    } catch {
+      const shorter = raw.replace(/"stale"\s*:\s*false/, '"stale":true');
+      if (shorter !== raw) sessionStorage.setItem(key, shorter);
+    }
+  } catch {
   }
 }
 
@@ -215,15 +240,17 @@ export function readCanvasDraft(server: CanvasDocument) {
       clearCanvasDraft(server.id);
       return;
     }
-    return result;
+    return { ...result, stale: draft.stale === true || staleDrafts.has(canvasDraftKey(server.id)) };
   } catch {
     return;
   }
 }
 
 export function clearCanvasDraft(projectId: string) {
+  const key = canvasDraftKey(projectId);
+  staleDrafts.delete(key);
   try {
-    sessionStorage.removeItem(canvasDraftKey(projectId));
+    sessionStorage.removeItem(key);
   } catch {
   }
 }

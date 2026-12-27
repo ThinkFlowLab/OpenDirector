@@ -45,6 +45,7 @@ const { installEditingState } = await import("../../../apps/web/src/backend/edit
 const { workspaceProjection } = await import("../../../apps/web/src/backend/workspace.ts");
 const { checkConflictChoices, setPendingRebase } = await import("../../../apps/web/src/features/canvas/workspace/canvasConflictStore.ts");
 const { prepareWorkspaceHandoff } = await import("../../../apps/web/src/features/canvas/workspace/editHandoff.ts");
+const { translate } = await import("../../../apps/web/src/i18n/messages.ts");
 
 const conversation = (projectId: string, extra: Record<string, unknown> = {}) => ({
   conversationId: crypto.randomUUID(),
@@ -622,12 +623,15 @@ test("partial undo retains pending fields and other objects whether the save com
   clearCanvasDraft(id);
 });
 
-test("undo and a failed replacement cannot leave a stale canvas draft to replay", () => {
+test("undo clears a canvas draft and a failed replacement keeps the older draft marked stale", () => {
   const projectId = crypto.randomUUID();
   const base = document(projectId);
-  const edited = { ...base, nodes: [createNode("text")] };
+  const older = createNode("text", undefined, { title: "Older backup" });
+  const newer = createNode("image", undefined, { title: "Newer edits" });
+  const edited = { ...base, nodes: [older] };
   assert.equal(writeCanvasDraft(projectId, edited, base), true);
   assert.equal(writeCanvasDraft(projectId, base, base), true);
+  assert.equal(hasCanvasDraft(projectId), false);
   assert.equal(readCanvasDraft(base), undefined);
 
   assert.equal(writeCanvasDraft(projectId, edited, base), true);
@@ -636,11 +640,91 @@ test("undo and a failed replacement cannot leave a stale canvas draft to replay"
       configurable: true,
       value() { throw new Error("storage full"); },
     });
-    const newer = { ...base, nodes: [createNode("image")] };
-    assert.equal(writeCanvasDraft(projectId, newer, base), false);
-    assert.equal(readCanvasDraft(base), undefined);
+    assert.equal(writeCanvasDraft(projectId, { ...base, nodes: [newer] }, base), false);
+    const recovered = readCanvasDraft(base)!;
+    assert.equal(recovered.stale, true);
+    assert.deepEqual(recovered.conflicts, []);
+    assert.deepEqual(recovered.merged.nodes.map((node: { id: string }) => node.id), [older.id]);
   } finally {
     Reflect.deleteProperty(sessionStorage, "setItem");
+    clearCanvasDraft(projectId);
+  }
+});
+
+test("a second canvas backup that hits quota keeps the older draft marked stale until a retry replaces it", async () => {
+  const projectId = crypto.randomUUID();
+  const base = document(projectId);
+  const older = createNode("text", undefined, { title: "Older backup", text: "short" });
+  const newer = createNode("text", undefined, { title: "Newer edits", text: "larger payload ".repeat(400) });
+  const olderDocument = { ...base, nodes: [older] };
+  const newerDocument = { ...base, nodes: [newer] };
+  assert.equal(writeCanvasDraft(projectId, olderDocument, base), true);
+  const key = Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.key(index)!)
+    .find(candidate => candidate.includes(projectId) && candidate.includes("canvasDraft"))!;
+  const firstRaw = sessionStorage.getItem(key)!;
+  assert.ok(firstRaw.includes('"stale":false'));
+  const setItem = sessionStorage.setItem;
+  let quota = true;
+  Object.defineProperty(sessionStorage, "setItem", {
+    configurable: true,
+    value(storageKey: string, value: string) {
+      if (quota && value.length > firstRaw.length) throw new Error("quota exceeded");
+      return setItem.call(sessionStorage, storageKey, value);
+    },
+  });
+  try {
+    assert.equal(writeCanvasDraft(projectId, newerDocument, base), false);
+    assert.ok(sessionStorage.getItem(key)!.includes('"stale":true'));
+    const reloaded = await import(`../../../apps/web/src/backend/workspaceDrafts.ts?stale=${projectId}`);
+    const recovered = reloaded.readCanvasDraft(base)!;
+    assert.equal(recovered.stale, true);
+    assert.deepEqual(recovered.merged.nodes.map((node: { id: string }) => node.id), [older.id]);
+    quota = false;
+    assert.equal(writeCanvasDraft(projectId, newerDocument, base), true);
+    assert.ok(sessionStorage.getItem(key)!.includes('"stale":false'));
+    const reloadedRetry = await import(`../../../apps/web/src/backend/workspaceDrafts.ts?stale-retry=${projectId}`);
+    const retried = reloadedRetry.readCanvasDraft(base)!;
+    assert.equal(retried.stale, false);
+    assert.deepEqual(retried.merged.nodes.map((node: { id: string }) => node.id), [newer.id]);
+    assert.equal(retried.merged.nodes[0].data.text, newer.data.text);
+  } finally {
+    Reflect.deleteProperty(sessionStorage, "setItem");
+    clearCanvasDraft(projectId);
+  }
+});
+
+test("a failed handoff backup warns that the older canvas draft was kept", async () => {
+  const projectId = crypto.randomUUID();
+  const base = document(projectId);
+  const older = createNode("text", undefined, { title: "Older backup" });
+  const newer = createNode("text", undefined, { title: "Newer edits", text: "newer payload" });
+  installEditingState(projectId, { mode: "edit" });
+  const projection = workspaceProjection(projectId);
+  projection.baseline = base;
+  assert.equal(writeCanvasDraft(projectId, { ...base, nodes: [older] }, base), true);
+  const setItem = sessionStorage.setItem;
+  Object.defineProperty(sessionStorage, "setItem", {
+    configurable: true,
+    value(storageKey: string, value: string) {
+      if (value.includes("newer payload")) throw new Error("quota exceeded");
+      return setItem.call(sessionStorage, storageKey, value);
+    },
+  });
+  const notifications: string[] = [];
+  try {
+    const runtime = runtimeFor(projectId, { ...base, nodes: [newer] }, {
+      notify: (message: string) => notifications.push(message),
+      persist: async () => false,
+      saveError: { current: "network failed" },
+    });
+    assert.deepEqual(await prepareWorkspaceHandoff(runtime), { ok: false, reason: "save_failed" });
+    assert.deepEqual(notifications, [translate("zh-CN", "canvas.workspace.draft.canvasStorageFailed")]);
+    const recovered = readCanvasDraft(base)!;
+    assert.equal(recovered.stale, true);
+    assert.deepEqual(recovered.merged.nodes.map((node: { id: string }) => node.id), [older.id]);
+  } finally {
+    Reflect.deleteProperty(sessionStorage, "setItem");
+    clearCanvasDraft(projectId);
   }
 });
 
