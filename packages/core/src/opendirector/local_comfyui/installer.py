@@ -337,7 +337,7 @@ class ComfyUIInstaller:
             if not self.env_ready():
                 self.ensure_env()
             if not self.runtime_ready():
-                raise ComfyUIError('local_h3_python', detail='runtime readiness check failed')
+                raise ComfyUIError('local_model_python', detail='runtime readiness check failed')
             if progress:
                 progress('installed')
             return version
