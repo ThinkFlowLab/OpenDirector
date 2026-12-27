@@ -33,30 +33,67 @@ MANDATORY_KEYS = (
     'providerCheckpoints',
 )
 CHECKPOINT_VALUE = re.compile(r'^[A-Za-z0-9._:/@+-]{1,512}$')
-CREDENTIAL_PATTERN = re.compile(
-    r'(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|'
-    r'(?:api[_-]?key|access[_-]?token|provider[_-]?token|token|secret|password|passwd|authorization|密码|令牌)'
-    r'\s*[:=：]\s*(?:"[^"]*"|\'[^\']*\'|\S+))'
+CREDENTIAL_KEY = (
+    r'(?<![A-Za-z0-9_])(?:api[_-]?key|access[_-]?token|provider[_-]?token|auth[_-]?token|'
+    r'refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|password|passwd|'
+    r'authorization|credential|credentials|private[_-]?key|密码|令牌)(?![A-Za-z0-9_])'
 )
+QUOTED_CREDENTIAL_PATTERN = re.compile(
+    rf'(?i)(?P<quote>\\{{0,2}}["\'])(?P<key>{CREDENTIAL_KEY})(?P=quote)'
+    r'(?P<sep>\s*[:=：]\s*)'
+    r'(?P<value>(?!\[REDACTED\])(?:(?P<vquote>\\{0,2}["\'])(?:\\.|[^"\\])*'
+    r'(?P=vquote)|[^\s,}\]]+))'
+)
+UNQUOTED_CREDENTIAL_PATTERN = re.compile(
+    rf'(?i)(?P<key>{CREDENTIAL_KEY})(?P<sep>\s*[:=：]\s*)'
+    r'(?P<value>(?!\[REDACTED\])(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s,;}\]]+))'
+)
+AUTHORIZATION_PATTERN = re.compile(
+    r'(?i)(?P<label>(?<![A-Za-z0-9_])authorization(?![A-Za-z0-9_])\s*[:=：]\s*)'
+    r'(?P<value>(?!\[REDACTED\])(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|(?:bearer\s+)?[^\s,;}\]]+))'
+)
+BEARER_PATTERN = re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+')
+SK_PATTERN = re.compile(r'(?i)\bsk-[A-Za-z0-9_-]{8,}')
+CREDENTIAL_KEY_PATTERN = re.compile(rf'(?i)^{CREDENTIAL_KEY}$')
 
 
 class SummaryBudgetError(ValueError):
     pass
 
 
+def _credential_key(key: object) -> bool:
+    return isinstance(key, str) and bool(CREDENTIAL_KEY_PATTERN.match(key.strip()))
+
+
 def redact_credentials(value: object) -> str:
     text = '' if value is None else str(value)
-    return CREDENTIAL_PATTERN.sub('[REDACTED]', text)
+    text = AUTHORIZATION_PATTERN.sub(
+        lambda match: f"{match.group('label')}[REDACTED]", text)
+    def replace_quoted(match: re.Match) -> str:
+        quote = match.group('quote')
+        value_quote = match.group('vquote')
+        value = f'{value_quote}[REDACTED]{value_quote}' if value_quote else '[REDACTED]'
+        return f"{quote}{match.group('key')}{quote}{match.group('sep')}{value}"
+
+    text = QUOTED_CREDENTIAL_PATTERN.sub(replace_quoted, text)
+    text = UNQUOTED_CREDENTIAL_PATTERN.sub(
+        lambda match: f"{match.group('key')}{match.group('sep')}[REDACTED]", text)
+    text = BEARER_PATTERN.sub('[REDACTED]', text)
+    return SK_PATTERN.sub('[REDACTED]', text)
 
 
 def redact_value(value: object) -> object:
     if isinstance(value, str):
         return redact_credentials(value)
     if isinstance(value, dict):
-        return {
-            redact_credentials(key) if isinstance(key, str) else key: redact_value(item)
-            for key, item in value.items()
-        }
+        result = {}
+        for key, item in value.items():
+            if _credential_key(key):
+                result[key] = '[REDACTED]' if item is not None else None
+            else:
+                safe_key = redact_credentials(key) if isinstance(key, str) else key
+                result[safe_key] = redact_value(item)
+        return result
     if isinstance(value, list):
         return [redact_value(item) for item in value]
     if isinstance(value, tuple):
@@ -880,7 +917,7 @@ def detect_compaction(runtime: str, raw: dict) -> list[dict]:
     cost = cache_cost(usage)
     for entry in entries:
         entry['cacheCost'] = cost
-    return entries
+    return [redact_value(entry) for entry in entries]
 
 
 class CompactionTracker:

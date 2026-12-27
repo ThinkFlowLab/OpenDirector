@@ -6,6 +6,7 @@ import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -38,6 +39,12 @@ DETERMINISTIC_SPEC_ID = UUID('00000000-0000-0000-0000-000000000802')
 TASK_ID = 'compaction-dependent-long-task-v2'
 STEP_CODES = tuple(f'CAL-{index + 1:02d}' for index in range(12))
 MIN_REPLY_WORDS = 800
+USAGE_COUNT_KEYS = ('requestCount', 'completedRequests', 'usageReportedRequests')
+USAGE_TOKEN_KEYS = (
+    'promptTokens', 'completionTokens', 'totalTokens', 'cachedPromptTokens',
+    'cacheWritePromptTokens', 'cacheMissPromptTokens', 'reasoningTokens',
+)
+USAGE_KEYS = set((*USAGE_COUNT_KEYS, *USAGE_TOKEN_KEYS, 'cacheHitRate'))
 TASK_PROMPTS = tuple(
     f'Calibration step {index + 1} [{STEP_CODES[index]}]: write a detailed production note '
     f'of at least 1200 words about workflow stage {index + 1} for a short animated film. '
@@ -496,7 +503,7 @@ def _usage_total(turns: list[dict]) -> dict | None:
     }
     for turn in turns:
         usage = turn.get('usage')
-        if not isinstance(usage, dict):
+        if _usage_problem(usage) is not None:
             return None
         for key in totals:
             value = usage.get(key)
@@ -855,18 +862,47 @@ def _validate_deterministic(receipt: dict) -> list[str]:
     return errors
 
 
-def _usage_missing(usage: object) -> bool:
+def _usage_problem(usage: object) -> str | None:
     if not isinstance(usage, dict):
-        return True
+        return 'missing'
+    if set(usage) - USAGE_KEYS:
+        return 'unknown_key'
+    for key in (*USAGE_COUNT_KEYS, *USAGE_TOKEN_KEYS):
+        if key not in usage:
+            continue
+        value = usage[key]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            return f'invalid:{key}'
+    if 'cacheHitRate' in usage and usage['cacheHitRate'] is not None:
+        value = usage['cacheHitRate']
+        if not isinstance(value, (int, float)) or isinstance(value, bool) \
+                or not math.isfinite(value) or not 0 <= value <= 1:
+            return 'invalid:cacheHitRate'
     reported = usage.get('usageReportedRequests')
     total = usage.get('totalTokens')
     prompt = usage.get('promptTokens')
-    if not isinstance(reported, (int, float)) or reported <= 0:
-        return True
-    if not isinstance(total, (int, float)) or total <= 0:
-        if not isinstance(prompt, (int, float)) or prompt <= 0:
-            return True
-    return False
+    if not isinstance(reported, int) or reported <= 0:
+        return 'usage_not_reported'
+    if not ((isinstance(total, int) and total > 0)
+            or (isinstance(prompt, int) and prompt > 0)):
+        return 'token_total_missing'
+    completion = usage.get('completionTokens')
+    if isinstance(total, int) and isinstance(prompt, int) and isinstance(completion, int) \
+            and total < prompt + completion:
+        return 'total_mismatch'
+    request = usage.get('requestCount')
+    completed = usage.get('completedRequests')
+    if isinstance(request, int) and reported > request:
+        return 'reported_exceeds_requests'
+    if isinstance(request, int) and isinstance(completed, int) and completed > request:
+        return 'completed_exceeds_requests'
+    if isinstance(completed, int) and reported > completed:
+        return 'reported_exceeds_completed'
+    return None
+
+
+def _usage_missing(usage: object) -> bool:
+    return _usage_problem(usage) is not None
 
 
 def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> list[str]:
@@ -972,6 +1008,8 @@ def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
         'auditLinesExact': True,
         'wordCountsSufficient': True,
         'usagePresentEveryTurn': True,
+        'compactionObserved': False,
+        'noCompactionObserved': False,
     }
     for index, turn in enumerate(turns):
         step = index + 1
@@ -1040,6 +1078,7 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
                     or entry.get('usage') != turn.get('usage'):
                 errors.append(f'{label}:usage_mismatch')
         if usage_total is None or not isinstance(reported_total, dict) \
+                or set(reported_total) != set(usage_total) \
                 or any(reported_total.get(key) != value
                        for key, value in usage_total.items()):
             errors.append(f'{label}:usage_total_mismatch')
@@ -1077,6 +1116,8 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
             or not isinstance(checks, dict) \
             or any(checks.get(key) is not True for key in required_checks) \
             or any(value is not True for value in checks.values()) \
+            or any(key not in computed_checks or checks[key] is not computed_checks[key]
+                   for key in checks) \
             or any(checks.get(key) is not computed_checks.get(key)
                    for key in required_checks):
         errors.append(f'{label}:quality_failed')

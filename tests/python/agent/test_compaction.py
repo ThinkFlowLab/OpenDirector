@@ -2600,6 +2600,53 @@ def test_rendered_retained_current_and_legacy_tombstones_redact_credentials(tmp_
         assert marker not in rolled_text
 
 
+def test_redaction_handles_bearer_json_keys_escaped_payloads_and_key_names():
+    payload = (
+        'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload-sig.key-123456\n'
+        'authorization = Bearer opaque-token-999\n'
+        '{"apiKey": "plain-json-secret-value", "password": "hunter2"}\n'
+        '{\\"apiKey\\": \\"escaped-json-secret\\", \\"password\\": \\"hunter2\\"}\n'
+        '{"payload": "{\\"apiKey\\": \\"nested-escaped-secret\\"}"}'
+    )
+    redacted = compaction.redact_credentials(payload)
+    for secret in (
+        'eyJhbGciOiJIUzI1NiJ9.payload-sig.key-123456',
+        'opaque-token-999',
+        'plain-json-secret-value',
+        'hunter2',
+        'escaped-json-secret',
+        'nested-escaped-secret',
+    ):
+        assert secret not in redacted
+    assert 'Authorization: [REDACTED]' in redacted
+    assert 'authorization = [REDACTED]' in redacted
+    assert '"apiKey": "[REDACTED]"' in redacted
+    assert '\\"apiKey\\": \\"[REDACTED]\\"' in redacted
+    assert compaction.redact_credentials(redacted) == redacted
+    assert compaction.redact_value({
+        'apiKey': 'supersecret',
+        'password': {'x': 1},
+        'nested': {'token': 'abc'},
+        'totalTokens': 300,
+        'list': [{'client_secret': 'nope'}],
+    }) == {
+        'apiKey': '[REDACTED]',
+        'password': '[REDACTED]',
+        'nested': {'token': '[REDACTED]'},
+        'totalTokens': 300,
+        'list': [{'client_secret': '[REDACTED]'}],
+    }
+    detected = compaction.detect_compaction('pi', {
+        'type': 'compaction',
+        'reason': 'Authorization: Bearer opaque-token-123',
+        'errorMessage': '{"apiKey": "detected-secret"}',
+    })
+    serialized = json.dumps(detected, ensure_ascii=False)
+    assert 'opaque-token-123' not in serialized
+    assert 'detected-secret' not in serialized
+    assert '[REDACTED]' in serialized
+
+
 def test_compaction_config_fails_closed_without_output_reserve():
     unknown = compaction.compaction_config({
         'OPENDIRECTOR_COMPACTION_MODE': 'local',

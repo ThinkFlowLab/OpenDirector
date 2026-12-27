@@ -529,6 +529,34 @@ def test_validation_rejects_snake_case_raw_trace_payload(script):
     assert 'run:1:raw_trace_embedded' in errors
 
 
+def test_validation_rejects_invalid_usage_values_and_extra_totals(script):
+    variables = _variables(script)
+    negative = [_run(script, variables, index) for index in range(3)]
+    negative[0]['turns'][0]['usage']['totalTokens'] = -1
+    negative_errors = script.validate_receipt(_receipt(script, runs=negative))
+    assert 'run:1:usage_total_mismatch' in negative_errors
+    assert 'run:1:quality_failed' in negative_errors
+
+    stringly = [_run(script, variables, index) for index in range(3)]
+    stringly[1]['turns'][0]['usage']['promptTokens'] = '100'
+    string_errors = script.validate_receipt(_receipt(script, runs=stringly))
+    assert 'run:2:usage_total_mismatch' in string_errors
+    assert 'run:2:quality_failed' in string_errors
+
+    extra = [_run(script, variables, index) for index in range(3)]
+    extra[2]['usage']['total']['bogus'] = 1
+    extra_errors = script.validate_receipt(_receipt(script, runs=extra))
+    assert 'run:3:usage_total_mismatch' in extra_errors
+
+
+def test_validation_rejects_contradictory_extra_quality_checks(script):
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['quality']['checks']['noCompactionObserved'] = True
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:1:quality_failed' in errors
+
+
 def test_provider_benchmark_fails_closed_without_output_reserve(script, monkeypatch):
     called = []
     monkeypatch.setattr(script, '_git_state', lambda: ('d' * 40, False))
