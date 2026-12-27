@@ -377,6 +377,7 @@ export const assistant = {
   "assistant.error.runtimeRemoved": "The previous agent engine was removed; choose a model to continue.",
   "assistant.error.draft": "Could not save the draft. {detail}",
   "assistant.draft.conflict": "The saved draft changed. Compare it in the composer with the local draft below.",
+  "assistant.draft.olderBackup": "This local draft is an older backup. Later edits may be missing. Compare it with the saved draft in the composer.",
   "assistant.draft.local": "Local draft",
   "assistant.draft.restore": "Use local changes",
   "assistant.draft.discard": "Discard local changes",

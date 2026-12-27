@@ -394,14 +394,11 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
 
   const openDocument = useCallback((server: CanvasDocument, fit = false) => {
     const recovered = readCanvasDraft(server);
-    if (recovered?.stale) {
-      setPendingRebase({ projectId: server.id, rebased: recovered, stale: true });
-      installDocument(server, fit);
-      return;
-    }
-    setPendingRebase(recovered?.conflicts.length ? { projectId: server.id, rebased: recovered } : null);
-    installDocument(recovered?.merged ?? server, fit);
-    if (recovered && !recovered.conflicts.length) notify(t("canvas.workspace.draft.restoredCanvas"));
+    const pending = recovered && (recovered.stale || recovered.conflicts.length)
+      ? { projectId: server.id, rebased: recovered } : null;
+    setPendingRebase(pending);
+    installDocument(recovered && !recovered.stale ? recovered.merged : server, fit);
+    if (recovered && !pending) notify(t("canvas.workspace.draft.restoredCanvas"));
   }, [installDocument, notify]);
 
   const switchDocument = useCallback(

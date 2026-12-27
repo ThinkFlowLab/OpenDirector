@@ -148,6 +148,41 @@ test("a quota error retains the unsaved text in memory and a successful retry cl
   assert.equal(chatDraftDirty(project), false);
 });
 
+test("a failed replacement keeps the older assistant backup pending through reload until a decision", async t => {
+  const module = "../../../apps/web/src/backend/chatDrafts.ts";
+  const writes: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    writes.push(JSON.parse(String(init.body)).draft);
+    return Response.json({});
+  });
+  let capacity = Infinity;
+  t.mock.method(storage, "setItem", (key: string, value: string) => {
+    if (value.length > capacity) throw new Error("quota");
+    items.set(key, value);
+  });
+  for (const restore of [false, true]) {
+    const project = crypto.randomUUID();
+    const saved = conversation("saved line");
+    primeChatDraft(project, saved);
+    rememberChat(project, { ...saved, draft: "older line" });
+    const key = [...items.keys()].find(k => k.includes(project))!;
+    capacity = items.get(key)!.length;
+    rememberChat(project, { ...saved, draft: "newer line that exceeds the quota" });
+    assert.equal(chatDraftMemoryOnly(project), true);
+    assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "newer line that exceeds the quota");
+    capacity = Infinity;
+    const reload = await import(`${module}?quota=${project}`);
+    assert.equal(reload.primeChatDraft(project, saved).draft, saved.draft);
+    assert.ok(reload.chatDraftConflict(project));
+    await assert.rejects(reload.flushChatDraft(project), { code: "revision_conflict" });
+    assert.deepEqual(writes, []);
+    assert.equal(reload.resolveChatDraft(project, restore)?.draft, restore ? "older line" : saved.draft);
+    if (restore) await reload.flushChatDraft(project);
+    assert.deepEqual(writes, restore ? ["older line"] : []);
+    assert.equal(items.has(key), false);
+  }
+});
+
 test("queued writes from a previous activation do not replay after a conflict on reacquire", async (t) => {
   const project = crypto.randomUUID();
   const saved = conversation("original");

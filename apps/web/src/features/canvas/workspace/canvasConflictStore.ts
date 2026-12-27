@@ -1,11 +1,12 @@
 import type { CanvasDocument } from "../../providers/model.ts";
 import { rebaseCanvasDocument, resolveNodeConflicts, type CanvasRebaseResult, type NodeConflictResolution } from "../../../backend/canvasRebase.ts";
 
+export type CanvasConflictChoices = Record<string, NodeConflictResolution> | "discardBackup";
+
 export interface PendingCanvasRebase {
   projectId: string;
-  rebased: CanvasRebaseResult;
+  rebased: CanvasRebaseResult & { stale?: boolean };
   partial?: Promise<boolean>;
-  stale?: boolean;
 }
 
 export async function checkConflictChoices(

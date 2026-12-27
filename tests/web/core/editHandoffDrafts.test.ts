@@ -700,6 +700,34 @@ test("a second canvas backup that hits quota keeps the older draft marked stale 
   }
 });
 
+test("a failed discard leaves an older backup pending and rechecks later server edits on restore", async () => {
+  const projectId = crypto.randomUUID();
+  const node = createNode("text", undefined, { title: "Original" });
+  const base = { ...document(projectId), nodes: [node] };
+  const rename = (title: string) => ({ ...base, nodes: [{ ...node, data: { ...node.data, title } }] });
+  assert.ok(writeCanvasDraft(projectId, rename("Backup"), base));
+  try {
+    Object.defineProperty(sessionStorage, "setItem", {
+      configurable: true, value() { throw new Error("quota exceeded"); },
+    });
+    assert.equal(writeCanvasDraft(projectId, rename("Later"), base), false);
+    Object.defineProperty(sessionStorage, "removeItem", {
+      configurable: true, value() { throw new Error("storage unavailable"); },
+    });
+    assert.equal(clearCanvasDraft(projectId), false);
+    const rebased = readCanvasDraft(base)!;
+    assert.equal(rebased.stale, true);
+    assert.deepEqual(rebased.conflicts, []);
+    const checked = await checkConflictChoices({ projectId, rebased }, {}, rename("Server"));
+    assert.equal(checked.conflicts[0].remoteNode?.data.title, "Server");
+    assert.equal(checked.conflicts[0].localNode?.data.title, "Backup");
+  } finally {
+    Reflect.deleteProperty(sessionStorage, "setItem");
+    Reflect.deleteProperty(sessionStorage, "removeItem");
+    clearCanvasDraft(projectId);
+  }
+});
+
 test("a failed handoff backup warns that the older canvas draft was kept", async () => {
   const projectId = crypto.randomUUID();
   const base = document(projectId);

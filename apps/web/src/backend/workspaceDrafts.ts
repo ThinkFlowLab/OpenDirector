@@ -1,4 +1,5 @@
 import { clientPartitionId } from "./api.ts";
+import { markDraftStale } from "./draftStorage.ts";
 import { ancestors } from "../features/canvas/hierarchy.ts";
 import { canvasDraftNodeBase, rebaseCanvasDocument, type NodeRebaseConflict } from "./canvasRebase.ts";
 import { sameCanvasContent, sameCanvasEdge, sameCanvasNode } from "../features/canvas/history.ts";
@@ -149,27 +150,10 @@ export function writeCanvasDraft(
     staleDrafts.delete(key);
     return true;
   } catch {
-    markCanvasDraftStale(projectId);
+    const key = canvasDraftKey(projectId);
+    staleDrafts.add(key);
+    markDraftStale("sessionStorage", key);
     return false;
-  }
-}
-
-function markCanvasDraftStale(projectId: string) {
-  const key = canvasDraftKey(projectId);
-  staleDrafts.add(key);
-  try {
-    const raw = sessionStorage.getItem(key);
-    if (!raw) return;
-    const draft = JSON.parse(raw) as CanvasDraft;
-    if (draft.stale === true) return;
-    draft.stale = true;
-    try {
-      sessionStorage.setItem(key, JSON.stringify(draft));
-    } catch {
-      const shorter = raw.replace(/"stale"\s*:\s*false/, '"stale":true');
-      if (shorter !== raw) sessionStorage.setItem(key, shorter);
-    }
-  } catch {
   }
 }
 
@@ -248,9 +232,11 @@ export function readCanvasDraft(server: CanvasDocument) {
 
 export function clearCanvasDraft(projectId: string) {
   const key = canvasDraftKey(projectId);
-  staleDrafts.delete(key);
   try {
     sessionStorage.removeItem(key);
+    staleDrafts.delete(key);
+    return true;
   } catch {
+    return false;
   }
 }

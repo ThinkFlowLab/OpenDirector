@@ -42,7 +42,7 @@ import {
   adjustTaskPlan,
 } from "../../backend/chat";
 import {
-  chatDraftMemoryOnly, conflictingChatDraft, draftOf, flushChatDraft, markDraftSubmitted, primeChatDraft,
+  chatDraftConflictMessage, chatDraftMemoryOnly, conflictingChatDraft, draftOf, flushChatDraft, markDraftSubmitted, primeChatDraft,
   rememberChat, resolveChatDraft,
 } from "../../backend/chatDrafts";
 import { getActiveLocale } from "../../i18n/messages.ts";
@@ -1424,6 +1424,7 @@ export function useAssistantChat(
     threadBusy,
     cleanupPending,
     draftConflict,
+    draftConflictMessage: chatDraftConflictMessage(projectId),
     resolveDraft: (local: boolean) => {
       if (readOnly || !draftConflict) return;
       const next = resolveChatDraft(projectId, local);

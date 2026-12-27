@@ -12,7 +12,7 @@ import {
   WorkspaceOverlayDialogs,
 } from "./WorkspaceDialogs";
 import { useChatResultLocation } from "./useChatResultLocation";
-import type { EditingState } from "../../../backend/editSession.ts";
+import { getEditingState, type EditingState } from "../../../backend/editSession.ts";
 import type { EditSession } from "./EditSession.tsx";
 import { projectDisplayName } from "../projectDisplayName";
 import { persistCurrentDocument } from "../projectManagement";
@@ -22,10 +22,8 @@ import { Background, BackgroundVariant, MiniMap, SelectionMode, ViewportPortal }
 import "@xyflow/react/dist/style.css";
 import { videoOrigins, videoSelection, type CompositeBinding } from "../../media-tools/videoSelection";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import type { NodeConflictResolution } from "../../../backend/canvasRebase.ts";
-import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
+import { type CanvasConflictChoices, checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
-import { StaleCanvasBackupOverlay } from "./StaleCanvasBackupOverlay.tsx";
 import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
 import { settleChatDraft } from "../../../backend/chatDrafts.ts";
 import { clearCanvasDraft } from "../../../backend/workspaceDrafts.ts";
@@ -362,37 +360,29 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     getPendingRebase,
     getPendingRebase,
   );
-  const handleRestoreStaleBackup = useCallback(() => {
-    if (!pendingRebase?.stale || pendingRebase.projectId !== doc.id) return;
-    const { projectId, rebased } = pendingRebase;
-    setPendingRebase(rebased.conflicts.length ? { projectId, rebased } : null);
-    installDocument(rebased.merged);
-    notify(t("canvas.workspace.draft.restoredCanvasStale"));
-  }, [pendingRebase, doc.id, installDocument, notify, t]);
-  const handleDiscardStaleBackup = useCallback(() => {
-    if (!pendingRebase?.stale || pendingRebase.projectId !== doc.id) return;
-    setPendingRebase(null);
-    clearCanvasDraft(doc.id);
-  }, [pendingRebase, doc.id]);
   const handleApplyRebaseConflicts = useCallback(
-    async (choices: Record<string, NodeConflictResolution>) => {
+    async (choices: CanvasConflictChoices) => {
       if (!pendingRebase || pendingRebase.projectId !== doc.id) return;
       await saveQueue.current!.wait();
-      const current = () => getPendingRebase() === pendingRebase && historyRef.current.present.id === doc.id;
+      const current = () => getPendingRebase() === pendingRebase && historyRef.current.present.id === doc.id &&
+        getEditingState(doc.id)?.mode !== "preview";
       if (!current()) return;
       const projection = workspaceProjection(doc.id);
       const latest = await projection.client.refresh();
       const remote = await projection.read(latest);
-      const checked = await checkConflictChoices(pendingRebase, choices, remote);
+      const checked = choices === "discardBackup" ? null : await checkConflictChoices(pendingRebase, choices, remote);
       if (!current()) return;
       if (projection.client.snapshot !== latest) {
         throw new Error(t("errors.backend.saveConflict"));
       }
+      if (choices === "discardBackup" && !clearCanvasDraft(doc.id)) {
+        throw new Error(t("canvas.workspace.draft.discardFailed"));
+      }
       projection.baseline = remote;
       projection.basis = latest;
-      setPendingRebase(checked.conflicts.length ? { projectId: doc.id, rebased: checked } : null);
+      setPendingRebase(checked?.conflicts.length ? { projectId: doc.id, rebased: checked } : null);
       setHistory((history) => ({ ...history, present: {
-        ...checked.merged, viewport: history.present.viewport, settings: history.present.settings,
+        ...(checked?.merged ?? remote), viewport: history.present.viewport, settings: history.present.settings,
       } }));
     },
     [pendingRebase, doc.id, historyRef, saveQueue, setHistory, t],
@@ -2542,17 +2532,13 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         framePicker={framePicker}
         onClearFramePicker={() => setFramePicker(undefined)}
       />
-      {!readOnly && pendingRebase && pendingRebase.projectId === doc.id && (pendingRebase.stale ? (
-        <StaleCanvasBackupOverlay
-          onRestore={handleRestoreStaleBackup}
-          onDiscard={handleDiscardStaleBackup}
-        />
-      ) : (
+      {!readOnly && pendingRebase && pendingRebase.projectId === doc.id && (
         <NodeConflictOverlay
+          staleBackup={pendingRebase.rebased.stale}
           conflicts={pendingRebase.rebased.conflicts}
           onApply={handleApplyRebaseConflicts}
         />
-      ))}
+      )}
       {!ready && (
         <div className="canvas-loading-screen" role="status">
           {initializationError ? (

@@ -38,22 +38,17 @@
 .cw-conflicts label:has(:checked) { background: #243e42; border-color: #75daca; }
 .cw-conflicts input { margin-right: 7px; accent-color: #75daca; }
 .cw-conflicts span { display: block; margin-top: 6px; overflow-wrap: anywhere; max-height: 8em; overflow: auto; }
+.cw-conflict-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.cw-conflict-actions button:not(:last-child) { background: #383b45; color: #f6f6f8; }
 .cw-conflicts button {
   display: block;
   border: none;
   border-radius: 8px;
   background: #a3efde;
   color: #172c26;
-  margin: 4px 0 0 auto;
+  margin: 4px 0 0;
   padding: 9px 16px;
   font-weight: 600;
   cursor: pointer;
 }
 .cw-conflicts button:disabled { opacity: .45; cursor: default; }
-
-.cw-stale-backup-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-.cw-stale-backup-actions button { margin: 0; }

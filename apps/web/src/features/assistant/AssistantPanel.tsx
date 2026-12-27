@@ -1034,7 +1034,7 @@ export function AssistantPanel({
         {readOnly && projectAssetsButton}
         {chat.draftConflict && (
           <div className="cw-assistant-error cw-assistant-draft-conflict" role="alert" data-chat-draft-conflict>
-            <span>{t("assistant.draft.conflict")}</span>
+            <span>{t(chat.draftConflictMessage)}</span>
             <textarea readOnly rows={2} aria-label={t("assistant.draft.local")} value={chat.draftConflict.draft} />
             {!readOnly && <>
               <button type="button" data-chat-draft-restore onClick={() => chat.resolveDraft(true)}>

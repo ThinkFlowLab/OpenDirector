@@ -1,5 +1,6 @@
 import { ApiError, clientPartitionId } from "./api.ts";
-import { tNow } from "../i18n/messages.ts";
+import { markDraftStale } from "./draftStorage.ts";
+import { tNow, type MessageKey } from "../i18n/messages.ts";
 import { saveChatDraft, type ChatDraft, type Conversation } from "./chat.ts";
 
 type Backup = {
@@ -9,6 +10,7 @@ type Backup = {
   draft: ChatDraft;
   base?: ChatDraft;
   pendingEdits?: (keyof ChatDraft)[];
+  stale?: boolean;
 };
 
 type DraftState = {
@@ -114,8 +116,10 @@ function backupKey(projectId: string, conversationId: string) {
 function readBackup(projectId: string, conversationId?: string): Backup | undefined {
   if (!conversationId) return;
   const key = backupKey(projectId, conversationId);
-  const fallback = memoryOnly.get(key);
-  if (fallback) return fallback.record;
+  return memoryOnly.get(key)?.record ?? readStoredBackup(key, projectId, conversationId);
+}
+
+function readStoredBackup(key: string, projectId: string, conversationId: string) {
   try {
     const raw = globalThis.localStorage?.getItem(key);
     if (!raw) return;
@@ -139,11 +143,13 @@ export function readChatDraftBackup(projectId: string, conversationId?: string) 
 function store(record: Backup, previous?: Backup) {
   const key = backupKey(record.projectId, record.draft.conversationId!);
   try {
-    globalThis.localStorage.setItem(key, JSON.stringify(record));
+    globalThis.localStorage.setItem(key, JSON.stringify({ ...record, stale: false }));
     memoryOnly.delete(key);
   } catch {
     const fallback = memoryOnly.get(key);
-    memoryOnly.set(key, { record, prior: fallback ? fallback.prior : previous?.generation });
+    const prior = fallback ? fallback.prior : previous?.generation;
+    if (prior) markDraftStale("localStorage", key, prior);
+    memoryOnly.set(key, { record, prior });
   }
 }
 
@@ -152,13 +158,18 @@ function remove(record?: Backup) {
   const id = record.draft.conversationId!;
   const key = backupKey(record.projectId, id);
   const fallback = memoryOnly.get(key);
-  if (fallback?.record.generation === record.generation) memoryOnly.delete(key);
+  if (fallback && fallback.record.generation !== record.generation) return false;
   const generation = fallback ? fallback.prior : record.generation;
-  if (!generation || readBackup(record.projectId, id)?.generation !== generation) return;
-  try {
-    globalThis.localStorage.removeItem(key);
-  } catch {
+  if (generation && readStoredBackup(key, record.projectId, id)?.generation === generation) {
+    try {
+      globalThis.localStorage.removeItem(key);
+    } catch {
+      markDraftStale("localStorage", key, generation);
+      return false;
+    }
   }
+  memoryOnly.delete(key);
+  return true;
 }
 
 const fields = [
@@ -171,7 +182,8 @@ function fieldSignature(value: ChatDraft, group: readonly (keyof ChatDraft)[]) {
   return JSON.stringify(group.map(key => value[key]));
 }
 
-function reconcile(server: Conversation, { draft, base, pendingEdits }: Backup, preferLocal = false) {
+function reconcile(server: Conversation, { draft, base, pendingEdits, stale }: Backup, preferLocal = false) {
+  if (stale && !preferLocal) return;
   const merged = { ...server };
   for (const group of fields) {
     const local = fieldSignature(draft, group);
@@ -207,6 +219,10 @@ export function conflictingChatDraft(projectId: string) {
   return current?.conflict ? current.backup?.draft : undefined;
 }
 
+export function chatDraftConflictMessage(projectId: string): MessageKey {
+  return latest.get(projectId)?.backup?.stale ? "assistant.draft.olderBackup" : "assistant.draft.conflict";
+}
+
 export function chatDraftMemoryOnly(projectId: string) {
   const cid = latest.get(projectId)?.value.conversationId;
   return !!cid && memoryOnly.has(backupKey(projectId, cid));
@@ -216,13 +232,13 @@ export function resolveChatDraft(projectId: string, preferLocal: boolean) {
   const entry = latest.get(projectId);
   if (!entry?.conflict || !entry.backup ||
       entry.backup.generation !== readBackup(projectId, entry.value.conversationId)?.generation) return;
+  if (!preferLocal && !remove(entry.backup)) return;
   entry.conflict = false;
   if (preferLocal) {
     const value = reconcile(entry.value, entry.backup, true)!;
     rememberChat(projectId, value);
     return value;
   }
-  remove(entry.backup);
   entry.backup = undefined;
   return entry.value;
 }
@@ -295,7 +311,7 @@ export function flushChatDraft(projectId: string, { forSend = false } = {}): Pro
   const draft = latest.get(projectId);
   if (!draft) return waitChatDraft(projectId);
   if (draft.conflict)
-    return Promise.reject(new ApiError(tNow("assistant.draft.conflict"), 409, "revision_conflict"));
+    return Promise.reject(new ApiError(tNow(chatDraftConflictMessage(projectId)), 409, "revision_conflict"));
   const next = waitChatDraft(projectId)
     .catch(() => {})
     .then(async () => {
