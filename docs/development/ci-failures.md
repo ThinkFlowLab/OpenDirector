@@ -189,6 +189,12 @@ A successful analysis means GitHub processed the results. Also check the open al
 
 分析成功表示 GitHub 已处理扫描结果。还要检查 PR 合并引用上仍开启的告警。[PR #750](https://github.com/ThinkFlowLab/OpenDirector/pull/750) 的迁移检测接口在工作流通过时仍有两条异常信息暴露告警。接口应从固定目录返回错误代码，并测试检测整体失败与单个工程问题这两条路径。
 
+## Local H3 stale runtime test depends on host PIDs / 本地 H3 过期运行时测试依赖宿主 PID
+
+[PR #1422 creation job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52081414706/job/161039399416) failed `test_stop_all_clears_state_and_stops_orphans`: the fixture writes a legacy record with PID 999 and port 18998, and `_classify_record` treats a live PID or listener for an unmatched record as `foreign`, so `_forget()` preserves the state file. Stub `_pid_on_port` and `_pid_exists` in the test so the record is deterministically stale regardless of host state.
+
+[PR #1422 的 creation job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52081414706/job/161039399416) 在 `test_stop_all_clears_state_and_stops_orphans` 失败：夹具写入 PID 999、端口 18998 的旧格式记录，而 `_classify_record` 会在无法匹配归属时把仍存活的 PID 或监听进程视为 `foreign`，因此 `_forget()` 保留状态文件。测试应桩掉 `_pid_on_port` 与 `_pid_exists`，让记录在任意宿主状态下都稳定判定为过期。
+
 ## 历史注记
 
 - 2026-11-07 前，Release checks 为单 job 顺序执行：Python 套件失败会静默跳过后续的契约检查、生产构建、wheel 验证与浏览器阶段（#158 之前，run 42224427798 印证）。现各步骤独立运行，失败不再互相掩盖。
