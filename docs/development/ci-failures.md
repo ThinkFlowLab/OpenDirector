@@ -54,6 +54,12 @@ The OpenCode hang tracked as #162 is unrelated and was not verified here.
 
 以上用例已于 2026-11-07 登记 watchlist，由 nightly 观测波动率；修复后从 watchlist 与本表移除。
 
+## Canvas backup during reload / 刷新时的画布备份
+
+[Session handoff](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52091624926/job/161071971571) counted one POST before a recovery choice. The hosted log lacks the request body. Locally, delaying navigation and triggering `visibilitychange` reproduced that count when the outgoing document retried the latest failed rename. Keep the simulated 503 for that exact page ID and body. Count every POST from the new document and verify the saved title and backup across two reloads.
+
+线上交接测试在用户选择前计到一次 POST，日志未记录请求正文。本地延迟导航并触发 `visibilitychange` 后，旧页面重试最新一次失败的改名，复现了相同计数。仅当页面 ID 和请求正文都与该失败请求一致时，重试才继续返回模拟的 503。新页面的每次 POST 都要计数，并在两次刷新后核对服务端标题和本地备份。
+
 ## Canvas reload stuck on Suspense fallback (Issue #1417) / 画布 reload 停在 Suspense 加载页
 
 **Hosted observation:** [Release checks run 51964514401 attempt 1 job 160665297534](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/51964514401/job/160665297534) (`checks / browser (isolated, 6/6)`, head `d8cf9413bcccbc34f176f3cf607e2755668e4b44`) failed `tests/browser/canvas/welcome_draft_preview.mjs:64` in zh-CN after 30 seconds waiting for `[data-edit-mode="edit"]` following `owner.reload()`; en-US passed and 7/8 shard workflows passed. The page remained on `App.tsx`'s `canvas-loading-screen` (`Opening canvas…`) while `open-canvas` returned HTTP 200 with `editing.mode === "edit"`. The hosted log proves the symptom, not which module request was pending.

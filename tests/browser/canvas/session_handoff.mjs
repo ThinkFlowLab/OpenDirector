@@ -703,11 +703,14 @@ try {
             ? "较新的画布修改因存储配额未能备份"
             : "Newer canvas edit that exceeded local storage quota";
           const staleCanvasPattern = `**/creation/projects/${staleBackup.id}/commands`;
-          let reloading = false;
+          let failedSave;
           let writes = 0;
           await stalePage.route(staleCanvasPattern, route => {
-            if (route.request().method() !== "POST") return route.continue();
-            if (!reloading) return route.fulfill({ status: 503, json: { detail: "simulated canvas failure" } });
+            const request = route.request();
+            if (request.method() !== "POST") return route.continue();
+            if (!failedSave || (request.headers()["x-opendirector-page"] === failedSave.page &&
+                request.postData() === failedSave.body))
+              return route.fulfill({ status: 503, json: { detail: "simulated canvas failure" } });
             writes++;
             return route.continue();
           });
@@ -715,7 +718,7 @@ try {
             const rejected = stalePage.waitForResponse(r => r.url().endsWith(`/${staleBackup.id}/commands`) &&
               r.request().postData()?.includes(next) && r.status() === 503);
             await renameNode(stalePage, current, next);
-            await rejected;
+            return (await rejected).request();
           };
           await failRename("Handoff node", olderTitle);
           await until(() => canvasDraftBackup(stalePage),
@@ -731,16 +734,15 @@ try {
               return original.call(this, key, value);
             };
           }, blockMarker ? null : newerTitle);
-          await failRename(olderTitle, newerTitle);
+          const latest = await failRename(olderTitle, newerTitle);
+          failedSave = { page: latest.headers()["x-opendirector-page"], body: latest.postData() };
+          assert.ok(failedSave.page && failedSave.body);
           await stalePage.locator(".cw-toast").filter({ hasText: copy.canvasStorageFailed }).waitFor();
           const keptBackup = await canvasDraftBackup(stalePage);
           assert.ok(keptBackup.includes(olderTitle), `${locale}: the earlier canvas backup must remain stored`);
           assert.equal(JSON.parse(keptBackup).stale, !blockMarker);
           assert.ok(!keptBackup.includes(newerTitle), `${locale}: the failed newer backup must not replace the earlier one`);
           assert.equal(await readTitle(), "Handoff node");
-          stalePage.on("request", request => {
-            if (request.isNavigationRequest()) reloading = true;
-          });
           const decision = stalePage.getByRole("dialog", { name: copy.staleBackup });
           const title = stalePage.locator(".cw-node-title");
           for (let reload = 0; reload < 2; reload++) {
