@@ -1525,6 +1525,90 @@ def test_missing_asset_reference_projection_rebuilds_once_under_lock(project_env
     assert len(calls) == 1
 
 
+def test_invalid_asset_reference_projection_rebuilds_once_under_lock(project_env, monkeypatch):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    store = store_for(directory, pid)
+    cid = store.active
+    asset_id = str(uuid4())
+    message = user_message('projected reference')
+    message['assets'] = [{'id': asset_id}]
+    store.save({'conversationId': cid, 'messages': [message]})
+    projection = store.references_file
+    projection.write_text('{"version": 1, "assets": ', encoding='utf-8')
+    calls = []
+    original = disk_store._scan_asset_references
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
+    assert projects.conversation_asset_references(pid, asset_ids=[asset_id]) == {asset_id: {cid}}
+    assert projection.is_file()
+    assert len(calls) == 1
+    assert disk_store._read_references_file(projection) is not None
+    assert projects.conversation_asset_references(pid, asset_ids=[asset_id]) == {asset_id: {cid}}
+    assert len(calls) == 1
+
+
+def test_invalid_asset_reference_projection_repaired_on_save_with_unchanged_refs(project_env, monkeypatch):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    store = store_for(directory, pid)
+    cid = store.active
+    asset_id = str(uuid4())
+    message = user_message('unchanged reference')
+    message['assets'] = [{'id': asset_id}]
+    store.save({'conversationId': cid, 'messages': [message]})
+    projection = store.references_file
+    projection.write_text(json.dumps({'version': 99, 'assets': {}, 'conversations': {}}),
+                          encoding='utf-8')
+    calls = []
+    original = disk_store._scan_asset_references
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
+    reopened = store_for(directory, pid)
+    reopened.save({'conversationId': cid, 'messages': [message]})
+    assert len(calls) == 1
+    assert disk_store._read_references_file(projection) is not None
+    assert reopened.asset_references([asset_id]) == {asset_id: {cid}}
+    assert len(calls) == 1
+
+
+def test_invalid_asset_reference_projection_lazy_read_then_unchanged_save_repairs(project_env, monkeypatch):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    store = store_for(directory, pid)
+    cid = store.active
+    asset_id = str(uuid4())
+    message = user_message('lazy invalid reference')
+    message['assets'] = [{'id': asset_id}]
+    store.save({'conversationId': cid, 'messages': [message]})
+    projection = store.references_file
+    projection.write_text('not json', encoding='utf-8')
+    calls = []
+    original = disk_store._scan_asset_references
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
+    reopened = store_for(directory, pid)
+    assert reopened.asset_references([asset_id]) == {asset_id: {cid}}
+    assert len(calls) == 1
+    assert disk_store._read_references_file(projection) is None
+    reopened.save({'conversationId': cid, 'messages': [message]})
+    assert len(calls) == 1
+    assert disk_store._read_references_file(projection) is not None
+    assert store_for(directory, pid).asset_references([asset_id]) == {asset_id: {cid}}
+
+
 def test_missing_asset_reference_projection_loads_lazily_and_publishes_on_save(project_env, monkeypatch):
     projects, pid, session = project_env
     directory, _ = projects._published_manifest(pid)

@@ -330,6 +330,11 @@ def rebuild_asset_references(directory):
     return asset_map
 
 
+def asset_references_index_valid(directory):
+    root = Path(directory) / 'agent-runs' / 'conversations'
+    return _read_references_file(root / 'asset-references.json') is not None
+
+
 def conversation_asset_references(directory, asset_ids=None):
     root = Path(directory) / 'agent-runs' / 'conversations'
     loaded = _read_references_file(root / 'asset-references.json')
@@ -503,6 +508,7 @@ class ConversationIndex:
         self._asset_references = {}
         self._conversation_references = {}
         self._references_loaded = False
+        self._references_projection_valid = False
         self._initialized = False
         if self.journal_file.exists():
             self._recover_publication()
@@ -565,6 +571,7 @@ class ConversationIndex:
         self._asset_references = {}
         self._conversation_references = {}
         self._references_loaded = True
+        self._references_projection_valid = False
         self.data['items'][cid] = self._stored_item(cid)
 
     @staticmethod
@@ -720,9 +727,11 @@ class ConversationIndex:
             self._asset_references = {}
             self._conversation_references = {}
             self._references_loaded = False
+            self._references_projection_valid = False
         else:
             self._asset_references, self._conversation_references = loaded
             self._references_loaded = True
+            self._references_projection_valid = True
         self._initialized = True
 
     def _migrate_v1(self):
@@ -880,6 +889,7 @@ class ConversationIndex:
             self._asset_references = asset_references
             self._conversation_references = conversation_references
             self._references_loaded = True
+            self._references_projection_valid = True
             for cid in order:
                 self.data['items'][cid] = self._stored_item(cid)
             summaries = {'version': 3, 'items': copy.deepcopy(self.data['items']),
@@ -1434,7 +1444,7 @@ class ConversationIndex:
             else:
                 stored_item = self.data['items'].get(key)
                 new_items[key] = dict(stored_item) if stored_item else self._stored_item(key)
-        references_changed = not self.references_file.exists()
+        references_changed = not self._references_projection_valid
         if references_changed or (new_messages is not None and cid is not None):
             self._ensure_asset_references()
         new_asset_references = self._asset_references
@@ -1573,6 +1583,7 @@ class ConversationIndex:
         if references_changed:
             self._asset_references = new_asset_references
             self._conversation_references = new_conversation_references
+            self._references_projection_valid = True
         self._initialized = True
 
     def append_summary(self, conversation_id, summary, publish_guard=None):

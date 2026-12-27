@@ -319,16 +319,15 @@ class CommitPublication:
 
     def conversation_asset_references(self, project_id, asset_ids=None):
         from opendirector.agent.conversations import (
+            asset_references_index_valid,
             conversation_asset_references,
             rebuild_asset_references,
         )
         path, _ = self._published_manifest(project_id)
-        references = child(child(child(path, 'agent-runs'), 'conversations'),
-                           'asset-references.json')
-        if references.exists():
+        if asset_references_index_valid(path):
             return conversation_asset_references(path, asset_ids=asset_ids)
         with self._conv_lock(project_id):
-            if not references.exists():
+            if not asset_references_index_valid(path):
                 rebuild_asset_references(path)
             return conversation_asset_references(path, asset_ids=asset_ids)
 
