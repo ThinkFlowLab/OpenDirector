@@ -410,7 +410,9 @@ async def _close_process(process, pump, stderr_task, pending, primary=None):
             try:
                 await terminate(process, group=True)
             except ProcessCleanupError:
-                if primary is None or isinstance(primary, (GeneratorExit, asyncio.CancelledError)):
+                if (primary is None
+                        or isinstance(primary, (GeneratorExit, asyncio.CancelledError))
+                        or isinstance(primary, ProjectError) and primary.code == 'agent_cli_session_mismatch'):
                     raise
     finally:
         readers = [task for task in (pump, stderr_task) if task is not None]

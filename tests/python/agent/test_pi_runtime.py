@@ -439,6 +439,67 @@ def test_session_mismatch_terminates_tree_and_preserves_diagnostics(tmp_path, mo
             time.sleep(0.05)
 
 
+def test_session_mismatch_cleanup_failure_surfaces_warning_and_preserves_trace(tmp_path, monkeypatch):
+    from opendirector.agent import native
+
+    conversation = uuid4()
+    directory = tmp_path / 'project'
+    context = RunContext(runtime='pi', project_id=uuid4(), turn_id=uuid4(), session='test',
+        conversation_id=conversation, directory=directory,
+        config={'id': 'cfg', 'modelId': 'acme/think-fast', 'apiKey': 'top-secret-key'},
+        messages=[{'role': 'user', 'content': 'Make a video'},
+                  {'role': 'assistant', 'content': 'Hello. More'},
+                  {'role': 'user', 'content': 'Continue'}],
+        runtime_model='acme/think-fast', thinking='auto', selected_skills=[], skills=[])
+    engine_directory = directory / 'agent-runs' / str(uuid4()) / 'work'
+    engine_directory.mkdir(parents=True)
+    saved = context.native_session_path() / 'session.json'
+    saved.parent.mkdir(parents=True)
+    previous = {
+        'sessionId': 'pi-session-1',
+        'selection': {'model': 'acme/think-fast', 'thinking': 'auto',
+                      'config': 'cfg', 'modelId': 'acme/think-fast'},
+        'messages': 2,
+        'memoryFingerprint': None,
+        'directory': str(engine_directory),
+    }
+    saved.write_text(json.dumps(previous), encoding='utf-8')
+    make_cli_case(tmp_path, monkeypatch)
+    monkeypatch.setenv('PI_TEST', 'session_mismatch')
+    monkeypatch.setenv('OD_TEST_PI_SESSION_ID', 'unexpected-session')
+    monkeypatch.setenv('OD_TEST_PI_STDERR_MARKER', 'top-secret-key')
+    child_pid = tmp_path / 'child.pid'
+    monkeypatch.setenv('OD_TEST_PI_CHILD_PID', str(child_pid))
+    real_terminate = native.terminate
+    async def unconfirmed(process, *, group=False):
+        await real_terminate(process, group=True)
+        raise native.ProcessCleanupError()
+    monkeypatch.setattr(native, 'terminate', unconfirmed)
+    started = time.monotonic()
+    with pytest.raises(ProjectError) as error:
+        collect(context)
+    assert time.monotonic() - started < 5
+    assert error.value.code == 'agent_cli_cleanup_failed'
+    assert '进程树' in str(error.value)
+    assert json.loads(saved.read_text(encoding='utf-8')) == previous
+    trace = next(directory.rglob('*.pi.jsonl')).read_text(encoding='utf-8')
+    assert trace.strip()
+    assert 'pi-session-1' in trace and 'unexpected-session' in trace
+    assert 'pi mismatch diagnostic [redacted]' in trace
+    assert 'top-secret-key' not in trace
+    assert child_pid.is_file()
+    pid = int(child_pid.read_text(encoding='utf-8'))
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            assert_process_exited(pid)
+            break
+        except AssertionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 def test_pi_session_mismatch_error_is_localized_in_both_languages():
     from opendirector_api.localization import localized_error_for_language
 
