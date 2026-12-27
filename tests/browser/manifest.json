@@ -321,7 +321,7 @@
       "file": "canvas/welcome_draft_preview.mjs",
       "previewSafe": true,
       "lanes": ["gate"],
-      "note": "Bilingual existing draft preview, explicit takeover, saved-model selection, real draft PUT and persisted result; revision and runtime readiness are fixtures."
+      "note": "Bilingual automatic editing after release, fresh profile, delayed and failed model catalog, return to settings, draft preview, takeover, reload and explicit setup. Real draft PUT with revision and runtime fixtures."
     },
     {
       "file": "canvas/first_run.mjs",
@@ -1058,6 +1058,13 @@
         "manual"
       ],
       "note": "Requires creation_server.py --workshop-fixture, FFmpeg and FFprobe. Models are explicit doubles."
+    },
+    {
+      "file": "canvas/created_node_focus_retry.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Deterministic revision advance between helper read and command write verifies one rejected history.undo retries with fresh revision while preserving viewport, selection and focus."
     }
   ]
 }

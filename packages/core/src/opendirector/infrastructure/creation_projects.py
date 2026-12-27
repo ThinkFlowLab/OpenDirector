@@ -34,6 +34,7 @@ from opendirector.infrastructure.execution_scheduler import ExecutionScheduler
 from opendirector.infrastructure.creation_catalog import ProjectCatalog
 from opendirector.infrastructure.creation_commit_log import CommitLog
 from opendirector.infrastructure.creation_publication import CommitPublication
+from opendirector.infrastructure.creation_uploads_retention import sweep_expired_uploads
 from opendirector.infrastructure.creation_records import CommitIntent, CommitRecord, durable_json, object_changes
 from opendirector.infrastructure.directories import directory, sync_directory
 from opendirector.infrastructure.local_projects import LocalProjects, child, read_json
@@ -106,6 +107,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         self._warmed = OrderedDict()
         with local.transaction():
             self._recover()
+        sweep_expired_uploads(self.state_dir)
 
     def _checkpoint(self, stage):
         """Fault-injection boundary. Never participates in production decisions."""
@@ -223,7 +225,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
             raise ProjectError(f'请先保存并关闭工程后再{verb}。', 409, code='storage_busy')
         for entry in self.state_dir.glob(f'creation-upload-{pid}-*.lock'):
             try:
-                with FileLock(entry, timeout=0, thread_local=False):
+                with FileLock(entry, timeout=0, thread_local=False, preserve_lock_file=True):
                     pass
             except Timeout:
                 raise ProjectError(f'工程仍有工具任务，请等待或取消任务后再{verb}。', 409, code='storage_busy') from None
@@ -293,6 +295,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         on_resolved: Callable[[Path], None] | None = None,
         copy_snapshot: bool = True,
         client_partition: str = '', page_id: str = '', kind: str = 'browser',
+        recover_detached: bool = True, on_release: Callable[[str], None] | None = None,
     ) -> tuple[ProjectSnapshot, dict[str, str | None]]:
         if page_id:
             with self.local.lease_db_read() as db:
@@ -321,15 +324,20 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                     raise ProjectError(contract_text('session_expired'), 409, code='session_expired')
             path, manifest, record, validated = resolved
             project = dict(id=str(project_id), path=str(path))
+            previous = db.execute("SELECT project_id FROM sessions WHERE id=? AND project_id!=? AND kind='browser'",
+                                  (session, str(project_id))).fetchone() if on_release else None
             editing = self.local.acquire_edit_lease(
                 db, project, session, persistent=allow_preview or persistent,
                 allow_preview=allow_preview, client_partition=client_partition, page_id=page_id, kind=kind,
+                recover_detached=recover_detached,
             )
-            return path, manifest, record, validated, {"mode": "edit" if editing else "preview"}
+            return path, manifest, record, validated, {"mode": "edit" if editing else "preview"}, previous
 
         if client_partition:
             self.local.reap_streams(project_id, client_partition)
-        path, manifest, record, validated, state = self._with_project_fence(project_id, resolve, acquire, write=True)
+        path, manifest, record, validated, state, previous = self._with_project_fence(project_id, resolve, acquire, write=True)
+        if previous and on_release:
+            on_release(previous['project_id'])
         if on_resolved is not None:
             on_resolved(path)
         if not validated:
@@ -346,16 +354,17 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                                        client_partition=client_partition, page_id=page_id, kind=kind)
         return snapshot
 
-    def editing_state(self, project_id, session):
+    def editing_state(self, project_id, session, *, report_idle=False, page_id=''):
         with self.local.lease_db_read() as db:
-            return self.local.editing_state(db, str(project_id), session)
+            return self.local.editing_state(db, str(project_id), session, report_idle=report_idle, page_id=page_id)
 
-    def take_edit_ownership(self, project_id, session, *, persistent=True, client_partition='', page_id=''):
+    def take_edit_ownership(self, project_id, session, *, persistent=True, client_partition='', page_id='', only_if_free=False):
         with self._publication_lock(project_id):
             def take(db, resolved):
                 path, _ = resolved
                 return self.local.take_edit_ownership(db, dict(id=str(project_id), path=str(path)), session,
-                                                      persistent=persistent, client_partition=client_partition, page_id=page_id)
+                                                      persistent=persistent, client_partition=client_partition,
+                                                      page_id=page_id, only_if_free=only_if_free)
 
             return self._with_project_fence(project_id, lambda: self._published_manifest(project_id), take, write=True)
 
