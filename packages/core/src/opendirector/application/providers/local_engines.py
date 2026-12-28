@@ -885,7 +885,7 @@ class MossEngine(ComfyImageEngine):
             id=moss.RECIPE_ID, model_id=moss.MODEL_ID, name='MOSS-Image-SFT', kind='image',
             engine='comfyui', backend='cuda', capabilities=('t2i',), acceleration='available',
             actions=('deploy', 'start', 'stop', 'restart', 'remove'), platform_supported=True,
-            requirement='Windows x64 · NVIDIA CUDA', download_bytes=catalog.artifact_bytes(self.manager.installer.profile.artifacts),
+            requirement=catalog.HOST_REQUIREMENT, download_bytes=catalog.artifact_bytes(self.manager.installer.profile.artifacts),
             memory_profile=self.manager.memory_profile,
             adapter_bytes=moss.LORA.size,
         )]
@@ -905,7 +905,7 @@ class FixedImageEngine(ComfyImageEngine):
             id=self.directory_key, model_id=self.model.MODEL_ID, name=self.model.MODEL_ID.split('/')[-1], kind='image',
             engine='comfyui', backend='cuda', capabilities=self.model.CAPABILITIES,
             actions=('deploy', 'start', 'stop', 'restart', 'remove'), platform_supported=True,
-            requirement='Windows x64 · NVIDIA CUDA', download_bytes=catalog.artifact_bytes(self.model.ARTIFACTS),
+            requirement=catalog.HOST_REQUIREMENT, download_bytes=catalog.artifact_bytes(self.model.ARTIFACTS),
             experimental=True, license=self.license,
         )]
 

@@ -39,6 +39,18 @@ CONTRACT_MESSAGES = {
         '分镜节点超过单次批量操作上限，请按场次拆分。',
         'Too many nodes for one batch. Split the storyboard by scene.',
     ),
+    'csv_page_input': (
+        '请在项目中选择逗号分隔文件，或移除分页参数后重试。',
+        'Paging requires a CSV project asset. Choose a CSV file or remove the paging option.',
+    ),
+    'csv_cursor': (
+        '分页游标无效或文件版本已变化。请从第一页重新读取当前文件。',
+        'Invalid cursor or changed file version. Restart the current CSV from the first page.',
+    ),
+    'csv_record_limit': (
+        '单条记录超出分页容量。请拆分过长的记录后重试。',
+        'A single CSV record exceeds the page limit. Split the long record and retry.',
+    ),
     'csv_encoding': (
         '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
         'Cannot decode this CSV. Save it as UTF-8 and try again.',

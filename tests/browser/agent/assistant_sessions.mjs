@@ -970,11 +970,11 @@ test("assistant_sessions", async () => {
     await answeringSession.click();
     await confirmPlan.waitFor();
     assert.equal(await mode.getAttribute("data-mode"), "ask");
-    await panel.locator(".cw-plan-confirmation-steps").getByText("工程变更", { exact: true }).waitFor();
+    await panel.locator(".cw-plan-confirmation-steps").getByText("修改", { exact: true }).waitFor();
     await switchLanguage("en-US");
-    await page.locator("#canvas-assistant").getByRole("button", { name: "Confirm and execute", exact: true }).waitFor();
+    await page.locator("#canvas-assistant").getByRole("button", { name: "Confirm and run", exact: true }).waitFor();
     await page.locator("#canvas-assistant .cw-plan-confirmation-steps")
-      .getByText("Project change", { exact: true }).waitFor();
+      .getByText("Change", { exact: true }).waitFor();
     await switchLanguage("zh-CN");
     assert.equal(await mode.getAttribute("data-mode"), "ask");
 
@@ -1461,7 +1461,7 @@ test("assistant_sessions", async () => {
       await page.route("**" + path, showJob);
       await page.route(pollPath(snapshot), showJob);
       await reloadChat();
-      await statuses.filter({ hasText: "执行中" }).waitFor();
+      await statuses.filter({ hasText: "进行中" }).waitFor();
       await page.unroute("**" + path, showJob);
       const stopped = retained.stage === "status_unknown";
       if (stopped) {

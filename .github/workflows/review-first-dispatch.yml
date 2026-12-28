@@ -49,7 +49,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Revalidate precheck and retry the original Release checks
+      - name: Revalidate precheck and start the remaining Release checks
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW_FIRST_PR: ${{ matrix.number }}

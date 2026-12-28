@@ -3,7 +3,7 @@ import type { ReferenceContent } from "../features/assistant/chatReferenceConten
 import { defaultTranslate } from "../features/assistant/assistantTranslate.ts";
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import type { ChatCanvasLink, ChatCanvasLinkCandidate } from "../contracts/generated.ts";
-import { json, request, responseError, sessionFetch, storageRequest } from "./api.ts";
+import { json, request, responseError, sessionFetch, sessionId, storageRequest } from "./api.ts";
 
 import type {
   DecisionRecord,
@@ -331,8 +331,8 @@ export async function conversation(
   >(path(id));
   return { conversation: normalizeConversation(saved), activeTurnId: activeTurnId ?? null };
 }
-export const saveChatDraft = (id: string, draft: ChatDraft) =>
-  storageRequest(path(id) + "/draft", json("PUT", draft));
+export const saveChatDraft = (id: string, draft: ChatDraft, signal?: AbortSignal) =>
+  storageRequest(path(id) + "/draft", { ...json("PUT", draft, { "X-OpenDirector-Session": sessionId }), signal });
 export const chatSkills = (id: string, signal?: AbortSignal) =>
   request<ChatSkill[]>(path(id) + "/skills", { signal });
 function threadQuery(conversationId?: string, after = 0, chainId?: string) {
