@@ -27,6 +27,7 @@ pythonpath = [
   "tests/python/core",
   "tests/python/creation",
   "tests/python/desktop",
+  "tests/python/evaluation",
   "tests/python/docs",
   "tests/python/media_tools",
   "tests/python/motion",

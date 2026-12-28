@@ -348,7 +348,7 @@ def _project_skill_item(value, *, read=False):
     if version is not None and version >= 1:
         projected['version'] = version
     if read:
-        for key in ('kind', 'path', 'digest'):
+        for key in ('kind', 'path', 'digest', 'scriptTrust'):
             text = _audit_text(value.get(key))
             if text is not None:
                 projected[key] = text
