@@ -266,8 +266,8 @@ def test_skill_coverage_matrix_references_existing_evidence(filename):
     }
     for playbook, stage, status, evidence, anchor in rows:
         assert playbook in PLAYBOOKS and stage in SHARED_STAGES
-        assert status in {'完整', '降级', '未覆盖', '不适用'}
-        if status not in {'完整', '降级'}:
+        assert status in {'完整', '降级', '未覆盖（待评测）', '未覆盖', '不适用'}
+        if status not in {'完整', '降级', '未覆盖（待评测）'}:
             continue
         match = re.fullmatch(r'\[`([^`]+)`\]\(([^)]+)\)', evidence)
         assert match, evidence

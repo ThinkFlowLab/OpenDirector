@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import AsyncExitStack, suppress
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -43,6 +44,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.integrations.chat_completions import ChatCompletions
 
 
+LOGGER = logging.getLogger(__name__)
 BUNDLED_INSTALL_ERROR = ('内置 Agent 依赖安装不完整或无法运行，请重新执行 pip install --force-reinstall opendirector；源码安装使用 pip install -e .。')
 GIT_DEPENDENCY_ERROR = '内置 Agent 需要 Git：请安装 Git 并确保 git 在 PATH 中，然后重启服务。'
 WAITING_EXIT_GRACE_SECONDS = 10
@@ -753,8 +755,13 @@ class NativeRuntime:
                         trace.write(json.dumps(stored, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
-                            for record in native_skill_reads(
-                                    runtime, event['native'], catalog, skill_telemetry_state):
+                            try:
+                                reads = native_skill_reads(
+                                    runtime, event['native'], catalog, skill_telemetry_state)
+                            except Exception:
+                                LOGGER.exception('native skill telemetry ignored malformed event')
+                                reads = []
+                            for record in reads:
                                 key = (record.get('kind'), record.get('name'), record.get('path'))
                                 if any(isinstance(item, dict)
                                        and (item.get('kind'), item.get('name'), item.get('path')) == key
