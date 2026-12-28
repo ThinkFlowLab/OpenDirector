@@ -154,6 +154,19 @@ jobs:
           Move-Item .venv (Join-Path $env:RUNNER_TEMP 'source-smoke-venv') -ErrorAction Stop
       - name: Install locked dependencies and build the web client
         run: python -m pip install -r requirements.txt
+      - name: Install verified FFmpeg for Windows media regression
+        shell: powershell
+        run: |
+          $media = Join-Path $env:RUNNER_TEMP 'windows-cli-media'
+          ./apps/desktop/scripts/ffmpeg-win/fetch.ps1 $media -Arch x64
+          $bin = Join-Path $media 'bin'
+          $ffmpegVersion = & (Join-Path $bin 'ffmpeg.exe') -version
+          if ($LASTEXITCODE -ne 0 -or -not $ffmpegVersion) { throw 'ffmpeg.exe -version failed' }
+          $ffprobeVersion = & (Join-Path $bin 'ffprobe.exe') -version
+          if ($LASTEXITCODE -ne 0 -or -not $ffprobeVersion) { throw 'ffprobe.exe -version failed' }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Test Windows background media stdin isolation
+        run: python -m pytest -q tests/python/media_tools/test_media_stdin.py
       - name: Test Windows CLI startup and parent pipe shutdown
         run: python -m pytest tests/python/desktop/test_launcher.py -q
       - name: Check MCP Unicode receipts and large Motion input on Windows

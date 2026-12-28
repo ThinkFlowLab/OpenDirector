@@ -61,6 +61,7 @@ raise SystemExit(subprocess.call([{real!r}, *args]))
 WATCH_WORKER_SOURCE = """\
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -87,84 +88,172 @@ audio = processing.audio_track(source, audio_out, mode='background')
 frame = processing.frame_at(source, 0.25, frame_out)
 with Image.open(frame_out) as image:
     size = list(image.size)
-print(json.dumps({'audioBytes': len(audio), 'frameBytes': len(frame), 'size': size}), flush=True)
+print(json.dumps({
+    'audioBytes': len(audio),
+    'frameBytes': len(frame),
+    'size': size,
+    'ffmpeg': shutil.which('ffmpeg'),
+    'ffprobe': shutil.which('ffprobe'),
+}), flush=True)
 """
 
+_READ_LIMIT = 64 * 1024
 
-def _terminate(process):
+
+def _kill(process):
+    try:
+        process.kill()
+    except OSError:
+        pass
+
+
+def _close_stdin(process):
+    stream = process.stdin
+    process.stdin = None
+    if stream is not None and not stream.closed:
+        stream.close()
+
+
+def _terminate(process, timeout=10):
+    if process.poll() is not None:
+        return
     if os.name == 'nt':
+        killed = False
         try:
-            subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
-                           stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=10)
+            completed = subprocess.run(
+                ['taskkill', '/PID', str(process.pid), '/T', '/F'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=timeout, check=False)
+            killed = completed.returncode == 0
         except (OSError, subprocess.SubprocessError):
-            process.kill()
+            killed = False
+        if not killed:
+            _kill(process)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        if process.poll() is None:
+            _kill(process)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill(process)
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(f'worker process {process.pid} did not exit after termination') from error
 
 
-@pytest.mark.skipif(not (shutil.which('ffmpeg') and shutil.which('ffprobe')), reason='requires local FFmpeg')
-def test_audio_track_and_frame_at_finish_while_parent_control_pipe_is_watched(tmp_path):
-    real_ffmpeg, real_ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')
+def _read_bounded(path):
+    with path.open('rb') as stream:
+        data = stream.read(_READ_LIMIT + 1)
+    text = data[:_READ_LIMIT].decode('utf-8', errors='replace')
+    return text + '\n[truncated]' if len(data) > _READ_LIMIT else text
+
+
+def _run_watched_worker(tmp_path, source, audio_out, frame_out, *, env=None, timeout=20):
+    worker = tmp_path / 'watch_worker.py'
+    worker.write_text(WATCH_WORKER_SOURCE, encoding='utf-8')
+    logs = tmp_path / 'worker-logs'
+    logs.mkdir(exist_ok=True)
+    stdout_path, stderr_path = logs / 'stdout.txt', logs / 'stderr.txt'
+    with stdout_path.open('wb') as stdout_file, stderr_path.open('wb') as stderr_file:
+        process = subprocess.Popen(
+            [sys.executable, str(worker), str(source), str(audio_out), str(frame_out)],
+            stdin=subprocess.PIPE, stdout=stdout_file, stderr=stderr_file,
+            env=env, start_new_session=os.name != 'nt',
+        )
+        timed_out = False
+        try:
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+        finally:
+            _close_stdin(process)
+            if process.poll() is None:
+                _terminate(process)
+        returncode = process.poll()
+        if returncode is None:
+            raise AssertionError(f'worker process {process.pid} is still running after cleanup')
+    return {
+        'timed_out': timed_out,
+        'returncode': returncode,
+        'stdout': _read_bounded(stdout_path),
+        'stderr': _read_bounded(stderr_path),
+    }
+
+
+def _media_sample(tmp_path, ffmpeg):
     source = tmp_path / 'source.mp4'
     subprocess.run([
-        real_ffmpeg, '-nostdin', '-v', 'error',
+        ffmpeg, '-nostdin', '-v', 'error',
         '-f', 'lavfi', '-i', 'testsrc2=size=64x48:rate=24',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
         '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-shortest',
         str(source),
     ], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30)
+    return source
 
-    shims = tmp_path / 'shim-bin'
-    shims.mkdir()
-    python_cli(shims / 'ffmpeg', SHIM_SOURCE.format(is_ffmpeg=True, real=real_ffmpeg))
-    python_cli(shims / 'ffprobe', SHIM_SOURCE.format(is_ffmpeg=False, real=real_ffprobe))
-    worker = tmp_path / 'watch_worker.py'
-    worker.write_text(WATCH_WORKER_SOURCE, encoding='utf-8')
 
-    audio_out, frame_out = tmp_path / 'track.mp3', tmp_path / 'frame.png'
-    env = {**os.environ, 'PATH': str(shims) + os.pathsep + os.environ.get('PATH', '')}
-    env.pop(processing.HWACCEL_SETTING, None)
-    process = subprocess.Popen(
-        [sys.executable, str(worker), str(source), str(audio_out), str(frame_out)],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=env, text=True, start_new_session=os.name != 'nt',
-    )
-    timed_out = False
-    try:
-        try:
-            process.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            if process.stdin is not None:
-                process.stdin.close()
-                process.stdin = None
-            _terminate(process)
-            process.wait(timeout=10)
-        stdout = process.stdout.read() if process.stdout else ''
-        stderr = process.stderr.read() if process.stderr else ''
-    finally:
-        if process.stdin is not None and not process.stdin.closed:
-            process.stdin.close()
-        if process.poll() is None:
-            _terminate(process)
-            process.wait(timeout=10)
-
-    assert not timed_out, f'background media blocked while the parent control pipe was watched: {stdout!r} {stderr!r}'
-    assert process.returncode == 0, f'media worker failed ({process.returncode}): {stdout!r} {stderr!r}'
-    result = json.loads(stdout.strip().splitlines()[-1])
+def _assert_worker_success(outcome):
+    assert not outcome['timed_out'], (
+        f'background media blocked while the parent control pipe was watched: '
+        f"{outcome['stdout']!r} {outcome['stderr']!r}")
+    assert outcome['returncode'] == 0, (
+        f"media worker failed ({outcome['returncode']}): {outcome['stdout']!r} {outcome['stderr']!r}")
+    result = json.loads(outcome['stdout'].strip().splitlines()[-1])
     assert result['audioBytes'] > 0 and result['frameBytes'] > 0
     assert result['size'] == [64, 48]
+    return result
+
+
+def _assert_media_outputs(audio_out, frame_out, ffprobe):
     with Image.open(frame_out) as image:
         assert image.size == (64, 48)
     duration = subprocess.run(
-        [real_ffprobe, '-v', 'error', '-show_entries', 'format=duration',
+        [ffprobe, '-v', 'error', '-show_entries', 'format=duration',
          '-of', 'default=noprint_wrappers=1:nokey=1', str(audio_out)],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=15,
     ).stdout.strip()
     assert 0.8 <= float(duration) <= 1.25
+
+
+@pytest.mark.skipif(not (shutil.which('ffmpeg') and shutil.which('ffprobe')), reason='requires local FFmpeg')
+def test_audio_track_and_frame_at_finish_while_parent_control_pipe_is_watched(tmp_path):
+    real_ffmpeg, real_ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')
+    source = _media_sample(tmp_path, real_ffmpeg)
+    shims = tmp_path / 'shim-bin'
+    shims.mkdir()
+    python_cli(shims / 'ffmpeg', SHIM_SOURCE.format(is_ffmpeg=True, real=real_ffmpeg))
+    python_cli(shims / 'ffprobe', SHIM_SOURCE.format(is_ffmpeg=False, real=real_ffprobe))
+    audio_out, frame_out = tmp_path / 'track.mp3', tmp_path / 'frame.png'
+    env = {**os.environ, 'PATH': str(shims) + os.pathsep + os.environ.get('PATH', '')}
+    env.pop(processing.HWACCEL_SETTING, None)
+    outcome = _run_watched_worker(tmp_path, source, audio_out, frame_out, env=env)
+    result = _assert_worker_success(outcome)
+    for name in ('ffmpeg', 'ffprobe'):
+        assert result[name] and Path(result[name]).resolve().parent == shims.resolve()
+    _assert_media_outputs(audio_out, frame_out, real_ffprobe)
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='native Windows control pipe regression')
+def test_windows_real_ffmpeg_finishes_while_parent_control_pipe_is_watched(tmp_path):
+    real_ffmpeg, real_ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')
+    assert real_ffmpeg and real_ffprobe, 'ffmpeg and ffprobe must be installed on PATH'
+    assert Path(real_ffmpeg).is_file() and Path(real_ffprobe).is_file()
+    source = _media_sample(tmp_path, real_ffmpeg)
+    audio_out, frame_out = tmp_path / 'track.mp3', tmp_path / 'frame.png'
+    env = dict(os.environ)
+    env.pop(processing.HWACCEL_SETTING, None)
+    outcome = _run_watched_worker(tmp_path, source, audio_out, frame_out, env=env)
+    result = _assert_worker_success(outcome)
+    for name, expected in (('ffmpeg', real_ffmpeg), ('ffprobe', real_ffprobe)):
+        assert result[name] and Path(result[name]).is_file()
+        assert os.path.normcase(str(Path(result[name]).resolve())) == os.path.normcase(str(Path(expected).resolve()))
+    _assert_media_outputs(audio_out, frame_out, real_ffprobe)
 
 
 def test_probe_helpers_isolate_stdin_without_nostdin(monkeypatch, tmp_path):
