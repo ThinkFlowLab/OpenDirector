@@ -110,7 +110,24 @@ async function waitForProject(path, matches) {
   throw new Error("Timed out waiting for persisted project state at " + path);
 }
 
-async function checkReference(path, item, text) {
+async function checkReference(path, item, text, holdReceipt = false) {
+  if (holdReceipt) await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.referenceReceiptHeld = false;
+    window.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/commands") && typeof init?.body === "string") {
+        const command = JSON.parse(init.body);
+        if (response.ok && command.type === "creation.batch" &&
+            command.payload.operations.some(operation => operation.type === "reference.add") &&
+            (await response.clone().json()).status === "applied") {
+          window.referenceReceiptHeld = true;
+          await new Promise(() => {});
+        }
+      }
+      return response;
+    };
+  });
   const asset = item.binding.role === "generation" ? item.binding.materialOverride : item.binding.objectRef;
   assert.equal(asset.kind, "text");
   const verify = async () => {
@@ -134,6 +151,7 @@ async function checkReference(path, item, text) {
   assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
   await waitForProject(path, project => project.references.some(r => r.active && r.source.id === item.id));
   await verify();
+  if (holdReceipt) await page.waitForFunction(() => window.referenceReceiptHeld === true);
   await page.reload();
   await page.locator(".react-flow__node-image").click();
   assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
@@ -174,7 +192,7 @@ async function checkTextWriteRecovery() {
   assert.equal(saved.assets.length, 1);
   assert.equal(saved.canvasItems.length, 1);
   assert.equal(saved.canvasItems[0].binding.objectRef.assetId, partial.assets[0].id);
-  await checkReference(path, saved.canvasItems[0], brief);
+  await checkReference(path, saved.canvasItems[0], brief, true);
   await page.locator(".cw-home").click();
   await input.waitFor();
 }

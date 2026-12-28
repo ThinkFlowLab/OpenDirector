@@ -74,3 +74,39 @@ Local checks on the resolved source:
 
 Release checks on the outgoing commit and native Windows behavior remain
 for CI. Real provider overload was not exercised.
+
+## Release-check follow-up: reference recovery / Release 检查后续：引用恢复
+
+PR #1461 also exposed an unrelated canvas recovery defect in
+`home_creation.mjs`: a new image reference was committed, but reloading before
+its acknowledgement compared a local preview fingerprint and omitted default
+binding with the server projection and raised a false conflict.
+
+PR #1461 的 `home_creation.mjs` 同时暴露了画布恢复缺陷：新图片引用已提交，
+但在回执到达前刷新，预览指纹和默认绑定的表示差异被误判为内容冲突。
+
+The updated browser journey withholds an **applied** reference-batch receipt
+inside application fetch, reloads, and checks the original text asset, active
+follow-current reference, prompt token and persisted edge. The recording runs
+that same text-write recovery helper, from home through retry and reload, with
+the real isolated creation API and synthetic model catalog. No model generation
+is requested. Chromium 156 and the bundled CJK font were used for capture.
+
+更新后的浏览器旅程在应用 fetch 中暂停已应用的引用批次回执，刷新后核对原文字资产、
+有效的跟随引用、提示词标记和持久化连线。录屏运行相同的文字写入恢复辅助流程，
+包含首页、重试和刷新；使用真实隔离创建 API 和测试模型目录，不调用生成服务。
+截图及录屏使用 Chromium 156，并加载仓库内的中文字体。
+
+![Reference retained after reload without a false conflict](reference-recovery.png)
+
+[Silent recovery recording / 无声恢复录屏](reference-recovery.mp4)
+
+The draft-recovery regression fails against the previous `canvasRebase.ts` and
+passes with the fix. Negative controls retain conflicts for changed source or
+reference IDs, prompts, locks, pinned fingerprints and edge bindings. The Python
+save/delete regression separately pauses the actual write boundary and rejects
+a removed save lock; it changes test coordination, not production behavior.
+
+草稿恢复回归用例在旧 `canvasRebase.ts` 上失败，在修复后通过。反例仍保护来源、
+引用 ID、提示词、锁、固定指纹和连线绑定变化。Python 保存/删除测试另行暂停真实
+写入边界，并验证移除保存锁时失败；该部分只修改测试协调，不改变产品行为。
