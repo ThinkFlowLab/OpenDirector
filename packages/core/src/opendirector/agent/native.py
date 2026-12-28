@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -229,6 +230,24 @@ def event_like(runtime: str, raw: dict) -> bool:
     return True
 
 
+def codex_error_message(raw: dict) -> str | None:
+    error = raw.get('error')
+    message = error.get('message') if isinstance(error, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        message = raw.get('message')
+    return message if isinstance(message, str) and message.strip() else None
+
+
+def codex_failure(message: str | None) -> ProjectError:
+    # A rate limit, quota, authentication error or exit code alone is not
+    # evidence of model capacity. Only classify explicit model availability.
+    if message and re.search(r'\bmodel\s+is\s+(?:currently\s+)?(?:at\s+capacity|busy|overloaded)\b',
+                             message, re.IGNORECASE):
+        return ProjectError('所选模型当前繁忙，请换用其他模型或稍后重试。', 502,
+                            code='agent_cli_model_busy')
+    return ProjectError('codex 运行失败，请查看本轮轨迹。', 502)
+
+
 def text_events(runtime: str, raw: dict) -> list[dict]:
     kind = raw.get('type')
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
@@ -237,6 +256,8 @@ def text_events(runtime: str, raw: dict) -> list[dict]:
     if runtime == 'codex' and kind == 'error':
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []
+    if runtime == 'codex' and kind == 'turn.failed':
+        raise codex_failure(codex_error_message(raw))
     if kind in {'error', 'turn.failed'} or kind == 'result' and raw.get('is_error'):
         raise ProjectError(f'{runtime} 运行失败，请检查登录、模型或原生轨迹。', 502)
     if runtime == 'opencode' and kind == 'text':
@@ -282,7 +303,8 @@ class NativeRuntime:
         queue = asyncio.Queue(maxsize=128)
         pending = set()
         token = secrets.token_urlsafe(32)
-        process = pump = stderr_task = None
+        process = pump = stderr_task = failed_exit = None
+        codex_terminated = False
         with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
             reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'deepseek', 'pi', 'antigravity'}
             work = session_directory if reuse_workspace else (directory / 'agent-runs' / str(turn_id) / 'work').resolve()
@@ -411,11 +433,23 @@ class NativeRuntime:
                     await stderr_task
                     diagnostic = ''.join(stderr_lines)[-8192:]
                     await queue.put({'native': {'type': 'diagnostic', 'stderr': diagnostic,
-                                                'exitCode': process.returncode}})
+                                                'exitCode': process.returncode,
+                                                **({'terminationReason': 'turn.failed'} if codex_terminated else {})}})
+                async def stop_failed_codex():
+                    nonlocal codex_terminated
+                    try:
+                        # Let a terminal exec flush its diagnostics and exit on
+                        # its own, but do not leave the project occupied forever.
+                        await asyncio.wait_for(process.wait(), 1)
+                    except TimeoutError:
+                        codex_terminated = True
+                        await terminate(process, group=True)
                 async def output():
+                    nonlocal failed_exit
                     try:
                         reported_session = None
                         plain, parsed = None, False
+                        codex_error, codex_failed = None, False
                         if runtime == 'deepseek':
                             async def observe(raw):
                                 await queue.put({'native': raw})
@@ -442,6 +476,15 @@ class NativeRuntime:
                                         'stdout': diagnostic}})
                                     continue
                                 parsed = True
+                                if runtime == 'codex':
+                                    if raw['type'] in {'turn.started', 'turn.completed'}:
+                                        codex_error, codex_failed = None, False
+                                    elif raw['type'] in {'error', 'turn.failed'}:
+                                        if not codex_failed or raw['type'] == 'turn.failed':
+                                            codex_error = codex_error_message(raw) or codex_error
+                                        codex_failed = codex_failed or raw['type'] == 'turn.failed'
+                                        if codex_failed and failed_exit is None:
+                                            failed_exit = asyncio.create_task(stop_failed_codex())
                                 previous_session = reported_session
                                 if runtime == 'codex' and raw['type'] == 'thread.started':
                                     reported_session = raw.get('thread_id')
@@ -457,9 +500,15 @@ class NativeRuntime:
                                         or session_id and reported_session and reported_session != session_id):
                                     raise ProjectError('Harness 返回了不同的会话 ID。', 502)
                                 await queue.put({'native': raw})
-                        if await process.wait():
+                        returncode = await process.wait()
+                        if returncode or codex_failed:
                             await record_exit()
-                            raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
+                            if runtime == 'codex' and (codex_error or codex_failed):
+                                failure = codex_failure(codex_error)
+                                if codex_failed or failure.code == 'agent_cli_model_busy':
+                                    raise ProjectError(f'{failure} CLI 输出：exitCode={returncode}',
+                                                       failure.status, code=failure.code)
+                            raise ProjectError(f'{runtime} 进程退出（{returncode}），原因未确定，请查看本轮轨迹。'
                                                f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
                         if not parsed and plain:
                             await record_exit()
@@ -487,6 +536,12 @@ class NativeRuntime:
                         trace.write(json.dumps(event, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
+                            if runtime == 'codex' and event['native'].get('type') == 'turn.failed':
+                                # The output pump classifies the failed turn after
+                                # draining stdout/stderr and recording its exit.
+                                # Stop accepting business calls at the terminal event.
+                                await gateway.close()
+                                continue
                             for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek'
                                     else pi.events(event['native'], pi_state) if runtime == 'pi'
                                     else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
@@ -532,6 +587,9 @@ class NativeRuntime:
                     if stderr_task:
                         stderr_task.cancel()
                         await asyncio.gather(stderr_task, return_exceptions=True)
+                    if failed_exit:
+                        failed_exit.cancel()
+                        await asyncio.gather(failed_exit, return_exceptions=True)
                     if pending:
                         await asyncio.gather(*pending, return_exceptions=True)
                 finally:

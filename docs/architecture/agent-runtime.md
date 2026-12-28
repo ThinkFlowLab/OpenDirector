@@ -73,6 +73,10 @@ Default 的模型网关在 `agent-runs/<turn-id>.model.jsonl` 记录实际转发
 
 English summary: a native CLI line is not guaranteed to be an event. Events are recognized by each runtime's own type set and required fields; other lines are kept as diagnostics in the turn's trace, truncated to 2000 characters with the turn token and provider key redacted, and the turn continues; only a turn whose output holds no readable event fails. A failed turn stores both an explanatory text and a stable `errorCode` (`agent_cli_login` for a rejected CLI credential, `agent_cli_exit` for a process that exited, carrying its own first output line, and `agent_cli_output_invalid` for unreadable output only), so reopening the project still explains the failure. The UI renders that code in the language currently shown, and the raw output stays in the trace.
 
+Codex 明确报告模型容量不足或模型繁忙，且收到 `turn.failed` 或本轮异常退出时，保存 `agent_cli_model_busy`，提示换模型或稍后重试。单条 `error` 不结束轮次，重连后仍可成功；新轮次开始或本轮完成会清除暂存原因，明确的最终错误优先于先前的临时错误。只有退出码时保持原因未确定，不推断登录失效、额度耗尽或模型繁忙。失败事件、stderr 与退出码保留在轨迹中；收到 `turn.failed` 后留一秒让 CLI 自行退出，仍未退出则终止进程组，并在诊断中记录 `terminationReason: turn.failed`。
+
+When Codex explicitly reports model capacity or model overload and the turn fails or the process exits abnormally, `agent_cli_model_busy` asks the user to choose another model or retry later. A lone `error` does not end the turn, so a reconnect can still succeed. Starting or completing a turn clears its pending cause; an explicit terminal error takes precedence over a transient error. An exit code alone leaves the cause unknown, without inferring rejected credentials, exhausted quota, or model capacity. The trace retains failure events, stderr and the exit code. After `turn.failed`, the CLI has one second to exit naturally; otherwise the host terminates its process group and records `terminationReason: turn.failed` in the diagnostic.
+
 ## Agent 来源追溯
 
 Agent 的 `generation.submit` 接受任务时，把本轮标识和工具调用标识写入 Job 自身：

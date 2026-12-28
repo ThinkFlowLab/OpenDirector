@@ -197,6 +197,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Check:** Preserve incremental forwarding with explicit HTTP framing. Terminate the body only after successful upstream exhaustion; leave transport failures and cancellation distinguishable from completion. Exercise the actual bundled consumer with a local mock model, asserting request and tool execution counts, continuation with tool results, final text and persisted state. HTTP completion is not model completion or business acceptance.
 - **OpenCode worker follow-up:** A [same-runner comparison](https://github.com/FayeSpica/OpenDirector/actions/runs/47029419494) reproduced the visual watchdog after the full OpenCode prefix in three legacy runs. Three interleaved runs passed with per-worker temporary, XDG, pytest and POSIX home paths. Apply the same isolation before launching both ordinary workers and forced-timeout workers. The experiment changed these paths together, so it does not identify a single trigger.
 
+## Native failures need terminal context and a stable presentation code
+
+- **Trigger:** A CLI emits an error that may be transient, then fails or exits abnormally.
+- **Evidence:** [Issue #1128](https://github.com/ThinkFlowLab/OpenDirector/issues/1128) showed explicit Codex capacity errors in the native trace while the assistant suggested checking login and configuration. The runtime discarded the cause and the UI replaced the remaining text with a generic error-code translation.
+- **Check:** Retain transient errors until the turn's outcome is known, prefer explicit terminal causes, and clear old causes at turn boundaries. Verify both terminal events and error-only abnormal exits through saved assistant messages and both display languages. Keep reconnect success, unknown exits and explicit authentication failures distinct; collect exit diagnostics without waiting indefinitely for a failed CLI.
+
 ## Native reply text can contain presentation protocols
 
 - **Trigger:** Forwarding a native assistant reply containing web-search citations to a Markdown renderer.

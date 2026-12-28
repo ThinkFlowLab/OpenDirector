@@ -354,6 +354,17 @@ try {
   }
   await render({ ...failed, status: "complete", errorCode: "agent_cli_login" });
   assert.ok((await page.locator(".cw-chat-progress.is-failed").innerText()).includes("The Agent CLI is not signed in"));
+  for (const [locale, expected] of [
+    ["zh-CN", "所选模型当前繁忙，请换用其他模型或稍后重试。"],
+    ["en-US", "The selected model is busy. Choose another model or try again later."],
+  ]) {
+    await page.evaluate(({ value, locale }) => window.replyFixture.render(value, false, locale), {
+      value: { ...failed, errorCode: "agent_cli_model_busy" }, locale,
+    });
+    const line = page.locator(".cw-chat-progress.is-failed");
+    await line.getByText(expected, { exact: true }).waitFor();
+    assert.equal(await line.innerText(), expected);
+  }
   await render({ ...failed, status: "interrupted", error: "Agent 执行失败，请检查后端日志。", errorCode: undefined });
   assert.equal(await page.locator(".cw-chat-progress.is-failed").innerText(), "Agent 执行失败，请检查后端日志。");
   await render({ id: "reply", role: "assistant", status: "interrupted", text: "" });

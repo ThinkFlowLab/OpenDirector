@@ -5,6 +5,7 @@ import { defaultTranslate } from "./assistantTranslate.ts";
 
 const BY_CODE: Record<string, MessageKey> = {
   agent_cli_login: "assistant.failure.login",
+  agent_cli_model_busy: "assistant.failure.modelBusy",
   agent_cli_exit: "assistant.failure.exit",
   agent_cli_output_invalid: "assistant.failure.output",
 };
