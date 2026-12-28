@@ -1,6 +1,6 @@
 import { PINNED_SOURCE, pinnedAssetKey } from "../library/pinnedReferenceAssets.ts";
 import { nodeByteSize } from "../library/uploadPolicy.ts";
-import type { CanvasDocument, CanvasNode, CanvasNodeData } from "../providers/model.ts";
+import type { CanvasDocument, CanvasEdge, CanvasNode, CanvasNodeData } from "../providers/model.ts";
 import { referenceMaterial } from "./connectionPolicy.ts";
 import {
   normalizeContent,
@@ -18,11 +18,15 @@ export function generationPrompt(node: CanvasNode) {
     : node.data.prompt;
 }
 
+export function isFollowedInput(edge: CanvasEdge) {
+  return edge.intent !== "post_edit_result" && edge.referenceBinding !== "pinned";
+}
+
 /** Match provider numbering to first inline occurrence, then relationship order. */
 export function incomingReferenceNodes(
   document: CanvasDocument,
   targetId: string | null | undefined,
-  includeHidden = false,
+  includeHidden = document.nodes.some((node) => node.id === targetId && node.type === "video"),
 ) {
   const sources = includeHidden && document.hiddenNodes?.length
     ? [...document.nodes, ...document.hiddenNodes]
@@ -30,10 +34,7 @@ export function incomingReferenceNodes(
   const nodes = new Map(sources.map((node) => [node.id, node]));
   const target = targetId && nodes.get(targetId);
   const edges = document.edges.filter(
-    (edge) =>
-      edge.intent !== "post_edit_result" &&
-      edge.referenceBinding !== "pinned" &&
-      edge.target === targetId,
+    (edge) => isFollowedInput(edge) && edge.target === targetId,
   );
   const connected = new Set(edges.map((edge) => edge.source));
   const mentioned = target

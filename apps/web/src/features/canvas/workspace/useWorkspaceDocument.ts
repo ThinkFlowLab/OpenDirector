@@ -22,6 +22,7 @@ import { createWorkspaceProject, initializeWorkspace, listWorkspaceProjects, ope
 import { fingerprintMatches } from "../../assistant/chatReferenceContent.ts";
 import { referenceIssueText, referenceIssue } from "../connectionPolicy";
 
+import { isFollowedInput } from "../generationReferenceContent.ts";
 import { projectFrameCommand, referenceContentCommand } from "../generationReferenceEdit.ts";
 import type { GenerationReferenceControls } from "../GenerationReferenceEditor";
 import { lockedNodeIds } from "../hierarchy";
@@ -125,8 +126,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     referenceId: (source) =>
       doc.edges.find(
         (edge) =>
-          edge.intent !== "post_edit_result" &&
-          edge.referenceBinding !== "pinned" &&
+          isFollowedInput(edge) &&
           edge.source === source &&
           edge.target === target.id,
       )?.id,
@@ -202,7 +202,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       const ids = historyRef.current.present.edges
         .filter(
           (edge) =>
-            edge.intent !== "post_edit_result" &&
+            isFollowedInput(edge) &&
             edge.source === source.id &&
             edge.target === target.id,
         )

@@ -266,6 +266,7 @@ export function parseDocument(input: unknown): Result<CanvasDocument> {
           !edges.some(
             (edge) =>
               edge.intent !== "post_edit_result" &&
+              (key !== "continuationNodeId" || edge.referenceBinding !== "pinned") &&
               edge.source === id &&
               edge.target === node.id,
           ))

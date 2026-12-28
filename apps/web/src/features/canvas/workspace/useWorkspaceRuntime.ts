@@ -259,7 +259,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       : [];
   const composerNode = doc.nodes.find((node) => node.id === composerNodeId);
   const composerIncoming = useMemo(
-    () => incomingReferenceNodes(doc, composerNodeId, composerNode?.type === "video"),
+    () => incomingReferenceNodes(doc, composerNodeId),
     [doc.nodes, doc.hiddenNodes, doc.edges, composerNodeId],
   );
   const referenceAssets = useProjectMentionAssets(doc.id, ready && Boolean(composerNodeId));

@@ -34,7 +34,7 @@ import {
   parseLocalStageValue,
 } from "../features/media-tools/stageDocument.ts";
 import { mediaBlobDataUrl } from "../features/media-tools/localMediaRuntime.ts";
-import { generationContentPatch } from "../features/canvas/generationReferenceContent.ts";
+import { generationContentPatch, isFollowedInput } from "../features/canvas/generationReferenceContent.ts";
 import { audioTaskParameters } from "../features/media-tools/audioTask.ts";
 import { assemblyResource, staleAssembly } from "../features/media-tools/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
@@ -2413,7 +2413,7 @@ export class CreationProjection {
       for (const mention of node.data.promptMentions ?? []) {
         const edge = document.edges.find(
           (edge) =>
-            edge.source === mention.sourceNodeId && edge.target === node.id,
+            isFollowedInput(edge) && edge.source === mention.sourceNodeId && edge.target === node.id,
         );
         const existing = basis.references.find(
           (ref) =>

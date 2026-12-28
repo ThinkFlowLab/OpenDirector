@@ -7,7 +7,7 @@ import {
 import { frameSelection } from "./frameReferences.ts";
 import type { ModelConfig } from "../../backend/rules.ts";
 import { referenceIssue, referenceIssueText } from "./connectionPolicy.ts";
-import { generationEditorPatch } from "./generationReferenceContent.ts";
+import { generationEditorPatch, isFollowedInput } from "./generationReferenceContent.ts";
 import type { ReferenceContent } from "../assistant/chatReferenceContent.ts";
 import { tNow } from "../../i18n/messages.ts";
 
@@ -43,8 +43,7 @@ export function referenceContentCommand(
       return part;
     const existing = working.edges.find(
       (edge) =>
-        edge.intent !== "post_edit_result" &&
-        edge.referenceBinding !== "pinned" &&
+        isFollowedInput(edge) &&
         edge.target === targetId &&
         edge.source === part.nodeId,
     );
@@ -64,6 +63,12 @@ export function referenceContentCommand(
     working = applyCommand(working, add);
     return { ...part, referenceId: add.edge.id };
   });
+  const removedPins = working.edges.filter((edge) =>
+    edge.target === targetId && edge.referenceBinding === "pinned" &&
+    target.data.promptContent?.some((part) => part.type === "reference" && part.referenceId === edge.id) &&
+    !next.some((part) => part.type === "reference" && part.referenceId === edge.id),
+  );
+  if (removedPins.length) commands.push({ type: "remove-edges", ids: removedPins.map((edge) => edge.id) });
   const edited = working.nodes.find((node) => node.id === targetId) ?? target;
   commands.push({
     type: "update-node",

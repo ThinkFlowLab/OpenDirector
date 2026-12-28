@@ -22,6 +22,7 @@ import {
   generationContent,
   generationContentPatch,
   generationEditorPatch,
+  isFollowedInput,
 } from "../canvas/generationReferenceContent.ts";
 import {
   fillConnectedFrames,
@@ -639,8 +640,7 @@ export function applyCommand(
     const incoming = logical.filter((source) =>
       next.edges.some(
         (edge) =>
-          edge.intent !== "post_edit_result" &&
-          edge.referenceBinding !== "pinned" &&
+          isFollowedInput(edge) &&
           edge.target === node.id &&
           edge.source === source.id,
       ),
@@ -653,7 +653,7 @@ export function applyCommand(
         (source) =>
           next.edges.find(
             (edge) =>
-              edge.intent !== "post_edit_result" &&
+              isFollowedInput(edge) &&
               edge.target === node.id &&
               edge.source === source,
           )?.id,
@@ -1183,7 +1183,7 @@ function applyCanvasCommand(
       edge.intent !== "post_edit_result" &&
       (target.data.settings?.firstFrameNodeId === edge.source ||
         target.data.settings?.lastFrameNodeId === edge.source ||
-        target.data.settings?.continuationNodeId === edge.source ||
+        (isFollowedInput(edge) && target.data.settings?.continuationNodeId === edge.source) ||
         (edge.referenceBinding === "pinned" && target.data.promptContent?.some(
           (part) => part.type === "reference" && part.binding === "asset" &&
             part.referenceId === edge.id && pinnedAssetKey(part.assetId) === target.data.settings?.continuationNodeId,
@@ -1214,8 +1214,7 @@ function applyCanvasCommand(
         const incoming = logicalNodes.filter((source) =>
           document.edges.some(
             (edge) =>
-              edge.intent !== "post_edit_result" &&
-              edge.referenceBinding !== "pinned" &&
+              isFollowedInput(edge) &&
               edge.source === source.id &&
               edge.target === node.id,
           ),
@@ -1225,7 +1224,7 @@ function applyCanvasCommand(
             part.type !== "reference" ||
             !unlinked.some(
               (edge) =>
-                edge.source === part.nodeId || edge.id === part.referenceId,
+                edge.id === part.referenceId || (isFollowedInput(edge) && edge.source === part.nodeId),
             ),
         );
         node = {
@@ -1237,11 +1236,11 @@ function applyCanvasCommand(
       const settings = mapSettingsNodeReferences(node.data.settings, (id, key) =>
         key !== "speechSubjectId" &&
         disconnected.some(
-          (edge) => edge.source === id && edge.target === node.id,
+          (edge) => isFollowedInput(edge) && edge.source === id && edge.target === node.id,
         ) &&
         !edges.some(
           (edge) =>
-            edge.intent !== "post_edit_result" &&
+            isFollowedInput(edge) &&
             edge.source === id &&
             edge.target === node.id,
         )

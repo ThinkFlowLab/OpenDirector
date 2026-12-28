@@ -15,7 +15,9 @@ import {
 import { pinnedEditorSource } from "../../../apps/web/src/features/canvas/referenceCandidates.ts";
 import { pinnedReferenceAsset } from "../../../apps/web/src/features/library/pinnedReferenceAssets.ts";
 import { referencePart } from "../../../apps/web/src/features/assistant/chatReferenceContent.ts";
-import { generationEditorPatch } from "../../../apps/web/src/features/canvas/generationReferenceContent.ts";
+import { referenceIssue } from "../../../apps/web/src/features/canvas/connectionPolicy.ts";
+import { referenceContentCommand } from "../../../apps/web/src/features/canvas/generationReferenceEdit.ts";
+import { generationEditorPatch, incomingReferenceNodes } from "../../../apps/web/src/features/canvas/generationReferenceContent.ts";
 import { pinnedPrecheckNodes, serviceGenerationPlan } from "../../../apps/web/src/features/canvas/workspaceInteraction.ts";
 import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 import { pasteFragment, copySelection } from "../../../apps/web/src/features/canvas/operations.ts";
@@ -131,6 +133,19 @@ const continuationDocument = () => {
   const edges = [previous, motion].map((source) => ({ id: crypto.randomUUID(), source: source.id, target: target.id }));
   return { previous, motion, target, document: { ...createDocument(), nodes: [previous, motion, target], edges } };
 };
+
+test("a hidden followed video remains available when running the continuation", () => {
+  const { document, target, previous, motion } = continuationDocument();
+  const model = h3();
+  target.data.prompt = "Climb";
+  target.data.settings!.modelConfigId = model.id;
+  const hidden = applyCommand(document, { type: "hide-nodes", ids: [previous.id] });
+  assert.ok(hidden.hiddenNodes?.some((n) => n.id === previous.id));
+  const incoming = incomingReferenceNodes(hidden, target.id);
+  assert.deepEqual(incoming.map((n) => n.id), [previous.id, motion.id]);
+  const plan = serviceGenerationPlan({ document: hidden, node: target, incoming, models: [model], assets: [] });
+  assert.equal(plan.status, "ready");
+});
 
 test("a duplicated continuation node keeps its chosen source", () => {
   const { previous, target, document } = continuationDocument();
@@ -278,7 +293,7 @@ test("removing the last mention clears the selected pin and leaves the other sou
   assert.equal(generationEditorPatch(followed, []).settings?.continuationNodeId, "live");
 });
 
-test("a canvas save keeps a reference video beside the continuation source it reads back", async () => {
+function continuationFixture() {
   const base = snapshotFixture();
   const previous = {
     ...base.canvasItems.find((item) => item.kind === "video" && item.binding.role === "material")!,
@@ -317,6 +332,17 @@ test("a canvas save keeps a reference video beside the continuation source it re
     batches.push(operations);
     return undefined;
   };
+  const clipAsset = base.assets.find((a) => a.kind === "video")!;
+  const pinnedSource = { ...source, binding: "pinned",
+    source: { assetId: clipAsset.id, revision: 1, fingerprint: clipAsset.fingerprint, kind: "video" } };
+  const withProvenance = {
+    ...pinnedSource, sourceVersion: { objectType: "canvas_item", id: previous.id, revision: previous.revision },
+  };
+  return { previous, motion, spec, node, source, reference, snapshot, client, batches, clipAsset, pinnedSource, withProvenance };
+}
+
+test("a canvas save keeps a reference video beside the continuation source it reads back", async () => {
+  const { previous, node, reference, snapshot, client, batches, clipAsset, pinnedSource } = continuationFixture();
   const projection = new CreationProjection(client);
   const restored = await projection.read();
   assert.equal(restored.nodes.find((item) => item.id === node.id)!.data.settings!.continuationNodeId, previous.id);
@@ -327,9 +353,6 @@ test("a canvas save keeps a reference video beside the continuation source it re
   await projection.save(next);
   assert.deepEqual(batches.flat().filter((operation) => operation.type === "reference.update"), []);
 
-  const clipAsset = base.assets.find((a) => a.kind === "video")!;
-  const pinnedSource = { ...source, binding: "pinned",
-    source: { assetId: clipAsset.id, revision: 1, fingerprint: clipAsset.fingerprint, kind: "video" } };
   const pinnedSnapshot = { ...snapshot, references: [pinnedSource, reference] } as unknown as ProjectSnapshot;
   client.install(pinnedSnapshot);
   batches.length = 0;
@@ -343,10 +366,10 @@ test("a canvas save keeps a reference video beside the continuation source it re
   pinnedNext.nodes.find((item) => item.id === node.id)!.data.prompt = "Climb the stairs";
   await pinnedProjection.save(pinnedNext);
   assert.deepEqual(batches.flat().filter((operation) => operation.type === "reference.update"), []);
+});
 
-  const withProvenance = {
-    ...pinnedSource, sourceVersion: { objectType: "canvas_item", id: previous.id, revision: previous.revision },
-  };
+test("disconnecting a versioned pin protects locks and persists the remaining source", async () => {
+  const { motion, node, reference, snapshot, client, batches, clipAsset, withProvenance } = continuationFixture();
   const withEdge = { ...snapshot, references: [withProvenance, reference] } as unknown as ProjectSnapshot;
   client.install(withEdge);
   const edgeProjection = new CreationProjection(client);
@@ -376,7 +399,65 @@ test("a canvas save keeps a reference video beside the continuation source it re
   client.install({ ...snapshot, references: [update.payload.reference] } as unknown as ProjectSnapshot);
   const reopened = await new CreationProjection(client).read();
   assert.equal(reopened.nodes.find((v) => v.id === node.id)!.data.settings!.continuationNodeId, motion.id);
+});
 
+test("a historical pin and a live reference from the same node can be edited and removed separately", async () => {
+  const { spec, node, source, reference, snapshot, client, clipAsset, withProvenance } = continuationFixture();
+  const historical = { ...clipAsset, id: crypto.randomUUID(), name: "Previous version" };
+  const pin = { ...withProvenance, source: { ...withProvenance.source, assetId: historical.id } };
+  const live = { ...reference, source: source.source };
+  const mentions = [{ type: "reference", referenceId: pin.id }, { type: "text", text: " then " },
+    { type: "reference", referenceId: live.id }];
+  for (const selected of [pin, live]) {
+    const sharedSource = {
+      ...snapshot, assets: [...snapshot.assets, historical],
+      generationSpecs: [{ ...spec, promptContent: mentions }],
+      references: [pin, live].map((ref) => ({ ...ref, role: ref === selected ? "continuation" : "reference" })),
+    } as unknown as ProjectSnapshot;
+    client.install(sharedSource);
+    const view = new CreationProjection(client);
+    const dual = await view.read();
+    view.baseline = dual;
+    view.basis = sharedSource;
+    const current = dual.nodes.find((n) => n.id === node.id)!;
+    const content = current.data.promptContent!;
+    const change = referenceContentCommand(dual, node.id, [...content, { type: "text", text: " Continue" }]);
+    const text = await view.prepare(applyCommand(dual, change));
+    const write = text.operations.find((op) => op.type === "generationSpec.setPrompt");
+    assert.ok(write?.type === "generationSpec.setPrompt");
+    assert.deepEqual(write.payload.promptContent?.flatMap((p) => p.type === "reference" ? [p.referenceId] : []),
+      [pin.id, live.id]);
+    for (const removed of [pin, live]) {
+      const kept = removed === pin ? live : pin;
+      const next = applyCommand(dual, { type: "remove-edges", ids: [removed.id] });
+      const remaining = next.nodes.find((n) => n.id === node.id)!;
+      assert.deepEqual(remaining.data.promptContent?.flatMap((p) => p.type === "reference" ? [p.referenceId] : []),
+        [kept.id]);
+      assert.equal(remaining.data.settings!.continuationNodeId,
+        selected === removed ? undefined : current.data.settings!.continuationNodeId);
+      if (removed === live)
+        assert.equal(referenceIssue(next, source.source.id, node.id), null);
+      const ops = (await view.prepare(next)).operations;
+      assert.deepEqual(ops.flatMap((op) => op.type === "reference.remove" ? [op.payload.referenceId] : []), [removed.id]);
+      assert.equal(ops.some((op) => op.type === "reference.update" &&
+        op.payload.reference.id === kept.id && op.payload.reference.role === "continuation"), selected === removed);
+    }
+    const pasted = pasteFragment(dual, copySelection(dual, [source.source.id, node.id]));
+    const copy = pasted.document.nodes.find((n) => pasted.ids.includes(n.id) && n.data.promptContent?.length)!;
+    const copiedEdges = pasted.document.edges.filter((e) => e.target === copy.id);
+    for (const part of copy.data.promptContent!) {
+      if (part.type !== "reference") continue;
+      const match = copiedEdges.find((edge) => edge.id === part.referenceId);
+      assert.equal(match?.referenceBinding, part.binding === "asset" ? "pinned" : "follow_current");
+    }
+    const withoutPin = content.filter((part) => part.type !== "reference" || part.referenceId !== pin.id);
+    const stripped = applyCommand(dual, referenceContentCommand(dual, node.id, withoutPin));
+    assert.deepEqual(stripped.edges.filter((e) => e.target === node.id).map((e) => e.id), [live.id]);
+  }
+});
+
+test("the selected source survives removing the last ordinary video and adding another after reload", async () => {
+  const { previous, motion, node, source, reference, snapshot, client, clipAsset, pinnedSource } = continuationFixture();
   for (const [only, expected] of [[source, previous.id], [pinnedSource, `pinned-asset:${clipAsset.id}`]] as const) {
     client.install({ ...snapshot, references: [only] } as unknown as ProjectSnapshot);
     const single = await new CreationProjection(client).read();
@@ -392,7 +473,10 @@ test("a canvas save keeps a reference video beside the continuation source it re
     const reloaded = await new CreationProjection(client).read();
     assert.equal(reloaded.nodes.find((item) => item.id === node.id)!.data.settings!.continuationNodeId, expected);
   }
+});
 
+test("adding or restoring a pin persists its continuation role on the first save", async () => {
+  const { node, reference, snapshot, client, batches, clipAsset, pinnedSource } = continuationFixture();
   for (const restoring of [false, true]) {
     const pin = { ...pinnedSource, id: crypto.randomUUID(), active: false, role: "reference" };
     const prior = { ...snapshot, references: restoring ? [reference, pin] : [reference] } as unknown as ProjectSnapshot;
