@@ -10,13 +10,13 @@ import subprocess
 ROOT_DOCUMENTS = {'README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'CHANGELOG.md'}
 DOCUMENT_SUFFIXES = {'.md', '.png', '.jpg', '.jpeg', '.gif', '.webp'}
 DESKTOP_INPUT_DIRS = (
-    'apps/', 'packages/', 'src/', 'public/', 'scripts/', '.github/actions/',
+    'apps/', 'packages/', 'scripts/', '.github/actions/',
     'tests/fixtures/timeline-text/',
 )
 DESKTOP_INPUT_FILES = {
     '.github/workflows/ci.yml', '.github/workflows/release-checks.yml',
     '.github/workflows/desktop-release.yml', '.github/workflows/desktop-installers.yml',
-    '.nvmrc', '.npmrc', 'MANIFEST.in', 'build_backend.py', 'index.html',
+    '.nvmrc', '.npmrc', 'MANIFEST.in', 'build_backend.py',
     'package.json', 'package-lock.json', 'pyproject.toml', 'requirements.txt',
     'setup.py', 'vite.config.ts', 'tsconfig.json',
 }
@@ -101,7 +101,9 @@ def select_dsh(event, base, *, head=None, repository=None):
     else:
         result['changed-files'] = str(len(paths))
         relevant = any(path.startswith('plugins/deepseek-harness/') or path in {
-            '.github/workflows/dsh-plugin.yml', '.nvmrc', 'scripts/ci/select_checks.py',
+            '.github/workflows/dsh-local-smoke.yml',
+            '.github/workflows/dsh-plugin.yml', '.github/workflows/dsh-npm-release.yml',
+            'scripts/ci/select_checks.py', 'scripts/ci/verify_dsh_install.sh',
         } for path in paths)
         result.update({'run-dsh': 'true' if relevant else 'false',
                        'scope-reason': 'plugin_changed' if relevant else 'plugin_unchanged'})

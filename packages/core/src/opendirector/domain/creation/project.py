@@ -8,7 +8,7 @@ from .assets import Asset, AssetRef
 from .base import Contract, NonNegative, ObjectVersion, Point, ProjectEntity, Revision, unique
 from .canvas import CanvasItem, EditorBinding, GenerationBinding, MaterialBinding, MediaCanvasItem
 from .editors import EditorDocument, MediaEditDocument, LayerDocument, StackDocument, SubjectDocument, TimelineDocument
-from .generation import FollowingReference, GenerationSpec, Job, PromptReference, Reference, ResultVersion
+from .generation import FollowingReference, GenerationSpec, Job, PromptReference, Reference, ResultVersion, is_kling_draft
 from ..projects import project_name
 from ..rule_facts import TIMELINE_DURATION_EPSILON
 
@@ -25,8 +25,8 @@ def asset_references(value):
     if isinstance(value, AssetRef):
         yield value
     elif isinstance(value, BaseModel):
-        for name in type(value).model_fields:
-            yield from asset_references(getattr(value, name))
+        for item in value.__dict__.values():
+            yield from asset_references(item)
     elif isinstance(value, (tuple, list)):
         for item in value:
             yield from asset_references(item)
@@ -106,11 +106,15 @@ class ProjectSnapshot(Contract):
                 spec = specs.get(item.binding.objectRef.id)
                 if spec is None or spec.kind != item.kind or spec.purpose != 'generation':
                     raise ValueError('Generation node points to a missing or wrong-kind spec')
+                override = item.binding.materialOverride
+                if item.kind == 'audio' and override and override.kind == 'video':
+                    if assets[override.assetId].provenance.importedFrom != 'generated':
+                        raise ValueError('Audio nodes can only retain video from an imported generation')
                 # Retained images are verified generation outputs, published
                 # edits, or outputs a canvas archive carried in with their own
                 # recorded source. A bare upload still cannot claim to be one.
-                if item.kind == 'image' and item.binding.materialOverride:
-                    output = assets[item.binding.materialOverride.assetId]
+                if item.kind == 'image' and override:
+                    output = assets[override.assetId]
                     retained = output.provenance.source in {'generated', 'edited', 'imported'}
                     if not retained or (output.provenance.source == 'edited' and not output.provenance.sources):
                         raise ValueError('Image overrides require recorded generation or edit provenance')
@@ -169,6 +173,18 @@ class ProjectSnapshot(Contract):
                 raise ValueError('Task snapshot references a missing or future spec version')
             if job.previousJobId and job.previousJobId not in jobs:
                 raise ValueError('Previous attempt must be a job in the same project')
+            if job.inputSnapshot.sourceDraftJobId is not None:
+                draft = jobs.get(job.inputSnapshot.sourceDraftJobId)
+                if (not draft or not is_kling_draft(draft) or draft.inputSnapshot.spec.id != spec.id
+                        or job.execution.kind != 'video'
+                        or draft.inputSnapshot.model != job.inputSnapshot.model or job.execution.resolution != '1080P'
+                        or job.adapterParameters.get('operation') != {
+                            'runninghub': 'draft', 'kling_video': 'draft-to-video', 'higgsfield_open': 'finalize-draft'
+                        }[draft.inputSnapshot.model.protocol]
+                        or (draft.inputSnapshot.model.protocol == 'kling_video'
+                            and job.adapterParameters.get('draftId') != draft.klingDraftOutput.id)
+                        or draft.externalTaskId != job.adapterParameters.get('sourceTaskId')):
+                    raise ValueError('Final video must identify its original Kling draft')
             for ref in job.inputSnapshot.references:
                 if ref.metadata != assets[ref.asset.assetId].metadata:
                     raise ValueError('Snapshot media facts must match the pinned asset')

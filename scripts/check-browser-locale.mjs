@@ -20,9 +20,7 @@ const root = process.cwd();
 const browserDir = join(root, "tests", "browser");
 const extraScripts = [join(root, "scripts", "verify_creation_browser.mjs")];
 const locales = ["en-US", "zh-CN"];
-// locale.mjs switches languages on one page: it starts in English, stores a
-// Chinese preference, and asserts both.
-const switching = new Set(["locale.mjs", "bilingual_defaults.mjs"]);
+const switching = new Set(["locale.mjs", "bilingual_defaults.mjs", "codex_failure_guidance.mjs"]);
 const cjk = /[\u3400-\u9fff]/;
 const selector = /\bgetBy[A-Za-z]*\(|hasText\s*:|\btext=/;
 
@@ -78,45 +76,63 @@ function newPageCalls(text) {
   }
 }
 
-const names = (await readdir(browserDir)).filter((name) => name.endsWith(".mjs"));
-const files = [...names.map((name) => join(browserDir, name)), ...extraScripts];
+async function listBrowserScripts(dir) {
+  const results = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name === "support") continue;
+      results.push(...(await listBrowserScripts(join(dir, entry.name))));
+    } else if (entry.name.endsWith(".mjs")) {
+      results.push(join(dir, entry.name));
+    }
+  }
+  return results;
+}
+
+const files = [...(await listBrowserScripts(browserDir)).sort(), ...extraScripts];
 const problems = [];
 let checked = 0;
 
 for (const file of files) {
   const name = file.slice(file.lastIndexOf("\\") + 1).split("/").pop();
-  const text = await readFile(file, "utf8");
+  const source = await readFile(file, "utf8");
   const rel = relative(root, file).replaceAll("\\", "/");
-  const calls = newPageCalls(text);
-  // A stored preference wins over the browser language, so a script that sets
-  // it before first paint is deterministic without a page locale.
-  const storesLocale =
-    /localStorage\.setItem\(\s*["']opendirector\.locale\.v1["']/.test(text);
-  if (calls.length === 0) continue;
-  const assertsChinese = text
-    .split(/\r?\n/)
-    .some((line) => cjk.test(line) && selector.test(line));
-  const expected = assertsChinese ? "zh-CN" : "en-US";
-  for (const call of calls) {
-    checked += 1;
-    const found = /locale:\s*"([^"]+)"/.exec(call.args)?.[1];
-    if (!found) {
-      if (storesLocale) continue;
-      problems.push(
-        `${rel}:${call.line}: browser.newPage() must pin locale: "${expected}" (the page asserts ${expected === "zh-CN" ? "Chinese" : "English"} text)`,
-      );
-      continue;
-    }
-    if (!locales.includes(found)) {
-      problems.push(
-        `${rel}:${call.line}: unsupported locale "${found}"; use ${locales.join(" or ")}`,
-      );
-      continue;
-    }
-    if (!switching.has(name) && !storesLocale && found !== expected) {
-      problems.push(
-        `${rel}:${call.line}: pins locale "${found}" but the script asserts ${expected === "zh-CN" ? "Chinese" : "English"} text`,
-      );
+  // Locale preferences and selectors belong to a single browser scenario.
+  let lineOffset = 0;
+  for (const text of source.split(/(?=^test\()/m)) {
+    const offset = lineOffset;
+    lineOffset += text.split("\n").length - 1;
+    const calls = newPageCalls(text);
+    // A stored preference wins over the browser language, so a script that sets
+    // it before first paint is deterministic without a page locale.
+    const storesLocale =
+      /localStorage\.setItem\(\s*["']opendirector\.locale\.v1["']/.test(text);
+    if (calls.length === 0) continue;
+    const assertsChinese = text
+      .split(/\r?\n/)
+      .some((line) => cjk.test(line) && selector.test(line));
+    const expected = assertsChinese ? "zh-CN" : "en-US";
+    for (const call of calls) {
+      checked += 1;
+      const found = /locale:\s*"([^"]+)"/.exec(call.args)?.[1];
+      if (!found) {
+        if (storesLocale) continue;
+        problems.push(
+          `${rel}:${offset + call.line}: browser.newPage() must pin locale: "${expected}" (the page asserts ${expected === "zh-CN" ? "Chinese" : "English"} text)`,
+        );
+        continue;
+      }
+      if (!locales.includes(found)) {
+        problems.push(
+          `${rel}:${offset + call.line}: unsupported locale "${found}"; use ${locales.join(" or ")}`,
+        );
+        continue;
+      }
+      if (!switching.has(name) && !storesLocale && found !== expected) {
+        problems.push(
+          `${rel}:${offset + call.line}: pins locale "${found}" but the script asserts ${expected === "zh-CN" ? "Chinese" : "English"} text`,
+        );
+      }
     }
   }
 }

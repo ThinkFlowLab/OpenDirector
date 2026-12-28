@@ -1,12 +1,12 @@
 import { access, chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLargeVideo } from './large-video.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 
 const binary = process.argv[2];
-if (!binary) throw new Error('Usage: node scripts/smoke.mjs /path/to/packaged/OpenDirector');
+if (!binary) throw new Error('Usage: node scripts/smoke.mjs /path/to/packaged/OpenDirector [--agent-only]');
 const directory = await realpath(await mkdtemp(join(tmpdir(), 'opendirector-desktop-')));
 let logOffset = 0;
 let previous;
@@ -17,19 +17,45 @@ try {
  const runtime = resolve(dirname(binary), process.platform === 'darwin' ? '../Resources/runtime' : 'resources/runtime');
  const { python } = JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8'));
  const pythonBinary = join(runtime, python);
- // Give the isolated smoke process a real installed harness for the welcome flow.
- const harnessBin = execFileSync(pythonBinary, ['-I', '-B', '-X', 'utf8', '-c',
-  'from opendirector.installation import BUNDLED; print(BUNDLED / "bin")'], { encoding: 'utf8' }).trim();
- await access(join(harnessBin, process.platform === 'win32' ? 'opencode.exe' : 'opencode'));
+ const venv = join(directory, 'python env');
+ const venvPython = join(venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+ const options = { cwd: directory, stdio: 'inherit', timeout: 90_000 };
+ if (process.platform === 'win32') {
+   execFileSync(pythonBinary, ['-I', '-B', '-c', 'import idlelib, tkinter; tkinter.Tcl()'], options);
+ }
+ execFileSync(pythonBinary, ['-I', '-B', '-m', 'pip', '--version'], options);
+ execFileSync(pythonBinary, ['-I', '-B', '-m', 'venv', venv], {
+   ...options, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+ });
+ execFileSync(venvPython, ['-I', '-B', '-m', 'pip', '--version'], options);
+ const home = join(directory, 'agent');
+ await mkdir(home);
+ const agentScript = fileURLToPath(new URL('./smoke-agent.py', import.meta.url));
+ execFileSync(pythonBinary, ['-I', '-B', '-X', 'utf8', agentScript], {
+   cwd: home, stdio: 'inherit', timeout: 60_000,
+   env: {
+     ...process.env, NODE_PATH: '', NODE_OPTIONS: '', HOME: home, USERPROFILE: home,
+     OPENDIRECTOR_DESKTOP_EXECUTABLE: resolve(binary),
+   },
+ });
+ if (!process.argv.includes('--agent-only')) await smokeWindow(runtime, pythonBinary);
+} finally { await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+
+async function smokeWindow(runtime, pythonBinary) {
  await access(join(runtime, 'bin/LICENSE.three.txt'));
- execFileSync(pythonBinary, ['-I', '-B', '-X', 'utf8', '-c',
-  'from opendirector.installation import web_root; w = web_root() / "assets/motion-templates"; assert (w / "three.min.js").is_file() and "three.js authors" in (w / "LICENSE").read_text(encoding="utf-8")'], { encoding: 'utf8' });
  execFileSync(pythonBinary, ['-I', '-B', '-X', 'utf8', '-c', [
+  'import sys',
   'from pathlib import Path',
   'from opendirector.infrastructure.model_configs import ModelConfigs',
-  'import sys',
-  'ModelConfigs(Path(sys.argv[1])).save("image", "http://127.0.0.1:1/v1", "desktop-smoke-image", "",',
-  '    connection_type="self_hosted", protocol="openai", auth_mode="none", capability_auto_check=False)',
+  'from opendirector.installation import BUNDLED, web_root',
+  'assert (BUNDLED / "pi/dist/bundle/cli.js").is_file()',
+  'assert not any((BUNDLED / "bin" / name).exists() for name in ("opencode", "opencode.exe"))',
+  'w = web_root() / "assets/motion-templates"',
+  'assert (w / "three.min.js").is_file() and "three.js authors" in (w / "LICENSE").read_text(encoding="utf-8")',
+  'configs = ModelConfigs(Path(sys.argv[1]))',
+  'for kind in ("agent", "image"):',
+  '    configs.save(kind, "http://127.0.0.1:1/v1", f"desktop-smoke-{kind}", "",',
+  '        connection_type="self_hosted", protocol="openai", auth_mode="none", capability_auto_check=False)',
  ].join('\n'), join(directory, 'workspace')]);
  const video = process.platform === 'win32'
   ? await createLargeVideo(join(directory, 'large-video.mp4'))
@@ -37,7 +63,7 @@ try {
  const fixtures = [
   ['desktop-drop.mp4', '../../../tests/fixtures/timeline-text/visual-a.mp4'],
   ['desktop-drop.wav', '../../../tests/fixtures/timeline-text/audio-a.wav'],
-  ['desktop-drop.png', '../../../src/assets/open_director_logo.png'],
+  ['desktop-drop.png', '../../../apps/web/src/assets/open_director_logo.png'],
   ['desktop-welcome.wav', '../../../tests/fixtures/timeline-text/audio-b.wav'],
  ];
  for (const [name, source] of fixtures) {
@@ -71,7 +97,7 @@ try {
    'raise SystemExit(1)',
   ].join('\n') + '\n', 'utf8');
   await chmod(piShim, 0o755);
-  const profile = `export PATH="${harnessBin}:${userCliBin}:${userInterpBin}:$PATH"\n`;
+  const profile = `export PATH="${userCliBin}:${userInterpBin}:$PATH"\n`;
   for (const name of ['.zshrc', '.zprofile', '.profile', '.bashrc', '.bash_profile']) {
    await writeFile(join(shellHome, name), profile, 'utf8');
   }
@@ -83,13 +109,12 @@ try {
   };
  }
  for (let attempt = 0; attempt < 3; attempt++) {
-  const child = spawn(binary, ['--smoke'], {
+  const args = ['--smoke'];
+  if (process.platform === 'win32' && attempt === 1) args.push('--lang=fr-FR');
+  const child = spawn(binary, args, {
     env: {
       ...process.env,
-      PATH: [harnessBin, process.env.PATH].filter(Boolean).join(delimiter),
       ...userShellEnv,
-      OPENCODE_DISABLE_MODELS_FETCH: '1',
-      OPENCODE_PURE: '1',
       OPENDIRECTOR_DESKTOP_DATA: directory,
       OPENDIRECTOR_DESKTOP_SMOKE_LARGE_VIDEO: video ? JSON.stringify(video) : '',
       OPENDIRECTOR_DESKTOP_SMOKE_MEDIA_PROJECT: mediaProject ?? '',
@@ -108,6 +133,7 @@ try {
   logOffset = log.length;
   if (result !== 0 || !latest) throw new Error(`Packaged desktop smoke failed on launch ${attempt + 1} (${result}):\n${log}`);
   const receipt = JSON.parse(latest.slice(6));
+  if (!receipt.reactivationDuringShutdown) throw new Error('Activation during window teardown was not verified');
   if (process.platform !== 'win32') {
     if (receipt.inheritedUserPath?.status !== 'ready' || !receipt.inheritedUserPath?.models?.includes('smoke/smoke-model')) {
       throw new Error(`Desktop Host did not inherit user shell PATH: ${JSON.stringify(receipt.inheritedUserPath)}`);
@@ -128,4 +154,4 @@ try {
   previous = current;
  }
   process.stdout.write('Packaged first run, canvas, media drag-and-drop, video fullscreen, authenticated API, isolation, both locales, hidden-window Host, reopen and sidebar preferences: passed\n');
-} finally { await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+}

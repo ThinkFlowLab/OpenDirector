@@ -1,6 +1,6 @@
 """Turn-scoped transport and executable environment for the business CLI."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,9 @@ from opendirector.agent.gateway import wait_outcome
 from opendirector.domain.projects import ProjectError
 
 
+BRIDGE_CLEANUP_TIMEOUT_SECONDS = 0.5
+
+
 def environment(work, socket, bridge_env=None):
     env = dict(os.environ)
     env['PWD'] = str(work)
@@ -19,10 +22,10 @@ def environment(work, socket, bridge_env=None):
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
     if os.name == 'nt':
-        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -X utf8 -m opendirector.cli %*\n')
+        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -B -X utf8 -m opendirector.cli %*\n')
     else:
         launcher = cli_bin / 'opendirector'
-        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-m', 'opendirector.cli']) + ' "$@"\n')
+        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', '-m', 'opendirector.cli']) + ' "$@"\n')
         launcher.chmod(0o700)
     env['PATH'] = str(cli_bin) + os.pathsep + env.get('PATH', '')
     return env
@@ -47,10 +50,68 @@ def _spawn(timing):
     return spawn if 0 <= spawn < 600 else None
 
 
+def _abort_transport(writer):
+    transport = getattr(writer, 'transport', None)
+    abort = getattr(transport, 'abort', None)
+    if callable(abort):
+        with suppress(OSError, RuntimeError):
+            abort()
+        return
+    with suppress(OSError, RuntimeError):
+        writer.close()
+
+
+async def _close_connection(writer, *, cancelled=False):
+    if cancelled:
+        _abort_transport(writer)
+    else:
+        with suppress(OSError):
+            writer.close()
+    try:
+        await asyncio.wait_for(writer.wait_closed(), BRIDGE_CLEANUP_TIMEOUT_SECONDS)
+    except asyncio.CancelledError:
+        _abort_transport(writer)
+        raise
+    except (OSError, TimeoutError):
+        _abort_transport(writer)
+
+
+async def shutdown_server(server, connections=()):
+    if server is None:
+        return
+    server.close()
+    for task in list(connections):
+        if task is not None and not task.done():
+            task.cancel()
+    try:
+        await asyncio.wait_for(server.wait_closed(), BRIDGE_CLEANUP_TIMEOUT_SECONDS)
+    except (OSError, TimeoutError):
+        pass
+
+
+def _discard_exception(task):
+    if not task.cancelled():
+        with suppress(BaseException):
+            task.exception()
+
+
+async def settle_tasks(tasks):
+    pending = [task for task in list(tasks) if task is not None and not task.done()]
+    if not pending:
+        return
+    done, remaining = await asyncio.wait(pending, timeout=BRIDGE_CLEANUP_TIMEOUT_SECONDS)
+    for task in remaining:
+        task.cancel()
+        task.add_done_callback(_discard_exception)
+    for task in done:
+        _discard_exception(task)
+
+
 async def start_server(gateway, queue, endpoint, pending):
     async def connection(reader, writer):
         task = asyncio.current_task()
         pending.add(task)
+        cancelled = False
         try:
             try:
                 request = json.loads(await asyncio.wait_for(reader.readline(), 15))
@@ -78,14 +139,30 @@ async def start_server(gateway, queue, endpoint, pending):
                     'resultTruncated': len(detail) > 65536,
                     **({'waitOutcome': observed} if observed else {}),
                     'timing': {'spawn': spawn, 'work': round(time.monotonic() - received, 3)}})
+                if not outcome.error and isinstance(outcome.value, dict):
+                    if name == 'ask_user' and outcome.value.get('status') == 'waiting_input' and outcome.value.get('decision'):
+                        await queue.put({
+                            'type': 'decision',
+                            'decision': outcome.value['decision'],
+                            'task': outcome.value.get('task'),
+                        })
+                    elif name == 'update_plan' and outcome.value.get('task'):
+                        await queue.put({
+                            'type': 'task',
+                            'task': outcome.value['task'],
+                        })
             except (ProjectError, ValueError, KeyError, OSError, TimeoutError) as failure:
                 response = {'error': str(failure)}
             writer.write(json.dumps(response, ensure_ascii=False).encode() + b'\n')
             await writer.drain()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
-            writer.close()
-            await writer.wait_closed()
-            pending.discard(task)
+            try:
+                await _close_connection(writer, cancelled=cancelled)
+            finally:
+                pending.discard(task)
 
     if hasattr(asyncio, 'start_unix_server'):
         return await asyncio.start_unix_server(connection, endpoint, limit=4 * 1024 * 1024), None
@@ -105,6 +182,5 @@ async def turn_environment(work, gateway, queue, temporary):
         yield env
     finally:
         await gateway.close()
-        server.close()
-        await server.wait_closed()
-        await asyncio.gather(*calls, return_exceptions=True)
+        await shutdown_server(server, calls)
+        await settle_tasks(calls)

@@ -129,7 +129,7 @@ Hiding a source display or its group does not change active references, structur
 
 UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象发生变化，查询返回权威状态；处理断线、重复和乱序，不能通过整页重载掩盖同步问题。
 
-浏览器保存草稿、交互状态和可重建缓存。拖动中不逐指针写盘；按受影响对象更新，避免反复读取大媒体或全历史。冲突保留输入，视图保存失败与业务提交结果分别反馈。
+浏览器保存草稿、交互状态和可重建缓存。拖动中不逐指针写盘；按受影响对象更新，避免反复读取大媒体或全历史。冲突保留输入，视图保存失败与业务提交结果分别反馈。显式“在此编辑”交接由服务端协调：旧窗口先完成助手草稿和画布保存队列的保存确认，成功后才转移浏览器编辑租约；保存失败、拖动中或存在冲突时保留双方内容并给出与结果一致的提示。浏览器可在原分区中暂存带有原始基线的对话草稿和画布修改。刷新后核对项目、会话和当前版本，再恢复未确认的输入。不得以旧快照覆盖服务端的新修改。存储不可用时须提示用户保留原窗口。
 
 跨项目浏览使用只读查询。正式复制时将所需文件登记到目标工程；新格式交换明确包含哪些素材、配置和历史，不把画布视图副本称为完整工程备份。
 
@@ -164,6 +164,10 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 一次生成可以交付多个文件，例如配音后的视频、分离音轨和字幕。采用只有一个指针：`Job.asset` 与 `result.select` 只接受 `role="primary"` 的结果；其余文件属于同一任务的交付物，身份由 `(role, variant, track)` 确定，不使用供应商返回顺序编号。主结果与附加文件在同一个提交中登记，失败不会留下“主结果已在、兄弟文件丢失”的状态；中断后按恢复缓存重放同一提交，不重复登记。任务查询（`job.status` 与画布任务卡）同时返回交付文件清单，用户与 Agent 据此继续导入时间线或审片。
 
 One generation can deliver several files, such as a dubbed video, separated audio tracks, and subtitles. Adoption stays a single pointer: `Job.asset` and `result.select` only accept the `role="primary"` result, which a provider always returns first. The other files are deliverables of the same job, identified by `(role, variant, track)` rather than by vendor response order. The adopted output and its siblings are registered in one commit, so a failure never leaves "adopted output present, sibling lost", and recovery replays the same commit instead of duplicating it. Job queries (`job.status` and canvas job cards) return the delivered artifact list, so a user or the Agent can continue into the timeline or review. A sibling whose media kind matches the node still appears in that node's version list for review and timeline use, though only the primary result can be adopted; one that does not match, such as a subtitle on an audio node, is not offered as a version.
+
+结果反馈记录在对应 `ResultVersion.feedback` 上，不新增独立事实存储：`result.select` 可选携带结构化原因 `ResultFeedbackReason`（稳定代码与可选说明），省略时保持原有负载、指纹与仅生成配置版本要求；`result.reject` 记录显式否决，否决当前采用结果时清除采用指针并按采用规则解绑画布绑定项。结果版本保留任务、素材与角色引用。只读查询 `result.feedback` 可按生成配置过滤，按决定与原因代码汇总并返回逐结果行；当前采用覆盖已过期的否决反馈，未记录原因的当前采用仍计为已采用。结果版本参与历史撤销与恢复，显式否决也可撤销。
+
+Result feedback is stored on the corresponding `ResultVersion.feedback` rather than in a separate fact table: `result.select` may carry a structured `ResultFeedbackReason` (stable code plus optional detail), and when omitted it keeps the existing payload, fingerprint, and generation-spec-only version requirement; `result.reject` records an explicit rejection, and rejecting the currently adopted result clears the adoption pointer and unbinds canvas items using the adoption rules. Result versions preserve job, asset, and role references. The read-only `result.feedback` query can filter by generation spec, aggregate by decision and reason code, and return per-result rows; current adoption overrides stale rejection feedback, and a current adoption without a recorded reason still counts as adopted. Result versions participate in history undo and recovery, and explicit rejection is undoable.
 
 浏览器与后台的执行职责必须明确。Agent 可以修改时间线，不代表后台已经能够导出视频；只有存在可调用渲染服务并验证真实输出，才可声称支持关闭浏览器后的自主导出。浏览器合成也可以作为明确需要客户端参与的能力保留。
 

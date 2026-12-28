@@ -4,10 +4,16 @@
 
 ## Choose how to create
 
-On first launch, select **Get started** and connect a language model or a ready local assistant. Choose **Create with chat** to start with an idea. You can open model settings during the conversation to add image, video, or audio models as needed. Choose **Create on canvas** to see the canvas starting options. Your first canvas requires one image or video generation model. An existing compatible model counts. You can then enter an empty canvas, start selected tasks, import media, or open an example. If you start in chat, you can complete this setup the first time you switch to the canvas.
+On first launch, select **Get started** and connect a language model or a ready local assistant. Choose **Create with chat** to start with an idea. You can open model settings during the conversation to add image, video, or audio models as needed. Choose **Create on canvas** to see the canvas starting options. Your first canvas requires one image or video generation model. If you use Codex and have verified image generation, you can enter without adding an image or video API. If you have none yet, choose **Create with chat instead** on that step and add a model later from the chat. You can then enter an empty canvas, start selected tasks, import media, or open an example. If you start in chat, you can complete this setup the first time you switch to the canvas.
+
+Choose **Home** at the top left of the editor, or open `/?home` in the web app. Type an idea or select an example to add it to your text. **Create** (`Ctrl` or `⌘` + `Enter`) opens a new canvas with an editable assistant draft. Review it and select **Send** when ready. **Blank canvas** starts a separate project and leaves your idea on Home in the same tab. Open an existing project by name to resume work.
+
+Switch between **Generate** and **Canvas** below the Home heading without losing your text. In **Canvas**, select **Add to new canvas** to start with an editable text node. Type `@` in an image prompt to reference that text immediately, even after reopening the project. Leave the field empty to start with a blank canvas. Neither action sends a message. Open **Canvas** in the sidebar (top bar on narrow screens) to start fresh or resume a project under **Continue editing**. The last project opened in this browser is listed first.
+
+If you started in chat without an image or video model, set one up before entering the canvas or choose **Back to chat** to keep working in the same project. During first-time setup, the text you brought to the canvas is also available as an unsent chat draft. Viewing a read-only canvas leaves setup available for your next editable project. If creation is interrupted, **Retry** resumes that project even after refreshing Home. Choose **Create separately** to start another project and leave the original intact.
 
 - In **Create with chat**, use the composer to describe a goal or attach a reference. Open **Conversation history** from the chat header to search and switch conversations in this project. Desktop chat also uses the full workspace. Switch projects from the top bar. Select **Float on canvas** to keep chatting while you edit. Press `Shift` twice to focus the composer.
-- In **Create on canvas**, chat starts docked on the right of a wide workspace, taking up about a third of its width. The browser restores any saved dock side and width. Hover over a docking icon in the chat header or focus it with `Tab` to see its destination, then activate it to switch sides.
+- In **Create on canvas**, chat starts docked on the right of a wide workspace, taking up about a third of its width. The browser restores any saved dock side, width, and collapsed state. Hover over a docking icon in the chat header or focus it with `Tab` to see its destination, then activate it to switch sides.
 - To float chat over the canvas, drag the chat title or select **Float chat**. Drag the floating title until the pointer reaches the left or right edge of the workspace. A preview shows where chat will dock when you release. Move away from the edge before releasing to keep chat floating, or press `Esc` to cancel the drag. You can also dock on either side using the icons in the chat header.
 - In a narrow window, **Canvas** shows one area at a time. Use **Show canvas** and **Chat with AI** to switch between them.
 
@@ -23,17 +29,41 @@ Change the interface language in **Settings → General → Language**. In **Cha
 
 Open the project menu and select **Open in new tab** next to the project. The preview uses the same workspace and disables editing controls. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
 
-Select **Edit in this window** to request edit access. In the editing window, select **Save and hand off** to switch roles or **Keep editing here** to decline. If the editing window is already closed, edit access is granted as soon as its lease is released.
+In the local web app, keep the preview in the foreground. When the editing window closes or switches projects and the server confirms the project is free, the preview waits two seconds before requesting editing access automatically. This gives a reloading editor time to return. If the reload takes longer, the preview may get access first. Only one window can edit.
+
+If another window is editing, select **Edit in this window**. The original window saves its assistant draft and canvas changes before transferring editing access. If it is dragging, has a conflict, cannot save or does not respond, return to that window and resolve the problem before trying again. Losing the connection alone does not release the project.
+
+The browser tries to keep unsaved edits locally. Each tab, including a tab opened from another tab, keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If a newer local backup fails, the earlier backup may be missing later edits. After refresh, the saved canvas stays unchanged until you choose **Restore backup** to save the recovered edits or **Discard backup** to keep the saved version. For an older assistant draft, compare the local text with the saved line in the composer. Choose **Use local changes** or **Discard local changes**. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
 
 ## Connect models
 
+If the web app already has models configured, you can continue working even on an empty canvas without going through setup again. To inspect or change those models, open **Settings → Model connections**. If the list fails to load, select **Reload**.
+
 On the welcome screen, select **Get started**. Set up a language model for the built-in assistant or choose an existing harness. Then check one or more tasks. Each checked task shows its saved models or opens its setup form if you have none. **Start creating** places a node for each checked task on the same canvas. **Import media** opens the file picker. **Open an example canvas** opens an editable example project directly, with download progress in step two. Cancelling keeps your task selections. You can add more models in Settings anytime.
 
-For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm, Pi and Antigravity), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, Antigravity's `~/.gemini/bin`, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend. The Default agent continues to use the bundled OpenCode.
+Choose **Generate an image** to configure an online service or select **Set up a local image model**. The desktop app and local model downloads are separate. Return to image setup to keep an unfinished online form, or select a ready local model. Chat, images and voice-over may use different accounts and credits. Signing in to an assistant alone does not give the other services a balance.
+
+**Connect DeepSeek Harness Desktop**. Select **DeepSeek Harness** on the welcome screen when it is ready. If OpenDirector cannot find `dsh`, open DeepSeek Harness on the computer running the OpenDirector service. Choose **Apps → Manage dsh command → Install**. Sign in if prompted. Return to the welcome screen or the harness list to check automatically, or select **Check again**. You can keep OpenDirector running throughout setup.
+
+**If DeepSeek can chat but cannot run a command**, check the folder shown under the failed reply. The path starts at `agent-work` under OpenDirector’s state directory. Check only your account’s read and write access there. If dsh could not start, check permission to run it. A tool failure after startup can occur after other work has already run. Review existing jobs first. Use **Edit and resend** on the original message to review the input and send it again when safe. OpenDirector does not automatically retry or request full access.
+
+For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm, Pi, Antigravity and WorkBuddy Code), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, Antigravity's `~/.gemini/bin`, the WorkBuddy desktop app's bundled CLI directory, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend.
+
+If Codex reports a configuration problem during setup or in chat, run `codex login status` in a terminal on the computer running OpenDirector. Follow the terminal instructions to correct `config.toml`. If you are signed out, run `codex login`. For a custom provider, check its credentials. Choose **Reload** in setup or **Check Codex again** under the failed reply. If sign-in succeeds but the model is unavailable, use **Choose Codex model**. For an unexplained failure, select **View turn trace**. Checking the connection or changing models keeps your draft and leaves it up to you when to resend.
+
+The desktop **Default** agent uses the bundled Pi runtime and the language model you saved in OpenDirector. You do not need to install Pi, sign in to Pi, or reenter your model settings. Open an existing conversation and send your next message. The first turn after the upgrade uses the conversation saved in the project. Earlier turns retain their OpenCode traces.
+
+Choose **Pi** or **OpenCode** under external harnesses to use your own CLI and its settings. Source and standalone Python installations still use bundled OpenCode for **Default**.
 
 Antigravity has been verified on macOS only. On Linux and Windows, whether `agy` applies OpenDirector's sandbox policy is unverified. Antigravity keeps its conversations in the global `agy` history under `~/.gemini/antigravity-cli/`.
 
+WorkBuddy Code runs the `codebuddy` or `cbc` executable. Install the standalone npm CLI with `npm install -g @tencent-ai/codebuddy-code`, or use the CLI bundled with the WorkBuddy desktop app. Run `codebuddy` in a terminal and sign in with `/login`, then check again in OpenDirector.
+
 Open **Settings → Model connections**. Add models for chat, image, video, or audio generation as needed.
+
+Connect an external Harness in the AI assistant, then open **Settings → Model connections → External Harness** to configure its generation capabilities. Save your choices and verify each capability you want to use. Verified text sources appear on text nodes. For an external Harness, **Target length (tokens)** is a suggestion in the prompt. The node keeps the full reply even when it exceeds that target. Verified Codex image generation appears on image nodes and in the assistant media picker. The canvas and the assistant use the capabilities of the active Harness. Existing nodes retain their source and content. If the source is unavailable, select an available one in the model picker before generating again. Verifying or rechecking a capability generates a short text or one image and may use your account quota. Images generated in the project are saved to its asset library. Refresh the capability status after changing the CLI installation, account, or default model. Use **Verify again** if the capability still shows **Available** after you change accounts.
+
+For each new generation or manual retry, the canvas and assistant use the model currently selected in the assistant for that Harness. When you retry after changing the model, the new attempt uses the new selection. Existing jobs keep their execution history. With the assistant set to follow the CLI default, generation uses the current Harness default. A change of default alone does not require another test generation. Before sending a request, OpenDirector checks authorization, verification, the required tool and the inputs the model supports. If the model cannot read a reference image, the job stops before sending it. You can still generate from text alone. If the runtime reports that you need to sign in again, your previous verification expires. After signing in, verify the capability in Settings and submit a new job. The old job will not be sent automatically. A job with a saved output can recover that output without starting another CLI generation.
 
 For optional Kling 4.0 and Flash video generation, follow [Generate videos with Kling](kling-video.md). Both support text, first-frame, and image-reference generation. Standard Kling 4.0 also supports first-and-last frames. Adding the service preserves your existing model selection.
 
@@ -56,11 +86,13 @@ A service can provide multiple models within the same category. After entering i
 
 The service URL and Model ID must match your model service. Self-hosted service URLs typically include `/v1`; use the model name actually exposed by the service as the Model ID. For third-party services, follow the information provided by the service.
 
+Self-hosted video connections default to the asynchronous `/videos` API. If an existing vLLM-Omni service appears as local H3, open **Settings → Model connections → Video model → Manage**, select **vLLM-Omni video API** and save. This keeps the address, credentials and selected models.
+
 For MiniMax assistant chat, open **Settings → Model connections → Chat → Add service** and choose **MiniMax (China)** or **MiniMax (Global)**. The preset selects both `MiniMax-M4` and `MiniMax-M3.1-Flash` and fills `https://api.minimax.cn/v1` or `https://api.minimax.io/v1`. Enter the API key for that platform, test the models you want to use, then save and choose one in the Default Agent. **Auto** uses MiniMax’s default thinking level. [MiniMax OpenAI SDK guide](https://platform.minimax.io/docs/api-reference/text-openai-api)
 
 Kimi assistant chat is billed in two separate ways, each with its own key and base URL, so pick the row that matches your account. **Moonshot Kimi Open Platform** is pay-per-token: enter a mainland key from the Moonshot open platform and the preset fills `https://api.moonshot.cn/v1`. **Moonshot Kimi Code subscription** draws on a Kimi Code Plan quota instead: enter the key issued with that subscription and the preset fills `https://api.kimi.com/coding/v1`. Keys are not interchangeable between the two. In both cases **Fetch models** lists the models that key can reach, such as `kimi-k3` and `kimi-k3.1-pro`. Neither preset covers the international endpoint; add that one as a custom OpenAI-compatible service with its own base URL. [Moonshot platform documentation](https://platform.kimi.com/docs), [Kimi Code provider configuration](https://moonshotai.github.io/kimi-cli/en/configuration/providers.html)
 
-For Qwen assistant chat, choose **Alibaba Cloud Model Studio (Beijing)** and enter a Beijing API key. The preset selects `qwen3.8-max`. You can keep the shared Beijing URL or enter your Beijing workspace's OpenAI-compatible Base URL ending in `/compatible-mode/v1`. [Alibaba Cloud endpoint guide](https://help.aliyun.com/en/model-studio/compatibility-of-openai-with-dashscope)
+For Alibaba Cloud Model Studio, open **Settings → Model connections** (or the first-run model setup), choose **Alibaba Cloud Model Studio (Beijing)**, and enter one Model Studio API key. The same preset covers chat, image generation, video (HappyWan), and speech synthesis, and all four modality sections appear directly in the service form: chat defaults to `qwen3.8-max`, speech defaults to `qwen3-tts-flash`, and image and video each start with one randomly selected supported model. Other preset models stay available to select manually, and **Add manually** accepts a custom model id in the UI; saving image, video, or speech configs still validates supported media model ids while chat accepts out-of-preset agent ids. Clicking **Save service** (or **Save and continue** in first-run setup) saves all four modalities together; the first saved chat model becomes the agent's default. The preset fills the Beijing compatible-mode URL, and you can enter the Singapore compatible-mode URL or a workspace Base URL ending in `/compatible-mode/v1` in the language-model editor (media services use the equivalent workspace address). The API key must belong to the same region or workspace: the key link opens the console for the detected region (Beijing, Singapore, Tokyo, Frankfurt, Virginia, or Hong Kong) and changing the canonical region clears the key field. [Alibaba Cloud endpoint guide](https://help.aliyun.com/en/model-studio/compatibility-of-openai-with-dashscope)
 
 For a self-hosted chat service, allow at least 8192 tokens of context: the
 application sends `max_tokens: 8192`, so a smaller `--max-model-len` (for
@@ -83,28 +115,52 @@ For detailed video settings, see [Video model capability configuration](video-mo
 
 Automatic region selection in images and video matting require a model with segmentation capabilities. Image generation and editing still require the corresponding generation or editing model.
 
+Creative panels show only the models missing for your task. If a compatible model is already connected, continue editing. You can paint image selections without a segmentation model. To edit an existing service, open **Advanced settings**.
+
+Select a video node and choose **Cut & crop**, **Quality & compression**, **Rewrite**, **Subject & structure**, or **Audio**. On narrow screens, open **More** to see the remaining groups. Select an action marked **Setup needed** to connect its models. The label disappears once connected, and the action stays in place.
+
+In **Subject & structure**, choose **Video matting** for a black, green, or transparent background or a white-on-black mask. Choose **Structure & subject depth** and set **Output** to **Subject depth** to get the subject’s depth on black. Generating runs tracking and depth models and adds only the final video to the canvas.
+
+To reuse a mask, select the original or its depth video and choose **Apply mask**. A sole match is automatic. Choose the subject if several match. For an imported mask, select both videos and identify the mask. They must align frame by frame. Local compositing preserves brightness by default and offers optional stretching.
+
+For example, choose **Rewrite → Partial reshoot**. If you have no model for editing a video region, the panel recommends MiniMax H3. Choose **Connect model**, then select a saved service to check it automatically. For a new service, enter its URL and an API key if required, then choose **Check service**.
+
+The panel selects a single match automatically. If several models match, choose one under **Compatible models**. A service that lists only SAM 3 offers no matches for partial reshoot. Choose a different service. For custom model aliases or services without a model list, open **Advanced settings** to configure the model manually.
+
+If the same service provides all missing models, select **Use one service for all models**. Choose **Connect and continue** to save the configuration and return to your task. Retry only the connections that failed. The check reads the service’s model list and compares it with supported adapter capabilities. It does not upload media or run inference.
+
+When all required models are connected, the panel returns to your original inputs. Review them and choose **Generate** when ready.
+
+**Ready to submit** beside the title means the current configuration and inputs allow submission. The remote service may still fail during processing.
+
 To generate music, add an audio model with the **vLLM-Omni music** protocol, for example `m-a-p/YuE2-3B` or `MiniMaxAI/MiniMax-Music3` served by `vllm serve <model> --omni`. An audio node that uses it takes a style description as its prompt, optional lyrics (leave them empty for an instrumental piece) and a maximum length of 8–360 seconds; the model may end the piece earlier. Each generation draws its own seed, so generating again gives another take; the seed is kept with the job, and a job resumed after a restart renders the take it was accepted with. Speech models keep reading the prompt aloud.
 
 To make music from a reference recording, connect an audio node to a YuE2 music node and also add an audio model with the **vLLM-Omni score** protocol: SheetSage2 served by vLLM-Omni's `tools/sheetsage2_serve.py` (see its SheetSage2 recipe). The recording is first transcribed into a score, then YuE2 renders that score in the new style, following its melody only (the default) or its melody and chords. Lyrics work as without a reference: write them to the reference's phrasing, or leave them empty for an instrumental piece. This keeps the tune, not the original voice or sound. Without a connected recording, music is generated from text alone.
 
-To use **Depth motion capture** on a video, add a video model with the **vLLM-Omni depth** protocol, for example `depth-anything/Video-Depth-Anything-Small` served by `vllm serve <model> --omni`. The tool turns a clip of up to 30 seconds into a grayscale depth video at 480P or 720P, frame for frame, with near objects bright and far ones dark, ready to use as a motion and structure reference. The depth model does not generate video.
+To use **Depth video** on a video, add a video model with the **vLLM-Omni depth** protocol, for example `depth-anything/Video-Depth-Anything-Small` served by `vllm serve <model> --omni`. The tool turns a clip of up to 30 seconds into a grayscale depth video at 480P or 720P, frame for frame, with near objects bright and far ones dark, ready to use as a motion and structure reference. The depth model does not generate video.
 
 **Structure reference** turns a video of up to 30 seconds into a reference for regenerating it with the same motion, timing and camera: a video aligned frame by frame with the source, in which the scene is rendered as gray relief and each tracked subject (people by default; name other subjects separated by commas) gets one fixed solid color. The source's faces, clothing, materials, lighting and colors are not kept. Frame rate and duration match the source, and so does the frame count of a constant-frame-rate clip; a variable-frame-rate clip is first resampled at its nominal rate, so the structure reference lines up with the source by time. The output is silent and capped at 8 Mbit/s. It needs both a segmentation model that can track through video (such as SAM 3) and the depth model above. The structure reference is an ordinary video asset: connect it to a video node as a reference video so the new footage follows the source's motion, pacing, camera and scene structure, and set the new character and style with reference images or the prompt. The structure reference is rendered from per-frame depth and masks. It is not an editable 3D scene and does not infer occluded limbs. When no person is found for the default subject, the result still contains the scene. Agents and the CLI run the same task with the `video_structure_reference` and `structure_reference_task` tools or `opendirector video structure-reference` and `video structure-reference-task` (see the [CLI guide](cli.md)).
 
-**Video blockout** rebuilds a clip of up to 30 seconds in 3D and renders it from the source camera: the scene becomes gray geometry and each person a body model in one fixed color (the first person red), with the same frame rate and size as the source and no sound. The frame rate is read from the gaps between the source's frame timestamps, not from the container's own guess. A constant-frame-rate clip keeps its frame count; a variable-frame-rate clip is resampled at that rate, so the blockout lines up with the source by time. It needs three models: a segmentation model that tracks through video (SAM 3), **Depth Anything 3** on the **vLLM-Omni depth** protocol (for example `depth-anything/DA3-LARGE-1.1`; it estimates the camera of every frame and the scene's depth), and **SAM 3D Body** on the **vLLM-Omni 3D body** protocol (for example `jetjodh/sam-3d-body-dinov3`; it reconstructs each tracked person's pose in meters). A Depth Anything 3 configuration serves video blockout only, not depth motion capture. The scene is built from the estimated depth of up to eight frames with the people, and what they hold, removed, so it stays fixed while the camera moves; areas the depth model is least sure of, such as sky and distant foliage, are left as background. Depth Anything 3 measures depth in a unit of its own, so each person's depth is matched to the depth of their own pixels and the scale in meters is recorded. When no person is tracked there is nothing to set the scale, and the layout says so (`unit` is `depth_model_unit`). Next to the video, the tool saves a layout file (named after the source, `<source>-blockout-layout.json`) with every frame's camera, the scale, and each person's position and body parameters per frame. Its frame `i` is at `i / fps` seconds of the source; `timeline` records the source's own frame count, whether any output frame shows another source frame than its own number, and in that case `sourceFrameOf`, the source frame each output frame shows. The layout's intrinsics and boxes are in the pixels of its own `width` and `height`; for a source above 720 pixels on the short edge that is the working size, smaller than the video. A clip may hold at most 8,192 person-frames (each person on each frame counts once; for example 4 people over 2,048 frames). Bodies that the tracker does not follow, objects other than people, and limbs hidden throughout are not reconstructed, and the layout cannot be edited on the canvas yet. Use the blockout as a reference video so new footage follows the source's motion, timing and camera. Agents and the CLI run the same task with the `video_blockout` and `blockout_task` tools or `opendirector video blockout` and `video blockout-task` (see the [CLI guide](cli.md)).
+**3D blockout** rebuilds a clip of up to 30 seconds in 3D and renders it from the source camera: the scene becomes gray geometry and each person a body model in one fixed color (the first person red), with the same frame rate and size as the source and no sound. The frame rate is read from the gaps between the source's frame timestamps, not from the container's own guess. A constant-frame-rate clip keeps its frame count; a variable-frame-rate clip is resampled at that rate, so the blockout lines up with the source by time. It needs three models: a segmentation model that tracks through video (SAM 3), **Depth Anything 3** on the **vLLM-Omni depth** protocol (for example `depth-anything/DA3-LARGE-1.1`; it estimates the camera of every frame and the scene's depth), and **SAM 3D Body** on the **vLLM-Omni 3D body** protocol (for example `jetjodh/sam-3d-body-dinov3`; it reconstructs each tracked person's pose in meters). A Depth Anything 3 configuration serves video blockout only, not depth motion capture. The scene is built from the estimated depth of up to eight frames with the people, and what they hold, removed, so it stays fixed while the camera moves; areas the depth model is least sure of, such as sky and distant foliage, are left as background. Depth Anything 3 measures depth in a unit of its own, so each person's depth is matched to the depth of their own pixels and the scale in meters is recorded. When no person is tracked there is nothing to set the scale, and the layout says so (`unit` is `depth_model_unit`). Next to the video, the tool saves a layout file (named after the source, `<source>-blockout-layout.json`) with every frame's camera, the scale, and each person's position and body parameters per frame. Its frame `i` is at `i / fps` seconds of the source; `timeline` records the source's own frame count, whether any output frame shows another source frame than its own number, and in that case `sourceFrameOf`, the source frame each output frame shows. The layout's intrinsics and boxes are in the pixels of its own `width` and `height`; for a source above 720 pixels on the short edge that is the working size, smaller than the video. A clip may hold at most 8,192 person-frames (each person on each frame counts once; for example 4 people over 2,048 frames). Bodies that the tracker does not follow, objects other than people, and limbs hidden throughout are not reconstructed, and the layout cannot be edited on the canvas yet. Use the blockout as a reference video so new footage follows the source's motion, timing and camera. Agents and the CLI run the same task with the `video_blockout` and `blockout_task` tools or `opendirector video blockout` and `video blockout-task` (see the [CLI guide](cli.md)).
 
 In **General** settings, you can switch themes and adjust the watermark removal option. Watermark settings affect only content generated afterward, and the actual effect depends on support from the model service.
 
-### HappyWan video in Alibaba Cloud Model Studio
+### Alibaba Cloud Model Studio image, video, and speech
 
-Choose **Alibaba Cloud Model Studio** under video model connections. Enter your workspace
-ID, select its region, and provide a key from that region. Select `happywan` or `happywan-prime`,
-then choose it in a video node or ask the Agent to use it. Use **First/last frame**
+The unified **Alibaba Cloud Model Studio** preset works across chat, image generation, video, and speech synthesis with one regional API key. In **Add service**, choose **Alibaba Cloud Model Studio (Beijing)**, then paste the pay-as-you-go **Base URL**
+and **API Key** from the same region or workspace in the Model Studio console. Check the detected workspace
+and region. Open **Advanced connection settings** to see the request URL. The service form shows chat, image, video, and speech modalities inline with one supported preset model checked by default for each; keep that default or choose another supported model, then save once to enable them with the same key. Select `happywan` or `happywan-prime` for video, then choose the model in a video node or ask the Agent to use it. Use **First/last frame**
 for either frame or both, **Reference** for mixed media, and **Edit video** or
-**Extend video** with a single source video. **Save final frame** adds a JPEG
+**Extend video** with a single source video. When editing, you can also attach reference images and audio. **Save final frame** adds a JPEG
 to the same generation's version history. [HappyWan API reference](https://docs.bailian.console.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)
 
+In Beijing, Prime defaults to 1080P. Choose 4K in Generation settings to enable HDR. The output is an MP4 with 10-bit HEVC video. For text input, 16:9 selects UHD and 17:9 selects DCI. Frame-guided generation cannot request these two 4K formats. Editing and extension follow the source aspect ratio.
+
+![Search for happywan in the video model picker and select happywan-prime](assets/happywan-en-US.png)
+
 ## Make your first short film
+
+In first and last frame mode, open a frame slot and choose an image under **Project images**. The choice connects the image to that slot. Available slots depend on the video model.
 
 Start by generating and exporting a single shot, then expand to more clips.
 
@@ -137,12 +193,14 @@ The canvas saves automatically. Before closing it or switching projects, check t
 
 ## Generate content and add references
 
+Type `@` in a generation prompt to see connected canvas sources first. The **Connected** label applies to the current node.
+
 1. Create a text, image, video, or audio node, then click it to open the generation panel.
 2. Choose a model, enter a prompt, and set the available parameters.
 3. Connect a source node that has content to the target node, or type `@` in the input field to select reference assets.
 4. Check the references and parameters, then generate. When the task finishes, view its result in the node or **Generation history**.
 
-In an image or video node, enter a draft and click the **Optimize prompt** wand below the editor. Optimization follows the model selected in the Agent panel, including the CLI default for Codex and Claude Code. The built-in skill applies to H3 and Seedance 2.0 video models. In model settings, enable the input types supported by the model's API. OpenDirector sends full-length videos to models with video input and samples frames for models with image input only. Audio files and video soundtracks are sent only when the model accepts audio. Press Ctrl+Z (Command+Z on Mac) to undo the replacement. Edit the text to optimize it again. Optimizing a prompt does not submit a generation job.
+In an image or video node, enter a draft and click the **Optimize prompt** wand below the editor. Optimization follows the model selected in the Agent panel, including the CLI default for Codex and Claude Code. H3 and Seedance 2.0 video models use their built-in skills. MiniMax-H3-Image uses its reference-image editing guide when images are attached and its text-to-image guide otherwise. In model settings, enable the input types supported by the model's API. OpenDirector sends full-length videos to models with video input and samples frames for models with image input only. Audio files and video soundtracks are sent only when the model accepts audio. Press Ctrl+Z (Command+Z on Mac) to undo the replacement. Edit the text to optimize it again. Optimizing a prompt does not submit a generation job.
 
 For GPT Image models, open **Generation settings** and choose **Quality** from **Auto**, **Low**, **Medium**, or **High**. **Auto** keeps the service default. The choice is saved with the project and frozen when a task is submitted. Changing it later affects subsequent tasks. Other image services do not show this option. Standalone image tools retain their service default. The Agent can set the same value through `parameters.quality` in the image generation spec.
 
@@ -174,7 +232,7 @@ MiniMax speech uses the [synchronous T2A API](https://platform.minimax.cn/docs/a
 
 ![MiniMax system voice selection with a mocked catalog](images/minimax-speech-voices-en-US.png)
 
-Choose **Create voice** to upload a local recording, name it, and review its playback, format, size and duration before submitting. vLLM-Omni requires the consent recording ID; adapters such as Drama3 also require the recording transcript. MOSS-TTS-Nano needs a registered voice with reference audio: a listed `default` voice is insufficient. This upload registers the voice with the selected service without adding a canvas reference node.
+Choose **Create voice** to upload a local recording, name it, and review its playback, format, size and duration before submitting. Managed Breeze prefills an editable local recording ID. Other vLLM-Omni services require the consent recording ID. Breeze and Drama3 also require the transcript. MOSS-TTS-Nano needs a registered voice with reference audio: a listed `default` voice is insufficient. This upload registers the voice with the selected service without adding a canvas reference node.
 
 On Zhipu BigModel Open Platform, select `glm-tts`. The library lists the seven documented system voices and the voices cloned on that account. To clone a voice, upload a 3–30 second MP3 or WAV recording of at most 10 MB; the recording transcript is optional but improves similarity. OpenDirector deletes the uploaded sample from the account after registration. Each request reads at most 1,024 characters, and references are not accepted. Cloned voices can be deleted from the library.
 
@@ -184,9 +242,22 @@ Selected voices are saved in the project; favorites are saved as browser prefere
 
 Agents use the same validation through `voice_list`, `voice_create`, and `voice_delete`. The [business CLI](cli.md) also exposes `voice list`, `voice create`, and `voice delete`.
 
+### Reuse a character's dialogue voice
+
+1. Create a Subject for the character, such as Alex, on the canvas.
+2. Add an audio node, enter Alex's dialogue, select a speech model, and choose a voice. If the character has no default voice yet, choose one manually.
+3. Choose Alex under **Dialogue character**, then select **Save as character default**.
+4. Add another audio node for the next line. Select the same model configuration and Alex to copy the saved default voice.
+
+To change only the second line, open the audio node containing that line and choose another voice in that node's voice control. The first line and Alex's default voice are stored independently.
+
+Changing or clearing the character default affects future character selections. Saved dialogue keeps its own voice. Deleting the character node from the canvas hides that node; voices saved in existing dialogue are retained. Check the current line's voice settings when selecting another character or voice.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.
+
+If the latest video attempt runs into a problem, the node keeps the previous video and shows the reason and next step, even after a reload. After a timeout the provider may still be generating the video. Choose **Check original task** to check progress. If the video is ready but the download failed, choose **Resume download** to retrieve the original result. Neither action submits a new generation request. If the submission status is unknown, check the provider console before trying again to avoid duplicate charges.
 
 - You can request cancellation of queued or running tasks.
 - For recoverable interrupted tasks, choose **Continue checking the original task**.
@@ -201,6 +272,16 @@ Click a source number to view its full URL in a bordered information card, then 
 
 Use the chat in either creation mode, select a chat model, and describe what you want to create. If the chat is collapsed in **Canvas**, click **Chat with AI** to reopen it. You can upload, drag and drop, or paste assets, or type `@` to reference canvas content. The assistant can save text as requested and call configured generation models to create assets.
 
+In chat you can also choose or drop a `.docx` script up to 8 MiB and remove it before sending. The browser only checks the `.docx` type and 8 MiB size; the server validates the document package and body when the file is uploaded and again when the assistant reads its paragraphs and simple tables through that turn's asset ID, rejecting corrupt, spoofed, empty or oversized files with bilingual reasons and next steps. Uploading or reading does not change the canvas or timeline or create media tasks. Ask for the table, row and cell number to check a detail in the original. Table-only documents work too. If scene headings use common Word heading styles or explicit outline levels, ask the assistant to cite each heading and its paragraph number. For common inline and floating pictures in body paragraphs, the assistant can locate the paragraph and quote nearby captions. It does not inspect the image or follow links. Convert merged or nested tables to simple tables before uploading. Split the document if the read result exceeds 64 KiB. Other files such as `.doc` are still rejected, and DOCX is not accepted as generation media.
+
+With a script attached, select the `screenplay` skill and ask “Preview a text storyboard by scene. Include dialogue, sound, estimated durations and sources. Keep the original ending.” The assistant distinguishes source material from suggestions. Ask for a review only if you just want feedback. Answers about plot or timing revise the preview. Confirm the version separately before asking to place text on the canvas.
+
+If you already have a shot list and sound cues, attach them alongside the script. Try “Keep the shot numbers and original dialogue. Check scene continuity and tell me which lines may run long.” The assistant keeps the sheet order, cites the conflicting rows and suggests timing changes. Dialogue estimates exclude pauses and action. Answering a question updates only the chat preview.
+
+Choose or drop a UTF-8 CSV file into chat. You can remove it before sending. Ask the Agent which lines mention a shot and what they say. Use commas as separators. Quoted line breaks and leading zeros in shot IDs are preserved. Split the file if the source or the read result exceeds 64 KiB.
+
+Choose or drop an XLSX shot list up to 8 MiB into chat. You can remove it before sending. Ask the Agent which worksheet and cell contain a shot’s duration. It reads visible sheets and preserves text IDs such as `07`. It cannot recalculate formulas or follow external links. If a value is missing, recalculate and save a copy in Excel. The workbook is validated on upload and read. Legacy XLS files are unsupported.
+
 In **Create with chat**, assets the assistant writes to the project and completed generation results appear beneath the reply that produced them. A job that finishes later adds its card to the original reply. Reopen the conversation to find its results again.
 
 - Select **Preview** to inspect that version, play video or audio, or download the original file.
@@ -209,6 +290,16 @@ In **Create with chat**, assets the assistant writes to the project and complete
 - Select **View on canvas** to switch to the canvas and select the corresponding node. A hidden node is shown again. If no node displays that version yet, the canvas adds one for the existing asset. Viewing a candidate or earlier version preserves the generation node’s current result.
 
 For a local edit, open **Project assets** in the toolbar below the chat input. Search for an asset from this project and add it to your draft, or select **Import media** and **New timeline**. In the timeline editor, add the imported media to a track. You can save the edit, render an MP4 in the browser, publish it to the project, or download it. Import and local editing work before you send a message or configure a model.
+
+For assistants that support **Ask**, select it in the composer. Open a question to choose an option or type your own answer. After deferring a question, you can keep drafting a message and reopen any question that is still pending. Sending a new message in **Ask** mode invalidates the previous question for the current task.
+
+If you reload the same tab after your answer is saved while the reply is still streaming, the assistant continues once when the reply finishes. **Stop** keeps your answer for manual continuation. A plan awaiting confirmation uses the asset versions you reviewed. If a reference changes or is deleted, select the inputs again and send a new request.
+
+In **Auto**, ordinary progress plans run under the existing permissions without a confirmation card. After answering a question, use **Adjust plan** on that task’s card to change the steps or keep an earlier result. Check the current version before choosing **Confirm and run**. Review-only plans and preview windows have no execution controls. After an interruption, check the saved results before retrying.
+
+If a step fails, choose **Adjust plan**. For previous changes, choose **Keep result** for an unchanged step or **Run again** to repeat it. Repeating a step can duplicate changes or incur charges. After saving your changes, confirm the plan again before it runs.
+
+If the plan changed while editing or saving, copy any text you need from **Unsaved changes** into the latest plan before reloading. Review your step choices again. When uploading an attachment to a regular message, wait for the upload to finish before reopening a deferred question. The attachment stays in the regular draft.
 
 When the latest reply offers next steps, three to five suggested replies appear beneath it and stay visible as you type. Select one to fill the composer or replace the text you have already written. Attachments, references and skills stay in your draft. You can edit the text or undo the replacement. Press **Send** or `Enter` when you are ready.
 
@@ -221,15 +312,28 @@ Use **New conversation** to start a separate chat. In either mode, select **Conv
 
 Asset generation may continue after the reply ends. Check its progress in **Generation history**.
 
+### Canvas links in replies
+
+Assistant replies can link to project content. A link to project content either takes you to its canvas item or shows the available action or notice:
+
+- A link to a visible item selects and frames it on the canvas without changing the project.
+- A link to a hidden item shows **This link points to a hidden canvas item.** Select **Show it on the canvas** to apply the normal canvas show operation; version and permission checks still apply.
+- A link to a project asset that has no canvas item shows **This item is not on the canvas yet.** Select **Add it to the canvas** to place the asset the same way as **View on canvas** on a result card.
+- A destination that matches more than one canvas item shows **This link matches several canvas items.** and lists every candidate. Select the one you meant.
+- A missing destination shows **This linked item is not in the project.** This includes a saved link whose item has since been removed; the state is checked again when you select the link. A destination in another project shows **This link points to another project.** followed by the destination project ID and an **Open project** button. The link does not switch projects by itself; choosing the button opens the destination project and selects the linked item there when it is visible.
+- Web links outside the project are not canvas links and keep the usual external-link card.
+
 ### Download the original trace
 
 Open the conversation trace page and choose **Download original trace (.zip)** to save the raw per-turn log files for local debugging. The ZIP holds one `manifest.json` and, under `turn-NNNN/`, the unmodified `.jsonl` log of each source (the Default runtime also includes `model.jsonl`, the model requests). Nothing is redacted, so the files can contain credentials, prompts, tool inputs and outputs and private paths. A confirmation appears first; review the files before sharing them.
 
 - The archive is read source by source and is not an atomic snapshot across files. It is only built when no turn is running, and turn status is checked again at click time and after reading. While a turn is running the button is disabled; wait for it to finish.
 - A source file that does not exist is listed as `missing` in `manifest.json`. A failed Jobs lookup is recorded as `jobsStatus: "unavailable"`, which differs from a turn that has no linked Jobs (`jobs: []`).
-- The total is capped at 64 MiB including ZIP overhead. If a read fails, times out, ends early, or goes over the cap, the page names the turn and source and no ZIP is saved. You can cancel while it is preparing.
+- The total is capped at 64 MiB including ZIP overhead. A source that does not fit (for example a very large raw model log) is left out, the rest is still saved, and the page names what was omitted; `manifest.json` records each omitted source and its original size. If a read fails, times out or ends early, the page names the turn and source and no ZIP is saved. You can cancel while it is preparing.
 
 ## Edit images, video, and audio
+
+For presets shared with the image composer, select an image and choose **Presets** in the toolbar. Generating creates an editable image node linked to the source. Its prompt chip and preset selector show the same preset.
 
 Select a node, then choose an action from its toolbar.
 
@@ -272,6 +376,8 @@ Keep the page and editor open while rendering. Closing the editor or canceling s
 
 ## Save, back up, and download
 
+Choose the project data and local models folders in **Settings → General**. Restart to open projects under `projects` in the selected folder. Existing projects and credentials stay in place. If a drive is offline, reconnect it and restart or clear the unavailable selection and restart.
+
 - Use a node's download control to save its asset.
 - Use **Export canvas** at the top right to save a JSON copy of the canvas.
 - Local projects are stored in the `projects/` folder inside the repository directory. To preserve complete projects, stop the application and back up that folder.
@@ -280,6 +386,8 @@ Keep the page and editor open while rendering. Closing the editor or canceling s
 Saving projects locally does not imply offline inference. Generation prompts and selected reference assets are sent to the configured model service. Usage costs and data handling depend on that service; choose one appropriate for your assets.
 
 ## Troubleshooting
+
+On Windows, if FFmpeg or ffprobe fails to start during an assistant turn, correct the installation or access problem before starting another turn. Calls by tool name through the assistant’s PATH stop retrying the same startup failure for that turn. An invalid media argument can still be corrected immediately.
 
 | Symptom | What to check first |
 | --- | --- |

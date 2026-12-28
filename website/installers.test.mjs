@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveInstallers } from "./installers.mjs";
+import { resolveAtomGitMirror, resolveInstallers, withAtomGitDownloads } from "./installers.mjs";
 
 const official = "ThinkFlowLab/OpenDirector";
 const fork = "FayeSpica/OpenDirector";
 const testTag = "v0.1.4-desktop-test.23";
 const mac = "mac-arm64-adhoc.dmg";
 const windows = "win-x64-unsigned.exe";
+const windowsArm64 = "win-arm64-unsigned.exe";
 
 function release(tag, packages, repository = official) {
   const base = `https://github.com/${repository}/releases`;
@@ -57,6 +58,19 @@ test("selects the highest published stable version independently for each platfo
   });
 });
 
+test("collects Windows ARM64 alongside macOS and Windows x64 without querying legacy fallback when mac and x64 exist", async () => {
+  const older = release("v1.9.0", [mac, windowsArm64]);
+  const newer = release("v1.10.0", [mac, windows]);
+  const installers = await resolveInstallers(github(
+    [firstPage, Response.json([newer, older])],
+  ));
+  assert.deepEqual(installers, {
+    mac: { url: newer.assets[0].browser_download_url, notes: newer.html_url, version: "v1.10.0", test: false },
+    windows: { url: newer.assets[1].browser_download_url, notes: newer.html_url, version: "v1.10.0", test: false },
+    windowsArm64: { url: older.assets[1].browser_download_url, notes: older.html_url, version: "v1.9.0", test: false },
+  });
+});
+
 test("uses only the pinned public test release for a platform with no official installer", async () => {
   const winOnly = release("v1.0.0", [windows, mac, mac, mac]);
   winOnly.assets[1].state = "starter";
@@ -93,4 +107,49 @@ test("rejects an installer URL outside its source repository", async () => {
   const candidate = release("v1.0.0", [mac, windows]);
   candidate.assets[0].browser_download_url = "https://example.org/unexpected.dmg";
   await assert.rejects(resolveInstallers(github([firstPage, Response.json([candidate])])), /Unexpected GitHub download URL/);
+});
+
+test("mirrors official installer downloads on the AtomGit repository and keeps the pinned test release", () => {
+  const mirror = resolveAtomGitMirror({
+    GITCODE_RELEASE_ENABLED: "true",
+    GITCODE_OWNER: " Allen23333 ",
+    GITCODE_REPO: "OpenDirector",
+  });
+  assert.deepEqual(mirror, { owner: "Allen23333", repo: "OpenDirector" });
+  const officialInstaller = {
+    url: "https://github.com/ThinkFlowLab/OpenDirector/releases/download/v1.0.0/OpenDirector-v1.0.0-mac-arm64-adhoc.dmg?id=42",
+    notes: "https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.0.0",
+    version: "v1.0.0",
+    test: false,
+  };
+  const previewInstaller = {
+    url: "https://github.com/FayeSpica/OpenDirector/releases/download/v0.1.4-desktop-test.23/OpenDirector-v0.1.4-win-x64-unsigned.exe",
+    notes: "https://github.com/FayeSpica/OpenDirector/releases/tag/v0.1.4-desktop-test.23",
+    version: "v0.1.4-desktop-test.23",
+    test: true,
+  };
+  const mirrored = withAtomGitDownloads({ mac: officialInstaller, windows: previewInstaller }, mirror);
+  assert.deepEqual(mirrored.mac, {
+    ...officialInstaller,
+    url: "https://atomgit.com/Allen23333/OpenDirector/releases/download/v1.0.0/OpenDirector-v1.0.0-mac-arm64-adhoc.dmg",
+  });
+  assert.equal(mirrored.windows, previewInstaller);
+  assert.notEqual(mirrored.mac, officialInstaller);
+});
+
+test("requires an enabled AtomGit owner/repository and rejects non-official download URLs", () => {
+  assert.equal(resolveAtomGitMirror({}), null);
+  assert.throws(
+    () => resolveAtomGitMirror({ GITCODE_RELEASE_ENABLED: "true" }),
+    /GITCODE_OWNER and GITCODE_REPO are required/,
+  );
+  assert.throws(
+    () => resolveAtomGitMirror({ GITCODE_RELEASE_ENABLED: "true", GITCODE_OWNER: "bad/name", GITCODE_REPO: "OpenDirector" }),
+    /Invalid AtomGit mirror repository/,
+  );
+  assert.throws(
+    () => withAtomGitDownloads({ mac: { url: "https://example.org/releases/download/v1.0.0/a.dmg", test: false } },
+      { owner: "Allen23333", repo: "OpenDirector" }),
+    /Unexpected GitHub download URL/,
+  );
 });

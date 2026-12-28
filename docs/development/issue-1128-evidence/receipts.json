@@ -1,0 +1,52 @@
+[
+  {
+    "locale": "en-US",
+    "shape": "terminal",
+    "projectId": "e5dfeac4-c740-4672-86b4-584618dad6f6",
+    "reply": {
+      "id": "1ec48188-1bbc-5b89-9bfc-2f0ee6c874f6",
+      "role": "assistant",
+      "text": "",
+      "status": "interrupted",
+      "taskId": "50e439f0-344b-42c0-afa8-90281d290112",
+      "turnId": "50e439f0-344b-42c0-afa8-90281d290112",
+      "model": null,
+      "modelIsCliDefault": true,
+      "reportedModel": "gpt-6-astra",
+      "runtime": "codex",
+      "thinking": "auto",
+      "tools": [],
+      "sources": [],
+      "error": "The selected model is busy. Choose another model or try again later. CLI output: exitCode=1",
+      "errorCode": "agent_cli_model_busy",
+      "startedAt": "2026-12-28T12:30:51.019Z",
+      "finishedAt": "2026-12-28T12:30:53.467Z",
+      "durationMs": 2397
+    }
+  },
+  {
+    "locale": "zh-CN",
+    "shape": "error-only",
+    "projectId": "7e8ae0fe-fccf-4a0e-b535-e634cf4b7b16",
+    "reply": {
+      "id": "72a94dad-b5d4-5c91-8ae0-ec77319662b5",
+      "role": "assistant",
+      "text": "",
+      "status": "interrupted",
+      "taskId": "ac5647d2-d6e1-49ce-b477-45ba1bae6b01",
+      "turnId": "ac5647d2-d6e1-49ce-b477-45ba1bae6b01",
+      "model": null,
+      "modelIsCliDefault": true,
+      "reportedModel": "gpt-6-astra",
+      "runtime": "codex",
+      "thinking": "auto",
+      "tools": [],
+      "sources": [],
+      "error": "所选模型当前繁忙，请换用其他模型或稍后重试。 CLI 输出：exitCode=1",
+      "errorCode": "agent_cli_model_busy",
+      "startedAt": "2026-12-28T12:30:58.471Z",
+      "finishedAt": "2026-12-28T12:31:00.552Z",
+      "durationMs": 2022
+    }
+  }
+]
