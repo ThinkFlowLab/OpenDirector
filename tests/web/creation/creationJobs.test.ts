@@ -254,6 +254,27 @@ test("generation projection refreshes on live revision changes at the same curso
     assert.equal(creationJobs(snapshot)[0]!.generationSource!.label, active.inputSnapshot.model.modelId);
   });
 
+  test("history names the H3 weights a job was accepted with", () => {
+    const { snapshot, active } = fixture();
+    const model = { ...active.inputSnapshot.model, modelId: "minimax-h3-ref2va" };
+    const h3Weights = { id: "sha256:abc", partition: "ref2va", numInferenceSteps: 4,
+      lora: [{ name: "pika_turbo_ref2va", path: "/models/pika_h3_flex_turbo_4step_ref2va.safetensors", scale: 1 }] };
+    const turbo = { ...active, inputSnapshot: { ...active.inputSnapshot, model }, adapterParameters: { h3Weights } };
+    const base = { ...turbo, id: "base", adapterParameters: {} };
+    const locale = getActiveLocale();
+    try {
+      setActiveLocale("en-US");
+      const rows = creationJobs({ ...snapshot, jobs: [base, turbo] });
+      assert.equal(rows[0]!.generationSource!.label, "minimax-h3-ref2va · pika_turbo_ref2va · 4 steps");
+      assert.equal(rows[1]!.generationSource!.label, "minimax-h3-ref2va");
+      setActiveLocale("zh-CN");
+      assert.equal(creationJobs({ ...snapshot, jobs: [turbo] })[0]!.generationSource!.label,
+        "minimax-h3-ref2va · pika_turbo_ref2va · 4 步");
+    } finally {
+      setActiveLocale(locale);
+    }
+  });
+
   test("the Chinese canvas notification keeps Harness recovery instructions", () => {
     const { snapshot, active } = fixture();
     const model = { ...active.inputSnapshot.model, protocol: "harness_cli" as const };

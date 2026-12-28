@@ -17,6 +17,7 @@ import httpx
 from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.h3_weights import check_weight_rules
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
@@ -56,7 +57,24 @@ def generation_fields(parameters, mode, *, has_images=False, has_audio=False, co
         # H3 requires aspect_ratio for t2va without continue_from, even with an explicit size.
         ratio = parameters.get('ratio')
         extra['aspect_ratio'] = ratio if ratio in RATIOS else '16:9'
+    if 'seed' in parameters:
+        fields['seed'] = parameters['seed']
+    weight_fields(parameters.get('h3Weights'), fields, extra)
     return fields, extra
+
+
+def weight_fields(weights, fields, extra, *, profile='vllm-omni-h3'):
+    if not weights:
+        return
+    check_weight_rules(profile, weights, task=extra['task'])
+    if weights.get('lora') and weights.get('delivery', 'request') == 'request':
+        fields['lora'] = json.dumps({key: weights['lora'][0][key] for key in ('name', 'path', 'scale')})
+    for key, name in (('numInferenceSteps', 'num_inference_steps'), ('flowShift', 'flow_shift')):
+        if key in weights:
+            fields[name] = weights[key]
+    for key, name in (('audioFlowShift', 'audio_flow_shift'), ('sampler', 'sampler')):
+        if key in weights:
+            extra[name] = weights[key]
 
 
 def capability_parameters(fields, extra):

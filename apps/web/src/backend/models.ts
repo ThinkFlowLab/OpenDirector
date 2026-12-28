@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage, json, request } from "./api.ts";
+import { ApiError, errorMessage, json, request } from "./api.ts";
 import { creationClient } from "./creationClient.ts";
 import { useLocalModels } from "./localModels.ts";
 import { chatRuntimeStatus, type AgentRuntime, type RuntimeInfo } from "./chat.ts";
@@ -131,6 +131,15 @@ export function discoverModels(value: ModelConfigInput, configId?: string) {
 }
 
 export type ConnectionKind = Exclude<ModelKind, "vision">;
+
+export function rejectedEntryCodes(problem: unknown): Partial<Record<ConnectionKind, string>> | null {
+  if (!(problem instanceof ApiError) || problem.code !== "connection_entries_rejected") return null;
+  const rejected = (problem.details as { rejected?: unknown } | undefined)?.rejected;
+  return Object.fromEntries((Array.isArray(rejected) ? rejected : [])
+    .filter((item): item is { kind: ConnectionKind; code: string } =>
+      typeof item?.kind === "string" && typeof item?.code === "string")
+    .map((item) => [item.kind, item.code]));
+}
 
 export interface ConnectionDiscoveryRequest {
   url: string;

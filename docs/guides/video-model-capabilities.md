@@ -12,6 +12,8 @@ Generation history shows the requested video duration and the measured result du
 4. Enable "Custom output specs" and fill in the resolution, supported durations and optional landscape pixel width and height for each tier. Durations accept `4-10,15`, meaning 4 to 10 seconds plus 15 seconds; tiers may declare different duration sets.
 5. Set the default resolution, default duration and pixel alignment step, then save. Adapters that send explicit dimensions require sizes. For adapters that send a resolution tier and let the service choose the size, those fields can be left blank. Known H3 tiers can use the adapter's built-in dimensions with 32-pixel alignment.
 
+Native H3 sends a sampling `seed` when the node sets `parameters.seed` through an agent, the CLI, or the API. A node without a seed keeps the service default. The canvas has no seed field.
+
 H3 presets offer 4–15 seconds. For a service that supports long video continuation, declare up to 30 seconds in the custom output specs for the FastH3 reference adapter (`fasth3`). OpenDirector requests continuation automatically for selections above 15 seconds, and the service returns one video. Requests of 15 seconds or less use standard generation.
 
 Switching models applies the new model's default resolution; a compatible selected duration is kept, otherwise the new default applies. After a duration change, the interface lists only resolutions that support it and resets inapplicable choices to default or auto. The backend validates again before accepting a job and never silently changes an unsupported combination into another duration.

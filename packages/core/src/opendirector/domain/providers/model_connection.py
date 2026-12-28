@@ -4,6 +4,7 @@ import json
 from urllib.parse import urlsplit
 
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.h3_weights import frozen_weights_id, video_weights_id
 from opendirector.domain.rule_facts import bailian_url_parts
 
 
@@ -62,14 +63,20 @@ def connection_key(url: str, api_key: str, auth_mode: str, existing: dict | None
     return existing['apiKey']
 
 
-def _identity(*parts) -> str:
-    return hashlib.sha256(json.dumps(parts, separators=(',', ':')).encode()).hexdigest()
+def _identity(*parts, weights=None) -> str:
+    return hashlib.sha256(json.dumps([*parts, *([weights] if weights else [])], separators=(',', ':')).encode()).hexdigest()
 
 
 def configured_identity(config) -> str:
-    return _identity(config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto'))
+    return _identity(config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto'),
+                     weights=video_weights_id(config.get('videoWeights')))
 
 
 def accepted_identity(job) -> str:
     model = job.inputSnapshot.model
-    return _identity(model.url, model.modelId, model.protocol, model.videoAdapter)
+    return _identity(model.url, model.modelId, model.protocol, model.videoAdapter, weights=frozen_weights_id(job.adapterParameters))
+
+
+def frozen_model_changed(config, frozen) -> bool:
+    return (any(config.get(key) != frozen.get(key) for key in ('id', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter'))
+            or video_weights_id(config.get('videoWeights')) != video_weights_id(frozen.get('videoWeights')))

@@ -212,6 +212,8 @@ export const models = {
   "models.connection.rejectReason.bailianSpeechText": "the Model Studio speech text is empty or exceeds 600 characters",
   "models.connection.rejectReason.bailianSpeechVoice": "the Model Studio voice name is invalid",
   "models.connection.rejectReason.bailianSpeechReference": "Model Studio speech synthesis does not accept references",
+  "models.connection.rejectReason.h3Partition": "another native H3 connection to this address declares a different H3 partition",
+  "models.connection.rejectReason.h3Weights": "the H3 weights declaration did not pass validation",
   "models.services.empty": "No services configured",
   "models.services.support":
     "Supports provider APIs and self-hosted vLLM / vLLM-Omni services.",
@@ -418,4 +420,9 @@ export const models = {
   "models.service.happywanPrimeDescription": "Prime · Up to 4K with optional HDR, 2–45 s. Includes all Standard modes",
   "models.service.happywanSummary": "Text, key frames, multimodal references, video editing and extension.",
   "models.service.happywanReferences": "Up to 50 images, 10 video clips and 10 audio clips. You can save the final frame.",
+  "models.weights.label.base": "Server weights",
+  "models.weights.label.steps": {
+    one: "{count} step",
+    other: "{count} steps",
+  },
 } satisfies Record<string, string | { one: string; other: string }>;

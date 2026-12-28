@@ -13,6 +13,7 @@ from opendirector.domain.rule_facts import (
     SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
 )
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.h3_weights import check_weight_rules, frozen_weights_id, h3_task, video_weights_id
 from opendirector.domain.providers.video_capabilities import supports_h3_segments, unsupported_h3_segment
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
 from opendirector.domain.references import project_content
@@ -259,6 +260,9 @@ def continuation_source(store, project_id, meta, config):
     if (source['kind'] != 'video' or source['status'] != 'succeeded' or not source.get('externalTaskId')
             or source['baseURL'].rstrip('/') != config['url'].rstrip('/') or source['model'] != config['modelId']):
         raise ProjectError(message, 409)
+    if frozen_weights_id(source.get('parameters')) != video_weights_id(config.get('videoWeights')):
+        raise ProjectError(f'“{meta["name"]}”不能接续：它由另一套 H3 权重生成，请改用生成它的连接，或重新生成上一段视频。', 409,
+                           code='h3_weights_continuation_mismatch')
     return source['externalTaskId']
 
 
@@ -543,5 +547,9 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     if len(result['prompt']) > 20000:
         raise ProjectError('正文及文本参考超过当前生成长度限制，请缩短后重试。')
     guide_bytes = sum(4 * ((len(guide['data']) + 2) // 3) for guide in result['guides'])
+    if complete and kind == 'video' and config.get('videoWeights') and rules['profile'] == 'vllm-omni-h3':
+        task_name = h3_task(mode, has_images=bool(result['images']), has_audio=bool(result['audios']),
+                            has_videos=bool(result['videos']))
+        check_weight_rules(rules['profile'], config['videoWeights'], task=task_name)
     request_size({key: result[key] for key in ('prompt', 'images', 'audios', 'videos')}, rules['requestBytes'] - 4096 - guide_bytes)
     return result

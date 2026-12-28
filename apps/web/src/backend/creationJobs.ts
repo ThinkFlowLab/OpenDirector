@@ -1,5 +1,5 @@
 import { creationClient, currentAsset } from "./creationClient.ts";
-import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
+import type { Asset, ProjectSnapshot, VideoWeights } from "../contracts/generated.ts";
 import type { GenerationJob } from "../features/canvas/generationHistory.ts";
 import { modelLabel } from "./rules.ts";
 import {
@@ -108,7 +108,7 @@ export function creationJobs(
       outputKind: spec.kind,
       videoIssue: videoGenerationIssue(job),
       generationSource: {
-        label: modelLabel(model),
+        label: modelLabel({ ...model, videoWeights: (job.adapterParameters.h3Weights ?? null) as VideoWeights | null }),
         executionModel: job.harnessExecutionModelId ?? undefined,
         selectedModel: model.harnessModelExplicit ? model.harnessModelId ?? undefined : undefined,
       },

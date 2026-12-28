@@ -5,6 +5,7 @@ from opendirector.domain.rule_facts import (AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYT
     REFERENCE_CONTENT_PARTS, SEED_AUDIO_MODEL_PREFIX)
 from opendirector.domain.providers.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
 from .providers import bailian, happywan, openrouter
+from .providers.h3_weights import MODE_TASKS, served_tasks
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
 from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
@@ -237,6 +238,9 @@ def _adapter_rules(config):
                      imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024, videoModes=['first_frame', 'reference', 'continuation'],
                      outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES,
                      referenceImageEdges=H3_REFERENCE_IMAGE_EDGES)
+        if config.get('videoWeights'):
+            served = served_tasks(config['videoWeights'])
+            rules['videoModes'] = [mode for mode in rules['videoModes'] if MODE_TASKS[mode] & served]
         return rules
     if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'fasth3', 'fasth3_dual'}:
         rules.update(profile='fasth3-omni', allowedKinds=['text', 'image', 'video', 'audio'],
