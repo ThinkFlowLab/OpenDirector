@@ -287,6 +287,10 @@ try {
   await setViewport(viewport.width);
   await overlay.locator('[data-motion-export-canvas="true"]').click();
   await overlay.locator('[data-motion-cancel-render="true"]').waitFor();
+  await waitForCondition(
+    () => renderStartRequests === 1,
+    "expected the mocked render-job POST to be observed before cancelling",
+  );
   await page.waitForFunction(() =>
     document.querySelector('[data-motion-export-canvas="true"]')?.disabled === true &&
     document.querySelector('[data-motion-download-mp4="true"]')?.disabled === true);
