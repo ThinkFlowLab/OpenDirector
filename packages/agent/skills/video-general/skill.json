@@ -1,0 +1,49 @@
+{
+  "checksums": {
+    "SKILL.md": "3b94fcc200b2442d939f234b130b16dcf3c8982f8c2de5c2d102963088d0e71b",
+    "evals/evals.json": "32de0d696b145948ca5221e0d9383b78a8385e3867b22d563a4b8301dbd79fff",
+    "references/checklist.md": "7d187ad3330413343470a2dc7e007385ae2916794465a5b67ec912bf4d8312e6"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [
+    "stage-script",
+    "stage-storyboard",
+    "stage-voice",
+    "stage-export"
+  ],
+  "description": {
+    "en-US": "Route a general video brief through script, storyboard, voice and export stages with minimal inline fallbacks when a stage skill is unavailable.",
+    "zh-CN": "通用短视频全流程入口，按脚本、分镜、配音和导出阶段路由到阶段技能，阶段技能不可用时提供最小回退。"
+  },
+  "displayName": {
+    "en-US": "General Video",
+    "zh-CN": "通用视频全流程"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "video-general",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "32de0d696b145948ca5221e0d9383b78a8385e3867b22d563a4b8301dbd79fff",
+      "size": 4527
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/checklist.md",
+      "role": "reference",
+      "sha256": "7d187ad3330413343470a2dc7e007385ae2916794465a5b67ec912bf4d8312e6",
+      "size": 272
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

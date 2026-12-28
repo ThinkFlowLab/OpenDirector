@@ -208,6 +208,15 @@ def _write_inline_skill(destination: Path, item: dict) -> None:
         _set_mode(target_path, path in trusted)
 
 
+def _materialized_files(destination: Path) -> list[str]:
+    try:
+        return sorted(
+            path.relative_to(destination).as_posix()
+            for path in destination.rglob('*') if path.is_file())
+    except OSError:
+        return []
+
+
 def prepare_skills(directory: Path, catalog: list[dict]) -> list[Path]:
     root = directory / '.agents/skills'
     if any(_exists_or_link(path) and _is_link(path) for path in (root.parent, root)):
@@ -224,6 +233,7 @@ def prepare_skills(directory: Path, catalog: list[dict]) -> list[Path]:
             except ValueError:
                 raise _invalid_path() from None
             item['_materializedRoot'] = str(destination)
+            item['_materializedFiles'] = _materialized_files(destination)
             continue
         entry = Path(item['filePath'])
         try:
@@ -233,6 +243,7 @@ def prepare_skills(directory: Path, catalog: list[dict]) -> list[Path]:
             raise ProjectError('技能入口不可用。') from None
         copy_skill_tree(entry.parent, destination)
         item['_materializedRoot'] = str(destination)
+        item['_materializedFiles'] = _materialized_files(destination)
     return [path for path in root.iterdir() if path.is_dir()]
 
 

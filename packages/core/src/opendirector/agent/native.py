@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import AsyncExitStack, suppress
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -32,12 +33,18 @@ from opendirector.agent.tools import (
 )
 from opendirector.installation import BUNDLED
 from opendirector.agent.skill_snapshot import prepare_skills
+from opendirector.agent.skill_telemetry import (
+    NATIVE_TELEMETRY_RUNTIMES,
+    dependency_downgrades,
+    native_skill_reads,
+)
 from opendirector.agent.directory_links import link_directory, unlink_directory
 from opendirector.agent.owner_rights import native_owner_access
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.chat_completions import ChatCompletions
 
 
+LOGGER = logging.getLogger(__name__)
 BUNDLED_INSTALL_ERROR = ('内置 Agent 依赖安装不完整或无法运行，请重新执行 pip install --force-reinstall opendirector；源码安装使用 pip install -e .。')
 GIT_DEPENDENCY_ERROR = '内置 Agent 需要 Git：请安装 Git 并确保 git 在 PATH 中，然后重启服务。'
 WAITING_EXIT_GRACE_SECONDS = 10
@@ -426,6 +433,7 @@ class NativeRuntime:
         directory, config, context = run.directory, run.config, run.messages
         selected, thinking = run.selected_skills, run.thinking
         runtime, runtime_model, catalog = (bundled_engine() if run.runtime == 'default' else run.runtime), run.runtime_model, run.skills
+        run.skill_read_telemetry = 'available' if runtime in NATIVE_TELEMETRY_RUNTIMES else 'unavailable'
         selection = {'model': runtime_model, 'thinking': thinking}
         embedded_pi = run.runtime == 'default' and runtime == 'pi'
         if embedded_pi:
@@ -495,6 +503,10 @@ class NativeRuntime:
                         raise ProjectError(f'无法初始化画布执行目录：{error.decode(errors="replace").strip()}', 503)
                 roots = prepare_skills(work, catalog)
                 gateway.roots = roots
+                materialized = {path.name for path in roots}
+                for downgrade in dependency_downgrades(selected, catalog, materialized):
+                    if downgrade not in run.skill_downgrades:
+                        run.skill_downgrades.append(downgrade)
                 endpoint = str(Path(temporary) / 'cli.sock')
                 server, bridge_env = await cli_transport.start_server(gateway, queue, endpoint, pending)
                 if run.runtime == 'default':
@@ -736,12 +748,26 @@ class NativeRuntime:
                 workspace_blocked = False
                 pi_state = {}
                 antigravity_state = {'redact': lambda text: redacted(text, config, token)}
+                skill_telemetry_state = {}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
                         stored = codex_failures.trace_event(event) if runtime == 'codex' else event
                         trace.write(json.dumps(stored, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
+                            try:
+                                reads = native_skill_reads(
+                                    runtime, event['native'], catalog, skill_telemetry_state)
+                            except Exception:
+                                LOGGER.exception('native skill telemetry ignored malformed event')
+                                reads = []
+                            for record in reads:
+                                key = (record.get('kind'), record.get('name'), record.get('path'))
+                                if any(isinstance(item, dict)
+                                       and (item.get('kind'), item.get('name'), item.get('path')) == key
+                                       for item in run.skill_reads):
+                                    continue
+                                run.skill_reads.append(record)
                             codex_turn_failed = runtime == 'codex' and event['native'].get('type') == 'turn.failed'
                             if reported := reported_model(runtime, event['native']):
                                 yield {'type': 'model', 'model': reported}

@@ -57,7 +57,7 @@
 
 预检（`POST /api/library/skills/preview`）执行相同解析但不写入存储、索引、blob 或 operation 回执。它返回规范化元数据、规范化文档、资源清单、文档指纹、跨层同名匹配项（并标明生效项）、契约与契约摘要以及可选的目标用户技能信息。
 
-`packages/agent/skills/` 下的每个内置技能包都提供经过校验的 `skill.json`（含双语元数据、校验和、声明资源）与 `evals/evals.json`。`character-replacement` 与 `science-explainer` 保留原有可选名称作为路由 playbook，并通过 `surface: dependency` 阶段包声明阶段内容；阶段规则只保存一份，不在 playbook 中重复整段流程。`character-replacement` 的两个 ComfyUI 工作流 JSON 模板保留为 playbook 的 `load=onDemand` 声明资源，因此会被校验并可读取，但不会复制到每一回合。提示词优化的 profile 到技能映射以及 H3 图像/官方技能常量均由内置 `skill.json` 的 `promptOptimization` 声明派生，不再维护第二份 profile 表。`GET /api/creation/projects/{project_id}/assistant/skills` 会按请求的 `Accept-Language`（zh-CN，缺省回退 en-US）为带契约的技能行返回本地化的 `displayName` 与 `description`，并保持 `name` 与 `source` 不变；没有契约的旧技能行仍使用 frontmatter 描述。助手的技能选择器优先显示 `displayName`，并同时搜索名称、显示名和描述。`surface: dependency` 的阶段技能不进入 `/assistant/skills` 列表、技能选择器与离线 CLI 列表，但父技能仍可按名称读取其详情与资源；直接选择阶段技能会返回 `skill_stale`。父技能被选中时，会按生效（考虑遮蔽）的包把其完整传递 `dependencies` 闭包固化到回合快照；阶段缺失或无效时，新选择会以 `skill_stale` 拒绝回合，恢复已固化快照时会以 `skill_snapshot_unavailable` 拒绝。
+`packages/agent/skills/` 下的每个内置技能包都提供经过校验的 `skill.json`（含双语元数据、校验和、声明资源）与 `evals/evals.json`。`character-replacement` 与 `science-explainer` 保留原有可选名称作为路由 playbook，并通过 `surface: dependency` 阶段包声明阶段内容；阶段规则只保存一份，不在 playbook 中重复整段流程。`character-replacement` 的两个 ComfyUI 工作流 JSON 模板保留为 playbook 的 `load=onDemand` 声明资源，因此会被校验并可读取，但不会复制到每一回合。提示词优化的 profile 到技能映射以及 H3 图像/官方技能常量均由内置 `skill.json` 的 `promptOptimization` 声明派生，不再维护第二份 profile 表。`GET /api/creation/projects/{project_id}/assistant/skills` 会按请求的 `Accept-Language`（zh-CN，缺省回退 en-US）为带契约的技能行返回本地化的 `displayName` 与 `description`，并保持 `name` 与 `source` 不变；没有契约的旧技能行仍使用 frontmatter 描述。助手的技能选择器优先显示 `displayName`，并同时搜索名称、显示名和描述。`surface: dependency` 的阶段技能不进入 `/assistant/skills` 列表、技能选择器与离线 CLI 列表，但父技能仍可按名称读取其详情与资源；直接选择阶段技能会返回 `skill_stale`。父技能被选中时，会按生效（考虑遮蔽）的包把可用的传递 `dependencies` 闭包固化到回合快照；缺失或未能物化的依赖阶段会从冻结闭包省略，并使用 playbook 内联降级指引，在审计中记录 `skills.downgrade`（缺失时 `reason: dependency_unavailable`，未能物化时 `reason: stage_not_materialized`），不会拒绝回合。选中的顶层技能缺失或无效时以 `skill_stale` 失败；快照缺失（包括升级前未保存）、无效或被篡改时以 `skill_snapshot_unavailable` 失败。
 
 ## 独立存储
 
@@ -102,7 +102,7 @@
 
 接受一个回合时，系统在一次技能库索引读取与有界逐根只读目录扫描内解析完整可见目录（沿用同一有界重试预算），并保存为 `agent-runs/skill-snapshots/` 下的不可变快照：紧凑清单 `<digest>.json` 仅包含模式版本 3 与按名称排序的紧凑引用（`name`、`description`、`source`、`layer`、`skillId`、`version`、`documentFingerprint`、`contractDigest`、`scriptTrust`、`scriptApproval`、`scriptProjectId`、`scripts`、`contentDigest`、`onDemandResources`），而每个技能正文独立保存为 `blobs/<contentDigest>.json` 下的内容寻址 blob；按需资源保存在独立的按内容寻址 blob 中，并通过 `onDemandResources`（路径、十六进制摘要、大小、blob 摘要）引用，不随回合复制。已接受用户消息只记录清单摘要与这些紧凑引用；文档与资源正文保存在 blob 中。接收回合前会仅基于紧凑目录引用（`name`、描述、来源、身份、版本、契约摘要、脚本与批准摘要等，不解析正文）先做完整清单大小预检，超过 64 MiB 时在解析任何正文或写入 blob 前返回 `skill_too_large`（413）；随后逐条流式写入并再次校验最终清单大小，发现溢出时不保留任何本次写入的 blob，且内存占用按条目有界；写入复用已验证的既有 blob，失败时保留可能被已接受快照共享的 blob。每个条目正文沿用只读技能 16 MiB 资源上限。模式版本 2 的清单继续以兼容默认值读取（`contractDigest=null`、无脚本、信任为 `untrusted`）。排队、重试和恢复的回合读取该快照、校验清单/正文/按需 blob 摘要及有界大小，校验契约 sidecar、资源校验和、声明脚本以及重新计算的脚本批准摘要（含工程范围）是否与快照一致，并从快照生成该回合的 `.agents/skills/<name>` 目录，使外部编码 Harness 读取的正是已接受版本。按需资源不会每回合生成，`skill_content` 在校验摘要后按需读取。信任状态在接受回合时冻结到快照中，之后的确认、更新或删除不会改变已接受回合。接受后更新或删除技能不会影响已接受回合；即使原始工程源文件被删除，恢复仍可从持久化 blob 成功执行；排队回合绑定其被接受时的当前目录。选择已不可用的技能返回 `skill_stale`，快照缺失（包括升级前消息未保存快照）、无效或被篡改返回 `skill_snapshot_unavailable`。未选中的技能若无法解析或序列化会被排除在快照之外，选中的不可用技能会在消息接受前失败；紧凑清单过大时在消息接受前返回 `skill_too_large`（413）。每个受支持的运行时都会写入空目录清单，即使当前没有可见技能。升级前已选择技能但没有 `skillSnapshot` 的排队消息，以及没有快照的升级前任务续跑，会明确返回 `skill_snapshot_unavailable`，而不会静默扫描当前源或替换为新内容；用户需要重新发送消息或新建任务。
 
-运行时 `skill_content` 读取会把纯元数据证据追加到回合审计的 `skills.selected`、`skills.resolved`、`skills.reads`（`manifest` 或 `resource`，含名称、路径、技能身份、版本、指纹、契约摘要、脚本信任与摘要）及 `skills.snapshotDigest`；审计记录不包含文档与资源正文。
+运行时 `skill_content` 读取与原生轨迹工具事件（OpenCode、Pi、Claude/WorkBuddy、Codex、DeepSeek）会把纯元数据证据追加到回合审计的 `skills.selected`、`skills.resolved`、`skills.reads`（`manifest`、`resource` 或 `script`，含名称、相对路径、技能身份、版本、指纹、契约摘要、脚本信任与摘要）及 `skills.snapshotDigest`；不具备轨迹读取解析的运行时记录 `skills.readTelemetry: "unavailable"`，不会伪造读取率。选中的 playbook 依赖在冻结目录中缺失或未能生成时，使用 playbook 的内联降级指引，并在审计中记录 `skills.downgrade`（`stage`、`skill`、`reason`）；`timing._project_skills` 保留 `downgrade`、`readTelemetry`、`selected`、`resolved`、`reads` 与 `snapshotDigest`。审计记录不包含文档与资源正文。
 
 ## HTTP API
 
@@ -147,5 +147,5 @@
 | `skill_blob_missing` / `skill_blob_corrupt` | 存储 blob 缺失或 SHA-256 校验失败 |
 | `skill_export_unsupported` | 只读资源树或路径无法在不丢失内容的前提下表示为可移植用户技能 |
 | `skill_project_required` | 工程层查询缺少 `projectId` |
-| `skill_stale` | 选中的助手技能或所需阶段依赖已不可用 |
-| `skill_snapshot_unavailable` | 回合保存的技能快照缺失（包括升级前未保存快照的消息）、无效、被篡改或缺少所需阶段 |
+| `skill_stale` | 选中的助手技能已不可用（包括直接选择仅依赖用途的阶段技能） |
+| `skill_snapshot_unavailable` | 回合保存的技能快照缺失（包括升级前未保存快照的消息）、无效或被篡改 |

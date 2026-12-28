@@ -40,6 +40,8 @@ class RunContext:
     runtime_model: str | None = None
     skills: list[dict] = field(default_factory=list)
     skill_reads: list[dict] = field(default_factory=list)
+    skill_downgrades: list[dict] = field(default_factory=list)
+    skill_read_telemetry: str | None = None
     mode: Literal['auto', 'ask'] = 'auto'
     task_id: UUID | None = None
     task_stage: str = 'running'

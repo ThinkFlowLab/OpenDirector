@@ -1670,7 +1670,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     409,
                     code='skill_snapshot_unavailable',
                 )
-            skill_dependency_closure(frozen, selected_names, frozen=True)
+            skill_dependency_closure(frozen, selected_names, frozen=True, allow_missing=True)
             available = frozen
             skill_snapshot_ref = skill_snapshot
         else:
@@ -1689,7 +1689,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             available = []
             if spec.supportsSkills:
                 all_names = [item['name'] for item in discovered]
-                required = set(skill_dependency_closure(list(discovered), selected_names))
+                required = set(skill_dependency_closure(list(discovered), selected_names, allow_missing=True))
 
                 def persist():
                     if isinstance(discovered, SkillCatalog):
@@ -1818,7 +1818,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     409,
                     code='skill_snapshot_unavailable',
                 )
-            skill_dependency_closure(frozen, selected_names, frozen=True)
+            skill_dependency_closure(frozen, selected_names, frozen=True, allow_missing=True)
             available = frozen
         elif selected_names:
             raise ProjectError(
@@ -1882,6 +1882,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         image_capability = agent_capabilities.turn_capability(message['runtime'], plan.get('config'))
         config_fingerprint_value: str | None = None
         memory_injected_version: str | None = None
+        run = None
         references = tuple(message.get('turnReferences') or ())
         current_turn_references = tuple(message.get('turnReferences') or ())
 
@@ -1931,7 +1932,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         load_skill_snapshot, plan['directory'],
                         plan.get('skill_snapshot') or message.get('skillSnapshot'))
                     skill_dependency_closure(
-                        plan['available'], message.get('skills') or [], frozen=True)
+                        plan['available'], message.get('skills') or [], frozen=True, allow_missing=True)
                 except ProjectError as failure:
                     plan['available'] = []
                     plan['_preflight_failure'] = failure
@@ -2261,6 +2262,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         selected_skills=message.get('skills') or [],
                         skill_snapshot=message.get('skillSnapshot'),
                         skill_reads=skill_reads,
+                        skill_downgrades=run.skill_downgrades if run is not None else (),
+                        skill_read_telemetry=run.skill_read_telemetry if run is not None else None,
                     )
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3),

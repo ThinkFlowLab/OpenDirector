@@ -22,7 +22,7 @@ import time
 TERMINAL = frozenset({'complete', 'failed', 'interrupted'})
 AUDIT_MAX_BYTES = 16 * 1024
 _AUDIT_SECTIONS = frozenset({'memory', 'attachment', 'skills'})
-_AUDIT_LIST_KEYS = ('candidates', 'omitted', 'selected', 'cards', 'observations', 'resolved', 'reads')
+_AUDIT_LIST_KEYS = ('candidates', 'omitted', 'selected', 'cards', 'observations', 'resolved', 'reads', 'downgrade')
 _MAX_AUDIT_ITEMS = 64
 _MAX_AUDIT_STRING = 512
 
@@ -355,6 +355,20 @@ def _project_skill_item(value, *, read=False):
     return projected
 
 
+def _project_skill_downgrade(item):
+    if not isinstance(item, dict):
+        return None
+    stage = _audit_text(item.get('stage'))
+    if stage is None:
+        return None
+    projected = {'stage': stage}
+    for key in ('skill', 'reason'):
+        text = _audit_text(item.get(key))
+        if text is not None:
+            projected[key] = text
+    return projected
+
+
 def _project_skills(value):
     if not isinstance(value, dict):
         return None
@@ -372,6 +386,15 @@ def _project_skills(value):
                 entry for entry in (_project_skill_item(item, read=read) for item in entries)
                 if entry is not None
             ]
+    downgrades = value.get('downgrade')
+    if isinstance(downgrades, list):
+        projected['downgrade'] = [
+            entry for entry in (_project_skill_downgrade(item) for item in downgrades)
+            if entry is not None
+        ]
+    telemetry = _audit_text(value.get('readTelemetry'))
+    if telemetry is not None:
+        projected['readTelemetry'] = telemetry
     for key in ('truncated',):
         flag = _audit_flag(value.get(key))
         if flag is not None:

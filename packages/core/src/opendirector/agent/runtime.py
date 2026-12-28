@@ -240,6 +240,7 @@ class AgentRuntimes:
 
     async def stream(self, run: RunContext) -> AsyncIterator[AgentEvent]:
         runtime_spec(run.runtime)
+        original_run = run
         follows_cli_default = run.runtime == 'codex' and not run.runtime_model
         if follows_cli_default:
             run = replace(run, runtime_model=await resolve_runtime_model(run.runtime, run.runtime_model))
@@ -254,3 +255,5 @@ class AgentRuntimes:
                     yield event
         finally:
             await gateway.close()
+            if run is not original_run:
+                original_run.skill_read_telemetry = run.skill_read_telemetry
