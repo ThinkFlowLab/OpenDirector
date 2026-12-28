@@ -36,6 +36,26 @@ def _harness_step(step: dict) -> bool:
     return step.get('source', {}).get('modelConfigId') in HARNESS_CONFIG_KINDS
 
 
+def _produced_job_ids(snapshot, record, step, spec_id):
+    if not step['upstreamItemIds']:
+        return []
+    followed = {str(item_id) for item_id in followed_sources(snapshot, spec_id)}
+    upstream_by_item = {s['itemId']: s for s in record['steps']}
+    origins = {str(job.id): str(job.originItemId) for job in snapshot.jobs}
+    result = []
+    for item_id in step['upstreamItemIds']:
+        if item_id not in followed:
+            continue
+        upstream = upstream_by_item.get(item_id, {})
+        if upstream.get('status') == 'cached':
+            continue
+        job_id = upstream.get('jobId')
+        if upstream.get('status') != 'succeeded' or origins.get(job_id) != item_id:
+            raise ProjectError('上游任务需已成功，并分别来自此生成配置跟随的不同节点。', 409, code='reference_invalid')
+        result.append(job_id)
+    return result
+
+
 def _step_record(step) -> dict:
     if step.cached:
         return {
@@ -717,10 +737,6 @@ class PipelineExecutor:
                     if spec is None:
                         raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')
                     step_key = f"pipeline-step:{item_id}:{step['attempt']}"
-                    followed = followed_sources(snapshot, spec.id)
-                    produced = {upstream['jobId']: upstream['itemId'] for upstream in record['steps']
-                                if upstream['status'] == 'succeeded' and upstream.get('jobId')
-                                and upstream['itemId'] in step['upstreamItemIds']}
                     command = parse_command({
                         'type': 'generation.submit',
                         'projectId': str(project_id),
@@ -735,8 +751,7 @@ class PipelineExecutor:
                         },
                     })
                     step['command'] = command.model_dump(mode='json')
-                    step['upstreamJobIds'] = [str(job.id) for job in snapshot.jobs if job.originItemId in followed
-                                              and str(job.originItemId) == produced.get(str(job.id))]
+                    step['upstreamJobIds'] = _produced_job_ids(snapshot, record, step, spec.id)
                     step['status'] = 'running'
                     record['updatedAt'] = time_ns()
                     await self._persist(record)
@@ -744,6 +759,11 @@ class PipelineExecutor:
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
+                    if 'upstreamJobIds' not in step:
+                        snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+                        step['upstreamJobIds'] = _produced_job_ids(snapshot, record, step, command.payload.specId)
+                        record['updatedAt'] = time_ns()
+                        await self._persist(record)
                     scope = record.get('linkedInputs', {}).get(str(item_id))
                     if scope:
                         self.generation.media_inputs.authorize_step(execution_id, command, scope)
@@ -751,7 +771,7 @@ class PipelineExecutor:
                     receipt = await self.generation.execute(
                         command, source='background', active_harness=source.get('activeHarness', record.get('activeHarness')),
                         pipeline_source=source,
-                        upstream_jobs=tuple(UUID(job_id) for job_id in step.get('upstreamJobIds', ())),
+                        upstream_jobs=tuple(UUID(job_id) for job_id in step['upstreamJobIds']),
                         **({'retained_media': scope} if scope else {}),
                     )
                 if receipt.status == 'rejected':

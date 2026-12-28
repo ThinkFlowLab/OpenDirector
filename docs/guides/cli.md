@@ -401,9 +401,9 @@ Updates and resizes require the `canvas_item` revision returned by `show`. Recei
 
 Use `group configure-assembly --file assembly.json` to save the group, target timeline, output node, and kept frame ranges. Start the group with `pipeline start`. The Pipeline reuses segments with unchanged inputs, assembles adopted outputs, and preserves the timeline soundtrack. Read the durable execution with `query pipeline.execution.get --object-id EXECUTION_ID` and the `pipelineExecutionId` from the start receipt.
 
-Pipeline 的跟随参考使用本次执行中上游步骤生成的结果。即使运行中修改了上游节点或改选了其他结果，下游仍使用本次生成的结果。下游输出与当前输入不匹配时只保留为候选。上游步骤命中缓存时，如果在下游提交前改选结果，下游会跟随新选择。
+执行开始时确定步骤之间的依赖关系。运行中删除的跟随参考不再使用。新增或改接的来源若不在该步骤原先的依赖中，就读取当时选用的结果。要按新连线安排先后顺序，请重新运行流水线。对于仍在跟随的原有依赖，Pipeline 使用本次执行中上游步骤生成的结果。即使运行中修改了上游节点或改选了其他结果，下游仍使用本次生成的结果。下游输出与当前输入不匹配时只保留为候选。上游步骤命中缓存时，如果在下游提交前改选结果，下游会跟随新选择。
 
-For a following reference, the Pipeline uses the result the upstream step generated in this execution, even if you edit that node or select a different result while it runs. A downstream output that no longer matches its current inputs stays a candidate. If the upstream step used the cache, the downstream step follows any new selection you make before it submits.
+The Pipeline fixes the execution order and dependencies at start. Removed references are ignored. A new or redirected reference outside the original dependencies uses the current selection. Run a new Pipeline to schedule the updated links. For an original dependency still followed at submission, the Pipeline uses the result the upstream step generated in this execution, even if you edit that node or select a different result while it runs. A downstream output that no longer matches its current inputs stays a candidate. If the upstream step used the cache, the downstream step follows any new selection you make before it submits.
 
 ## 在 Agent 命令中使用聊天引用
 

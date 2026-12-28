@@ -621,18 +621,56 @@ async def test_a_first_run_step_with_linked_inputs_follows_an_upstream_job_edite
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('interruption', ['restart', 'admitted', 'pause'])
+@pytest.mark.parametrize('missing', ['absent', 'origin', 'empty'])
+async def test_an_unresolved_produced_dependency_never_falls_back_to_current(project, missing, monkeypatch):
+    _, pid, _ = project
+    provider = HoldingProvider()
+    generation, pipelines, (upstream, _), (downstream, _) = _two_steps(project, provider)
+    scope = {'scope': {'kind': 'from_node', 'itemId': str(upstream.id)}}
+    await generation.start()
+    await pipelines.start()
+    try:
+        first = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        prior = await _wait_pipeline(pipelines, pid, first)
+        assert prior['status'] == 'succeeded'
+        _, previous = _step_jobs(project, prior, (upstream, downstream))
+        execute = pipelines._execute_step
+
+        async def conflict(record, step, semaphore):
+            if step['itemId'] == str(downstream.id):
+                dep = next(s for s in record['steps'] if s['itemId'] == str(upstream.id))
+                assert dep['status'] == 'succeeded'
+                dep['jobId'] = {'absent': str(uuid4()), 'origin': str(previous.id), 'empty': None}[missing]
+            await execute(record, step, semaphore)
+
+        monkeypatch.setattr(pipelines, '_execute_step', conflict)
+        execution = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        state = await _wait_pipeline(pipelines, pid, execution)
+        assert state['status'] == 'failed'
+        step = next(s for s in state['steps'] if s['itemId'] == str(downstream.id))
+        assert step['issue']['code'] == 'reference_invalid'
+        assert provider.calls.count('downstream') == 1
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('interruption', ['restart', 'admitted', 'pause', 'legacy', 'legacy_admitted'])
 async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded_upstream_jobs(project, interruption):
     store, pid, _ = project
     provider = HoldingProvider()
     generation, pipelines, (upstream, upstream_spec), (downstream, downstream_spec) = _two_steps(project, provider)
     scope = {'scope': {'kind': 'from_node', 'itemId': str(upstream.id)}}
     admitted = []
+    recovery_inputs = []
     await generation.start()
     await pipelines.start()
     try:
         first = await _pipeline_command(generation, project, 'pipeline.start', scope)
-        assert (await _wait_pipeline(pipelines, pid, first))['status'] == 'succeeded'
+        original = await _wait_pipeline(pipelines, pid, first)
+        assert original['status'] == 'succeeded'
+        first_upstream, = _step_jobs(project, original, (upstream,))
 
         provider.hold = 'upstream-v1'
         execution = await _pipeline_command(generation, project, 'pipeline.start', scope)
@@ -648,7 +686,9 @@ async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded
 
             async def stop_before_dispatching(command, **options):
                 if command.type == 'generation.submit' and command.payload.specId == downstream_spec.id:
-                    if interruption == 'admitted':
+                    if interruption == 'legacy_admitted':
+                        options.pop('upstream_jobs')
+                    if interruption in {'admitted', 'legacy_admitted'}:
                         admitted.append((command, options, generation.prepare(command, **options)))
                     stopped.set()
                     raise asyncio.CancelledError
@@ -659,6 +699,12 @@ async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded
             await asyncio.wait_for(stopped.wait(), timeout=5)
             await pipelines.close()
             del generation.execute
+            if interruption in {'legacy', 'legacy_admitted'}:
+                saved = pipelines._read(pipelines._path(pid, execution))
+                pending = next(s for s in saved['steps'] if s['itemId'] == str(downstream.id))
+                assert pending['command'] and pending['jobId'] is None
+                pending.pop('upstreamJobIds')
+                pipelines._save(saved)
             if admitted:
                 await generation.close()
                 generation = CreationGeneration(store, generation.configs, provider)
@@ -666,16 +712,34 @@ async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded
                 assert receipt.status == 'accepted' and provider.calls.count('downstream') == 1
                 assert await asyncio.gather(*(generation.execute(command, **options) for _ in range(2))) == [receipt] * 2
             pipelines = generation.pipelines = PipelineExecutor(store, generation, generation.configs)
+            if interruption == 'legacy':
+                async def check_persisted(command, **options):
+                    if command.type == 'generation.submit' and command.payload.specId == downstream_spec.id:
+                        persisted = pipelines._read(pipelines._path(pid, execution))
+                        saved_step = next(s for s in persisted['steps'] if s['itemId'] == str(downstream.id))
+                        recovery_inputs.append((saved_step.get('upstreamJobIds'), options.get('upstream_jobs')))
+                    return await submit(command, **options)
+
+                generation.execute = check_persisted
             await pipelines.start()
         state = await _wait_pipeline(pipelines, pid, execution)
         assert state['status'] == 'succeeded', [step['issue'] for step in state['steps']]
         upstream_job, downstream_job = _step_jobs(project, state, (upstream, downstream))
-        assert _reference_assets(downstream_job) == [upstream_job.asset.assetId]
-        assert not upstream_job.adopted and not downstream_job.adopted
+        source_job = first_upstream if interruption == 'legacy_admitted' else upstream_job
+        assert _reference_assets(downstream_job) == [source_job.asset.assetId]
+        assert not upstream_job.adopted
+        if interruption != 'legacy_admitted':
+            assert not downstream_job.adopted
         assert not admitted or admitted[0][2].jobIds == (downstream_job.id,)
         record = pipelines._read(pipelines._path(pid, execution))
         step = next(step for step in record['steps'] if step['itemId'] == str(downstream.id))
-        assert step.get('upstreamJobIds') == [str(upstream_job.id)]
+        if interruption == 'legacy':
+            assert recovery_inputs == [([str(upstream_job.id)], (upstream_job.id,))]
+            del generation.execute
+        if interruption == 'legacy_admitted':
+            assert 'upstreamJobIds' not in step
+        else:
+            assert step['upstreamJobIds'] == [str(upstream_job.id)]
         replays = await asyncio.gather(*(generation.execute(
             parse_command(step['command']), source='background', upstream_jobs=(upstream_job.id,)) for _ in range(2)))
         assert [receipt.jobIds for receipt in replays] == [(downstream_job.id,)] * 2
