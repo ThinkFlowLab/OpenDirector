@@ -758,12 +758,13 @@ class PipelineExecutor:
 
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
+                if receipt is None and 'upstreamJobIds' not in step:
+                    snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+                    step['upstreamJobIds'] = _produced_job_ids(snapshot, record, step, command.payload.specId)
+                    record['updatedAt'] = time_ns()
+                    await self._persist(record)
+                    receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
-                    if 'upstreamJobIds' not in step:
-                        snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
-                        step['upstreamJobIds'] = _produced_job_ids(snapshot, record, step, command.payload.specId)
-                        record['updatedAt'] = time_ns()
-                        await self._persist(record)
                     scope = record.get('linkedInputs', {}).get(str(item_id))
                     if scope:
                         self.generation.media_inputs.authorize_step(execution_id, command, scope)

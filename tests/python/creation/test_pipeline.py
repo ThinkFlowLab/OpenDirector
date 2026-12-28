@@ -656,7 +656,7 @@ async def test_an_unresolved_produced_dependency_never_falls_back_to_current(pro
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('interruption', ['restart', 'admitted', 'pause', 'legacy', 'legacy_admitted'])
+@pytest.mark.parametrize('interruption', ['restart', 'admitted', 'pause', 'legacy', 'legacy_admitted', 'legacy_cancelled'])
 async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded_upstream_jobs(project, interruption):
     store, pid, _ = project
     provider = HoldingProvider()
@@ -699,7 +699,7 @@ async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded
             await asyncio.wait_for(stopped.wait(), timeout=5)
             await pipelines.close()
             del generation.execute
-            if interruption in {'legacy', 'legacy_admitted'}:
+            if interruption.startswith('legacy'):
                 saved = pipelines._read(pipelines._path(pid, execution))
                 pending = next(s for s in saved['steps'] if s['itemId'] == str(downstream.id))
                 assert pending['command'] and pending['jobId'] is None
@@ -721,7 +721,31 @@ async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded
                     return await submit(command, **options)
 
                 generation.execute = check_persisted
+            if interruption == 'legacy_cancelled':
+                repairing, proceed = asyncio.Event(), asyncio.Event()
+                persist = pipelines._persist
+
+                async def hold_repair(record):
+                    repaired = next(s for s in record['steps'] if s['itemId'] == str(downstream.id))
+                    if repaired.get('upstreamJobIds') and not repairing.is_set():
+                        repairing.set()
+                        await proceed.wait()
+                    await persist(record)
+
+                pipelines._persist = hold_repair
             await pipelines.start()
+            if interruption == 'legacy_cancelled':
+                try:
+                    await asyncio.wait_for(repairing.wait(), timeout=5)
+                    await _pipeline_command(generation, project, 'pipeline.cancel', {'executionId': str(execution)})
+                    assert pipelines.cancellation_requested(pid, execution)
+                finally:
+                    proceed.set()
+                state = await _wait_pipeline(pipelines, pid, execution)
+                assert state['status'] == 'cancelled'
+                assert store.replay(parse_command(pending['command'])) is None
+                assert provider.calls.count('downstream') == 1
+                return
         state = await _wait_pipeline(pipelines, pid, execution)
         assert state['status'] == 'succeeded', [step['issue'] for step in state['steps']]
         upstream_job, downstream_job = _step_jobs(project, state, (upstream, downstream))
