@@ -105,7 +105,9 @@ class ProviderMedia:
         else:
             stream, asset = self.runtime.assets.open_media(project_id, asset_id)
             with stream:
-                data = stream.read()
+                data = stream.read(asset.metadata.size + 1)
+                if len(data) != asset.metadata.size:
+                    raise ProjectError('素材文件内容已变化，已阻止返回错误媒体。', 409, code='storage_unavailable')
         return data, self.metadata(project_id, asset_id, asset)
 
     def asset_metadata(self, project_id, asset_id):

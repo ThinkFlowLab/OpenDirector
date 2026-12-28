@@ -279,6 +279,29 @@ try {
   await open(nodes.agent.itemId);
   assert.equal((await pickerState("en-US")).value, "");
   checks.push("The editor allows three video references next to a pin, rejects the fourth and clears a removed pin after reload.");
+  await open(nodes.hop2.itemId);
+  const ordinary = page.locator(".cw-reference-thumbnail").filter({ hasText: "motion.mp4" });
+  await ordinary.hover();
+  await ordinary.locator(".cw-reference-remove").click();
+  await until(() => roles(nodes.hop2.specId), (saved) =>
+    saved[created.hop1.itemId] === "continuation" && Object.keys(saved).length === 1, "last ordinary clip removed");
+  await loaded("en-US");
+  await page.reload();
+  await loaded("en-US");
+  await open(nodes.hop2.itemId);
+  await prompt.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+  await prompt.press("Space");
+  await prompt.press("@");
+  await page.locator(".cw-reference-mention-list").getByRole("option").filter({ hasText: "reference-blue" }).first().click();
+  await until(() => roles(nodes.hop2.specId), (saved) => Object.keys(saved).length === 2, "replacement clip added");
+  assert.equal((await pickerState("en-US")).selected, copy["en-US"].hop);
+  const saved = await roles(nodes.hop2.specId);
+  assert.equal(saved[created.hop1.itemId], "continuation");
+  assert.equal(Object.values(saved).filter((v) => v === "reference").length, 1);
+  assert.equal(saved[material.id], undefined);
+  assert.equal(await page.locator(".cw-run-button").isDisabled(), false);
+  await shot("continuation-after-replacement");
+  checks.push("Removing the last ordinary video, reloading and adding a new video preserves the chosen continuation.");
   console.log(JSON.stringify({ passed: true, checks }));
 } catch (error) {
   await shot("continuation-failure");

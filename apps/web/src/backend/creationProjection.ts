@@ -1108,18 +1108,7 @@ export class CreationProjection {
             const [source, ...others] = currentReferences.filter(
               (ref) => ref.targetSpecId === spec.id && ref.role === "continuation",
             );
-            if (
-              source &&
-              !others.length &&
-              currentReferences.some(
-                (ref) =>
-                  ref.targetSpecId === spec.id &&
-                  ref.role === "reference" &&
-                  (ref.binding === "pinned"
-                    ? ref.source.kind
-                    : snapshot.canvasItems.find((other) => other.id === ref.source.id)?.kind) === "video",
-              )
-            )
+            if (source && !others.length)
               node.data.settings.continuationNodeId = source.binding === "follow_current"
                 ? source.source.id
                 : pinnedAssetKey(source.source.assetId);

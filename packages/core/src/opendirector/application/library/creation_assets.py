@@ -546,6 +546,8 @@ class CreationAssets:
     def _verify_media(self, stream, asset):
         try:
             before = file_signature(stream)
+            if before[2] != asset.metadata.size:
+                raise ProjectError('素材文件内容已变化，已阻止返回错误媒体。', 409, code='storage_unavailable')
             key = (asset.projectId, asset.id, asset.fingerprint, before)
             with self._verification_lock:
                 verified = key in self._verified

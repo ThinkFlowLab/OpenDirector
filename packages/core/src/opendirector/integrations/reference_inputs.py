@@ -488,7 +488,11 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             duration = meta.get('durationMs')
             if meta['type'] not in {'video/mp4', 'video/quicktime'} or len(data) > rules['videoBytes']:
                 raise ProjectError(f'参考视频需为不超过 {rules["videoBytes"] // (1024 * 1024)} MB 的 MP4 或 MOV。')
-            if duration is None or not 0 < duration <= media_seconds * 1000:
+            if rules['profile'] == 'vllm-omni-h3':
+                minimum = rules['referenceMediaMinSeconds']
+                if duration is None or not minimum * 1000 <= duration <= media_seconds * 1000:
+                    raise ProjectError(f'参考视频和音频每段须为 {minimum:g}–{media_seconds:g} 秒，同类素材总时长不能超过 {media_seconds:g} 秒。')
+            elif duration is None or not 0 < duration <= media_seconds * 1000:
                 raise ProjectError(f'参考视频需为不超过 {media_seconds} 秒的有效视频。')
             if rules['profile'] == 'seedance-2.6':
                 w, h = meta.get('width'), meta.get('height')

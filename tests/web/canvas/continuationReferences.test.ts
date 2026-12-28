@@ -318,6 +318,22 @@ test("a canvas save keeps a reference video beside the continuation source it re
   await pinnedProjection.save(pinnedNext);
   assert.deepEqual(batches.flat().filter((operation) => operation.type === "reference.update"), []);
 
+  for (const [only, expected] of [[source, previous.id], [pinnedSource, `pinned-asset:${clipAsset.id}`]] as const) {
+    client.install({ ...snapshot, references: [only] } as unknown as ProjectSnapshot);
+    const single = await new CreationProjection(client).read();
+    const selected = single.nodes.find((item) => item.id === node.id)!.data.settings!;
+    assert.equal(selected.continuationNodeId, expected);
+    const added = { ...motion, id: crypto.randomUUID() } as CanvasItem;
+    const nextRole = canvasReferenceRole(selected, "video", follow(added.id));
+    assert.equal(nextRole, "reference");
+    const newRef = { ...reference, id: crypto.randomUUID(), role: nextRole,
+      source: { objectType: "canvas_item", id: added.id } };
+    client.install({ ...snapshot, canvasItems: [...snapshot.canvasItems, added],
+      references: [only, newRef] } as unknown as ProjectSnapshot);
+    const reloaded = await new CreationProjection(client).read();
+    assert.equal(reloaded.nodes.find((item) => item.id === node.id)!.data.settings!.continuationNodeId, expected);
+  }
+
   for (const restoring of [false, true]) {
     const pin = { ...pinnedSource, id: crypto.randomUUID(), active: false, role: "reference" };
     const prior = { ...snapshot, references: restoring ? [reference, pin] : [reference] } as unknown as ProjectSnapshot;

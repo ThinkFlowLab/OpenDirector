@@ -303,6 +303,88 @@ def test_native_h3_uploads_reference_videos_while_the_continuation_source_stays_
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('mode', ['reference', 'segment', 'continuation'])
+@pytest.mark.parametrize('milliseconds', [1500, 2000])
+def test_native_h3_dispatch_duration_boundary(milliseconds, mode):
+    meta = dict(id='clip', name='clip.mp4', kind='video', type='video/mp4', durationMs=milliseconds,
+                fingerprint='', size=4, hasAudio=False)
+
+    class Store:
+        def asset_metadata(self, owner, key):
+            if key == 'previous':
+                return {**meta, 'id': key, 'durationMs': 1200, 'generationTaskId': 'job-1'}
+            return meta
+
+        def asset(self, owner, key):
+            assert key == 'clip'
+            return b'clip', meta
+
+        def generation_task(self, owner, key):
+            return {'kind': 'video', 'status': 'succeeded', 'externalTaskId': 'previous',
+                    'baseURL': H3['url'], 'model': H3['modelId']}
+
+    async def submitted(job_id):
+        assert job_id == 'video_gen_1'
+
+    server = FakeOmni(b'fixture')
+    adapter = VllmOmniGeneration(Store(), transport=httpx.MockTransport(server), poll_interval=0)
+    task = dict(kind='video', prompt='Use Video 1', projectId='project', videoMode='reference',
+                referenceIds=['clip'], parameters={}, h3Segment=mode == 'segment')
+    if mode == 'continuation':
+        server.cached.add('previous')
+        task.update(videoMode=mode, referenceIds=['previous', 'clip'],
+                    referenceRoles=[{'assetId': 'previous', 'role': 'continuation'},
+                                    {'assetId': 'clip', 'role': 'reference'}])
+    if milliseconds == 1500:
+        with pytest.raises(ProjectError, match='每段须为 2–15 秒'):
+            asyncio.run(adapter.generate(H3, task, submitted))
+        assert not server.posts
+        with pytest.raises(ProjectError, match='每段须为 2–15 秒'):
+            adapter.prepare_inputs('project', task, H3)
+    else:
+        assert len(adapter.prepare_inputs('project', task, H3)['references']) == len(task['referenceIds'])
+        asyncio.run(adapter.generate(H3, task, submitted))
+        assert len(server.posts) == 1
+
+
+@pytest.mark.parametrize('milliseconds', [7500, 7501])
+def test_native_h3_combined_video_duration_limit(milliseconds):
+    class Store:
+        def asset_metadata(self, owner, key):
+            return dict(id=key, name=f'{key}.mp4', kind='video', type='video/mp4', durationMs=milliseconds,
+                        fingerprint='', size=4, hasAudio=False)
+
+        def asset(self, owner, key):
+            return b'clip', self.asset_metadata(owner, key)
+
+    task = dict(kind='video', prompt='Use both clips', projectId='project', videoMode='reference',
+                referenceIds=['one', 'two'], parameters={})
+    adapter = VllmOmniGeneration(Store())
+    if milliseconds == 7500:
+        assert len(adapter.prepare_inputs('project', task, H3)['references']) == 2
+    else:
+        with pytest.raises(ProjectError, match='总时长不超过 15 秒'):
+            adapter.prepare_inputs('project', task, H3)
+
+
+@pytest.mark.parametrize('declared', [None, 1])
+def test_native_h3_rejects_stale_storage_size_before_reading_payload(tmp_path, monkeypatch, declared):
+    from types import SimpleNamespace
+    from opendirector.application.library import creation_assets as storage
+    from opendirector.application.library.creation_assets import CreationAssets
+
+    path = tmp_path / 'clip.mp4'
+    with path.open('wb') as stream:
+        stream.truncate(100 * 1024 * 1024 + 1)
+    asset = SimpleNamespace(projectId=uuid4(), id=uuid4(), fingerprint='sha256:' + '0' * 64,
+                            metadata=SimpleNamespace(size=declared))
+    monkeypatch.setattr(storage, 'stream_identity', lambda *_: pytest.fail('read oversized payload'))
+    assets = CreationAssets(None)
+    with path.open('rb') as stream, pytest.raises(ProjectError) as error:
+        assets._verify_media(stream, asset)
+    assert error.value.status == 409
+
+
 def test_native_h3_reads_reference_metadata_first_and_only_the_bytes_it_uploads():
     assets = {
         'voice': {'name': 'voice.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000},
