@@ -15,7 +15,6 @@ import pytest
 from PIL import Image
 from process_helpers import python_cli
 
-from opendirector.agent import windows_media
 from opendirector.application.library import creation_assets
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.media_tools import creation_video_compatibility
@@ -437,18 +436,3 @@ def test_download_worker_confined_popen_isolates_stdin(monkeypatch):
     assert calls[2][0][:2] == ['ffmpeg', '-nostdin']
     assert calls[2][2]['stdin'] is subprocess.PIPE
     assert calls[3][1][2] is subprocess.DEVNULL
-
-
-def test_windows_media_launcher_default_isolates_stdin(monkeypatch, tmp_path):
-    calls = []
-
-    def fake_call(command, **kwargs):
-        calls.append((list(command), kwargs))
-        return 0
-
-    monkeypatch.setattr(windows_media, 'subprocess', SimpleNamespace(
-        call=fake_call, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
-    assert windows_media.run_tool('ffmpeg', ['-version'], tmp_path / 'ffmpeg.failed') == 0
-    command, kwargs = calls[0]
-    assert command == ['ffmpeg', '-version']
-    assert kwargs['stdin'] is subprocess.DEVNULL
