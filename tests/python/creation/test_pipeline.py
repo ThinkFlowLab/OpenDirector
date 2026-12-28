@@ -399,7 +399,7 @@ async def test_a_connection_change_reruns_the_steps_downstream_of_it(project):
 
 
 @pytest.mark.anyio
-@pytest.mark.requires_ffmpeg
+@requires_ffmpeg()
 async def test_a_cached_step_runs_again_after_its_declared_weights_change(project, tmp_path):
     store, pid, session = project
     clip = tmp_path / 'clip.mp4'

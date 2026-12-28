@@ -537,6 +537,21 @@ def test_a_continuation_with_two_source_videos_is_refused_by_the_continuation_ch
     assert [(issue.code, issue.message) for issue in receipt.issues] == [('invalid_input', '视频续写需要且只能连接一个原视频。')]
 
 
+@pytest.mark.parametrize('task,expected', [
+    ('fl2va', 'h3_weights_task_unsupported'), ('ref2va', 'invalid_input'), ('t2va', 'invalid_input'),
+])
+def test_task_only_declarations_check_continuation_mode_before_the_missing_source(project, task, expected):
+    store, pid, session, configs = project
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', video_weights={'tasks': [task]}, **SELF_HOSTED)
+    assert ('continuation' in config['inputRules']['videoModes']) == (task != 'fl2va')
+    request = generation_command((store, pid, session), config, parameters={'videoMode': 'continuation'})
+    receipt = CreationGeneration(store, configs).prepare(request, session=session)
+    assert receipt.status == 'rejected'
+    assert receipt.issues[0].code == expected
+    if expected == 'invalid_input':
+        assert receipt.issues[0].message == '视频续写需要且只能连接一个原视频。'
+
+
 def test_a_step_count_the_server_refuses_fails_the_job_as_input_without_a_retry(project):
     store, pid, session, configs = project
     config = configs.save('video', H3['url'], H3['modelId'], 'token', video_weights={**PIKA_WEIGHTS, 'numInferenceSteps': 6}, **SELF_HOSTED)
