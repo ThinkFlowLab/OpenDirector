@@ -208,18 +208,26 @@ def test_condition_preparation_strips_playbook_dependencies_only_for_playbook(tm
     assert _prepare_builtins(SKILLS, SKILL, 'none', none_dir) == []
     assert not list(none_dir.iterdir())
 
+    selectable = {
+        path.parent.name for path in SKILLS.glob('*/skill.json')
+        if json.loads(path.read_text()).get('surface') == 'selectable'
+    }
+    others = selectable - {SKILL}
+
     playbook_dir = tmp_path / 'playbook'
     assert _prepare_builtins(SKILLS, SKILL, 'playbook', playbook_dir) == []
-    assert [item.name for item in playbook_dir.iterdir()] == [SKILL]
+    assert {item.name for item in playbook_dir.iterdir()} == {SKILL, *others}
     assert _skill_contract(playbook_dir, SKILL)['dependencies'] == []
+    assert all(_skill_contract(playbook_dir, name)['dependencies'] == [] for name in others)
     assert (playbook_dir / SKILL / 'SKILL.md').is_file()
 
     stage_dir = tmp_path / 'stage'
     stages = _prepare_builtins(SKILLS, SKILL, 'playbook+stage', stage_dir)
     assert set(stages) == {'stage-script', 'stage-storyboard', 'stage-voice', 'stage-export'}
-    assert {item.name for item in stage_dir.iterdir()} == set(closure)
+    assert {item.name for item in stage_dir.iterdir()} == set(closure) | others
     assert len(_skill_contract(stage_dir, SKILL)['dependencies']) == 4
     assert all((stage_dir / name / 'SKILL.md').is_file() for name in stages)
+    assert all(_skill_contract(stage_dir, name)['dependencies'] == [] for name in others)
 
 
 def test_double_plan_conditions_and_expected_stage_reads():

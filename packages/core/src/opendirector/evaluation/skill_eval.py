@@ -547,10 +547,27 @@ def _clone_skill_package(skill_root: Path, name: str, destination: Path, *, stri
         target.write_bytes(data)
 
 
+def _selectable_packages(skill_root: Path) -> list[str]:
+    names = []
+    for child in sorted(skill_root.iterdir()):
+        meta = child / 'skill.json'
+        if not child.is_dir() or not meta.is_file():
+            continue
+        try:
+            if json.loads(meta.read_text()).get('surface') == 'selectable':
+                names.append(child.name)
+        except (OSError, ValueError):
+            continue
+    return names
+
+
 def _prepare_builtins(skill_root: Path, skill: str, condition: str, destination: Path) -> list[str]:
     destination.mkdir(parents=True, exist_ok=True)
     if condition == 'none':
         return []
+    for name in _selectable_packages(skill_root):
+        if name != skill:
+            _clone_skill_package(skill_root, name, destination, strip_dependencies=True)
     if condition == 'playbook':
         _clone_skill_package(skill_root, skill, destination, strip_dependencies=True)
         return []
@@ -566,10 +583,16 @@ def _skill_closure_digest(skill_root: Path, skill: str, condition: str) -> dict[
     if condition == 'none':
         packages_files: dict[str, dict[str, bytes]] = {}
     elif condition == 'playbook':
-        packages_files = {skill: _skill_package_files(skill_root, skill, strip_dependencies=True)}
+        packages_files = {
+            name: _skill_package_files(skill_root, name, strip_dependencies=True)
+            for name in _selectable_packages(skill_root)
+        }
     else:
         names = _dependency_closure(skill_root, skill)
         packages_files = {name: _skill_package_files(skill_root, name) for name in names}
+        for name in _selectable_packages(skill_root):
+            if name not in packages_files:
+                packages_files[name] = _skill_package_files(skill_root, name, strip_dependencies=True)
     packages: dict[str, Any] = {}
     tree = hashlib.sha256()
     for name in sorted(packages_files):
