@@ -344,6 +344,39 @@ test("a canvas save keeps a reference video beside the continuation source it re
   await pinnedProjection.save(pinnedNext);
   assert.deepEqual(batches.flat().filter((operation) => operation.type === "reference.update"), []);
 
+  const withProvenance = {
+    ...pinnedSource, sourceVersion: { objectType: "canvas_item", id: previous.id, revision: previous.revision },
+  };
+  const withEdge = { ...snapshot, references: [withProvenance, reference] } as unknown as ProjectSnapshot;
+  client.install(withEdge);
+  const edgeProjection = new CreationProjection(client);
+  const linked = await edgeProjection.read();
+  edgeProjection.baseline = linked;
+  edgeProjection.basis = withEdge;
+  assert.ok(linked.edges.some((edge) => edge.id === withProvenance.id && edge.referenceBinding === "pinned"));
+  const disconnect = { type: "remove-edges" as const, ids: [withProvenance.id] };
+  const detached = applyCommand(linked, disconnect);
+  const editedNode = detached.nodes.find((v) => v.id === node.id)!;
+  assert.equal(editedNode.data.settings?.continuationNodeId, undefined);
+  assert.equal(editedNode.data.promptContent?.some((part) =>
+    part.type === "reference" && part.referenceId === withProvenance.id), false);
+  assert.equal(continuationSourceOptions(editedNode.data.settings!, h3().inputRules, [clip("Motion")]), null);
+  const locked = structuredClone(linked);
+  locked.nodes.find((v) => v.id === node.id)!.locked = true;
+  assert.equal(applyCommand(locked, disconnect), locked);
+  const keep = applyCommand(linked, { type: "remove-edges", ids: [reference.id] });
+  assert.equal(keep.nodes.find((v) => v.id === node.id)!.data.settings!.continuationNodeId,
+    "pinned-asset:" + clipAsset.id);
+  batches.length = 0;
+  await edgeProjection.save(detached);
+  const changes = batches.flat();
+  assert.ok(changes.some((op) => op.type === "reference.remove" && op.payload.referenceId === withProvenance.id));
+  const update = changes.find((op) => op.type === "reference.update" && op.payload.reference.id === reference.id);
+  assert.ok(update?.type === "reference.update" && update.payload.reference.role === "continuation");
+  client.install({ ...snapshot, references: [update.payload.reference] } as unknown as ProjectSnapshot);
+  const reopened = await new CreationProjection(client).read();
+  assert.equal(reopened.nodes.find((v) => v.id === node.id)!.data.settings!.continuationNodeId, motion.id);
+
   for (const [only, expected] of [[source, previous.id], [pinnedSource, `pinned-asset:${clipAsset.id}`]] as const) {
     client.install({ ...snapshot, references: [only] } as unknown as ProjectSnapshot);
     const single = await new CreationProjection(client).read();

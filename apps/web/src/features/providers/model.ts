@@ -1,6 +1,6 @@
 import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../../contracts/generated.ts";
 
-import { PINNED_SOURCE } from "../library/pinnedReferenceAssets.ts";
+import { PINNED_SOURCE, pinnedAssetKey } from "../library/pinnedReferenceAssets.ts";
 import type { VoiceSelection } from "../../backend/voices.ts";
 import type { ImageParameters, VideoReferenceUrl } from "../../contracts/generated.ts";
 import { indexNodes, ancestors, isNodeLocked } from "../canvas/hierarchy.ts";
@@ -21,6 +21,7 @@ import {
 import {
   generationContent,
   generationContentPatch,
+  generationEditorPatch,
 } from "../canvas/generationReferenceContent.ts";
 import {
   fillConnectedFrames,
@@ -1182,7 +1183,11 @@ function applyCanvasCommand(
       edge.intent !== "post_edit_result" &&
       (target.data.settings?.firstFrameNodeId === edge.source ||
         target.data.settings?.lastFrameNodeId === edge.source ||
-        target.data.settings?.continuationNodeId === edge.source)
+        target.data.settings?.continuationNodeId === edge.source ||
+        (edge.referenceBinding === "pinned" && target.data.promptContent?.some(
+          (part) => part.type === "reference" && part.binding === "asset" &&
+            part.referenceId === edge.id && pinnedAssetKey(part.assetId) === target.data.settings?.continuationNodeId,
+        )))
     )
       removed.delete(edge.id);
   }
@@ -1225,7 +1230,7 @@ function applyCanvasCommand(
         );
         node = {
           ...node,
-          data: { ...node.data, ...generationContentPatch(content) },
+          data: { ...node.data, ...generationEditorPatch(node, content) },
         };
       }
       if (!node.data.settings) return node;
