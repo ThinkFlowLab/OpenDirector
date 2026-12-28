@@ -16,7 +16,7 @@ import { pinnedEditorSource } from "../../../apps/web/src/features/canvas/refere
 import { pinnedReferenceAsset } from "../../../apps/web/src/features/library/pinnedReferenceAssets.ts";
 import { referencePart } from "../../../apps/web/src/features/assistant/chatReferenceContent.ts";
 import { generationEditorPatch } from "../../../apps/web/src/features/canvas/generationReferenceContent.ts";
-import { pinnedPrecheckNodes } from "../../../apps/web/src/features/canvas/workspaceInteraction.ts";
+import { pinnedPrecheckNodes, serviceGenerationPlan } from "../../../apps/web/src/features/canvas/workspaceInteraction.ts";
 import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 import { pasteFragment, copySelection } from "../../../apps/web/src/features/canvas/operations.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
@@ -218,6 +218,32 @@ test("editing a pinned continuation gives all three upload slots to the referenc
     assert.ok(referenceBudgetIssue(valid, h3({ requestBytes: 299 }), settings));
     assert.ok(referenceBudgetIssue(valid, h3({ referenceMediaSeconds: 14 }), settings));
     assert.ok(referenceBudgetIssue([source, ...videos], h3({ referenceMediaSeconds: 30 }), settings));
+  }
+});
+
+test("distinct pinned video assets keep their roles when they have identical content", () => {
+  const clip = snapshotFixture().assets.find((asset) => asset.kind === "video")!;
+  const previous = { ...clip, name: "Hop 1" };
+  const copy = { ...clip, id: crypto.randomUUID(), name: "Reimport" };
+  const native = h3();
+  const settings = {
+    ...generationDefaults("video"), modelConfigId: native.id, videoMode: "continuation" as const,
+    continuationNodeId: "pinned-asset:" + previous.id,
+  };
+  for (const assets of [[copy, previous], [previous, copy]]) {
+    const parts = assets.map((asset) => referencePart(pinnedReferenceAsset(asset)));
+    const node = createNode("video", undefined, {
+      settings, prompt: "Continue", promptContent: [...parts, parts[0]!, { type: "text", text: " Continue" }],
+    });
+    const input = { node, incoming: [], assets };
+    const plan = serviceGenerationPlan({ ...input, document: createDocument(), models: [native] });
+    assert.equal(plan.status, "ready");
+    const pins = pinnedPrecheckNodes(input);
+    assert.deepEqual(continuationSourceOptions(settings, native.inputRules, pins), assets.map((asset) => ({
+      key: "pinned-asset:" + asset.id, title: asset.name, pinned: true,
+    })));
+    assert.deepEqual(backendReferences(settings, pins, native).map((ref) => ref.role),
+      assets.map((asset) => asset.id === previous.id ? "continuation" : "reference"));
   }
 });
 

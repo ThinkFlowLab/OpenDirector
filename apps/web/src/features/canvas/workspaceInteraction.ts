@@ -293,7 +293,7 @@ export function pinnedPrecheckNodes(input: {
     const size = asset.size ?? asset.metadata?.size;
     const keys = [
       `asset:${part.assetId}`,
-      ...(part.fingerprint ? [`fp:${part.fingerprint}`] : []),
+      ...(kind !== "video" && part.fingerprint ? [`fp:${part.fingerprint}`] : []),
     ];
     if (keys.some((key) => used.has(key))) continue;
     const extra = createNode(
