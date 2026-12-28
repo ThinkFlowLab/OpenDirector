@@ -535,7 +535,7 @@ async def generate_with_client(client: ComfyUIClient, prompt: str, *, width: int
     entry = await client.wait(prompt_id, poll=poll, timeout=timeout)
     outputs = video_outputs(entry)
     if not outputs:
-        raise RuntimeError('ComfyUI finished without a saved video output')
+        raise ComfyUIError('local_h3_generation', detail='ComfyUI finished without a saved video output')
     output = outputs[0]
     data = await client.view(output['filename'], output.get('subfolder') or '', output.get('type') or 'output')
     return {'promptId': prompt_id, 'filename': output['filename'], 'data': data,

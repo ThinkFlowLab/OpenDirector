@@ -423,6 +423,35 @@ def test_remote_generate_sanitizes_provider_error_bodies(monkeypatch, failure):
     assert SECRET not in message and 'secret-body' not in message and 'node_errors' not in message
 
 
+@pytest.mark.parametrize('outputs', [{}, {'9': {'images': []}}])
+def test_remote_generate_empty_completed_output_maps_to_localized_generation_error(outputs, monkeypatch):
+    monkeypatch.setattr(comfyui_integration, 'generation_references',
+                        lambda *args: {'prompt': 'p', 'images': [], 'imageRoles': []})
+
+    def handle(request):
+        require_remote(request)
+        if request.url.path == '/prompt':
+            return httpx.Response(200, json={'prompt_id': 'remote-empty'})
+        if request.url.path == '/history/remote-empty':
+            return httpx.Response(200, json={'remote-empty': {'status': {'completed': True}, 'outputs': outputs}})
+        return httpx.Response(404)
+
+    async def submitted(value):
+        pass
+
+    adapter = ComfyLocalGeneration(None, httpx.MockTransport(handle), poll_interval=0,
+                                   manager=ForbiddenManager())
+    with pytest.raises(ProjectError) as error:
+        asyncio.run(adapter.generate(remote_config(), task(), submitted))
+    from opendirector_api.localization import localized_error_for_language
+    assert error.value.status == 502
+    assert error.value.code == 'remote_comfyui_generation'
+    assert str(error.value) == '远程 ComfyUI 生成失败。'
+    assert SECRET not in str(error.value) and 'saved video output' not in str(error.value)
+    assert localized_error_for_language('en-US', chinese=str(error.value), status=502, code=error.value.code) == (
+        'Remote ComfyUI generation failed.')
+
+
 def test_remote_generate_bounds_view_result_reads(monkeypatch):
     monkeypatch.setattr(comfyui_integration, 'generation_references',
                         lambda *args: {'prompt': 'p', 'images': [], 'imageRoles': []})
