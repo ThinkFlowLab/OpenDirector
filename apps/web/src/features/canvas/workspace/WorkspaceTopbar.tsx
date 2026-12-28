@@ -53,6 +53,7 @@ export interface WorkspaceTopbarProps {
   onChangeWorkspaceMode: (mode: WorkspaceMode) => void;
   onRequestCanvasEntry: () => boolean | Promise<boolean>;
   onSelectProject: (read: () => ReturnType<typeof openWorkspaceProject>) => Promise<boolean>;
+  onHome: () => void;
   onCreateProject: () => void;
   onOpenExamples: () => void;
   onRenameCurrent: (name: string) => Promise<void>;
@@ -102,6 +103,7 @@ export function WorkspaceTopbar({
   onChangeWorkspaceMode,
   onRequestCanvasEntry,
   onSelectProject,
+  onHome,
   onCreateProject,
   onOpenExamples,
   onRenameCurrent,
@@ -128,12 +130,12 @@ export function WorkspaceTopbar({
   return (
     <header className="cw-topbar">
       <div className="cw-project-heading">
-        <img
-          className="cw-brand"
-          src={openDirectorLogoAnimation}
-          alt="OpenDirector"
-          draggable={false}
-        />
+        <button type="button" className="cw-home" onClick={onHome}
+          disabled={!ready || switching || projectRenaming}
+          title={t("home.title")} aria-label={t("home.title")}>
+          <img className="cw-brand" src={openDirectorLogoAnimation} alt="OpenDirector" draggable={false} />
+          <span>{t("home.title")}</span>
+        </button>
         <ProjectSelector
           currentId={docId}
           editNameForId={editProjectNameId}

@@ -84,6 +84,8 @@
   "generation.videoIssue.checkDownload",
   "generation.videoIssue.checkQuota",
   "generation.videoIssue.checkStorage",
+  "home.draftConflict",
+  "home.resume",
   "library.trash.confirm",
   "library.trash.confirmBody",
   "library.trash.confirmLabel",
