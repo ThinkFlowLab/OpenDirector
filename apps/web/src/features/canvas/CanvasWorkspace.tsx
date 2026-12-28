@@ -28,7 +28,8 @@ export default function CanvasWorkspace({ entry }: Props) {
 }
 
 function Workspace({ entry }: Props) {
-  const rt = useWorkspaceRuntime(entry);
+  const enterCanvas = entry !== undefined && entry !== "existing";
+  const rt = useWorkspaceRuntime(enterCanvas, entry === "idea");
   const editing = useSyncExternalStore(subscribeEditingState, () => getEditingState(rt.doc.id));
   const readOnly = editing?.mode === "preview";
   useWorkspaceSelection(rt);
@@ -40,5 +41,5 @@ function Workspace({ entry }: Props) {
   useWorkspaceTransfer(rt, readOnly);
   useWorkspaceInteraction(rt, readOnly);
   return <WorkspaceView rt={rt} editingState={editing} editSession={editSession}
-    enterCanvas={entry === "idea" || entry === "blank"} />;
+    enterCanvas={enterCanvas} />;
 }

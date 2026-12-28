@@ -463,6 +463,42 @@ test("creationClient — rapid undo gestures choose consecutive targets and fres
   }
 });
 
+for (const committed of [false, true]) {
+  test(`rename recovery after ${committed ? "a later edit" : "a missing receipt"} uses the correct command ID`, async t => {
+    const { project } = empty();
+    const client = new CreationClient(project.id);
+    const sent: { commandId: string; expectedVersions: ObjectVersion[] }[] = [];
+    let current = project;
+    const lookups: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/commands")) {
+        const data = JSON.parse(String(options.body));
+        sent.push(data);
+        if (sent.length === 1) throw new TypeError("connection lost");
+        return Response.json({ status: "applied", commandId: data.commandId });
+      }
+      if (url.includes("/receipts/")) {
+        lookups.push(url.split("/").at(-1)!);
+        if (lookups.length === 1) throw new TypeError("offline");
+        if (!committed) return Response.json({ code: "missing_receipt" }, { status: 404 });
+        return Response.json({
+          status: "applied", commandId: sent[0].commandId,
+          changed: [{ id: project.id, objectType: "project", revision: 2 }],
+        });
+      }
+      return Response.json({ project: current });
+    });
+    await assert.rejects(client.renameProject(project.name, "Final"));
+    if (committed) current = { ...project, name: "Another title", revision: 3 };
+    const result = await client.renameProject(current.name, "Final");
+    assert.deepEqual(lookups, [sent[0].commandId, sent[0].commandId]);
+    assert.equal(sent.length, 2);
+    assert.equal(result.commandId, sent[1].commandId);
+    assert.equal(result.commandId === sent[0].commandId, !committed);
+    assert.equal(sent[1].expectedVersions[0].revision, current.revision);
+  });
+}
+
 test("creationClient — a lost command response resolves its original receipt without issuing another command", async () => {
   // a lost command response resolves its original receipt without issuing another command
   {

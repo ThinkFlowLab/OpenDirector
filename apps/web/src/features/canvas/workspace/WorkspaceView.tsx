@@ -474,7 +474,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
   useEffect(() => {
     if (!pendingCanvasEntry.current || !ready || backendCatalog.loading) return;
     pendingCanvasEntry.current = false;
-    if (workspaceMode !== "agent" || readOnly || canvasEntry.current) return;
+    if (workspaceMode !== "agent" || canvasEntry.current) return;
     void Promise.resolve(requestCanvasEntry()).then(allowed => {
       if (allowed) changeWorkspaceMode("canvas");
     });
@@ -727,7 +727,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
   }, [composerPromptFocusRequest, setComposerPromptFocusRequest]);
   const finishFirstRun = (mode: WorkspaceMode = "canvas") => {
     pendingFirstNodes.current = null;
-    dismissModelSetup(mode);
+    if (!readOnly) dismissModelSetup(mode);
     changeWorkspaceMode(mode);
     // On narrow screens, open the canvas pane. The chat layout always shows the conversation.
     if (assistantLayout.mobile) setAssistantOpen(false);
