@@ -2605,7 +2605,7 @@ def _coverage_matrix_cells(skill: str, records: list[dict[str, Any]]) -> list[di
         if playbook != skill:
             continue
         status = columns[2].strip()
-        if status not in {'完整', '降级', '未覆盖', '不适用'}:
+        if status not in {'完整', '降级', '未覆盖（待评测）', '未覆盖', '不适用'}:
             continue
         stage = columns[1].strip('`').strip()
         evidence = re.search(r'`([^`]+)`', columns[3])
@@ -2637,6 +2637,7 @@ def _coverage(suite: dict[str, Any], records: list[dict[str, Any]]) -> dict[str,
         'cellsForSkill': 0,
         'complete': 0,
         'downgrade': 0,
+        'pendingEvaluation': 0,
         'cells': [],
     }
     if COVERAGE_MATRIX.is_file():
@@ -2645,6 +2646,7 @@ def _coverage(suite: dict[str, Any], records: list[dict[str, Any]]) -> dict[str,
             'cellsForSkill': len(cells),
             'complete': sum(1 for cell in cells if cell['status'] == '完整'),
             'downgrade': sum(1 for cell in cells if cell['status'] == '降级'),
+            'pendingEvaluation': sum(1 for cell in cells if cell['status'] == '未覆盖（待评测）'),
             'cells': cells,
         })
     return {

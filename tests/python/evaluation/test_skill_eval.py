@@ -1259,13 +1259,14 @@ def test_runner_double_paired_report_raw_hashes_receipts_and_aggregates(tmp_path
     assert report['coverage']['unrunCases']
     assert report['coverage']['matrix']['exists'] is True
     assert report['coverage']['matrix']['cellsForSkill'] == 4
+    assert report['coverage']['matrix']['pendingEvaluation'] == 4
     cells = {cell['stage']: cell for cell in report['coverage']['matrix']['cells']}
     assert set(cells) == {'stage-script', 'stage-storyboard', 'stage-voice', 'stage-export'}
-    assert cells['stage-script']['status'] == '完整'
+    assert cells['stage-script']['status'] == '未覆盖（待评测）'
     assert cells['stage-script']['evidenceCase'] == 'short-drama-script-hook'
     assert cells['stage-script']['ran'] is True
     assert cells['stage-script']['validRuns'] == 3
-    assert cells['stage-voice']['status'] == '降级'
+    assert cells['stage-voice']['status'] == '未覆盖（待评测）'
     assert cells['stage-voice']['ran'] is False
 
 
