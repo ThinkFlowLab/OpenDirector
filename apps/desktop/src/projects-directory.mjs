@@ -14,6 +14,8 @@ export class ProjectsDirectoryPreferenceError extends Error {
   }
 }
 
+const MAX_PROJECTS_DIRECTORY_LENGTH = 4096;
+
 function expandHome(value, home) {
   if (value === '~') return home;
   if (value.startsWith('~/') || value.startsWith('~\\')) return join(home, value.slice(2));
@@ -72,7 +74,12 @@ export function readProjectsDirectoryPreference(userData, log) {
         !isAbsolute(value.path)) {
       throw new Error('invalid preference');
     }
-    return resolve(value.path);
+    const resolved = resolve(value.path);
+    if (value.path.length > MAX_PROJECTS_DIRECTORY_LENGTH ||
+        resolved.length > MAX_PROJECTS_DIRECTORY_LENGTH) {
+      throw new Error('invalid preference');
+    }
+    return resolved;
   } catch {
     log?.write?.('Projects directory preference is invalid\n');
     throw new ProjectsDirectoryPreferenceError(
@@ -122,6 +129,9 @@ export function validateProjectsDirectory(candidate) {
   if (typeof candidate !== 'string' || !candidate || candidate.includes('\0') || !isAbsolute(candidate)) {
     throw new ProjectsDirectoryPreferenceError('Project save directory must be an absolute path.', 'projects_directory_not_absolute');
   }
+  if (candidate.length > MAX_PROJECTS_DIRECTORY_LENGTH) {
+    throw new ProjectsDirectoryPreferenceError('Project save directory path is too long.', 'projects_directory_invalid');
+  }
   let stats;
   try {
     stats = lstatSync(candidate);
@@ -135,6 +145,9 @@ export function validateProjectsDirectory(candidate) {
     throw new ProjectsDirectoryPreferenceError('Project save directory must be a regular folder.', 'projects_directory_not_directory');
   }
   const canonical = canonicalPath(candidate);
+  if (canonical.length > MAX_PROJECTS_DIRECTORY_LENGTH) {
+    throw new ProjectsDirectoryPreferenceError('Project save directory path is too long.', 'projects_directory_invalid');
+  }
   try {
     if (!statSync(canonical).isDirectory()) throw new Error('not a directory');
     const mode = constants.W_OK | (process.platform === 'win32' ? 0 : constants.X_OK);

@@ -554,6 +554,61 @@ def test_desktop_host_rejects_missing_custom_projects_root_without_fallback(tmp_
     assert not (workspace / 'projects').exists()
     assert not workspace.exists()
 
+def test_desktop_host_shared_folder_recovery_ignores_custom_projects_root(tmp_path):
+    dist = tmp_path / 'dist'
+    dist.mkdir()
+    (dist / 'index.html').write_text(
+        '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
+        encoding='utf-8')
+    workspace = (tmp_path / 'workspace').resolve()
+    workspace.mkdir()
+    custom = (tmp_path / 'custom').resolve()
+    custom.mkdir()
+    state = workspace / '.opendirector'
+    state.write_text('blocking file', encoding='utf-8')
+    process = subprocess.Popen(
+        [sys.executable, '-c', _host_runner(dist)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, env=_host_env(workspace),
+    )
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps({'type': 'initialize', 'version': 1, 'port': 0,
+                                        'projectsRoot': str(custom)}) + '\n')
+        process.stdin.flush()
+        assert json.loads(process.stdout.readline()) == {'type': 'starting', 'version': 1}
+        ready = json.loads(process.stdout.readline())
+        assert ready['type'] == 'ready'
+        assert ready['workspace'] is None
+        assert 'projectsRoot' not in ready
+        assert 'defaultProjectsRoot' not in ready
+        url = ready['url']
+        headers = {'X-OpenDirector-Request': '1'}
+        with urllib.request.urlopen(
+                urllib.request.Request(url + '/api/settings/folders/unavailable', headers=headers),
+                timeout=10) as response:
+            assert response.status == 200
+            assert json.load(response) == {'APP_CONFIG': str(state)}
+        with urllib.request.urlopen(urllib.request.Request(url + '/api/health', headers=headers), timeout=10) as response:
+            assert response.status == 200
+            assert json.load(response) == {'status': 'folder_recovery'}
+        with urllib.request.urlopen(url + '/', timeout=10) as response:
+            assert response.status == 200
+            assert '<meta name="folder-recovery" content="1">' in response.read().decode('utf-8')
+        assert list(custom.iterdir()) == []
+        assert not (custom / '.opendirector').exists()
+        assert state.is_file() and state.read_text(encoding='utf-8') == 'blocking file'
+        process.stdin.write(json.dumps({'type': 'shutdown', 'requestId': 1}) + '\n')
+        process.stdin.flush()
+        assert json.loads(process.stdout.readline()) == {'type': 'shutdown-complete'}
+        assert process.wait(timeout=15) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        assert state.is_file() and state.read_text(encoding='utf-8') == 'blocking file'
+
+
 def test_desktop_host_reports_effective_default_projects_root(tmp_path):
     dist = tmp_path / 'dist'
     dist.mkdir()

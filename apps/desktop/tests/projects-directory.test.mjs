@@ -24,6 +24,11 @@ async function workspace(t) {
   return { root, userData, projects, log: { write() {} } };
 }
 
+function absolutePathOfLength(length) {
+  const prefix = process.platform === 'win32' ? 'C:\\' : '/';
+  return prefix + 'a'.repeat(length - prefix.length);
+}
+
 test('default project directory follows the data root overrides', async t => {
   const style = await workspace(t);
   const { root } = style;
@@ -196,6 +201,86 @@ test('project directory preference round-trips with private permissions and atom
   assert.equal(readProjectsDirectoryPreference(userData, log), null);
   await writeFile(projectsDirectoryPreferenceFile(userData), '{broken', 'utf8');
   assert.throws(() => readProjectsDirectoryPreference(userData, log), ProjectsDirectoryPreferenceError);
+});
+
+test('project directory preference enforces the host path length limit', async t => {
+  const style = await workspace(t);
+  const { userData, log } = style;
+  const limit = absolutePathOfLength(4096);
+  assert.equal(limit.length, 4096);
+  await writeFile(projectsDirectoryPreferenceFile(userData),
+    JSON.stringify({ version: 1, path: limit }), 'utf8');
+  assert.equal(readProjectsDirectoryPreference(userData, log), limit);
+
+  const overlong = absolutePathOfLength(4097);
+  await writeFile(projectsDirectoryPreferenceFile(userData),
+    JSON.stringify({ version: 1, path: overlong }), 'utf8');
+  assert.throws(() => readProjectsDirectoryPreference(userData, log), error =>
+    error instanceof ProjectsDirectoryPreferenceError &&
+    error.code === 'projects_directory_preference_invalid');
+
+  await writeFile(projectsDirectoryPreferenceFile(userData),
+    JSON.stringify({ version: 1, path: `${limit}/.` }), 'utf8');
+  assert.throws(() => readProjectsDirectoryPreference(userData, log), error =>
+    error instanceof ProjectsDirectoryPreferenceError &&
+    error.code === 'projects_directory_preference_invalid');
+});
+
+test('overlong project directory selections are rejected without changing the preference', async t => {
+  const style = await workspace(t);
+  const { root, userData, projects, log } = style;
+  const defaultRoot = join(root, '.opendirector', 'projects');
+  const saved = await realpath(projects);
+  writeProjectsDirectoryPreference(userData, saved, log);
+  const before = await readFile(projectsDirectoryPreferenceFile(userData), 'utf8');
+  const overlong = absolutePathOfLength(4097);
+  assert.throws(() => validateProjectsDirectory(overlong), error =>
+    error instanceof ProjectsDirectoryPreferenceError && error.code === 'projects_directory_invalid');
+  const result = await chooseProjectsDirectory({
+    dialog: {
+      async showOpenDialog() { return { canceled: false, filePaths: [overlong] }; },
+    },
+    window: {}, userData, defaultRoot, active: defaultRoot, saved,
+    text: messages['en-US'], log,
+  });
+  assert.equal(result.status, 'invalid');
+  assert.equal(result.saved, saved);
+  assert.equal(result.snapshot.pending, saved);
+  assert.equal(await readFile(projectsDirectoryPreferenceFile(userData), 'utf8'), before);
+});
+
+test('overlong stored preference reaches localized startup recovery and can restore default', async t => {
+  const style = await workspace(t);
+  const { root, userData, log } = style;
+  const defaultRoot = join(root, '.opendirector', 'projects');
+  await mkdir(defaultRoot, { recursive: true });
+  const overlong = absolutePathOfLength(4097);
+  await writeFile(projectsDirectoryPreferenceFile(userData),
+    JSON.stringify({ version: 1, path: overlong }), 'utf8');
+  let error;
+  try { readProjectsDirectoryPreference(userData, log); } catch (caught) { error = caught; }
+  assert.ok(error instanceof ProjectsDirectoryPreferenceError);
+  assert.equal(error.code, 'projects_directory_preference_invalid');
+  assert.equal(isProjectsDirectoryError(error), true);
+  assert.equal(projectsDirectoryErrorMessage(error, messages['en-US']),
+    messages['en-US'].projectDirectoryErrorPreferenceInvalid);
+  assert.equal(projectsDirectoryErrorMessage(error, messages['zh-CN']),
+    messages['zh-CN'].projectDirectoryErrorPreferenceInvalid);
+  let dialog;
+  const outcome = await recoverProjectsDirectory({
+    error,
+    dialog: {
+      async showMessageBox(_window, options) { dialog = options; return { response: 1 }; },
+      async showOpenDialog() { throw new Error('unexpected folder picker'); },
+    },
+    window: {}, userData, defaultRoot, active: overlong, saved: overlong,
+    text: messages['zh-CN'], log,
+  });
+  assert.equal(outcome.action, 'relaunch');
+  assert.equal(outcome.saved, null);
+  assert.equal(readProjectsDirectoryPreference(userData, log), null);
+  assert.equal(dialog.message, messages['zh-CN'].projectDirectoryInvalidTitle);
+  assert.ok(dialog.detail.includes(messages['zh-CN'].projectDirectoryErrorPreferenceInvalid));
 });
 
 test('canceling the directory picker leaves the saved preference untouched', async t => {
