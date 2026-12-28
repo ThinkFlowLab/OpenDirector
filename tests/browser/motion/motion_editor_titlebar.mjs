@@ -105,8 +105,9 @@ try {
           : button.getAttribute("data-motion-save") === "true" ? "save"
             : button.getAttribute("data-motion-download-mp4") === "true" ? "download"
               : button.getAttribute("data-motion-export-canvas") === "true" ? "exportCanvas"
-                : button.getAttribute("data-motion-advanced-toggle") === "true" ? "advanced"
-                  : button.getAttribute("aria-label") ?? "button",
+                : button.getAttribute("data-motion-cancel-render") === "true" ? "cancelRender"
+                  : button.getAttribute("data-motion-advanced-toggle") === "true" ? "advanced"
+                    : button.getAttribute("aria-label") ?? "button",
         disabled: button.disabled,
         ...rect(button),
       })),
@@ -119,7 +120,8 @@ try {
   });
 
   const assertButtons = (geometry, context, options) => {
-    assert.equal(geometry.buttons.length, 5, `${context}: expected all five editor header actions`);
+    const expectedCount = options.expectedCount ?? 5;
+    assert.equal(geometry.buttons.length, expectedCount, `${context}: expected ${expectedCount} editor header actions`);
     for (const button of geometry.buttons) {
       assert.ok(
         button.width > 0 && button.height > 0,
@@ -170,7 +172,7 @@ try {
     );
   };
 
-  const assertNormalWin32 = (geometry, context) => {
+  const assertNormalWin32 = (geometry, context, options = {}) => {
     assert.ok(
       Math.abs(geometry.paddingRight - outerMargin) <= 0.5,
       `${context}: overlay padding-right should stay ${outerMargin}px, got ${geometry.paddingRight}px`,
@@ -188,9 +190,25 @@ try {
         bottom: simulatedOverlay.height,
       },
       expectedCloseRight: geometry.width - simulatedOverlay.width,
-      expectEnabled: true,
+      expectedCount: options.expectedCount ?? 5,
+      expectEnabled: options.expectEnabled ?? true,
     });
     assertCardsFullWidth(geometry, context);
+  };
+
+  const assertCancelRenderAction = (geometry, context) => {
+    const cancel = geometry.buttons.find((button) => button.selector === "cancelRender");
+    assert.ok(cancel, `${context}: missing active render cancel action`);
+    assert.equal(cancel.disabled, false, `${context}: active render cancel action should be enabled`);
+  };
+
+  const waitForCondition = async (predicate, message, timeout = 5000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      if (await predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(message);
   };
 
   const assertRestoredLayout = (geometry, context) => {
@@ -231,7 +249,78 @@ try {
   assertNormalWin32(geometry1400, "normal win32 1400x900");
   assertNormalWin32(geometry800, "normal win32 800x900");
 
+  const renderJobId = "mock-motion-render-job";
+  const deletedRenderJobs = [];
+  let renderStartRequests = 0;
+  await page.route("**/api/creation/motion/render-jobs**", async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === "/api/creation/motion/render-jobs" && request.method() === "POST") {
+      renderStartRequests += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ jobId: renderJobId, status: "running", progress: 0.25 }),
+      });
+      return;
+    }
+    if (pathname === `/api/creation/motion/render-jobs/${renderJobId}` && request.method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ jobId: renderJobId, status: "running", progress: 0.5 }),
+      });
+      return;
+    }
+    if (pathname === `/api/creation/motion/render-jobs/${renderJobId}` && request.method() === "DELETE") {
+      deletedRenderJobs.push(pathname);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, status: "cancelled" }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
   await setViewport(viewport.width);
+  await overlay.locator('[data-motion-export-canvas="true"]').click();
+  await overlay.locator('[data-motion-cancel-render="true"]').waitFor();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-motion-export-canvas="true"]')?.disabled === true &&
+    document.querySelector('[data-motion-download-mp4="true"]')?.disabled === true);
+  const renderGeometry1400 = await readGeometry();
+  assertNormalWin32(renderGeometry1400, "exporting win32 1400x900", {
+    expectedCount: 6,
+    expectEnabled: false,
+  });
+  assertCancelRenderAction(renderGeometry1400, "exporting win32 1400x900");
+
+  await setViewport(minimumViewport.width);
+  const renderGeometry800 = await readGeometry();
+  assertNormalWin32(renderGeometry800, "exporting win32 800x900", {
+    expectedCount: 6,
+    expectEnabled: false,
+  });
+  assertCancelRenderAction(renderGeometry800, "exporting win32 800x900");
+  await overlay.locator('[data-motion-cancel-render="true"]').click();
+  await waitForCondition(
+    () => deletedRenderJobs.length >= 1,
+    "active render cancel should send a DELETE request for the render job",
+  );
+  assert.equal(deletedRenderJobs.length, 1, "expected exactly one render-job DELETE request");
+  assert.equal(renderStartRequests, 1, "expected exactly one render-job start request");
+  await page.waitForFunction(() =>
+    document.querySelectorAll(".cw-m2-header-actions button").length === 5 &&
+    !document.querySelector('[data-motion-cancel-render="true"]'));
+  assertNormalWin32(await readGeometry(), "win32 after cancelling render at 800x900");
+
+  await setViewport(viewport.width);
+  assertNormalWin32(await readGeometry(), "win32 after cancelling render at 1400x900");
+  await overlay.locator(".cw-mt-duration-input").first().fill("10");
+  await overlay.locator(".cw-mt-duration-input").first().blur();
+  await overlay.locator('[data-motion-save="true"][data-motion-dirty="true"]').waitFor();
   await page.evaluate(() => {
     document.documentElement.dataset.desktopFullscreen = "true";
   });
@@ -283,7 +372,7 @@ try {
 
   assert.deepEqual(errors, []);
   console.log(
-    "PASS motion_editor_titlebar.mjs (win32 header reservation at 1400/800, fullscreen toggle, non-Windows layout, close and unsaved confirmation)",
+    "PASS motion_editor_titlebar.mjs (win32 header reservation at 1400/800, active render cancel, fullscreen toggle, non-Windows layout, close and unsaved confirmation)",
   );
 } finally {
   await browser.close();
