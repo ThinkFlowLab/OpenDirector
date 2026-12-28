@@ -357,7 +357,9 @@ def test_workflow_wires_every_heavy_lane_to_successful_static_scope():
     assert any('pytest tests/python/desktop/test_launcher.py' in step.get('run', '') for step in windows['steps'])
     media_install = next(step for step in windows['steps']
                          if step.get('name') == 'Install verified FFmpeg for Windows media regression')
-    assert './apps/desktop/scripts/ffmpeg-win/fetch.ps1 $media -Arch x64' in media_install['run']
+    assert ('powershell -NoProfile -ExecutionPolicy Bypass -File '
+            'apps/desktop/scripts/ffmpeg-win/fetch.ps1 $media -Arch x64') in media_install['run']
+    assert "if ($LASTEXITCODE -ne 0) { throw 'FFmpeg fetch failed' }" in media_install['run']
     assert "ffmpeg.exe') -version" in media_install['run'] and "ffprobe.exe') -version" in media_install['run']
     assert '$env:GITHUB_PATH' in media_install['run']
     media_test = next(step for step in windows['steps']

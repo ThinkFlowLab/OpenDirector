@@ -221,6 +221,53 @@ def _assert_media_outputs(audio_out, frame_out, ffprobe):
     assert 0.8 <= float(duration) <= 1.25
 
 
+def test_terminate_falls_back_to_process_kill_when_windows_taskkill_fails(monkeypatch):
+    real_subprocess = subprocess
+    events = []
+
+    class FakeProcess:
+        pid = 4321
+
+        def __init__(self):
+            self.alive = True
+            self.kill_calls = 0
+
+        def poll(self):
+            return None if self.alive else -9
+
+        def kill(self):
+            events.append('kill')
+            self.kill_calls += 1
+            self.alive = False
+
+        def wait(self, timeout=None):
+            events.append(('wait', timeout))
+            if self.alive:
+                raise real_subprocess.TimeoutExpired('worker', timeout)
+            return -9
+
+    process = FakeProcess()
+
+    def fake_run(command, **kwargs):
+        events.append(('taskkill', list(command), kwargs))
+        return real_subprocess.CompletedProcess(command, 1, b'', b'')
+
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, 'os', SimpleNamespace(name='nt'))
+    monkeypatch.setattr(module, 'subprocess', SimpleNamespace(
+        run=fake_run, DEVNULL=real_subprocess.DEVNULL,
+        SubprocessError=real_subprocess.SubprocessError, TimeoutExpired=real_subprocess.TimeoutExpired))
+    module._terminate(process, timeout=3)
+    assert process.kill_calls == 1 and process.poll() is not None
+    assert events == [
+        ('taskkill', ['taskkill', '/PID', '4321', '/T', '/F'],
+         {'stdin': real_subprocess.DEVNULL, 'stdout': real_subprocess.DEVNULL,
+          'stderr': real_subprocess.DEVNULL, 'timeout': 3, 'check': False}),
+        'kill',
+        ('wait', 3),
+    ]
+
+
 @pytest.mark.skipif(not (shutil.which('ffmpeg') and shutil.which('ffprobe')), reason='requires local FFmpeg')
 def test_audio_track_and_frame_at_finish_while_parent_control_pipe_is_watched(tmp_path):
     real_ffmpeg, real_ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')

@@ -158,7 +158,8 @@ jobs:
         shell: powershell
         run: |
           $media = Join-Path $env:RUNNER_TEMP 'windows-cli-media'
-          ./apps/desktop/scripts/ffmpeg-win/fetch.ps1 $media -Arch x64
+          powershell -NoProfile -ExecutionPolicy Bypass -File apps/desktop/scripts/ffmpeg-win/fetch.ps1 $media -Arch x64
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg fetch failed' }
           $bin = Join-Path $media 'bin'
           $ffmpegVersion = & (Join-Path $bin 'ffmpeg.exe') -version
           if ($LASTEXITCODE -ne 0 -or -not $ffmpegVersion) { throw 'ffmpeg.exe -version failed' }
