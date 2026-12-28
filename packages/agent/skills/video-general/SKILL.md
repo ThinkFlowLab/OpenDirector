@@ -1,6 +1,6 @@
 ---
 name: video-general
-description: 通用短视频全流程入口：从简报出发，按脚本、分镜、配音、导出四个阶段路由到阶段技能，适用于产品介绍、知识讲解、口播和宣传片。Use when the user asks for a general video, explainer, talking-head clip, or end-to-end video production without a specialized category.
+description: 通用短视频全流程入口：从简报出发，按脚本、分镜、配音、导出四个阶段路由到阶段技能，适用于产品介绍、知识讲解、口播和宣传片。不用于仅制作 logo 动效、模板动画或单镜头特效。Use when the user asks for a general video, explainer, talking-head clip, or end-to-end video production without a specialized category. Not for logo animation, motion-template animation, or single-effect motion graphics.
 ---
 
 # 通用视频全流程
