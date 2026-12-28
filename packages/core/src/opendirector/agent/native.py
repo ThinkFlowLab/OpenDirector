@@ -449,7 +449,7 @@ class NativeRuntime:
         queue = _RunQueue(maxsize=128)
         pending = set()
         token = secrets.token_urlsafe(32)
-        process = pump = stderr_task = waiting_guard = failed_exit = None
+        process = pump = stderr_task = waiting_guard = None
         codex_terminated = False
         with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
             reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'workbuddy', 'deepseek', 'pi', 'antigravity'}
@@ -614,20 +614,17 @@ class NativeRuntime:
                         process.stdin.write(prompt.encode() + b'\n')
                     await process.stdin.drain()
                     process.stdin.close()
-                async def record_exit():
-                    await stderr_task
+                async def record_exit(*, bounded=False):
+                    if bounded:
+                        with suppress(TimeoutError):
+                            await asyncio.wait_for(stderr_task, 1)
+                    else:
+                        await stderr_task
                     diagnostic = ''.join(stderr_lines)[-8192:]
                     await queue.put({'native': {'type': 'diagnostic', 'stderr': diagnostic,
                                                 'exitCode': process.returncode,
                                                 **({'terminationReason': 'turn.failed'} if codex_terminated else {})}})
                     return diagnostic
-                async def stop_failed_codex():
-                    nonlocal codex_terminated
-                    try:
-                        await asyncio.wait_for(process.wait(), 1)
-                    except TimeoutError:
-                        codex_terminated = True
-                        await terminate(process, group=True)
                 terminated_for_waiting = False
                 async def finish_waiting():
                     nonlocal terminated_for_waiting
@@ -640,7 +637,7 @@ class NativeRuntime:
 
                 waiting_guard = asyncio.create_task(finish_waiting()) if hasattr(gateway, 'waiting_event') else None
                 async def output():
-                    nonlocal terminated_for_waiting, failed_exit
+                    nonlocal terminated_for_waiting, codex_terminated
                     try:
                         reported_session = None
                         saw_completion_event = False
@@ -690,8 +687,6 @@ class NativeRuntime:
                                         if not codex_failed or raw['type'] == 'turn.failed':
                                             codex_error = codex_failures.event_error(raw) or codex_error
                                         codex_failed = codex_failed or raw['type'] == 'turn.failed'
-                                        if codex_failed and failed_exit is None:
-                                            failed_exit = asyncio.create_task(stop_failed_codex())
                                 previous_session = reported_session
                                 if runtime == 'codex' and raw['type'] == 'thread.started':
                                     reported_session = raw.get('thread_id')
@@ -725,13 +720,23 @@ class NativeRuntime:
                                         or session_id and reported_session and reported_session != session_id):
                                     raise ProjectError('Harness 返回了不同的会话 ID。', 502)
                                 await queue.put({'native': raw})
+                                if codex_failed:
+                                    break
                                 if hasattr(gateway, 'attempted_after_waiting') and gateway.attempted_after_waiting.is_set():
                                     terminated_for_waiting = True
                                     await terminate(process, group=True)
                                     break
-                        exit_code = await process.wait()
+                        if codex_failed:
+                            try:
+                                await asyncio.wait_for(process.wait(), 1)
+                            except TimeoutError:
+                                codex_terminated = True
+                                await terminate(process, group=True)
+                            exit_code = process.returncode
+                        else:
+                            exit_code = await process.wait()
                         if not terminated_for_waiting and (exit_code or codex_failed or (runtime != 'deepseek' and not parsed)):
-                            stderr = await record_exit()
+                            stderr = await record_exit(bounded=codex_failed)
                             if runtime == 'codex':
                                 fallback = ('agent_cli_turn_failed' if codex_failed else
                                             'agent_cli_exit' if exit_code else 'agent_cli_output_invalid')
@@ -798,10 +803,9 @@ class NativeRuntime:
                             work_turn_id=UUID(native_work.parent.name))
             finally:
                 primary = sys.exc_info()[1]
-                for guard in (waiting_guard, failed_exit):
-                    if guard is not None:
-                        guard.cancel()
-                        await cli_transport.settle_tasks([guard])
+                if waiting_guard is not None:
+                    waiting_guard.cancel()
+                    await cli_transport.settle_tasks([waiting_guard])
                 try:
                     queue.close()
                     await gateway.close()

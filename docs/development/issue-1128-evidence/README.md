@@ -48,13 +48,18 @@ two actual API replies read after reload.
 Running the two capacity regressions with main's `native.py` and
 `codex_failures.py` fails: terminal failure reports
 `agent_cli_turn_failed`; error-only exit reports `agent_cli_exit`.
-The same cases pass with the resolved implementation. Main's credential,
+The same cases pass with the resolved implementation. Subprocess regressions
+also cover terminal failures with inherited stdout or stderr pipes and
+propagation of a process-cleanup error. Both exit waiting and stderr
+draining are bounded; the test explicitly cleans the inherited child
+after verifying completion because shared process-tree termination is
+outside this change. Main's credential,
 configuration and model classification, trace redaction, process cleanup,
 and translated reload behavior are retained.
 
 Local checks on the resolved source:
 
-- Focused native-runtime and localization tests: 84 passed; one Windows
+- Focused native-runtime and localization tests: 87 passed; one Windows
   media-launcher test skipped on Linux; 51 tests deselected.
 - `tests/web/agent/assistantActivity.test.ts`: 34 passed.
 - Production build, i18n, browser locale and browser manifest checks passed.

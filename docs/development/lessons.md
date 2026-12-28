@@ -364,7 +364,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Trigger:** A CLI emits an error that may be transient, then fails or exits abnormally.
 - **Evidence:** [Issue #1128](https://github.com/ThinkFlowLab/OpenDirector/issues/1128) showed explicit Codex capacity errors in the native trace while the assistant suggested checking login and configuration. The runtime discarded the cause and the UI replaced the remaining text with a generic error-code translation.
-- **Check:** Retain transient errors until the turn's outcome is known, prefer explicit terminal causes, and clear old causes at turn boundaries. Verify both terminal events and error-only abnormal exits through saved assistant messages and both display languages. Keep reconnect success, unknown exits and explicit authentication failures distinct; collect exit diagnostics without waiting indefinitely for a failed CLI.
+- **Check:** Retain transient errors until the turn's outcome is known, prefer explicit terminal causes, and clear old causes at turn boundaries. Verify both terminal events and error-only abnormal exits through saved assistant messages and both display languages. Keep reconnect success, unknown exits and explicit authentication failures distinct; collect exit diagnostics without waiting indefinitely for a failed CLI. A child can keep stdout or stderr open after the root exits: bound both exit waiting and diagnostic draining, and propagate cleanup failures instead of leaving them in an unobserved background task. Test inherited pipes with real subprocesses.
 
 ## Native reply text can contain presentation protocols
 

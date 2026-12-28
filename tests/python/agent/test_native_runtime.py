@@ -1280,6 +1280,55 @@ def test_codex_terminal_failure_stops_a_cli_that_does_not_exit(tmp_path, monkeyp
     assert stored[-1]['stderr'] == '[redacted]'
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX inherited-pipe reproduction')
+@pytest.mark.parametrize('pipe', ['stdout', 'stderr'])
+def test_codex_terminal_failure_bounds_inherited_pipe(tmp_path, monkeypatch, pipe):
+    pid_file = tmp_path / 'child.pid'
+    source = codex_error_script([{'type': 'turn.failed', 'error': {'message': CAPACITY_MESSAGE}}],
+        'import subprocess, time\n'
+        f'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], '
+        f'{"stderr" if pipe == "stdout" else "stdout"}=subprocess.DEVNULL)\n'
+        f'open({str(pid_file)!r}, "w").write(str(child.pid))\n'
+        'sys.exit(0)')
+    close_process = native._close_process
+    async def close(*args, **kwargs):
+        try:
+            await close_process(*args, **kwargs)
+        finally:
+            if pid_file.exists():
+                with suppress(ProcessLookupError):
+                    os.kill(int(pid_file.read_text()), 9)
+                await asyncio.sleep(0.05)
+    monkeypatch.setattr(native, '_close_process', close)
+    start = monotonic()
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source, runtime='codex')
+    assert caught.value.code == 'agent_cli_model_busy'
+    assert monotonic() - start < 8
+    stored = [json.loads(line)['native'] for line in
+              next((tmp_path / 'agent-runs').glob('*.codex.jsonl')).read_text(encoding='utf-8').splitlines()]
+    assert stored[-1]['exitCode'] == 0
+    assert stored[-1]['stderr'] == '[redacted]'
+
+
+def test_codex_terminal_failure_propagates_cleanup_error(tmp_path, monkeypatch):
+    terminate = native.terminate
+    calls = []
+    async def fail_cleanup(process, *, group=False):
+        calls.append(process.pid)
+        await terminate(process, group=group)
+        raise native.ProcessCleanupError()
+    monkeypatch.setattr(native, 'terminate', fail_cleanup)
+    source = codex_error_script([{'type': 'turn.failed', 'error': {'message': CAPACITY_MESSAGE}}],
+                                'import time; time.sleep(30)')
+    start = monotonic()
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source, runtime='codex')
+    assert caught.value.code == 'agent_cli_cleanup_failed'
+    assert calls
+    assert monotonic() - start < 8
+
+
 def test_plain_cli_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
     events = _plain_line_run(tmp_path, monkeypatch,
         'import json\n'
