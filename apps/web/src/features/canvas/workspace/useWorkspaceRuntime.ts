@@ -7,6 +7,7 @@ import { readWorkspaceMode, saveWorkspaceMode, type WorkspaceMode } from "../wor
 import { dismissModelSetup, needsFirstCanvasSetup } from "../../providers/ModelSetup";
 import { useNodeVersionCounts } from "../NodeVersionHistory";
 
+import { getEditingState } from "../../../backend/editSession.ts";
 import { CreationEditorSession } from "../../../backend/creationEditorSession";
 import { MediaPublication } from "../../../backend/mediaPublication";
 import { useBackendModels } from "../../../backend/models.ts";
@@ -42,11 +43,11 @@ import type { FlowNode, ServiceRun } from "./workspaceChrome.tsx";
 
 import { useWorkspaceStore } from "./state.ts";
 
-export function useWorkspaceRuntime(): WorkspaceRuntime {
+export function useWorkspaceRuntime(enterCanvas: boolean, fromIdea: boolean): WorkspaceRuntime {
   const rt = useRef<WorkspaceRuntime | null>(null);
   if (!rt.current) rt.current = {} as WorkspaceRuntime;
   const runtime = rt.current;
-  const store = useWorkspaceStore();
+  const store = useWorkspaceStore(fromIdea);
   Object.assign(runtime, store);
   const {
     actionSession,
@@ -120,7 +121,8 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     }
   })();
   const { notifications, notify, dismiss } = useCanvasNotifications();
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => needsFirstCanvasSetup() ? "agent" : readWorkspaceMode());
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() =>
+    needsFirstCanvasSetup() ? "agent" : enterCanvas ? "canvas" : readWorkspaceMode());
   const preferenceWarningShown = useRef(false);
   const changeWorkspaceMode: WorkspaceRuntime["changeWorkspaceMode"] = (mode, options) => {
     if (mode !== workspaceMode) {
@@ -130,7 +132,8 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       runtime.setMenu(null);
       setWorkspaceMode(mode);
     }
-    if (mode === "canvas" && !options?.preserveModelSetup && needsFirstCanvasSetup()) dismissModelSetup("canvas");
+    if (mode === "canvas" && !options?.preserveModelSetup && needsFirstCanvasSetup() &&
+        getEditingState(doc.id)?.mode === "edit") dismissModelSetup("canvas");
     const saved = saveWorkspaceMode(mode);
     if (!saved && !preferenceWarningShown.current) {
       preferenceWarningShown.current = true;
@@ -230,7 +233,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
         ?.querySelector<HTMLButtonElement>(".cw-chat-button")
         ?.focus(),
     );
-  }, workspaceMode, setAssistantOpen);
+  }, workspaceMode, setAssistantOpen, fromIdea);
   const assistantVisible = workspaceMode === "agent" || assistantOpen;
   const canvasVisible = workspaceMode === "canvas" && (!assistantLayout.mobile || !assistantOpen);
   const toolbarElement = useRef<HTMLDivElement>(null);
