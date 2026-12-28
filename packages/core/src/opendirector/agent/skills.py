@@ -72,7 +72,8 @@ def _frozen_contract(entry: dict) -> dict | None:
     return None
 
 
-def skill_dependency_closure(rows: list[dict], selected_names: list[str], *, frozen: bool = False) -> list[str]:
+def skill_dependency_closure(rows: list[dict], selected_names: list[str], *, frozen: bool = False,
+                             allow_missing: bool = False) -> list[str]:
     lookup = {}
     for item in rows:
         if isinstance(item, dict) and isinstance(item.get('name'), str):
@@ -87,11 +88,13 @@ def skill_dependency_closure(rows: list[dict], selected_names: list[str], *, fro
                 409, code='skill_snapshot_unavailable')
         return _stale()
 
-    def visit(name: str):
+    def visit(name: str, required: bool = True):
         if name in seen:
             return
         row = lookup.get(name)
         if row is None:
+            if allow_missing and not required:
+                return
             raise fail()
         seen.add(name)
         ordered.append(name)
@@ -104,7 +107,7 @@ def skill_dependency_closure(rows: list[dict], selected_names: list[str], *, fro
         for dependency in dependencies:
             if not isinstance(dependency, str) or not dependency:
                 raise fail()
-            visit(dependency)
+            visit(dependency, required=False)
 
     for name in selected_names:
         visit(name)

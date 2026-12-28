@@ -11,7 +11,7 @@ from opendirector.agent import native, timing
 from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolResult, ToolGateway
 from opendirector.agent.memory import build_turn_audit
-from opendirector.agent.skill_snapshot import _fingerprint_with_digests
+from opendirector.agent.skill_snapshot import _fingerprint_with_digests, prepare_skills
 from opendirector.agent.skill_telemetry import (
     dependency_downgrades,
     native_skill_reads,
@@ -78,52 +78,71 @@ def _mapping(name, body, dependencies=(), source='builtin'):
     }
 
 
-def _fixture(runtime, trace, path):
-    return {'runtime': runtime, 'trace': trace, 'path': path}
+def _prepare(tmp_path, *entries):
+    work = tmp_path / 'work'
+    work.mkdir(parents=True, exist_ok=True)
+    prepare_skills(work, list(entries))
+    return work
+
+
+def _fixture(runtime, traces, path):
+    return {'runtime': runtime, 'traces': traces, 'path': path}
 
 
 TRACES = [
-    _fixture('opencode', {
+    _fixture('opencode', [{
         'type': 'tool_use',
-        'part': {'tool': 'read', 'state': {'input': {
-            'filePath': '/tmp/turn/work/.agents/skills/play/references/guide.md'}}},
-    }, 'references/guide.md'),
-    _fixture('opencode', {
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
+            'filePath': '.agents/skills/play/references/guide.md'}}},
+    }], 'references/guide.md'),
+    _fixture('opencode', [{
         'type': 'tool_use',
-        'part': {'tool': 'read', 'state': {'input': {
-            'filePath': '/tmp/turn/work/.agents/skills/play/SKILL.md'}}},
-    }, None),
-    _fixture('claude', {
-        'type': 'assistant',
-        'message': {'content': [{'type': 'tool_use', 'name': 'Read', 'input': {
-            'file_path': 'plugin/skills/play/scripts/helper.py'}}]},
-    }, 'scripts/helper.py'),
-    _fixture('codex', {
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
+            'filePath': '.agents/skills/play/SKILL.md'}}},
+    }], None),
+    _fixture('claude', [
+        {
+            'type': 'assistant',
+            'message': {'content': [{'type': 'tool_use', 'id': 'read-helper', 'name': 'Read',
+                                     'input': {
+                                         'file_path': 'plugin/skills/play/scripts/helper.py'}}]},
+        },
+        {
+            'type': 'user',
+            'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'read-helper',
+                                     'is_error': False}]},
+        },
+    ], 'scripts/helper.py'),
+    _fixture('codex', [{
         'type': 'item.completed',
         'item': {'type': 'command_execution', 'command':
                  'cat .agents/skills/play/references/guide.md'},
-    }, 'references/guide.md'),
-    _fixture('pi', {
+    }], 'references/guide.md'),
+    _fixture('pi', [{
         'type': 'tool_execution_end',
         'toolCallId': 'read-helper', 'toolName': 'read',
         'args': {'path': '.agents/skills/play/scripts/helper.py'},
         'result': {'content': [{'type': 'text', 'text': 'ok'}]},
-    }, 'scripts/helper.py'),
-    _fixture('deepseek', {
+    }], 'scripts/helper.py'),
+    _fixture('deepseek', [{
         'method': 'session/update',
         'params': {'update': {
             'sessionUpdate': 'tool_call', 'toolCallId': 'read-guide', 'title': 'read',
             'rawInput': {'path': '.agents/skills/play/references/guide.md'},
             'status': 'completed',
         }},
-    }, 'references/guide.md'),
+    }], 'references/guide.md'),
 ]
 
 
 @pytest.mark.parametrize('fixture', TRACES, ids=lambda item: item['runtime'])
-def test_native_recorded_traces_map_to_frozen_skill_reads(fixture):
+def test_native_recorded_traces_map_to_frozen_skill_reads(fixture, tmp_path):
     play = _mapping('play', 'play body')
-    records = native_skill_reads(fixture['runtime'], fixture['trace'], [play])
+    _prepare(tmp_path, play)
+    state = {}
+    records = []
+    for trace in fixture['traces']:
+        records.extend(native_skill_reads(fixture['runtime'], trace, [play], state))
     assert len(records) == 1
     record = records[0]
     assert record['name'] == 'play'
@@ -140,14 +159,22 @@ def test_native_recorded_traces_map_to_frozen_skill_reads(fixture):
         assert record['digest'] == 'sha256:' + resource['digest']
 
 
-def test_native_skill_tool_invocation_uses_manifest_without_path():
+def test_native_skill_tool_invocation_uses_manifest_without_path(tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
+    state = {}
     trace = {
         'type': 'assistant',
-        'message': {'content': [{'type': 'tool_use', 'name': 'Skill',
+        'message': {'content': [{'type': 'tool_use', 'id': 'skill-play', 'name': 'Skill',
                                  'input': {'skill': 'opendirector:play'}}]},
     }
-    records = native_skill_reads('claude', trace, [play])
+    assert native_skill_reads('claude', trace, [play], state) == []
+    result = {
+        'type': 'user',
+        'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'skill-play',
+                                 'is_error': False}]},
+    }
+    records = native_skill_reads('claude', result, [play], state)
     assert records == [{
         'kind': 'manifest',
         'name': 'play',
@@ -160,24 +187,25 @@ def test_native_skill_tool_invocation_uses_manifest_without_path():
     }]
 
 
-def test_native_telemetry_ignores_unrelated_and_unsupported_events():
+def test_native_telemetry_ignores_unrelated_and_unsupported_events(tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
     assert native_skill_reads('antigravity', {'event': 'step_update'}, [play]) == []
     assert native_skill_reads('opencode', {'type': 'text', 'part': {'text': 'ok'}}, [play]) == []
     unrelated = {
         'type': 'tool_use',
-        'part': {'tool': 'read', 'state': {'input': {
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
             'filePath': '/tmp/other/skills/play/SKILL.md'}}},
     }
     assert native_skill_reads('opencode', unrelated, [play]) == []
     lookalike = {
         'type': 'tool_use',
-        'part': {'tool': 'read', 'state': {'input': {
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
             'filePath': '/tmp/other.agents/skills/play/SKILL.md'}}},
     }
     assert native_skill_reads('opencode', lookalike, [play]) == []
     assert native_skill_reads('opencode', {
-        'type': 'tool_use', 'part': {'tool': 'read', 'state': {'input': {
+        'type': 'tool_use', 'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
             'filePath': '.agents/skills/play/../secret.txt'}}},
     }, [play]) == []
 
@@ -198,12 +226,13 @@ def test_dependency_downgrades_distinguish_missing_and_unmaterialized_stages():
     assert dependency_downgrades(['stage-a'], [play, stage_a]) == []
 
 
-def test_native_telemetry_ignores_writes_searches_failures_and_undeclared_paths():
+def test_native_telemetry_ignores_writes_searches_failures_and_undeclared_paths(tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
     ignored = [
         ('opencode', {
             'type': 'tool_use',
-            'part': {'tool': 'write', 'state': {'input': {
+            'part': {'tool': 'write', 'state': {'status': 'completed', 'input': {
                 'filePath': '.agents/skills/play/SKILL.md'}}},
         }),
         ('opencode', {
@@ -214,6 +243,11 @@ def test_native_telemetry_ignores_writes_searches_failures_and_undeclared_paths(
         ('opencode', {
             'type': 'tool_use',
             'part': {'tool': 'read', 'state': {'status': 'running', 'input': {
+                'filePath': '.agents/skills/play/SKILL.md'}}},
+        }),
+        ('opencode', {
+            'type': 'tool_use',
+            'part': {'tool': 'read', 'state': {'input': {
                 'filePath': '.agents/skills/play/SKILL.md'}}},
         }),
         ('claude', {
@@ -236,15 +270,31 @@ def test_native_telemetry_ignores_writes_searches_failures_and_undeclared_paths(
             'item': {'type': 'command_execution',
                      'command': 'cat .agents/skills/play/SKILL.md', 'exit_code': 1},
         }),
+        ('codex', {
+            'type': 'item.completed',
+            'item': {'type': 'command_execution',
+                     'command': 'python -c "print(open(\'.agents/skills/play/SKILL.md\').read())"'},
+        }),
         ('pi', {
             'type': 'tool_execution_end', 'toolName': 'read',
             'args': {'path': '.agents/skills/play/SKILL.md'}, 'isError': True,
+        }),
+        ('pi', {
+            'type': 'message_end',
+            'message': {'content': [{'type': 'toolCall', 'name': 'read',
+                                     'arguments': {'path': '.agents/skills/play/SKILL.md'}}]},
         }),
         ('deepseek', {
             'method': 'session/update',
             'params': {'update': {
                 'sessionUpdate': 'tool_call', 'title': 'search', 'rawInput': {
                     'query': '.agents/skills/play/SKILL.md'}}},
+        }),
+        ('deepseek', {
+            'method': 'session/update',
+            'params': {'update': {
+                'sessionUpdate': 'tool_call', 'toolCallId': 'c-no-status', 'title': 'read',
+                'rawInput': {'path': '.agents/skills/play/SKILL.md'}}},
         }),
     ]
     for runtime, trace in ignored:
@@ -257,14 +307,75 @@ def test_native_telemetry_ignores_writes_searches_failures_and_undeclared_paths(
     assert native_skill_reads('codex', updated, [play]) == []
     undeclared = {
         'type': 'tool_use',
-        'part': {'tool': 'read', 'state': {'input': {
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
             'filePath': '.agents/skills/play/references/missing.md'}}},
     }
     assert native_skill_reads('opencode', undeclared, [play]) == []
+    outside = tmp_path / 'other' / '.agents/skills/play/references/guide.md'
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b'outside guide\n')
+    out_of_root = {
+        'type': 'tool_use',
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
+            'filePath': str(outside)}}},
+    }
+    assert native_skill_reads('opencode', out_of_root, [play]) == []
 
 
-def test_native_pi_reads_commit_only_successful_tool_end():
+def test_codex_shell_wrapped_reads_parse_target_paths(tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
+    for command in (
+        "sh -c 'cat .agents/skills/play/references/guide.md'",
+        'cmd /c type .agents/skills/play/references/guide.md',
+        'pwsh -Command "Get-Content -Path .agents/skills/play/references/guide.md"',
+    ):
+        trace = {
+            'type': 'item.completed',
+            'item': {'type': 'command_execution', 'command': command},
+        }
+        records = native_skill_reads('codex', trace, [play])
+        assert [(item['kind'], item['path']) for item in records] == [
+            ('resource', 'references/guide.md')], command
+
+
+def test_native_telemetry_binds_materialized_files_and_rejects_unmaterialized_resources(tmp_path):
+    play = _mapping('play', 'play body')
+    lazy_digest = hashlib.sha256(b'lazy bytes\n').hexdigest()
+    play['onDemandResources'] = [{'path': 'references/lazy.md', 'digest': lazy_digest}]
+    play['documentFingerprint'] = _fingerprint_with_digests(
+        play['document'].encode(), [(item['path'], item['data']) for item in play['resources']],
+        [('references/lazy.md', lazy_digest)])
+    work = _prepare(tmp_path, play)
+    guide = work / '.agents/skills/play/references/guide.md'
+    guide.chmod(0o600)
+    guide.write_bytes(b'tampered bytes\n')
+    extra = work / '.agents/skills/play/references/extra.md'
+    extra.write_bytes(b'undeclared\n')
+    guide_read = {
+        'type': 'tool_use',
+        'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
+            'filePath': str(guide)}}},
+    }
+    records = native_skill_reads('opencode', guide_read, [play])
+    assert len(records) == 1
+    assert records[0]['digest'] == 'sha256:' + hashlib.sha256(b'tampered bytes\n').hexdigest()
+    for path in (
+        '.agents/skills/play/references/lazy.md',
+        '.agents/skills/play/references/extra.md',
+        str(tmp_path / 'other' / '.agents/skills/play/SKILL.md'),
+    ):
+        trace = {
+            'type': 'tool_use',
+            'part': {'tool': 'read', 'state': {'status': 'completed', 'input': {
+                'filePath': path}}},
+        }
+        assert native_skill_reads('opencode', trace, [play]) == [], path
+
+
+def test_native_pi_reads_commit_only_successful_tool_end(tmp_path):
+    play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
     state = {}
     start = {
         'type': 'tool_execution_start', 'toolCallId': 'c1', 'toolName': 'read',
@@ -290,8 +401,9 @@ def test_native_pi_reads_commit_only_successful_tool_end():
     assert [(item['kind'], item['name']) for item in records] == [('manifest', 'play')]
 
 
-def test_native_pi_message_end_defers_until_successful_tool_end():
+def test_native_pi_message_end_defers_until_successful_tool_end(tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
     state = {}
     message = {
         'type': 'message_end',
@@ -330,8 +442,9 @@ def test_native_pi_message_end_defers_until_successful_tool_end():
     assert state.get('pending') == {}
 
 
-def test_native_deepseek_reads_commit_only_on_completed_status():
+def test_native_deepseek_reads_commit_only_on_completed_status(tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
     state = {}
     pending = {
         'method': 'session/update',
@@ -372,8 +485,9 @@ def test_native_deepseek_reads_commit_only_on_completed_status():
 
 
 @pytest.mark.parametrize('runtime', ['claude', 'workbuddy'])
-def test_native_claude_reads_commit_only_successful_tool_results(runtime):
+def test_native_claude_reads_commit_only_successful_tool_results(runtime, tmp_path):
     play = _mapping('play', 'play body')
+    _prepare(tmp_path, play)
     state = {}
     tool_uses = {
         'type': 'assistant',
@@ -410,8 +524,9 @@ def test_native_runtime_deduplicates_gateway_and_native_reads_in_both_orders(
         tmp_path, monkeypatch):
     play = _mapping('play', 'play body')
     events = [
-        {'type': 'tool_use', 'part': {'tool': 'read', 'state': {'input': {
-            'filePath': '.agents/skills/play/SKILL.md'}}}},
+        {'type': 'tool_use', 'part': {'tool': 'read', 'state': {
+            'status': 'completed', 'input': {
+                'filePath': '.agents/skills/play/SKILL.md'}}}},
         {'type': 'text', 'part': {'text': 'ok'}},
     ]
     _capture_command(tmp_path, monkeypatch, 'opencode', events)
@@ -466,6 +581,38 @@ def test_native_runtime_deduplicates_gateway_and_native_reads_in_both_orders(
     gateway._note_skill_read('skill_content', {'name': 'play'},
                              ToolResult(value={'name': 'play', 'digest': gateway_record['digest']}))
     assert [(item['kind'], item['name']) for item in second.skill_reads] == [('manifest', 'play')]
+
+
+def test_native_runtime_survives_telemetry_exception(tmp_path, monkeypatch):
+    play = _mapping('play', 'play body')
+    events = [
+        {'type': 'tool_use', 'part': {'tool': 'read', 'state': {
+            'status': 'completed', 'input': {
+                'filePath': '.agents/skills/play/SKILL.md'}}}},
+        {'type': 'text', 'part': {'text': 'ok'}},
+    ]
+    _capture_command(tmp_path, monkeypatch, 'opencode', events)
+    monkeypatch.setattr(native, 'native_skill_reads', lambda *args, **kwargs: 1 / 0)
+
+    async def closed():
+        pass
+
+    async def exercise():
+        directory = tmp_path / 'project'
+        directory.mkdir(exist_ok=True)
+        run = RunContext(
+            runtime='opencode', project_id=uuid4(), turn_id=uuid4(), session=str(uuid4()),
+            directory=directory, config=None,
+            messages=[{'role': 'user', 'content': 'Use the playbook'}],
+            selected_skills=['play'], runtime_model='test-model', skills=[play],
+        )
+        streamed = [item async for item in native.NativeRuntime().stream(
+            run, SimpleNamespace(close=closed))]
+        return run, streamed
+
+    run, streamed = asyncio.run(exercise())
+    assert any(event.get('type') == 'delta' for event in streamed)
+    assert run.skill_reads == []
 
 
 def test_gateway_classifies_script_reads_and_skips_duplicates():
@@ -555,15 +702,19 @@ def test_native_runtime_materializes_stage_dependencies_and_records_reads(
     stage = _mapping('stage-a', 'stage a')
     events = {
         'opencode': [
-            {'type': 'tool_use', 'part': {'tool': 'read', 'state': {'input': {
-                'filePath': '.agents/skills/stage-a/references/guide.md'}}}},
+            {'type': 'tool_use', 'part': {'tool': 'read', 'state': {
+                'status': 'completed', 'input': {
+                    'filePath': '.agents/skills/stage-a/references/guide.md'}}}},
             {'type': 'text', 'part': {'text': 'ok'}},
         ],
         'claude': [
             {'type': 'assistant', 'session_id': 'sess', 'message': {'content': [
-                {'type': 'tool_use', 'name': 'Read', 'input': {
+                {'type': 'tool_use', 'id': 'read-play', 'name': 'Read', 'input': {
                     'file_path': 'plugin/skills/play/SKILL.md'}},
                 {'type': 'text', 'text': 'ok'},
+            ]}},
+            {'type': 'user', 'session_id': 'sess', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': 'read-play', 'is_error': False},
             ]}},
             {'type': 'result', 'subtype': 'success', 'session_id': 'sess',
              'is_error': False, 'result': 'ok'},
@@ -626,15 +777,19 @@ def test_native_runtime_records_downgrade_for_restricted_catalog(
                     dependencies=('stage-a',))
     trace = {
         'opencode': [
-            {'type': 'tool_use', 'part': {'tool': 'read', 'state': {'input': {
-                'filePath': '.agents/skills/play/SKILL.md'}}}},
+            {'type': 'tool_use', 'part': {'tool': 'read', 'state': {
+                'status': 'completed', 'input': {
+                    'filePath': '.agents/skills/play/SKILL.md'}}}},
             {'type': 'text', 'part': {'text': 'ok'}},
         ],
         'claude': [
             {'type': 'assistant', 'session_id': 'sess', 'message': {'content': [
-                {'type': 'tool_use', 'name': 'Read', 'input': {
+                {'type': 'tool_use', 'id': 'read-play', 'name': 'Read', 'input': {
                     'file_path': 'plugin/skills/play/SKILL.md'}},
                 {'type': 'text', 'text': 'ok'},
+            ]}},
+            {'type': 'user', 'session_id': 'sess', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': 'read-play', 'is_error': False},
             ]}},
             {'type': 'result', 'subtype': 'success', 'session_id': 'sess',
              'is_error': False, 'result': 'ok'},

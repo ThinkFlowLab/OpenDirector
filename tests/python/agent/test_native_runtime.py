@@ -1491,6 +1491,21 @@ def test_a_cli_that_prints_only_typed_log_json_stores_its_own_reason(tmp_path, m
     assert reloaded['errorCode'] == 'agent_cli_output_invalid'
 
 
+def test_malformed_native_telemetry_event_does_not_abort_reply(tmp_path, monkeypatch):
+    script = """import json, sys
+sys.stdin.read()
+print(json.dumps({'type': 'tool_use', 'part': {'tool': 'read', 'state': {
+    'status': {'unexpected': True},
+    'input': {'filePath': '.agents/skills/play/SKILL.md'}}}}), flush=True)
+print(json.dumps({'type': 'text', 'sessionID': 'sess', 'part': {'text': 'still here'}}), flush=True)
+"""
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, script)
+    assert events[-1]['error'] is None
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['text'] == 'still here'
+    assert client.get(path + '/assistant').json()['messages'][-1]['text'] == 'still here'
+
+
 @pytest.mark.parametrize('engine,event', [
     ('claude', {'type': 'assistant', 'error': 'authentication_failed', 'message': {'content': []}}),
     ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}}),

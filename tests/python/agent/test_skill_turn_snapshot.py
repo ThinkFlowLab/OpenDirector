@@ -7,6 +7,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import shutil
+import sys
 import threading
 import time
 import tracemalloc
@@ -18,7 +19,7 @@ from process_helpers import python_cli
 import pytest
 
 from opendirector import installation
-from opendirector.agent import skill_snapshot, skills as skills_module
+from opendirector.agent import native, skill_snapshot, skills as skills_module
 from opendirector.agent.skill_resources import present
 from opendirector.agent.skill_snapshot import (
     _fingerprint,
@@ -1240,7 +1241,7 @@ def write_dependency_package(root, name, *, surface='selectable', dependencies=(
     return folder
 
 
-def test_dependency_closure_rejects_missing_invalid_and_uses_effective_shadow(
+def test_dependency_closure_accepts_missing_dependencies_and_uses_effective_shadow(
         tmp_path, monkeypatch):
     client, path, local, project_id = make_environment(tmp_path, monkeypatch)
     builtin = tmp_path / 'builtin'
@@ -1268,12 +1269,18 @@ def test_dependency_closure_rejects_missing_invalid_and_uses_effective_shadow(
         yield {'type': 'delta', 'text': 'ok'}
 
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
-    for selected in ('missing-parent', 'broken-parent', 'shadow-broken-parent'):
-        rejected = client.post(path + '/turns', json={
+    for selected, present, absent in (
+        ('missing-parent', {'missing-parent'}, {'ghost'}),
+        ('broken-parent', {'broken-parent'}, {'invalid-stage'}),
+        ('shadow-broken-parent', {'shadow-broken-parent', 'shadow-broken'}, {'missing-extra'}),
+    ):
+        accepted = client.post(path + '/turns', json={
             'id': str(uuid4()), 'runtime': 'default', 'text': 'Use it', 'skills': [selected]})
-        assert rejected.status_code == 409, (selected, rejected.text)
-        assert rejected.json()['code'] == 'skill_stale'
-    assert not runs
+        assert accepted.status_code == 200, (selected, accepted.text)
+        assert present <= set(runs[-1])
+        assert not (absent & set(runs[-1]))
+        if selected == 'shadow-broken-parent':
+            assert runs[-1]['shadow-broken'].endswith('project broken body\n')
 
     catalog = asyncio.run(skills_module.skills(
         local.repository, project_dir(tmp_path, project_id), project_id))
@@ -1282,8 +1289,46 @@ def test_dependency_closure_rejects_missing_invalid_and_uses_effective_shadow(
     accepted = client.post(path + '/turns', json={
         'id': str(uuid4()), 'runtime': 'default', 'text': 'Use parent', 'skills': ['parent']})
     assert accepted.status_code == 200, accepted.text
-    assert runs and {'parent', 'stage-a', 'stage-b'} <= set(runs[0])
-    assert runs[0]['stage-b'].endswith('stage-b body\n')
+    assert {'parent', 'stage-a', 'stage-b'} <= set(runs[-1])
+    assert runs[-1]['stage-b'].endswith('stage-b body\n')
+    client.close()
+
+
+def test_missing_dependency_downgrade_is_recorded_through_http_native_turn(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    builtin = tmp_path / 'builtin'
+    write_dependency_package(
+        builtin, 'play-fallback', dependencies=('missing-stage',),
+        body='Inline fallback when stage unavailable\n')
+    source = tmp_path / 'fake_opencode.py'
+    source.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "sys.stdin.read()\n"
+        "manifest = Path('.agents/skills/play-fallback/SKILL.md').read_text(encoding='utf-8')\n"
+        "assert 'Inline fallback when stage unavailable' in manifest\n"
+        "assert not Path('.agents/skills/missing-stage').exists()\n"
+        "print(json.dumps({'type': 'tool_use', 'part': {'tool': 'read', 'state': {"
+        "'status': 'completed', 'input': {"
+        "'filePath': '.agents/skills/play-fallback/SKILL.md'}}}}), flush=True)\n"
+        "print(json.dumps({'type': 'text', 'part': {'text': 'fallback ok'}}), flush=True)\n",
+        encoding='utf-8')
+    monkeypatch.setattr(native, 'command', lambda *args, **kwargs: (
+        [sys.executable, str(source)], {'OPENDIRECTOR_AGENT_SOCKET': 'unused'}))
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    turn_id = str(uuid4())
+    response = client.post(path + '/turns', headers={'Accept-Language': 'en-US'}, json={
+        'id': turn_id, 'runtime': 'opencode', 'runtimeModel': 'test-model',
+        'text': 'Use the fallback playbook', 'skills': ['play-fallback']})
+    assert response.status_code == 200, response.text
+    events = frames(response)
+    assert events and events[-1].get('error') is None
+    audit = client.get(path + f'/turns/{turn_id}/audit').json()
+    assert audit['skills']['downgrade'] == [{
+        'skill': 'play-fallback', 'stage': 'missing-stage', 'reason': 'dependency_unavailable'}]
+    assert audit['skills']['readTelemetry'] == 'available'
+    assert any(row['name'] == 'play-fallback' and row['kind'] == 'manifest'
+               for row in audit['skills']['reads'])
     client.close()
 
 
