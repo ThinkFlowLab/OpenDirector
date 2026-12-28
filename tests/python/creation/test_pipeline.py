@@ -19,6 +19,7 @@ from opendirector.domain.creation.pipeline import (
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GeneratedArtifact
+from capabilities import requires_ffmpeg
 from test_creation_canvas_service import media, project, send, ver
 
 
@@ -308,7 +309,7 @@ async def check_pipeline_concurrent_branches_and_default_cache_reuse(project):
 
 
 @pytest.mark.anyio
-@pytest.mark.requires_ffmpeg
+@requires_ffmpeg()
 async def test_a_cached_step_runs_again_after_its_model_connection_changes(project, tmp_path):
     store, pid, session = project
     clip = tmp_path / 'clip.mp4'
