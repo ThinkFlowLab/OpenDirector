@@ -202,10 +202,11 @@ def test_transcode_and_probe_use_the_same_protocol_whitelist(project_env, tmp_pa
         '-c:v', 'libx264', '-c:a', 'ac3', str(source),
     ], check=True)
     asset, item_id = _import_video_node(projects, project_id, session, source)
-    commands = []
+    commands, options = [], []
     run = subprocess.run
     def capture(command, *args, **kwargs):
         commands.append(list(command))
+        options.append(dict(kwargs))
         return run(command, *args, **kwargs)
     monkeypatch.setattr(creation_video_compatibility.subprocess, 'run', capture)
     asset_id, adopted = CreationVideoCompatibility(projects)._convert_and_adopt(
@@ -215,6 +216,7 @@ def test_transcode_and_probe_use_the_same_protocol_whitelist(project_env, tmp_pa
         return next(command for command in commands
                     if command[0] == program
                     and any(str(part).endswith('.mkv') for part in command))
+    assert options and all(option.get('stdin') is subprocess.DEVNULL for option in options)
     for program in ('ffprobe', 'ffmpeg'):
         command = source_command(program)
         index = command.index('-protocol_whitelist')
@@ -815,7 +817,7 @@ class FakeFFmpeg:
         self.streams = streams if streams is not None else [{'codec_name': codec[0], 'pix_fmt': codec[1], 'disposition': {'attached_pic': 0}}]
         self.decodes, self.timeouts = [], []
 
-    def __call__(self, arguments, *, capture_output, timeout):
+    def __call__(self, arguments, *, capture_output, timeout, stdin=None):
         if arguments[0] == 'ffprobe':
             return self.done(json.dumps({'streams': self.streams}))
         if '-version' in arguments and self.probe_fails:
@@ -1106,7 +1108,7 @@ def test_unverified_combinations_keep_the_original_software_command(tmp_path_fac
                     monkeypatch.setenv(media.HWACCEL_SETTING, setting)
                 media.frames_of(tmp_path / 'in.mp4', tmp_path / 'frames')
                 assert hardware(ffmpeg) == [False]
-                assert ffmpeg.decodes[0][:4] == ['ffmpeg', '-v', 'error', '-y']
+                assert ffmpeg.decodes[0][:5] == ['ffmpeg', '-nostdin', '-v', 'error', '-y']
                 assert ffmpeg.decodes[0][ffmpeg.decodes[0].index('-vf') + 1] == 'format=rgb24'
 
 

@@ -43,7 +43,8 @@ def workspace():
 def ffmpeg(*args, capture=False):
     try:
         return subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', *map(str, args)],
-                              check=True, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, check=True,
+                              stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                               stderr=subprocess.PIPE, timeout=600).stdout
     except (OSError, subprocess.SubprocessError):
         fail('workshop_media')
@@ -54,7 +55,7 @@ def shot_change_times(clip):
     result = subprocess.run([
         'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'info', '-i', str(clip), '-an',
         '-vf', r'select=gt(scene\,0.14),showinfo', '-f', 'null', '-',
-    ], capture_output=True, check=True, timeout=30)
+    ], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30)
     return [float(time) for time in re.findall(rb'pts_time:(\d+(?:\.\d+)?)', result.stderr)]
 
 
@@ -178,7 +179,7 @@ def facts(path):
         value = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-threads', '4', '-select_streams', 'v:0',
             '-show_streams', '-show_frames', '-show_entries',
             'stream=width,height,avg_frame_rate,start_time,duration:frame=best_effort_timestamp_time,pkt_duration_time,duration_time',
-            '-of', 'json', str(path)], timeout=120))
+            '-of', 'json', str(path)], stdin=subprocess.DEVNULL, timeout=120))
         stream = value['streams'][0]
         frames = value['frames']
         times = [float(f['best_effort_timestamp_time']) for f in frames]
@@ -242,7 +243,7 @@ def _scene_frames(path, times):
             '-vf', f'scale={width}:{height}:flags=area', _frame_sync_option(), 'passthrough',
             '-pix_fmt', 'yuv444p', '-f', 'rawvideo', 'pipe:1']
     try:
-        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             timer = Timer(600, proc.kill)
             timer.start()
             try:
@@ -347,7 +348,7 @@ def tempo_filters(speed):
 def reference_audio(source, info, start, end, *, speed=1, output_seconds=None):
     try:
         audio = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'a:0',
-            '-show_entries', 'stream=index', '-of', 'csv=p=0', str(source)], timeout=30).strip()
+            '-show_entries', 'stream=index', '-of', 'csv=p=0', str(source)], stdin=subprocess.DEVNULL, timeout=30).strip()
     except (OSError, subprocess.SubprocessError):
         fail('workshop_media')
     if not audio:
@@ -365,7 +366,7 @@ def reference_audio(source, info, start, end, *, speed=1, output_seconds=None):
 def audio_only(source, output):
     try:
         audio = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'a:0',
-            '-show_entries', 'stream=index', '-of', 'csv=p=0', str(source)], timeout=30).strip()
+            '-show_entries', 'stream=index', '-of', 'csv=p=0', str(source)], stdin=subprocess.DEVNULL, timeout=30).strip()
     except (OSError, subprocess.SubprocessError):
         fail('workshop_media')
     if not audio:

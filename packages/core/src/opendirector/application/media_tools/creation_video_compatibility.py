@@ -241,7 +241,7 @@ class CreationVideoCompatibility:
             command += ['-movflags', '+faststart', str(output_file)]
 
             try:
-                subprocess.run(command, capture_output=True, check=True, timeout=CONVERSION_TIMEOUT_SECONDS)
+                subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=CONVERSION_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 raise ProjectError('视频转换超时，请稍后重试或先在本地转码后导入。', 422,
                                    code='video_compat_timeout') from None
@@ -294,7 +294,7 @@ class CreationVideoCompatibility:
         try:
             result = subprocess.run(
                 ['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_streams', '-of', 'json', str(path)],
-                capture_output=True, check=True, timeout=15,
+                stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15,
             )
             payload = json.loads(result.stdout)
             streams = payload.get('streams', [])

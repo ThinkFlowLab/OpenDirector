@@ -18,6 +18,7 @@ from opendirector.media import heif_type
 from opendirector.media.processing import open_image
 
 WIDTH = 480
+_DEVNULL = subprocess.DEVNULL
 _CAPACITY = 256
 _CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 
@@ -104,7 +105,7 @@ def _render(data: bytes, kind: str) -> bytes | None:
         command += ['-i', str(source), '-vf', f'scale={WIDTH}:-2', '-frames:v', '1',
                     '-c:v', 'mjpeg', '-q:v', '5', '-pix_fmt', 'yuvj420p', str(target)]
         try:
-            subprocess.run(command, capture_output=True, timeout=60, check=False)
+            subprocess.run(command, stdin=_DEVNULL, capture_output=True, timeout=60, check=False)
         except (OSError, subprocess.SubprocessError):
             return None
         return target.read_bytes() if target.is_file() else None
@@ -130,7 +131,7 @@ def _render_stream(stream, kind: str, mime_type: str | None) -> bytes | None:
             output = ['-vf', f'scale={WIDTH}:-2', '-frames:v', '1',
                       '-c:v', 'mjpeg', '-q:v', '5', '-pix_fmt', 'yuvj420p', str(target)]
 
-            def render(protocol, source, stdin=None):
+            def render(protocol, source, stdin=_DEVNULL):
                 return subprocess.run(
                     [*command, '-protocol_whitelist', protocol, '-i', source, *output],
                     stdin=stdin, capture_output=True, timeout=60, check=False)

@@ -37,7 +37,10 @@ def configure(directory, env):
     env['PATH'] = str(directory) + os.pathsep + env.get('PATH', '')
 
 
-def run_tool(executable, args, marker, launch=subprocess.call):
+def run_tool(executable, args, marker, launch=None):
+    if launch is None:
+        def launch(command):
+            return subprocess.call(command, stdin=subprocess.DEVNULL)
     if not marker.exists():
         try:
             status = launch([executable, *args])

@@ -146,17 +146,21 @@ def test_desktop_runtime_check_returns_versions_and_rejects_missing_command(monk
 
     barrier = threading.Barrier(3, timeout=2)
 
-    def fake_run(args, *, env, capture_output, text, timeout, check):
+    def fake_run(args, *, env, capture_output, text, timeout, check, stdin):
         barrier.wait()
         assert capture_output is True
         assert text is True
         assert timeout == 20
         assert check is True
+        assert stdin is subprocess.DEVNULL
         if args[0] == '/fake/agent':
             assert args == ['/fake/agent', '--version']
             assert env == {'OD_TEST': '1'}
+        elif args[0] == '/fake/ffmpeg':
+            assert args == ['/fake/ffmpeg', '-nostdin', '-version']
+            assert env is None
         else:
-            assert args[1:] == ['-version']
+            assert args == ['/fake/ffprobe', '-version']
             assert env is None
         return subprocess.CompletedProcess(args, 0, stdout=outputs[args[0]], stderr='')
 

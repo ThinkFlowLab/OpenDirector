@@ -33,7 +33,7 @@ def _packet_duration(file: Path) -> float:
     """
     process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
         "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(file)],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True)
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True)
     if len(process.stdout) > 8 * 1024 * 1024:
         raise ValueError()
     end = last = None
@@ -64,7 +64,7 @@ def probe_file(file: Path, kind: str, *, include_container=False, include_codecs
     try:
         options = ["-count_packets"] if verify_packets else []
         process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", *options,
-            "-show_streams", "-show_format", "-of", "json", str(file)], stdout=subprocess.PIPE,
+            "-show_streams", "-show_format", "-of", "json", str(file)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if verify_packets else subprocess.DEVNULL, timeout=15, check=True)
         if len(process.stdout) > 1024 * 1024:
             raise ValueError()
@@ -105,7 +105,7 @@ def count_video_frames(path: Path, *, fps: int) -> int:
             ['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
              '-select_streams', 'v:0', '-count_frames', '-show_entries',
              'stream=avg_frame_rate,nb_read_frames', '-of', 'json', str(path)],
-            check=True, capture_output=True, timeout=90,
+            stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=90,
         )
         stream = json.loads(output.stdout)['streams'][0]
         count = int(stream['nb_read_frames'])

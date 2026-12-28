@@ -114,8 +114,14 @@ def cover_box(image: Image.Image, box) -> Image.Image:
 # Video ----------------------------------------------------------------------
 
 def _process(arguments, *, timeout):
+    normalized = list(arguments)
+    executable = str(normalized[0]).replace('\\', '/').rsplit('/', 1)[-1].lower() if normalized else ''
+    if executable.endswith('.exe'):
+        executable = executable[:-4]
+    if executable == 'ffmpeg' and '-nostdin' not in normalized[1:]:
+        normalized.insert(1, '-nostdin')
     try:
-        return subprocess.run(arguments, capture_output=True, timeout=timeout)
+        return subprocess.run(normalized, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except FileNotFoundError:
         raise ProjectError('未找到 ffmpeg/ffprobe，请安装后重试。', 503) from None
     except subprocess.TimeoutExpired:

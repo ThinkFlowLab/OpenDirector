@@ -111,8 +111,9 @@ def runtime_check() -> dict[str, str]:
         resolved[name] = path
 
     def check(name: str, path: str) -> str:
-        args, env = version_command(path) if name == 'agent' else ([path, '-version'], None)
-        result = subprocess.run(args, env=env,
+        args, env = (version_command(path) if name == 'agent'
+                     else ([path, *(['-nostdin'] if name == 'ffmpeg' else []), '-version'], None))
+        result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=20, check=True)
         return result.stdout.splitlines()[0]
 
