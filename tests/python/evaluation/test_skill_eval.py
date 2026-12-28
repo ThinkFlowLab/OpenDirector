@@ -27,6 +27,7 @@ from opendirector.evaluation.skill_eval import (
     _http,
     _load_model_config,
     _match_assets,
+    _materialize_fixtures,
     _prepare_builtins,
     _redact_text,
     _provider_preflight,
@@ -596,6 +597,10 @@ def test_sse_turn_error_ignores_tool_event_errors():
     assert _sse_turn_error(events) == 'Agent 执行失败，请检查后端日志。'
     events.insert(0, {'type': 'end', 'error': 'earlier'})
     assert _sse_turn_error(events) == 'Agent 执行失败，请检查后端日志。'
+    events.append({'type': 'end', 'error': None})
+    assert _sse_turn_error(events) is None
+    events.append({'type': 'error', 'error': 'stream failed'})
+    assert _sse_turn_error(events) == 'stream failed'
 
 
 def test_finalize_record_completion_read_rate_routing_security_and_failures():
@@ -1865,6 +1870,19 @@ def test_finalize_record_keeps_audited_routing_and_flags_invalid_trials():
     assert empty_runtime['trialValid'] is False
     assert empty_runtime['telemetry']['runtimeTrace'] is False
 
+    assigned_only = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'],
+        {'skills': {'selected': [SKILL], 'readTelemetry': 'available', 'reads': []}},
+        [], '{}\n', usage_line, [],
+    )
+    assert assigned_only['selectedSkills'] == [SKILL]
+    assert assigned_only['assignedSkills'] == [SKILL]
+    assert assigned_only['routing']['assigned'] == [SKILL]
+    assert assigned_only['routing']['predicted'] == []
+    assert assigned_only['routing']['precision'] == 0.0
+    assert assigned_only['routing']['recall'] == 0.0
+    assert assigned_only['routing']['correct'] is False
+
     negative_case = {'id': 'neg', 'routing': {'expect': [], 'mustNot': [SKILL]}}
     negative_record = {**base, 'caseId': 'neg', 'caseType': 'negative'}
     prohibited = _finalize_record(
@@ -1956,3 +1974,37 @@ def test_all_fixture_kinds_materialize_through_upload_and_import(tmp_path):
         {key: value for key, value in item.items() if key != 'data'}
         for item in _fixture_specs_for_cases(suite['cases'])
     ]
+
+
+def test_materialize_fixtures_requires_strict_matching_fingerprint(monkeypatch):
+    from opendirector.evaluation import skill_eval as module
+    spec = _fixture_specs_for_cases([{'fixtures': ['characters.md']}])[0]
+    state = {'fingerprint': None}
+
+    def fake_http(method, url, *, payload=None, headers=None, timeout=60.0, deadline=None):
+        return 200, b'{"kind": "text"}', {}
+
+    def fake_http_json(method, url, **kwargs):
+        if method == 'POST':
+            return 200, {'status': 'applied'}
+        return 200, {'assets': [{
+            'id': 'asset-1', 'name': spec['assetName'], 'kind': 'text',
+            'fingerprint': state['fingerprint'],
+        }]}
+
+    monkeypatch.setattr(module, '_http', fake_http)
+    monkeypatch.setattr(module, '_http_json', fake_http_json)
+    for value in (None, '', 'sha256:' + 'A' * 64, 'sha256:' + '0' * 64):
+        state['fingerprint'] = value
+        results, error, ignored, asset_ids = module._materialize_fixtures(
+            'http://worker', 'project', '/api/creation/projects/project', {}, 5.0, [spec],
+        )
+        assert error
+        assert asset_ids == set()
+    state['fingerprint'] = 'sha256:' + spec['sha256']
+    results, error, ignored, asset_ids = module._materialize_fixtures(
+        'http://worker', 'project', '/api/creation/projects/project', {}, 5.0, [spec],
+    )
+    assert error is None
+    assert asset_ids == {'asset-1'}
+    assert results[0]['fingerprint'] == 'sha256:' + spec['sha256']

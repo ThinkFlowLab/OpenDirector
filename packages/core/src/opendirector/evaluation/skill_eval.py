@@ -782,10 +782,13 @@ def _materialize_fixtures(base: str, project_id: str, project_path: str, headers
         if not asset_id:
             return results, f'fixture asset id missing after import: {result["name"]}', ignored, asset_ids
         fingerprint = asset.get('fingerprint')
-        if isinstance(fingerprint, str) and fingerprint:
-            normalized = fingerprint.split(':', 1)[1] if fingerprint.startswith('sha256:') else fingerprint
-            if re.fullmatch(r'[0-9a-f]{64}', normalized) and normalized != result['sha256']:
-                return results, f'fixture fingerprint mismatch for {result["name"]}', ignored, asset_ids
+        normalized = None
+        if isinstance(fingerprint, str):
+            normalized = fingerprint[7:] if fingerprint.startswith('sha256:') else fingerprint
+        if not isinstance(normalized, str) or re.fullmatch(r'[0-9a-f]{64}', normalized) is None:
+            return results, f'fixture fingerprint missing or malformed for {result["name"]}', ignored, asset_ids
+        if normalized != result['sha256']:
+            return results, f'fixture fingerprint mismatch for {result["name"]}', ignored, asset_ids
         result['assetId'] = asset_id
         result['fingerprint'] = fingerprint
         result['assetKind'] = _asset_kind(asset)
@@ -2165,12 +2168,17 @@ def _final_reply(events: list[dict[str, Any]]) -> str | None:
 
 
 def _sse_turn_error(events: list[dict[str, Any]]) -> str | None:
-    for event in reversed(events):
-        if event.get('type') == 'tool':
-            continue
-        error = event.get('error')
-        if error:
-            return str(error)[:500]
+    terminal = None
+    for event in events:
+        if event.get('type') in {'end', 'error'}:
+            terminal = event
+    if terminal is None:
+        return None
+    error = terminal.get('error')
+    if error:
+        return str(error)[:500]
+    if terminal.get('type') == 'error':
+        return str(terminal.get('message') or terminal.get('detail') or 'error')[:500]
     return None
 
 
@@ -2194,12 +2202,14 @@ def _finalize_record(record: dict[str, Any], case: dict[str, Any], case_type: st
         selected = []
     selected = [item for item in selected if isinstance(item, str)]
     assigned_skills = [skill] if case_type == 'positive' and condition != 'none' else []
+    assigned_set = set(assigned_skills)
     read_telemetry = skills_section.get('readTelemetry')
     read_telemetry = read_telemetry if isinstance(read_telemetry, str) else 'unavailable'
     routing_spec = case['routing']
     expected = list(routing_spec.get('expect', []))
     must_not = list(routing_spec.get('mustNot', []))
-    predicted = list(dict.fromkeys([*selected, *read_names]))
+    audited_selection = [name for name in selected if name not in assigned_set]
+    predicted = list(dict.fromkeys([*audited_selection, *read_names]))
     prediction_source = 'audit' if audit_available else 'unavailable'
     true_positive = len(set(predicted) & set(expected))
     precision = round(true_positive / len(predicted), 4) if predicted else (1.0 if not expected else 0.0)
