@@ -53,9 +53,6 @@ import subprocess
 import sys
 
 args = sys.argv[1:]
-# Emulate Windows FFmpeg/ffprobe checking an inherited stdin pipe: a background
-# child that inherits an open, watched control pipe blocks unless the caller
-# supplied -nostdin (ffmpeg only).
 if not ({is_ffmpeg!r} and "-nostdin" in args):
     os.read(0, 1)
 raise SystemExit(subprocess.call([{real!r}, *args]))
