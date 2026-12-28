@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
+import { attachPageDiagnostics, withFailureDiagnostics } from "../support/pageDiagnostics.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
@@ -27,12 +28,29 @@ async function createProject(name) {
   return id;
 }
 
+async function delayOpenCanvas(page, delayMs) {
+  await page.addInitScript((delay) => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const input = args[0];
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/open-canvas")) {
+        window.__openCanvasDelayCount = (window.__openCanvasDelayCount ?? 0) + 1;
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+      return originalFetch(...args);
+    };
+  }, delayMs);
+}
+
 async function checkLateRelease(locale) {
   const id = await createProject(`Late release ${locale}`);
   const path = `/api/creation/projects/${id}`;
   const url = `${base}/projects/${id}`;
   const owner = await browser.newPage({ locale });
   const page = await browser.newPage({ locale });
+  const ownerDiagnostics = await attachPageDiagnostics(owner);
+  const previewDiagnostics = await attachPageDiagnostics(page);
   const mode = async session => (await api(path + "/edit-session", "GET", undefined,
     { "X-OpenDirector-Session": session })).mode;
   const session = tab => tab.evaluate(() => sessionStorage.getItem("opendirector.session.v1"));
@@ -43,30 +61,39 @@ async function checkLateRelease(locale) {
     if (request.url().endsWith(path + "/edit-session/claim-if-free")) claims.push(request.url());
   });
   try {
-    await owner.goto(url);
-    await owner.locator('[data-edit-mode="edit"]').waitFor();
+    await withFailureDiagnostics(ownerDiagnostics, `owner initial load (${locale})`, async () => {
+      await owner.goto(url);
+      await owner.locator('[data-edit-mode="edit"]').waitFor();
+    });
     const original = await session(owner);
     await page.bringToFront();
-    const subscribed = page.waitForResponse(response => response.url().includes(path + "/subscribe?"));
-    await page.goto(url);
-    await subscribed;
-    await page.locator('[data-edit-mode="preview"] .cw-edit-request').waitFor();
+    await withFailureDiagnostics(previewDiagnostics, `preview initial load (${locale})`, async () => {
+      const subscribed = page.waitForResponse(response => response.url().includes(path + "/subscribe?"));
+      subscribed.catch(() => {});
+      await page.goto(url);
+      await subscribed;
+      await page.locator('[data-edit-mode="preview"] .cw-edit-request').waitFor();
+    });
     assert.equal(await mode(original), "edit");
     assert.equal(await mode(await session(page)), "preview");
 
-    await owner.route("**/open-canvas", async route => {
-      await owner.waitForTimeout(300);
-      await route.continue();
-    }, { times: 1 });
-    const reopened = owner.waitForResponse(response => response.url().endsWith(path + "/open-canvas"));
-    await owner.reload();
-    assert.equal((await (await reopened).json()).editing.mode, "edit");
-    await owner.locator('[data-edit-mode="edit"]').waitFor();
+    await withFailureDiagnostics(ownerDiagnostics, `owner reload (${locale})`, async () => {
+      await delayOpenCanvas(owner, 300);
+      const reopened = owner.waitForResponse(response => response.url().endsWith(path + "/open-canvas"));
+      reopened.catch(() => {});
+      await owner.reload();
+      const response = await reopened;
+      assert.equal((await response.json()).editing.mode, "edit");
+      await owner.locator('[data-edit-mode="edit"]').waitFor();
+      assert.equal(await owner.evaluate(() => window.__openCanvasDelayCount), 1);
+    });
     assert.equal(await mode(await session(page)), "preview");
     assert.deepEqual(claims, []);
 
-    await owner.goto("about:blank");
-    await page.locator('[data-edit-mode="edit"]').waitFor({ timeout: 15000 });
+    await withFailureDiagnostics(previewDiagnostics, `preview takeover (${locale})`, async () => {
+      await owner.goto("about:blank");
+      await page.locator('[data-edit-mode="edit"]').waitFor({ timeout: 15000 });
+    });
     assert.equal(claims.length, 1);
     assert.equal(await mode(original), "preview");
     assert.equal(await mode(await session(page)), "edit");
@@ -79,14 +106,18 @@ async function checkLateRelease(locale) {
     assert.equal(receipt.status(), 200);
     const partition = receipt.request().headers()["x-opendirector-client-partition"];
     assert.ok(partition);
-    await page.reload();
-    await page.locator('[data-edit-mode="edit"]').waitFor();
-    await page.locator(composer).filter({ hasText: draft }).click();
-    assert.equal(await page.locator("dialog.cw-welcome, .cw-edit-request").count(), 0);
+    await withFailureDiagnostics(previewDiagnostics, `preview draft reload (${locale})`, async () => {
+      await page.reload();
+      await page.locator('[data-edit-mode="edit"]').waitFor();
+      await page.locator(composer).filter({ hasText: draft }).click();
+      assert.equal(await page.locator("dialog.cw-welcome, .cw-edit-request").count(), 0);
+    });
     assert.equal((await api(path + "/assistant", "GET", undefined,
       { "X-OpenDirector-Client-Partition": partition })).draft, draft);
     assert.deepEqual(forced, []);
   } finally {
+    await ownerDiagnostics.dispose();
+    await previewDiagnostics.dispose();
     await owner.close();
     await page.close();
   }

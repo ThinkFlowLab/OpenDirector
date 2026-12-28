@@ -1,12 +1,15 @@
 # 本地 H3 运行时
 
-Windows 上的 MiniMax H3 Lite 与三个图片模型共享官方 ComfyUI 0.49.0 NVIDIA 便携包。
-包内含 Python 3.13 和 PyTorch 2.14.1+cu130，桌面应用无需系统 Git、Python 或 pip。
+Windows 上的 MiniMax H3 Lite 与三个图片模型按宿主机架构共享官方 ComfyUI 0.49.0 NVIDIA 便携包：
+x64 使用 `ComfyUI_windows_portable_nvidia.7z`（内含 Python 3.13 和 PyTorch 2.14.1+cu130），
+ARM64 使用 `ComfyUI_windows_portable_nvidia_arm64.7z`（内含 Python 3.14 和 PyTorch 2.16.0.dev20261026+cu134），
+桌面应用均无需系统 Git、Python 或 pip。
 
 共享引擎位于本地推理根目录下的 `engines/comfyui-nvidia-{version}-{sha}`，
 其中 `sha` 为便携包 SHA-256 摘要的前 12 位。跨进程文件锁
 `engines/.comfyui-portable-{version}.lock` 保护安装和校验，下载权重前释放。
-已有独立运行时继续使用原目录。
+x64 既有独立运行时继续使用原目录；Windows ARM64 保留既有独立 x64 目录文件不动，
+统一选用架构对应的共享引擎并复用可用权重。
 
 每个配方都有独立的进程、端口、`state.json`、`runtime.json`、输入输出、用户配置和日志。
 
@@ -34,8 +37,8 @@ Windows 上的 MiniMax H3 Lite 与三个图片模型共享官方 ComfyUI 0.49.0 
 
 | 组件 | 来源 | 大小 |
 | --- | --- | --- |
-| ComfyUI NVIDIA 便携包 | GitHub Releases 或 gh-proxy.com | 下载约 2.06 GB，解压后约 4.6 GB |
-| 本地 C++ 运行库 | PyPI 上固定的 `msvc-runtime 14.51.36231`，校验大小和 SHA-256，仅提取三个 DLL 到内嵌 Python 目录 | 下载约 2 MB |
+| ComfyUI NVIDIA 便携包 | GitHub Releases 或 gh-proxy.com | 下载约 2.06 GB、解压约 4.6 GB（x64），或下载约 1.90 GB、解压约 4.1 GB（ARM64） |
+| 本地 C++ 运行库 | PyPI 上固定的 `msvc-runtime 14.51.36231`（x64 用 `cp313-win_amd64`，ARM64 用 `cp314-win_arm64`），校验大小和 SHA-256，x64 提取三个 DLL 到内嵌 Python 目录，ARM64 额外提取 PyTorch 所需的 OpenMP 运行库 `vcomp140.dll` | 下载约 2 MB（x64）或约 3.6 MB（ARM64） |
 | 扩散模型 `minimax_h3_fl2va_pruned_w6a8` | ModelScope `Comfy-Org/minimax-H3` | 15.98 GB |
 | 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq` | ModelScope | 15.69 GB |
 | 视频 VAE `minimax_h3_video_vae_int8_convrot` | ModelScope | 2.81 GB |
@@ -68,7 +71,7 @@ ModelScope 的真实 Range 下载速度，选择更快的可用来源。传输�
 
 ## H3 Lite 环境要求
 
-- Windows x64 和 NVIDIA 显卡。硬件检查要求至少 8 GiB 显存、30 GiB 内存和
+- Windows x64 或 Windows ARM64 和 NVIDIA 显卡。硬件检查要求至少 8 GiB 显存、30 GiB 内存和
   580 或更高版本的 NVIDIA 驱动，推荐 16 GiB 显存与 64 GiB 内存。
   CUDA 运行库随 PyTorch 提供。
 - 全新安装 `t2v`、`i2v` 和 `flf2v` 需约 46.5 GiB 可用空间（权重 34.5 GiB，
@@ -122,7 +125,9 @@ H3 专属命令行和 HTTP 路由已移除。请使用 OpenDirector API，以下
 MOSS 支持用 `?accelerated=true` 将加速适配器计入计划。
 
 托管的 ComfyUI 服务只监听回环地址。客户端调用受保护的接口时会自动携带每次启动时
-写入 `runtime.json` 的 `X-OpenDirector-Token`。健康检查无需该令牌。
+写入 `runtime.json` 的 `X-OpenDirector-Token`。当 `runtime.json` 由共享该目录的
+另一部署持有时，启动认证令牌写入当前引擎目录下的 `.runtime-<hash>.json` 记录文件。
+健康检查无需该令牌。
 
 ## 设置界面与能力
 

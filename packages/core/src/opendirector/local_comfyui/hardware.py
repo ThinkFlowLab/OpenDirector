@@ -198,7 +198,7 @@ def runtime_space(root: Path, runtime_ready: bool, runtime_dir: Path | None = No
                 'remainingDownloadBytes': 0, 'reserveBytes': 0, 'longTermBytes': occupied}
     package_cached = 0
     remaining_download = 0
-    for item in catalog.RUNTIME_ARTIFACTS:
+    for item in catalog.runtime_artifacts():
         target = runtime_dir / item.filename
         if modelscope.verify(target, item.size, item.sha256, cancel=cancel):
             cached = item.size
@@ -282,23 +282,41 @@ def artifact_space_plan(root: Path, models: Path, selected: Iterable[catalog.Art
         'cachedBytes': 0,
         'deficitBytes': 0,
     } for path, free, runtime_needed, weights_remaining in requirements]
-    root_index = next((index for index, (path, *_rest) in enumerate(requirements) if path == runtime_root), 0)
-    models_index = next((index for index, (path, *_rest) in enumerate(requirements) if path == models),
-                        root_index)
+    volume_paths = [path for path, *_rest in requirements]
+    runtime_index = next((index for index, path in enumerate(volume_paths) if path == runtime_root), 0)
+    models_index = next((index for index, path in enumerate(volume_paths) if path == models), runtime_index)
+
+    def volume_index(target: Path) -> int:
+        resolved = target.resolve()
+        matched = next((index for index, path in enumerate(volume_paths) if _same_volume(resolved, path)), None)
+        if matched is not None:
+            return matched
+        volume_paths.append(resolved)
+        volumes.append({
+            'volume': volume_label(resolved),
+            'freeBytes': local_hardware.disk_free_bytes(resolved),
+            'newDownloadBytes': 0,
+            'longTermBytes': 0,
+            'installPeakBytes': 0,
+            'cachedBytes': 0,
+            'deficitBytes': 0,
+        })
+        return len(volumes) - 1
+
     for item in selected_files:
         row = usage[item.path]
-        index = models_index if row['location'] == 'models' else root_index
+        index = models_index if row['location'] == 'models' else volume_index(Path(row['path']))
         volumes[index]['cachedBytes'] += int(row['cached'])
         volumes[index]['newDownloadBytes'] += int(row['remaining'])
     if has_selection:
-        volumes[root_index]['newDownloadBytes'] += int(runtime['remainingDownloadBytes'])
+        volumes[runtime_index]['newDownloadBytes'] += int(runtime['remainingDownloadBytes'])
     if retained_files:
         for item in retained_files:
             row = usage[item.path]
-            index = models_index if row['location'] == 'models' else root_index
+            index = models_index if row['location'] == 'models' else volume_index(Path(row['path']))
             volumes[index]['longTermBytes'] += item.size
-        volumes[root_index]['cachedBytes'] += runtime_cached
-        volumes[root_index]['longTermBytes'] += int(runtime['longTermBytes'])
+        volumes[runtime_index]['cachedBytes'] += runtime_cached
+        volumes[runtime_index]['longTermBytes'] += int(runtime['longTermBytes'])
     for row in volumes:
         row['deficitBytes'] = max(0, row['installPeakBytes'] - row['freeBytes'])
     totals = {
