@@ -37,7 +37,7 @@ WARM_CONCURRENCY = 2
 WARM_ATTEMPTS = 64
 HISTORY_INDEX_NAME = '.opendirector-history-index.jsonl'
 HISTORY_INDEX_FORMAT = 'opendirector-history-index'
-HISTORY_INDEX_VERSION = 2
+HISTORY_INDEX_VERSION = 3
 HISTORY_INDEX_MAX_BYTES = 16 * 1024 * 1024
 HISTORY_INDEX_CACHE_ENTRIES = 16
 HISTORY_SIGNATURE_ENTRIES = 16
@@ -46,7 +46,7 @@ EVENT_SOURCES = {'ui', 'agent', 'background', 'external'}
 HISTORY_INDEX_LINE_FIELDS = {'format', 'version', 'projectId', 'name', 'head', 'entry', 'historical', 'pins', 'checksum'}
 HISTORY_ENTRY_FIELDS = {
     'commandId', 'previousHead', 'cursor', 'commandType', 'source', 'targetCommandId',
-    'visible', 'undoAssets', 'signature', 'content',
+    'visible', 'undoAssets', 'mediaBindings', 'signature', 'content',
 }
 
 
@@ -65,6 +65,20 @@ def _canonical_uuid(value):
     return parsed
 
 
+def _parse_media_bindings(raw_bindings):
+    if not isinstance(raw_bindings, list):
+        raise ValueError('Invalid mediaBindings')
+    parsed = []
+    for entry in raw_bindings:
+        if not isinstance(entry, list) or len(entry) != 3:
+            raise ValueError('Invalid mediaBinding row')
+        item_id = _canonical_uuid(entry[0])
+        spec_id = None if entry[1] is None else _canonical_uuid(entry[1])
+        asset_id = None if entry[2] is None else _canonical_uuid(entry[2])
+        parsed.append((item_id, spec_id, asset_id))
+    return tuple(parsed)
+
+
 def _history_index_entry(record, prior_snapshot, signature, content):
     target = getattr(record.command.payload, 'targetCommandId', None)
     return {
@@ -76,6 +90,10 @@ def _history_index_entry(record, prior_snapshot, signature, content):
         'targetCommandId': str(target) if target is not None else None,
         'visible': record.history_entry() is not None,
         'undoAssets': [str(asset_id) for asset_id in undo_asset_ids(record.command, record.snapshot, prior_snapshot)],
+        'mediaBindings': [
+            [str(item_id), str(spec_id) if spec_id is not None else None, str(asset_id) if asset_id is not None else None]
+            for item_id, spec_id, asset_id in HistoryFact._media_bindings(record)
+        ],
         'signature': list(signature),
         'content': content,
     }
@@ -294,7 +312,7 @@ class CommitLog:
                 self._history_facts_cache.popitem(last=False)
         return fact
 
-    def _record(self, path, head, *, commits=None, history_scan=False, facts_only=False):
+    def _record(self, path, head, *, commits=None, history_scan=False, facts_only=False, cache_record=True):
         file = child(commits if commits is not None else directory(child(path, 'commits')), f'{head}.json')
         try:
             if facts_only:
@@ -347,7 +365,7 @@ class CommitLog:
             fact = self._remember_history_fact(file, signature, record)
             if facts_only:
                 return fact
-            if before[2] <= 8 * 1024 * 1024:
+            if cache_record and before[2] <= 8 * 1024 * 1024:
                 with self._cache_lock:
                     # Another reader (a warm or a caught-up changes() poll) may
                     # have installed this record while we parsed it; replacing
@@ -501,6 +519,130 @@ class CommitLog:
             self._history_collector.signatures = previous
         return records, signatures
 
+    def _rebuild_history_index_streaming(self, path, manifest):
+        """Validate the commit chain and build the sidecar holding at most two snapshots in RAM."""
+        commits = directory(child(path, 'commits'))
+        chain = []
+        seen = set()
+        cursor_head = manifest.head
+        last_yield = time.perf_counter()
+        while cursor_head is not None:
+            if cursor_head in seen:
+                raise ProjectError('工程提交历史存在循环，原文件已保留。', 409, code='storage_unavailable')
+            seen.add(cursor_head)
+            file = child(commits, f'{cursor_head}.json')
+            try:
+                before = _file_signature(file)
+                raw = file.read_bytes()
+                if _file_signature(file) != before:
+                    raise ProjectError('工程提交记录缺失或损坏，已阻止自动覆盖。', 409, code='storage_unavailable')
+                header = json.loads(raw.decode('utf-8'))
+            except (OSError, UnicodeDecodeError, ValueError, TypeError):
+                raise ProjectError('工程提交记录缺失或损坏，已阻止自动覆盖。', 409, code='storage_unavailable') from None
+            content = sha256(raw).digest()
+            raw_cmd = header.get('command') if isinstance(header, dict) else None
+            raw_cmd_id = raw_cmd.get('commandId') if isinstance(raw_cmd, dict) else None
+            raw_prev = header.get('previousHead') if isinstance(header, dict) else None
+            try:
+                parsed_cmd_id = _canonical_uuid(raw_cmd_id)
+                parsed_prev = None if raw_prev is None else _canonical_uuid(raw_prev)
+            except (ValueError, TypeError):
+                raise ProjectError('工程提交记录缺失或损坏，已阻止自动覆盖。', 409, code='storage_unavailable') from None
+            if parsed_cmd_id != cursor_head:
+                raise ProjectError('工程提交身份不一致，原文件已保留。', 409, code='storage_unavailable')
+            chain.append((cursor_head, before, content))
+            cursor_head = parsed_prev
+            now = time.perf_counter()
+            if now - last_yield >= 0.025:
+                time.sleep(0.001)
+                last_yield = time.perf_counter()
+        if not chain:
+            raise ProjectError('工程提交历史与清单不一致，原文件已保留。', 409, code='storage_unavailable')
+
+        lines = []
+        entries = []
+        raw_entries = []
+        command_ids = set()
+        historical = set()
+        pins = {}
+        prior_historical = set()
+        prior_pins = {}
+        prior_snapshot = None
+        prior_id = None
+        prior_cursor = None
+        head_record = None
+        last_yield = time.perf_counter()
+
+        for cid, expected_sig, expected_content in reversed(chain):
+            is_head = cid == manifest.head
+            file = child(commits, f'{cid}.json')
+            record = self._record(path, cid, commits=commits, history_scan=True, cache_record=is_head)
+            current_sig = _file_signature(file)
+            if current_sig != expected_sig:
+                raise ProjectError('工程提交记录缺失或损坏，已阻止自动覆盖。', 409, code='storage_unavailable')
+            fact = HistoryFact.from_record(record, index_media=True)
+            if fact.command_id != cid or fact.project_id != manifest.id:
+                raise ProjectError('工程提交身份不一致，原文件已保留。', 409, code='storage_unavailable')
+            if prior_id is None:
+                if fact.previous_head is not None or fact.command_type != 'project.create' or fact.cursor != 1:
+                    raise ProjectError('工程提交历史与清单不一致，原文件已保留。', 409, code='storage_unavailable')
+            else:
+                if fact.previous_head != prior_id or fact.cursor != prior_cursor + bool(fact.event_source):
+                    raise ProjectError('工程变更游标不连续，原文件已保留。', 409, code='storage_unavailable')
+            entry = _history_index_entry(record, prior_snapshot, expected_sig, expected_content.hex())
+            contributions, new_pins = snapshot_history_contributions(record.snapshot)
+            changed, added_pins = _history_index_delta(contributions, new_pins, prior_historical, prior_pins)
+            lines.append(_history_index_line(
+                record.snapshot.project.id, record.snapshot.project.name, record.command.commandId,
+                entry, changed, added_pins,
+            ))
+            target = getattr(record.command.payload, 'targetCommandId', None)
+            entries.append(HistoryIndexEntry(
+                record.command.commandId, record.previousHead, record.snapshot.eventCursor,
+                record.command.type, record.event.source if record.event is not None else None,
+                target, record.history_entry() is not None,
+                tuple(UUID(item) for item in entry['undoAssets']),
+                fact.media_bindings,
+            ))
+            raw_entries.append(entry)
+            command_ids.add(record.command.commandId)
+            historical.update(contributions)
+            for asset_key, ref_values in new_pins.items():
+                pins.setdefault(asset_key, set()).update(ref_values)
+            prior_historical = set(contributions)
+            prior_pins = {asset_key: set(ref_values) for asset_key, ref_values in new_pins.items()}
+            prior_snapshot = record.snapshot
+            prior_id = cid
+            prior_cursor = fact.cursor
+            if is_head:
+                head_record = record
+            now = time.perf_counter()
+            if now - last_yield >= 0.025:
+                time.sleep(0.001)
+                last_yield = time.perf_counter()
+
+        if head_record is None or head_record.snapshot.project.name != manifest.name:
+            raise ProjectError('工程提交历史与清单不一致，原文件已保留。', 409, code='storage_unavailable')
+        self._mark_validated(path, head_record.command.commandId)
+        try:
+            with self._publication_lock(manifest.id), self._index_lock:
+                current = Manifest.model_validate(read_json(child(path, 'project.json')))
+                if (current.id != manifest.id or current.name != manifest.name
+                        or current.head != head_record.command.commandId):
+                    return
+                if not _write_history_index_file(path, lines):
+                    return
+                key = self._history_index_cache_key(path)
+            checksum = lines[-1]['checksum']
+            self._store_history_index_cache(key, HistoryIndex(
+                manifest.id, manifest.name, head_record.command.commandId,
+                frozenset(historical), {asset_key: frozenset(ref_values) for asset_key, ref_values in pins.items()},
+                tuple(reversed(entries)), tuple(reversed(raw_entries)), frozenset(command_ids),
+                checksum, (checksum, time.monotonic_ns()),
+            ))
+        except (OSError, ProjectError, ValueError, TypeError):
+            return
+
     def _warm(self, path, manifest, key, event):
         validated = False
         try:
@@ -509,8 +651,7 @@ class CommitLog:
                 self._mark_validated(path, manifest.head)
                 validated = True
             else:
-                records, signatures = self._history_with_signatures(path, manifest)
-                self._rebuild_history_index(path, records, signatures)
+                self._rebuild_history_index_streaming(path, manifest)
                 validated = True
         except BaseException:
             # Reads stay correct: every path that needs the chain replays it
@@ -631,8 +772,10 @@ class CommitLog:
                 undo_assets = tuple(_canonical_uuid(asset) for asset in raw_undo)
                 if len(set(undo_assets)) != len(undo_assets):
                     return None
+                media_bindings = _parse_media_bindings(raw_item['mediaBindings'])
                 entry = HistoryIndexEntry(
                     command_id, previous_head, cursor, command_type, source, target, visible, undo_assets,
+                    media_bindings,
                 )
                 if previous_entry is None:
                     if previous_head is not None or command_type != 'project.create' or cursor != 1:
@@ -785,6 +928,7 @@ class CommitLog:
                     record.command.type, record.event.source if record.event is not None else None,
                     target, record.history_entry() is not None,
                     tuple(UUID(item) for item in entry['undoAssets']),
+                    _parse_media_bindings(entry['mediaBindings']),
                 ))
                 raw_entries.append(entry)
                 command_ids.add(record.command.commandId)
@@ -851,6 +995,7 @@ class CommitLog:
                         record.event.source if record.event is not None else None, target,
                         record.history_entry() is not None,
                         tuple(UUID(item) for item in entry['undoAssets']),
+                        _parse_media_bindings(entry['mediaBindings']),
                     ),), (entry,), frozenset((record.command.commandId,)), line['checksum'],
                     (line['checksum'], time.monotonic_ns()),
                 ))
@@ -915,6 +1060,7 @@ class CommitLog:
                 record.command.type, record.event.source if record.event is not None else None,
                 target, record.history_entry() is not None,
                 tuple(UUID(item) for item in entry['undoAssets']),
+                _parse_media_bindings(entry['mediaBindings']),
             )
             historical = set(prior.historical) | set(contributions)
             pins = {asset: set(refs) for asset, refs in prior.pins.items()}
@@ -1209,14 +1355,47 @@ class CommitLog:
         # releasing the global lock so large history reads do not block saves.
         return tuple(record.model_copy(deep=True) for record in records)
 
+    @staticmethod
+    def _history_facts_from_index(index: HistoryIndex):
+        return tuple(
+            HistoryFact(
+                entry.command_id, entry.previous_head, index.project_id, index.name,
+                entry.cursor, entry.command_type, entry.source, entry.target_command_id,
+                entry.visible, entry.media_bindings,
+            )
+            for entry in index.entries
+        )
+
+    def _read_history_facts_coalesced(self, path, manifest):
+        key = (str(path), str(manifest.head))
+        leader = False
+        with self._warm_lock:
+            inflight = self._facts_inflight.get(key)
+            if inflight is None:
+                inflight = threading.Event()
+                self._facts_inflight[key] = inflight
+                leader = True
+        if not leader:
+            inflight.wait(30)
+        try:
+            return tuple(self._history_facts(path, manifest))
+        finally:
+            if leader:
+                with self._warm_lock:
+                    if self._facts_inflight.get(key) is inflight:
+                        self._facts_inflight.pop(key, None)
+                inflight.set()
+
     def snapshot_with_history_facts(self, project_id):
         """Read the shared head and its compact history from one validated chain."""
         path, manifest = self._published_manifest(project_id)
         while True:
             try:
                 self._await_warm(project_id, manifest.head)
-                head = self._record(path, manifest.head)
-                records = self._history_facts(path, manifest)
+                head, _, index = self._current_record_detail(None, project_id, path, manifest, want_index=True)
+                if index is not None:
+                    return head.snapshot, self._history_facts_from_index(index), path
+                records = self._read_history_facts_coalesced(path, manifest)
                 break
             except (OSError, ProjectError):
                 current = self._published_manifest(project_id)
@@ -1244,6 +1423,29 @@ class CommitLog:
         return self.receipt_any(project_id, (command_id,))
 
     def receipt_any(self, project_id, command_ids):
+        path, manifest = self._published_manifest(project_id)
+        while True:
+            try:
+                self._await_warm(project_id, manifest.head)
+                head, _, index = self._current_record_detail(None, project_id, path, manifest, want_index=True)
+                if index is not None:
+                    for command_id in command_ids:
+                        try:
+                            parsed = command_id if isinstance(command_id, UUID) else UUID(str(command_id))
+                        except (ValueError, TypeError):
+                            continue
+                        if parsed in index.command_ids:
+                            record = head if head.command.commandId == parsed else self._record(path, parsed)
+                            return record.receipt.model_copy(deep=True)
+                    raise ProjectError('没有该命令的已提交回执。', 404, code='missing_receipt')
+                break
+            except (OSError, ProjectError) as error:
+                if isinstance(error, ProjectError) and error.code == 'missing_receipt':
+                    raise
+                current = self._published_manifest(project_id)
+                if current == (path, manifest):
+                    raise
+                path, manifest = current
         by_id = {str(record.command.commandId): record.receipt for record in self.records(project_id)}
         for command_id in command_ids:
             found = by_id.get(str(command_id))
@@ -1259,12 +1461,38 @@ class CommitLog:
         # chain while the lock is held.
         self._await_current_warm(project_id)
         path, manifest = self._published_manifest(project_id)
-        head, validated = self._current_record(None, project_id, path, manifest)
-        cursor = head.snapshot.eventCursor
-        if after > cursor:
-            raise ProjectError('变更游标超出当前工程，请重新读取快照。', 409)
-        if after == cursor and validated:
-            return dict(events=[], nextCursor=after, currentCursor=cursor, hasMore=False)
+        while True:
+            try:
+                head, validated, index = self._current_record_detail(None, project_id, path, manifest, want_index=True)
+                cursor = head.snapshot.eventCursor
+                if after > cursor:
+                    raise ProjectError('变更游标超出当前工程，请重新读取快照。', 409)
+                if after == cursor and (validated or index is not None):
+                    return dict(events=[], nextCursor=after, currentCursor=cursor, hasMore=False)
+                if index is not None:
+                    matching = [
+                        entry for entry in reversed(index.entries)
+                        if entry.source is not None and entry.cursor > after
+                    ][:limit]
+                    events = []
+                    for entry in matching:
+                        record = head if entry.command_id == head.command.commandId else self._record(path, entry.command_id)
+                        if record.event is not None:
+                            events.append(record.event.model_copy(deep=True))
+                    return dict(
+                        events=events,
+                        nextCursor=events[-1].cursor if events else after,
+                        currentCursor=cursor,
+                        hasMore=bool(events and events[-1].cursor < cursor),
+                    )
+                break
+            except (OSError, ProjectError) as error:
+                if isinstance(error, ProjectError) and error.status == 409 and error.code != 'storage_unavailable':
+                    raise
+                current = self._published_manifest(project_id)
+                if current == (path, manifest):
+                    raise
+                path, manifest = current
         records = self._read_history(project_id, path, manifest)
         cursor = records[0].snapshot.eventCursor
         if after > cursor:

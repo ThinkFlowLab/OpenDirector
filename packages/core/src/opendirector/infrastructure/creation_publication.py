@@ -86,6 +86,23 @@ class CommitPublication:
     def replay(self, command):
         """Resolve an already committed command before reading upload handles."""
         self._await_current_warm(command.projectId)
+        path, manifest = self._published_manifest(command.projectId)
+        while True:
+            try:
+                head, _, index = self._current_record_detail(None, command.projectId, path, manifest, want_index=True)
+                if index is not None:
+                    if command.commandId not in index.command_ids:
+                        return None
+                    record = head if head.command.commandId == command.commandId else self._record(path, command.commandId)
+                    return self._replay((record,), command)
+                break
+            except (OSError, ProjectError) as error:
+                if isinstance(error, ProjectError) and error.code == 'command_conflict':
+                    raise
+                current = self._published_manifest(command.projectId)
+                if current == (path, manifest):
+                    raise
+                path, manifest = current
         return self._replay(self.records(command.projectId), command)
 
     def commit(self, command: Command,

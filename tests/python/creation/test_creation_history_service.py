@@ -451,6 +451,79 @@ def test_history_sidecar_serves_cold_reads_without_replaying_history(project, mo
     assert parsed == [1]
 
 
+def test_history_sidecar_serves_cold_version_counts_changes_replay_and_receipts(project, monkeypatch):
+    import json
+    from opendirector.application.creation.creation_canvas import asset_ref
+    from opendirector.domain.projects import ProjectError
+    from opendirector.infrastructure.creation_commit_log import CommitRecord, HISTORY_INDEX_NAME
+
+    store, pid, session = project
+    item, first = text_material(project)
+    assert send(store, pid, 'asset.writeText', session=session, name='second.md', text='second').status == 'applied'
+    second = store.snapshot(pid).assets[-1]
+    materialized = send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', item)],
+                        itemId=item.id, asset=asset_ref(second))
+    assert materialized.status == 'applied'
+    for x in range(1, 5):
+        item = next(row for row in store.snapshot(pid).canvasItems if row.id == item.id)
+        assert send(store, pid, 'canvas.move', session=session, versions=[ver('canvas_item', item)],
+                    items=[dict(itemId=item.id, position=dict(x=x, y=0))]).status == 'applied'
+
+    service = CreationHistory(store)
+    expected_counts = service.version_counts(pid)
+    expected_versions = service.node_versions(pid, item.id)
+    head_cursor = store.snapshot(pid).eventCursor
+    expected_delta = store.changes(pid, after=head_cursor - 1)
+    assert expected_counts['counts'][str(item.id)] == 2
+    assert len(expected_delta['events']) == 1
+
+    cold = CreationProjects(LocalProjects(store.local.repository))
+    monkeypatch.setattr(cold, '_history', lambda *args: pytest.fail('cold sidecar read replayed full history'))
+    monkeypatch.setattr(cold, '_history_facts', lambda *args: pytest.fail('cold sidecar read scanned history facts'))
+    parsed = []
+    original_parse = CommitRecord.model_validate_json
+    monkeypatch.setattr(CommitRecord, 'model_validate_json',
+                        lambda raw, **kwargs: (parsed.append(1), original_parse(raw, **kwargs))[1])
+
+    cold_service = CreationHistory(cold)
+    assert cold_service.version_counts(pid) == expected_counts
+    assert cold_service.node_versions(pid, item.id) == expected_versions
+    assert cold.changes(pid, after=head_cursor - 1) == expected_delta
+
+    # Replay check for an unseen commandId and missing receipt must not decode ancestors.
+    unseen_cmd = parse_command(dict(
+        commandId=uuid4(), projectId=pid, type='asset.writeText', payload=dict(name='new.md', text='new'),
+    ))
+    assert cold.replay(unseen_cmd) is None
+    with pytest.raises(ProjectError) as missing:
+        cold.receipt(pid, uuid4())
+    assert missing.value.code == 'missing_receipt'
+    assert parsed == [1]  # Only the head commit was decoded across all 5 cold operations.
+
+    # Looking up an ancestor receipt or replay decodes only that single commit file.
+    assert cold.receipt(pid, materialized.commandId) == materialized
+    assert parsed == [1, 1]
+
+    # Upgrading an older v2 sidecar via streaming warm keeps record cache bounded (no full-chain caching).
+    index_path = project_dir(store, pid) / HISTORY_INDEX_NAME
+    v2_lines = []
+    for line in index_path.read_text().splitlines():
+        row = json.loads(line)
+        row['version'] = 2
+        row['entry'].pop('mediaBindings', None)
+        v2_lines.append(json.dumps(row, ensure_ascii=False))
+    index_path.write_text('\n'.join(v2_lines) + '\n')
+
+    restarted_store = CreationProjects(LocalProjects(store.local.repository))
+    path, manifest = restarted_store._published_manifest(pid)
+    restarted_store._rebuild_history_index_streaming(path, manifest)
+    assert len(restarted_store._records_cache) <= 1
+    upgraded_last = json.loads(index_path.read_text().splitlines()[-1])
+    assert upgraded_last['version'] == 3
+    assert 'mediaBindings' in upgraded_last['entry']
+    assert CreationHistory(restarted_store).version_counts(pid) == expected_counts
+
+
 def test_history_sidecar_summary_matches_full_replay(project):
     from opendirector.application.creation.creation_canvas import asset_ref
     from opendirector.infrastructure.creation_commit_log import HISTORY_INDEX_NAME
