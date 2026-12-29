@@ -319,6 +319,7 @@ export const generation = {
   "generation.reference.add": "إضافة مرجع",
   "generation.reference.addMusic": "إضافة موسيقى مرجعية",
   "generation.reference.connected": "عقدة مرجعية متصلة",
+  "generation.reference.editBeforeUpload": "اختر «التحرير في هذه النافذة» قبل رفع ملف مرجعي.",
   "generation.reference.upload": "رفع مرجع للعقدة",
   "generation.reference.uploading": "جارٍ رفع المرجع…",
   "generation.reference.dubbingUpload": "دبلجة الفيديو تستخدم أصلًا الفيديو المصدر المتصل ولا تقبل مراجع إضافية. أزل الفيديو الحالي لاستبداله. تأتي الترجمة من صوت الفيديو؛ وتشمل النتيجة ترجمة بلغة الهدف افتراضيًا.",

@@ -104,6 +104,7 @@ export default function HomePage({
         <div className="od-home-language" role="group" aria-label={t("common.language")}>
           <button aria-pressed={locale === "zh-CN"} onClick={() => setLocale("zh-CN")}>{t("common.chinese")}</button>
           <button aria-pressed={locale === "en-US"} onClick={() => setLocale("en-US")}>{t("common.englishShort")}</button>
+          <button aria-pressed={locale === "ar-EG"} onClick={() => setLocale("ar-EG")}>{t("common.arabic")}</button>
         </div>
       </header>
 

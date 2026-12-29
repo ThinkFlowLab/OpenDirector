@@ -518,3 +518,20 @@ test("Muse labels resolve to Arabic values", () => {
   assertArabic(translate("ar-EG", "errors.rules.museEditAudio"));
   assertArabic(translate("ar-EG", "models.service.museReferences"));
 });
+
+test("Home, handoff and terminal keys resolve in Arabic", () => {
+  assert.equal(translate("ar-EG", "home.title"), "الرئيسية");
+  assert.equal(translate("ar-EG", "home.heading"), "ماذا تريد أن تصوّر اليوم؟");
+  assert.equal(translate("ar-EG", "home.create"), "إنشاء");
+  assert.equal(translate("ar-EG", "home.continue"), "متابعة التحرير");
+  assert.equal(translate("ar-EG", "canvas.workspace.handoff.promptNotSaved"), "لم يُحفظ الموجّه");
+  assert.equal(translate("ar-EG", "assistant.reply.terminal"), "أمر الطرفية");
+  assertArabic(translate("ar-EG", "assistant.draft.unapplied"));
+  assertArabic(translate("ar-EG", "generation.reference.editBeforeUpload"));
+});
+
+test("Home interpolated keys and Arabic label resolve in Arabic", () => {
+  assertArabic(translate("ar-EG", "common.arabic"));
+  assertArabic(translate("ar-EG", "home.unreadable", { count: 3 }));
+  assert.match(translate("ar-EG", "home.rename", { name: "مشروع" }), /مشروع/);
+});

@@ -166,6 +166,7 @@ export const assistant = {
     other: "عرض {count} خطوة سابقة", two: "عرض خطوتين سابقتين", few: "عرض {count} خطوات سابقة", zero: "لا خطوات سابقة", many: "عرض {count} خطوةً سابقة"
   },
   "assistant.reply.arguments": "وسائط الاستدعاء",
+  "assistant.reply.terminal": "أمر الطرفية",
   "assistant.reply.result": "النتيجة",
   "assistant.result.editorChanged":
     "تغيّر المشروع أثناء فتح المحرر. تحقق من النتيجة وحاول مرة أخرى.",
@@ -377,6 +378,7 @@ export const assistant = {
   "assistant.error.draft": "تعذّر حفظ المسودة. {detail}",
   "assistant.draft.conflict": "تغيّرت المسودة المحفوظة. قارنها في مربع الكتابة بالمسودة المحلية أدناه.",
   "assistant.draft.olderBackup": "هذه المسودة المحلية نسخة احتياطية أقدم. قد تنقصها تعديلات لاحقة. قارنها بالمسودة المحفوظة في مربع الكتابة.",
+  "assistant.draft.unapplied": "لم يُحفظ هذا النص. انسخه للاحتفاظ به أو عدّل الرسالة لإعادة المحاولة.",
   "assistant.draft.local": "مسودة محلية",
   "assistant.draft.restore": "استخدام التغييرات المحلية",
   "assistant.draft.discard": "تجاهل التغييرات المحلية",
