@@ -95,6 +95,8 @@ class LocalInferenceBackend:
         self.runtime = self.root / self.spec['id']
         self.hf_home, self.cache = huggingface_paths()
         self.state_file = self.root / 'local-models.json'
+        self.revision = 0
+        self.catalog_revision = 0
         self.lock = None
         self.gateway = None
         self.gateway_task = None
@@ -158,6 +160,10 @@ class LocalInferenceBackend:
             value = json.loads(self.state_file.read_text()) if self.state_file.exists() else {'version': 1, 'deployments': []}
             if not isinstance(value, dict) or value.get('version') != 1 or not isinstance(value.get('deployments'), list):
                 raise ValueError()
+            revision = value.get('revision')
+            catalog_revision = value.get('catalogRevision')
+            self.revision = max(0, int(revision)) if revision is not None else 0
+            self.catalog_revision = max(0, int(catalog_revision)) if catalog_revision is not None else 0
             recipes = {item['id']: item for item in self.catalog['models']}
             cache_changed = value.get('cache') != str(self.cache)
             for record in value['deployments']:
@@ -174,8 +180,14 @@ class LocalInferenceBackend:
             self.lock.release()
             raise local_error('local_model_state') from None
 
-    def save(self, deployments):
-        _atomic_json(self.state_file, {'version': 1, 'cache': str(self.cache), 'deployments': deployments})
+    def save(self, deployments, *, revision=None, catalog_revision=None):
+        if revision is not None:
+            self.revision = max(0, int(revision))
+        if catalog_revision is not None:
+            self.catalog_revision = max(0, int(catalog_revision))
+        _atomic_json(self.state_file, {'version': 1, 'cache': str(self.cache),
+                                      'revision': self.revision, 'catalogRevision': self.catalog_revision,
+                                      'deployments': deployments})
 
     def environment(self):
         env = {key: value for key, value in os.environ.items()

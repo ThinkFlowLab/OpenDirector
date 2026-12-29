@@ -244,9 +244,11 @@ def local_model_routes(service: LocalModels, engines: LocalEngines, *images: Com
 
     @router.get('')
     async def status(library: bool = False) -> dict[str, object]:
-        status = {**service.status(), 'catalogRevision': engines.catalog_revision}
-        if library:
-            status.update(await engines.snapshot())
+        detail = await engines.snapshot() if library else {}
+        status = {**service.status(), 'revision': engines.revision,
+                  'catalogRevision': engines.catalog_revision}
+        if detail:
+            status.update(detail)
         return status
 
     @router.post('', status_code=202)

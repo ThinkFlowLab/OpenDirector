@@ -243,6 +243,15 @@ async def release():
     return {'held': False}
 
 
+@app.post('/api/local-model-test/bump-revision')
+async def bump_revision() -> dict[str, int]:
+    service = app.state.local_models
+    service.revision += 1
+    service.catalog_revision += 1
+    service._save()
+    return {'revision': service.revision, 'catalogRevision': service.catalog_revision}
+
+
 @app.post('/api/local-model-test/hold-startup')
 async def hold_startup():
     backend.hold_ready.clear()

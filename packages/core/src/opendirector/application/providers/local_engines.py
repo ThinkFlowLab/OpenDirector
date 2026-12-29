@@ -57,6 +57,7 @@ class LocalAction:
 
 class Engine(Protocol):
     catalog_revision: int
+    revision: int
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None: ...
 
@@ -72,6 +73,10 @@ class Engine(Protocol):
 class LocalEngines:
     def __init__(self, *engines: Engine) -> None:
         self.engines = engines
+
+    @property
+    def revision(self) -> int:
+        return sum(getattr(engine, 'revision', 0) for engine in self.engines)
 
     @property
     def catalog_revision(self) -> int:
@@ -276,6 +281,10 @@ class OmniEngine:
         self.other_platform_recipes = getattr(service.backend, 'other_platform_recipes', ())
 
     @property
+    def revision(self) -> int:
+        return self.service.revision
+
+    @property
     def catalog_revision(self) -> int:
         return self.service.catalog_revision
 
@@ -385,7 +394,6 @@ class ComfyEngine:
     def __init__(self, manager: ComfyUIManager, host: LocalModels) -> None:
         self.manager = manager
         self._bind_logs()
-        self.catalog_revision = 0
         self.device = host.device
         self.configs = host.configs
         self.busy = host.busy
@@ -396,26 +404,31 @@ class ComfyEngine:
         self.failure: str | None = None
         self.lock = asyncio.Lock()
         self._transition: dict[str, object] | None = None
-        self._attempt, self._status_revision = self._load_revision()
+        self._attempt, self._status_revision, self.catalog_revision = self._load_revision()
         self._observed_signature: str | None = None
 
     def _revision_path(self):
         return self.manager.root / 'local-engine-revision.json'
 
-    def _load_revision(self) -> tuple[int, int]:
+    @property
+    def revision(self) -> int:
+        return self._status_revision
+
+    def _load_revision(self) -> tuple[int, int, int]:
         try:
             value = json.loads(self._revision_path().read_text(encoding='utf-8'))
-            return max(0, int(value.get('attempt', 0))), max(0, int(value.get('statusRevision', 0)))
+            return (max(0, int(value.get('attempt', 0))), max(0, int(value.get('statusRevision', 0))),
+                    max(0, int(value.get('catalogRevision', 0))))
         except (OSError, ValueError, TypeError, AttributeError):
-            return 0, 0
+            return 0, 0, 0
 
     def _persist_revision(self) -> None:
         try:
             path = self._revision_path()
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(path.name + '.tmp')
-            temporary.write_text(json.dumps({'attempt': self._attempt, 'statusRevision': self._status_revision}),
-                                  encoding='utf-8')
+            temporary.write_text(json.dumps({'attempt': self._attempt, 'statusRevision': self._status_revision,
+                                             'catalogRevision': self.catalog_revision}), encoding='utf-8')
             temporary.replace(path)
         except (OSError, ValueError, TypeError):
             logger.warning('Unable to persist local engine revision counters', exc_info=True)
@@ -424,6 +437,15 @@ class ComfyEngine:
         self._attempt += 1
         self._status_revision += 1
         self._observed_signature = None
+        self._persist_revision()
+
+    def _advance_status_revision(self) -> None:
+        self._status_revision += 1
+        self._observed_signature = None
+        self._persist_revision()
+
+    def _advance_catalog_revision(self) -> None:
+        self.catalog_revision += 1
         self._persist_revision()
 
     def _begin_transition(self, state: str, *, installed: bool, progress: dict[str, object] | None = None) -> None:
@@ -451,7 +473,10 @@ class ComfyEngine:
     async def deployment(self, recipe_id: str) -> dict[str, object] | None:
         record = await self._deployment(recipe_id)
         if record is None:
-            self._observed_signature = None
+            if self._observed_signature is not None:
+                self._status_revision += 1
+                self._observed_signature = None
+                self._persist_revision()
             return None
         signature = json.dumps(record, sort_keys=True, default=str)
         if signature != self._observed_signature:
@@ -682,7 +707,7 @@ class ComfyEngine:
             saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
                                      existing['id'] if existing else None, connection_type='self_hosted',
                                      protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
-            self.catalog_revision += 1
+            self._advance_catalog_revision()
             return saved
 
     async def stop(self) -> None:
@@ -693,7 +718,7 @@ class ComfyEngine:
             except ComfyUIError as error:
                 raise ProjectError(str(error), error.status, code=error.code) from None
             self.logs.mark('stopped')
-            self.catalog_revision += 1
+            self._advance_catalog_revision()
 
 
 class H3LiteEngine(ComfyEngine):
@@ -765,7 +790,7 @@ class H3LiteEngine(ComfyEngine):
                     try:
                         if command.action == 'restart':
                             await asyncio.to_thread(self.manager.stop)
-                            self.catalog_revision += 1
+                            self._advance_catalog_revision()
                         self.logs.mark('start', begin=True)
                         try:
                             await asyncio.to_thread(self.manager.start)
@@ -784,18 +809,22 @@ class H3LiteEngine(ComfyEngine):
                 if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
                     raise local_error('local_model_recipe', 422)
                 self._transition = {'state': 'stopping', 'installed': True, 'progress': None}
+                removed = False
                 try:
                     value = await asyncio.to_thread(self.manager.uninstall, capabilities or None,
                                                     models=command.models, framework=command.framework)
+                    removed = True
                     self.failure = None
                     if not any(value.capabilities.values()) or command.framework:
                         for item in self.connections():
                             self.configs.delete(item['id'])
-                            self.catalog_revision += 1
+                            self._advance_catalog_revision()
                     elif self.connections():
                         self.check_idle()
                         await asyncio.to_thread(self.register_connection, None, True)
                 finally:
+                    if removed:
+                        self._advance_status_revision()
                     self._transition = None
             except ComfyUIError as error:
                 raise ProjectError(str(error), error.status, code=error.code) from None
@@ -912,17 +941,21 @@ class ComfyImageEngine(ComfyEngine):
             self.check_idle()
             if command.action == 'remove':
                 self._transition = {'state': 'stopping', 'installed': True, 'progress': None}
+                removed = False
                 try:
                     try:
                         await asyncio.to_thread(self.manager.remove, models=command.models, framework=command.framework)
                     except ComfyUIError as error:
                         raise ProjectError(str(error), error.status, code=error.code) from None
+                    removed = True
                     for item in self.connections():
                         self.configs.delete(item['id'])
-                        self.catalog_revision += 1
+                        self._advance_catalog_revision()
                     self.failure = None
                     return
                 finally:
+                    if removed:
+                        self._advance_status_revision()
                     self._transition = None
             if command.action == 'deploy':
                 if await asyncio.to_thread(self.manager.supervisor.running):

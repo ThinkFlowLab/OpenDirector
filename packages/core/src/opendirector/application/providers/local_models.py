@@ -53,6 +53,8 @@ class LocalModels:
     async def start(self):
         values = await asyncio.to_thread(self.backend.open)
         try:
+            self.revision = max(self.revision, int(getattr(self.backend, 'revision', 0) or 0))
+            self.catalog_revision = max(self.catalog_revision, int(getattr(self.backend, 'catalog_revision', 0) or 0))
             seen = set()
             self.runtime_state = ('ready' if await asyncio.to_thread(self.backend.runtime_intact)
                                   else 'not_installed')
@@ -69,6 +71,8 @@ class LocalModels:
                                               'statusRevision': int(value.get('statusRevision') or 0) + 1,
                                               'state': 'stopped', 'errorCode': None, 'progress': None}
             if self.records:
+                self.revision += 1
+                self.catalog_revision += 1
                 self._save()
             if any(item['registered'] for item in self.records.values()):
                 await self.backend.start_gateway(self.acquire)
@@ -101,7 +105,8 @@ class LocalModels:
         self.backend.save([{key: item.get(key) for key in
             ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered', 'accelerated',
              'attempt', 'statusRevision')}
-            for item in self.records.values()])
+            for item in self.records.values()],
+            revision=self.revision, catalog_revision=self.catalog_revision)
 
     def _update(self, record, *, affects_catalog=False, **changes):
         record.update(changes)
@@ -496,9 +501,9 @@ class LocalModels:
             if record.get('configId') and any(item['id'] == record['configId'] for item in self.configs.list()):
                 self.configs.delete(record['configId'])
             del self.records[deployment_id]
-            self._save()
             self.revision += 1
             self.catalog_revision += 1
+            self._save()
 
     async def _monitor(self):
         while True:

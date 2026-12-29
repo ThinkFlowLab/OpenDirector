@@ -235,8 +235,9 @@ export function applyLocalSnapshot(
         retireLocalDeployment(nextRetired, existing, candidate.id);
         base = candidate;
       } else base = existing;
-    } else if (existing && authoritative) {
-      retireLocalDeployment(nextRetired, existing);
+    } else if (existing) {
+      if (authoritative) retireLocalDeployment(nextRetired, existing);
+      else base = existing;
     }
     let final = base;
     let keepReceipt = false;
@@ -256,10 +257,6 @@ export function applyLocalSnapshot(
           }
         } else if (authoritative) {
           retireLocalDeployment(nextRetired, receipt, base.id);
-        } else {
-          retireLocalDeployment(nextRetired, base, receipt.id);
-          final = receipt;
-          keepReceipt = true;
         }
       } else if (rawCandidate) {
         final = receipt;
@@ -302,6 +299,7 @@ export function applyLocalReceipt(
   deployment: LocalDeployment,
   receipts: Record<string, LocalDeployment>,
   retired: LocalRetiredDeployments,
+  allowDifferentId = false,
 ): {
   accepted: boolean;
   snapshot: LocalModelsSnapshot | null;
@@ -313,6 +311,8 @@ export function applyLocalReceipt(
   const existing = snapshot?.deployments.find(
     (item) => item.recipeId === deployment.recipeId,
   );
+  if (existing && existing.id !== deployment.id && !allowDifferentId)
+    return { accepted: false, snapshot, receipts, retired };
   if (
     existing &&
     existing.id === deployment.id &&

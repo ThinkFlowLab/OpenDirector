@@ -52,7 +52,7 @@ async function installRoute(page, url, handler) {
 }
 
 async function installSnapshotRoute(page, snapshotUrl, transform) {
-  return installRoute(page, snapshotUrl, async (route) => {
+  const unroute = await installRoute(page, snapshotUrl, async (route) => {
     const response = await fetch(base + "/api/local-models?library=true", {
       headers,
       cache: "no-store",
@@ -66,6 +66,13 @@ async function installSnapshotRoute(page, snapshotUrl, transform) {
         .catch(() => {});
     else await route.fulfill({ json: result }).catch(() => {});
   });
+  return async () => {
+    await unroute();
+    await fetch(base + "/api/local-model-test/bump-revision", {
+      method: "POST",
+      headers,
+    });
+  };
 }
 
 async function waitEnabled(locator, timeout = 5000) {
@@ -745,7 +752,7 @@ try {
     await page.getByText(zh ? "此主机暂无可用的本地配置，仍可使用接口服务。" :
       "No local configuration supports this host. API services remain available.").waitFor();
     assert.equal(await page.locator(".cw-local-card").count(), 8);
-    assert.equal(await page.locator(".cw-local-actions button:enabled").count(), 0);
+    assert.equal(await page.locator(".cw-local-actions button:enabled:not(.cw-settings-button-quiet)").count(), 0);
     if (evidence) await page.screenshot({ path: evidence + "/linux-" + locale + ".png" });
     await checkCudaSetup(page, dialog, locale, zh);
     await fetch(base + "/api/local-model-test/moss-runtime?state=missing", { method: "POST", headers });
@@ -890,6 +897,8 @@ try {
     const downloadError = zh
       ? "下载未完成，重试会继续已有下载。"
       : "The download did not finish. Retry to resume it.";
+    let syntheticGeneration = 0;
+    const nextGenerationId = (label) => `${recipeId}-${label}-${++syntheticGeneration}`;
     let setupPhase = "package";
     let setupRevision = 1;
     const progressFor = () => setupPhase === "start" ? { phase: "launching_process" }
@@ -897,8 +906,9 @@ try {
       : setupPhase === "weights" ? { step: "weights", phase: "downloading_weights", completedBytes: 3, totalBytes: 5 }
       : { phase: "downloading_package", percent: 25, completedBytes: 1048576, totalBytes: 4194304,
         artifact: "torch-2.13.0.whl", bytesPerSecond: 1048576, sourceHost: "mirror.test", fileHost: "cdn.test" };
+    const mockedDeploymentId = nextGenerationId("install");
     const mockedDeployment = () => ({
-      id: recipeId, recipeId,
+      id: mockedDeploymentId, recipeId,
       state: setupPhase === "start" ? "starting" : setupPhase === "environment" ? "preparing" : "downloading",
       installed: false, accelerated: false, attempt: 1, statusRevision: setupRevision,
       progress: progressFor(),
@@ -999,7 +1009,7 @@ try {
     let failedActionDone = false;
     let snapshotMode = "stale";
     let staleSnapshotCalls = 0;
-    const acceptedDeployment = { id: recipeId, recipeId, state: "downloading", installed: false,
+    const acceptedDeployment = { id: nextGenerationId("accepted"), recipeId, state: "downloading", installed: false,
       accelerated: false, attempt: 1, statusRevision: 3,
       progress: { phase: "downloading_weights", completedBytes: 3, totalBytes: 5 } };
     const unrouteSnapshot2 = await installSnapshotRoute(page, snapshotUrl, async (json) => {
@@ -1053,7 +1063,7 @@ try {
     await unrouteAction2();
     await reload.click();
     await windowsMoss.getByRole("button", { name: deployText, exact: true }).waitFor();
-    const failedDeployment = { id: recipeId, recipeId, state: "failed", installed: false,
+    const failedDeployment = { id: nextGenerationId("retry"), recipeId, state: "failed", installed: false,
       accelerated: false, errorCode: "local_model_download", progress: null,
       attempt: 1, statusRevision: 5 };
     const retryPreparingDeployment = { ...failedDeployment, state: "preparing", errorCode: null,
@@ -1163,7 +1173,7 @@ try {
     await cleared3;
     await windowsMoss.getByRole("button", { name: deployText, exact: true }).waitFor();
     await windowsMoss.getByRole("button", { name: deployText, exact: true }).click();
-    const lostReceiptDeployment = { id: recipeId, recipeId, state: "preparing", installed: false,
+    const lostReceiptDeployment = { id: nextGenerationId("lost"), recipeId, state: "preparing", installed: false,
       accelerated: false, attempt: 1, statusRevision: 1,
       progress: { phase: "creating_environment" } };
     let ambiguousPosts = 0;
@@ -1215,11 +1225,16 @@ try {
     await dialog.locator(".cw-local-back").click();
     await reload.click();
     await windowsMoss.getByRole("button", { name: deployText, exact: true }).waitFor();
-    const errorRecoveryDeployment = { id: recipeId, recipeId, state: "preparing", installed: false,
+    const errorRecoveryDeployment = { id: "", recipeId, state: "preparing", installed: false,
       accelerated: false, errorCode: null, progress: { phase: "creating_environment" },
       attempt: 1, statusRevision: 1 };
     const acceptedProgressDeployment = { ...errorRecoveryDeployment, state: "downloading",
       statusRevision: 2, progress: { phase: "downloading_weights", completedBytes: 3, totalBytes: 5 } };
+    const beginRecoveryDeployment = () => {
+      const id = nextGenerationId("recovery");
+      errorRecoveryDeployment.id = id;
+      acceptedProgressDeployment.id = id;
+    };
     const openDeployWizard = async () => {
       await windowsMoss.getByRole("button", { name: deployText, exact: true }).click();
       const button = dialog.getByRole("button", { name: downloadText, exact: true });
@@ -1235,6 +1250,7 @@ try {
       { serverStatus: 500, follow: "baseline" },
       { serverStatus: 503, follow: "receipt" },
     ]) {
+      beginRecoveryDeployment();
       let posts = 0;
       let postFinished = false;
       let failedReads = 0;
@@ -1293,6 +1309,7 @@ try {
       await leaveDeployWizard();
     }
     {
+      beginRecoveryDeployment();
       let posts = 0;
       let baselineReads = 0;
       let snapshotMode = "baseline";
@@ -1326,6 +1343,7 @@ try {
       await leaveDeployWizard();
     }
     {
+      beginRecoveryDeployment();
       let posts = 0;
       let baselineReads = 0;
       let acceptNext = false;
@@ -1378,6 +1396,7 @@ try {
       await leaveDeployWizard();
     }
     {
+      beginRecoveryDeployment();
       let posts = 0;
       let postFinished = false;
       let snapshotMode = "fail";
@@ -1472,6 +1491,7 @@ try {
       await leaveDeployWizard();
     }
     {
+      beginRecoveryDeployment();
       let posts = 0;
       let actionMode = "hold";
       const actionGate = Promise.withResolvers();
@@ -1545,6 +1565,7 @@ try {
       await leaveDeployWizard();
     }
     {
+      beginRecoveryDeployment();
       let posts = 0;
       let actionMode = "hold";
       const actionGate = Promise.withResolvers();
@@ -1596,6 +1617,7 @@ try {
       await leaveDeployWizard();
     }
     {
+      beginRecoveryDeployment();
       let posts = 0;
       let actionMode = "fail";
       let holdSnapshots = true;

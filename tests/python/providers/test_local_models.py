@@ -712,6 +712,62 @@ def test_restart_advances_status_revision_on_restored_state(tmp_path):
         assert restored_again['statusRevision'] > restored['statusRevision']
 
 
+def test_local_model_revision_persists_and_advances_across_removal_and_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    with application(tmp_path) as (client, _, backend):
+        ready = deploy(client)
+        before_remove = client.get('/api/local-models').json()
+        assert client.delete(f"/api/local-models/{ready['id']}").status_code == 204
+        after_remove = client.get('/api/local-models').json()
+        assert after_remove['revision'] > before_remove['revision']
+        assert after_remove['catalogRevision'] > before_remove['catalogRevision']
+        persisted = json.loads(backend.state_file.read_text())
+        assert persisted['revision'] == after_remove['revision']
+        assert persisted['catalogRevision'] == after_remove['catalogRevision']
+    with application(tmp_path) as (client, _, _):
+        reopened = client.get('/api/local-models').json()
+        assert reopened['revision'] >= after_remove['revision']
+        assert reopened['catalogRevision'] >= after_remove['catalogRevision']
+        deploy(client)
+        advanced = client.get('/api/local-models').json()
+        assert advanced['revision'] > after_remove['revision']
+        assert advanced['catalogRevision'] > after_remove['catalogRevision']
+
+
+def test_failed_moss_remove_advances_top_level_revision_and_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        engine.failure = 'local_model_download'
+        before = client.get('/api/local-models?library=true').json()
+        failed = next(item for item in before['deployments'] if item['recipeId'] == recipe.id)
+        assert failed['state'] == 'failed' and failed['errorCode'] == 'local_model_download'
+        revision_before = client.get('/api/local-models').json()['revision']
+
+        def remove(**_):
+            engine.manager.layout.state.parent.mkdir(parents=True, exist_ok=True)
+            engine.manager.layout.state.write_text('{"enabledCapabilities": []}', encoding='utf-8')
+
+        monkeypatch.setattr(engine.manager, 'remove', remove)
+        response = client.post(f'/api/local-models/recipes/{recipe.id}/actions',
+                               json={'action': 'remove', 'deploymentId': recipe.id, 'models': True})
+        assert response.status_code == 200, response.text
+        assert response.json()['deployment'] is None
+        after = client.get('/api/local-models?library=true').json()
+        assert after['revision'] > revision_before
+        after_revision = after['revision']
+        assert not after['deployments']
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        reopened = client.get('/api/local-models?library=true').json()
+        assert reopened['revision'] >= after_revision
+        assert not reopened['deployments']
+
+
 def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
     backend = FakeBackend(tmp_path)
     backend.hold_download.clear()

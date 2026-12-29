@@ -321,6 +321,123 @@ test("Retired deployment generations reject late receipts", () => {
   assert.deepEqual(rejectedDeletion.receipts, {});
 });
 
+test("Non-authoritative snapshots preserve deployment generations without retiring them", () => {
+  const oldA = deployment({
+    id: "gen-a",
+    state: "failed",
+    errorCode: "local_model_download",
+    attempt: 3,
+    statusRevision: 12,
+  });
+  const lateA = deployment({
+    ...oldA,
+    state: "starting",
+    errorCode: null,
+    progress: { phase: "launching_process" },
+    statusRevision: 13,
+  });
+  const previous = { ...snapshot([oldA]), revision: 4, catalogRevision: 7 };
+  for (const stale of [
+    { ...snapshot([]), revision: 4, catalogRevision: 7 },
+    { ...snapshot([oldA]), revision: 3, catalogRevision: 6 },
+  ]) {
+    const retained = applyLocalSnapshot(previous, stale, {}, {});
+    assert.deepEqual(retained.snapshot.deployments, [oldA]);
+    assert.deepEqual(retained.retired, {});
+    assert.deepEqual(retained.receipts, {});
+  }
+  const staleWithLateReceipt = applyLocalSnapshot(
+    previous,
+    { ...snapshot([]), revision: 4, catalogRevision: 7 },
+    { "recipe-one": lateA },
+    {},
+  );
+  assert.deepEqual(staleWithLateReceipt.snapshot.deployments, [lateA]);
+  assert.deepEqual(staleWithLateReceipt.retired, {});
+  assert.deepEqual(staleWithLateReceipt.receipts, { "recipe-one": lateA });
+});
+
+test("Late old receipts cannot replace a generation confirmed after an empty snapshot", () => {
+  const lateA = deployment({
+    id: "gen-a",
+    recipeId: "recipe-one",
+    state: "starting",
+    errorCode: null,
+    progress: { phase: "launching_process" },
+    attempt: 3,
+    statusRevision: 13,
+  });
+  const newB = deployment({
+    id: "gen-b",
+    recipeId: "recipe-one",
+    state: "stopped",
+    errorCode: null,
+    installed: true,
+    revision: "r1",
+    attempt: 1,
+    statusRevision: 1,
+    totalBytes: 1024,
+  });
+  const empty = { ...snapshot([]), revision: 4, catalogRevision: 7 };
+  const confirmed = applyLocalSnapshot(
+    empty,
+    { ...snapshot([newB]), revision: 5, catalogRevision: 8 },
+    {},
+    {},
+  );
+  assert.deepEqual(confirmed.snapshot.deployments, [newB]);
+  assert.deepEqual(confirmed.retired, {});
+  const rejected = applyLocalReceipt(
+    confirmed.snapshot,
+    lateA,
+    confirmed.receipts,
+    confirmed.retired,
+  );
+  assert.equal(rejected.accepted, false);
+  assert.deepEqual(rejected.snapshot?.deployments, [newB]);
+  assert.deepEqual(rejected.receipts, {});
+  const next = applyLocalSnapshot(
+    rejected.snapshot,
+    { ...snapshot([newB]), revision: 5, catalogRevision: 8 },
+    rejected.receipts,
+    rejected.retired,
+  );
+  assert.deepEqual(next.snapshot.deployments, [newB]);
+  assert.deepEqual(next.retired, {});
+  const staleWithLateReceipt = applyLocalSnapshot(
+    confirmed.snapshot,
+    empty,
+    { "recipe-one": lateA },
+    confirmed.retired,
+  );
+  assert.deepEqual(staleWithLateReceipt.snapshot.deployments, [newB]);
+  assert.deepEqual(staleWithLateReceipt.receipts, {});
+});
+
+test("An explicit replacement receipt can still replace the existing generation", () => {
+  const oldA = deployment({
+    id: "gen-a",
+    state: "failed",
+    errorCode: "local_model_download",
+    attempt: 3,
+    statusRevision: 12,
+  });
+  const newB = deployment({
+    id: "gen-b",
+    state: "preparing",
+    progress: { phase: "creating_environment" },
+    attempt: 1,
+    statusRevision: 1,
+  });
+  const previous = { ...snapshot([oldA]), revision: 4, catalogRevision: 7 };
+  const denied = applyLocalReceipt(previous, newB, {}, {});
+  assert.equal(denied.accepted, false);
+  const accepted = applyLocalReceipt(previous, newB, {}, {}, true);
+  assert.equal(accepted.accepted, true);
+  assert.deepEqual(accepted.snapshot?.deployments, [newB]);
+  assert.equal(accepted.retired["gen-a"].supersededBy, "gen-b");
+});
+
 test("Generation replacement and removal settle pending submissions", () => {
   const baselineA = localDeploymentBaseline(
     deployment({

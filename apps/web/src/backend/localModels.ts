@@ -506,11 +506,20 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
       let acceptedDeployment: LocalDeployment | null = null;
       let retiredReceipt = false;
       if (deployment) {
+        const existing = current.current?.deployments.find(
+          (item) => item.recipeId === deployment.recipeId,
+        );
+        const allowDifferentId =
+          existing !== undefined &&
+          pending?.action === "deploy" &&
+          pending.baseline?.id === existing.id &&
+          deployment.id !== existing.id;
         const result = applyLocalReceipt(
           current.current,
           deployment,
           receipts.current,
           retired.current,
+          allowDifferentId,
         );
         if (result.accepted) {
           acceptedDeployment = deployment;
