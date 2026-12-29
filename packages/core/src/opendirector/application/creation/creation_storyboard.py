@@ -452,6 +452,8 @@ class CreationStoryboardService:
         operation_id: UUID | None = None,
         locale: str | None = None,
     ) -> dict:
+        if (asset_id is not None or asset_ids) and (text or '').strip():
+            raise storyboard_error('storyboard_source_conflict', locale)
         if parse_mode not in {'auto', 'llm', 'rule'}:
             raise storyboard_error('storyboard_input', locale)
         resolved_llm = resolve_drama_llm_config(

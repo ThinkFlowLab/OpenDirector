@@ -90,15 +90,25 @@ def test_repeated_labels_only_offer_unambiguous_trim_and_single_shot_actions(seg
         assert {it.segmentId for it in hits if it.actionKind} == expected
 
 
-def test_trim_does_not_merge_across_inferred_segments():
+@pytest.mark.parametrize('sole_shot,new_beat', [(True, False), (False, True), (False, False)])
+def test_trim_preserves_inferred_segments_and_required_citations(sole_shot, new_beat):
+    source = uuid4()
+    shots = tuple(make_shot(n, 7000, 'Beat', source, n if new_beat or n != '03' else '02')
+                  for n in ('01', '02', '03'))
+    groups = [('01',), ('02',), ('03',)] if sole_shot else [('01',), ('02', '03')]
     plan = one_scene(
-        'Cut', 'Room', overview='Two turns',
-        shots=tuple(make_shot(n, 3500, 'Beat', uuid4(), '1') for n in ('01', '02', '03')),
-        l3Segments=tuple(L3Segment(id=n, sceneId='1-1', sceneTitle='Room', event=n, shotIds=(n,))
-                         for n in ('01', '02', '03')),
+        'Cut', 'Room', overview='Three shots', shots=shots, style=DramaStyleSpec(targetEpisodeDurationSec=15),
+        l3Segments=tuple(L3Segment(id=ns[0], sceneId='1-1', sceneTitle='Room', event=ns[0], shotIds=ns) for ns in groups),
+        expectedBeatSources=tuple(dict.fromkeys(sh.sources[0] for sh in shots)),
     )
-    proposals = build_episode_trim_proposals(plan, target_sec=15, actual_sec=20)
-    assert [(p.segmentId, p.action) for p in proposals] == [('03', 'delete')]
+    proposals = run_l5_gate_checklist(plan).trimProposals
+    if sole_shot:
+        assert [(p.segmentId, p.action) for p in proposals] == [(ns[0], 'tighten') for ns in groups]
+    deleted = {n for p in proposals if p.action == 'delete' for n in p.shotNumbers}
+    assert deleted == (set() if sole_shot or new_beat else {'03'})
+    scene = plan.scenes[0].model_copy(update={'shots': tuple(sh for sh in shots if sh.number not in deleted)})
+    report = run_l5_gate_checklist(plan.model_copy(update={'scenes': (scene,)}))
+    assert not {'l3_event_uncovered', 'l4_source_beat_coverage'} & {it.code for it in report.items}
     assert all(sh.segmentId is None for sh in plan.scenes[0].shots)
 
 

@@ -516,6 +516,24 @@ def test_workbench_beat_group_shares_visuals_but_keeps_each_script_and_voice(tmp
     assert store.snapshot(pid) == snap
 
 
+def test_mixed_draft_sources_rejected_before_registration_or_model_selection(tmp_path, monkeypatch):
+    store, pid, session = make_project_case(tmp_path)
+    aid = str(import_project_file(store, pid, session, 'scene.txt', b'The tide rises.').id)
+    client = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    before = store.snapshot(pid)
+    for suffix, source, lang, phrase in (('', {'assetId': aid}, 'en-US', 'one script source'),
+                                         ('/stream', {'assetIds': [aid]}, 'zh-CN', '一种剧本来源')):
+        res = client.post(f'/api/creation/projects/{pid}/storyboard/draft{suffix}', headers={'Accept-Language': lang},
+                          json={**source, 'text': 'The tide falls.', 'parseMode': 'llm'})
+        assert res.status_code == 422 and res.json()['code'] == 'storyboard_source_conflict'
+        assert phrase in res.json()['detail']
+    runner, requests = _route_cli(monkeypatch, client, session)
+    args = ['--project', str(pid), 'canvas', 'storyboard-draft', '--asset-id', aid, '--file', '-']
+    result = runner.invoke(cli.app, args, input='The tide falls.')
+    assert isinstance(result.exception, ProjectError) and result.exception.code == 'storyboard_source_conflict'
+    assert not requests and store.snapshot(pid) == before
+
+
 def test_http_routes_cli_and_builtin_agent_tools_equivalence(tmp_path, monkeypatch):
     store, pid, session = make_project_case(tmp_path)
     local = store.local

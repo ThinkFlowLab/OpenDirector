@@ -217,6 +217,15 @@ test("trimming and renumbering local shot numbers affect only the requested segm
     assert.deepEqual(result.l3Segments?.[0]?.shotIds, action === "tighten" ? ids : ["01", "02"]);
     assert.equal(result.scenes[0]?.shots.at(-1)?.durationMs, { delete: 7000, tighten: 5000, merge: 12000 }[action]);
   }
+  const source = { assetId: "source", locator: "L4" };
+  board.expectedBeatSources = [source];
+  board.scenes[0]!.shots[2]!.sources = [source];
+  board.scenes[0]!.shots[1]!.segmentId = "single";
+  for (const [segmentId, id] of [["single", "02"], ["A", "03"]] as const) {
+    assert.equal(applyTrimProposalToStoryboard(board, {
+      action: "delete", id, segmentId, shotNumbers: [id], savedSec: 7, reason: "", narrativeImpact: "",
+    }), board);
+  }
   const renamed = renumberDramaShot(board, 0, 2, "04");
   assert.deepEqual(renamed.l3Segments?.map((seg) => seg.shotIds), [["01", "02", "04"], ids]);
   assert.deepEqual(renamed.scenes[1], board.scenes[1]);

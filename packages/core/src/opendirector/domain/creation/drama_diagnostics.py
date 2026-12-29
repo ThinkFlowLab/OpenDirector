@@ -2057,6 +2057,7 @@ def build_episode_trim_proposals(
     candidates: list[tuple[int, float, StoryboardTrimProposal]] = []
     scenes, targets = _shot_targets(plan)
     used_shots: set[tuple[str | None, str]] = set()
+    uncited = set(plan.expectedBeatSources)
 
     def _spoken_floor_ms(sh_obj: Any) -> int:
         pure = extract_pure_spoken_text(getattr(sh_obj, 'dialogueSpec', None), getattr(sh_obj, 'dialogue', None))
@@ -2069,6 +2070,8 @@ def build_episode_trim_proposals(
     for sc in scenes:
         sc_shots = list(getattr(sc, 'shots', ()) or ())
         for idx, sh in enumerate(sc_shots):
+            first_citation = not uncited.isdisjoint(sh.sources)
+            uncited.difference_update(sh.sources)
             spoken_ms = _spoken_floor_ms(sh)
             seg_id = getattr(sh, 'segmentId', None)
             seg_fn = getattr(l3_by_id.get(seg_id or ''), 'function', '') if seg_id else ''
@@ -2106,7 +2109,11 @@ def build_episode_trim_proposals(
                                 ),
                             )
                         )
-                elif sh.durationMs >= 3000 and not sh.propTransitions:
+                elif sh.durationMs >= 3000 and not sh.propTransitions and not first_citation:
+                    if seg_id and not any(prev.segmentId == seg_id for prev in sc_shots[:idx]):
+                        continue
+                    if not seg_id and l3_by_id:
+                        continue
                     saved_del = round(sh.durationMs / 1000.0, 1)
                     candidates.append(
                         (

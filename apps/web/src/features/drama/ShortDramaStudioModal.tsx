@@ -2242,9 +2242,7 @@ export function ShortDramaStudioModal({
         .filter((s): s is DramaShot => Boolean(s));
       if (matched.length !== proposal.shotNumbers.length) return false;
       if (proposal.action === "delete") {
-        return matched.every((s) =>
-          !s.dialogueSpec?.line?.trim() && !s.dialogue?.trim() && !s.propTransitions?.length,
-        );
+        return matched.every(shotIndex.canDelete);
       }
       if (proposal.action === "merge") {
         const [a, b] = matched;

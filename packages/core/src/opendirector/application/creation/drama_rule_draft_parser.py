@@ -235,6 +235,7 @@ def try_build_ten_column_storyboard(
                 [cells for _, cells in rows],
                 source_asset_id=aid,
                 row_locators=[locator for locator, _ in rows],
+                locale=locale,
                 explicit_title=explicit_title,
             )
             if parsed is None:
@@ -245,7 +246,7 @@ def try_build_ten_column_storyboard(
             if len(documents) != 1 or len(candidate_tables) != 1 or extra_content:
                 raise storyboard_error('storyboard_table_mixed_sources', locale)
 
-            content_loc = infer_drama_locale(parsed['title'], fallback=locale)
+            content_loc = parsed['contentLocale']
             copy = DRAMA_CREATION_COPY[content_loc]
             l1 = build_l1_constitution(
                 aspect_ratio=style.aspectRatio,
@@ -282,7 +283,7 @@ def try_build_ten_column_storyboard(
                         key=sinfo['key'],
                         kind='scene',
                         name=sinfo['name'],
-                        description=f"{sinfo['anchor']}；{sinfo['spatialTopology']}",
+                        description=f"{sinfo['anchor']} {sinfo['spatialTopology']}".strip(),
                         anchor=sinfo['anchor'],
                         spatialTopology=sinfo['spatialTopology'],
                         timeStates=sinfo['timeStates'],

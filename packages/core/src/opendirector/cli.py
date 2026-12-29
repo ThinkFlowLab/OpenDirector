@@ -1995,6 +1995,8 @@ def storyboard_draft_command(
 
     client = ctx.obj
     client.command = ctx.command_path
+    if asset_id is not None and file is not None:
+        raise storyboard_error('storyboard_source_conflict')
     raw_text = _read_cli_text_source(file, max_bytes=1024 * 1024) if file is not None else None
     if asset_id is None and not (raw_text or '').strip():
         raise storyboard_error('storyboard_script_empty')

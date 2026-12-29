@@ -4022,7 +4022,7 @@ def rebreak_l3_segment(
     """Re-break ONLY the L4 shots belonging to `segment_id` while keeping all other segments 100% untouched (Step 4.1)."""
     targets = [seg for seg in storyboard.l3Segments if seg.id == segment_id]
     if len(targets) != 1:
-        raise ProjectError(f"Unknown L3 segment '{segment_id}'.", 422, code='storyboard_segment_missing')
+        raise storyboard_error('storyboard_segment_missing', locale)
     target_seg = targets[0]
 
     content_loc = infer_drama_locale(storyboard.title, target_seg.event, fallback=locale)
@@ -4053,7 +4053,7 @@ def rebreak_l3_segment(
         if (scene.sceneId or f'{storyboard.episodeId}-{i + 1}') == target_seg.sceneId
     ]
     if len(scene_indices) != 1:
-        raise ProjectError(f"Unknown L3 segment '{segment_id}'.", 422, code='storyboard_segment_missing')
+        raise storyboard_error('storyboard_segment_missing', locale)
     target_sc_idx = scene_indices[0]
     target_scene = storyboard.scenes[target_sc_idx]
     positions = [i for i, shot in enumerate(target_scene.shots) if shot.segmentId == segment_id]
@@ -4061,7 +4061,7 @@ def rebreak_l3_segment(
         labels = set(target_seg.shotIds)
         positions = [i for i, shot in enumerate(target_scene.shots) if not shot.segmentId and shot.number in labels]
     if target_scene.sceneId not in (None, target_seg.sceneId) or (target_seg.shotIds and not positions):
-        raise ProjectError(f"Unknown L3 segment '{segment_id}'.", 422, code='storyboard_segment_missing')
+        raise storyboard_error('storyboard_segment_missing', locale)
 
     old_seg_shots = [target_scene.shots[i] for i in positions]
     fallback_citations: tuple[Citation, ...] = (

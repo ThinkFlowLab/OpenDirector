@@ -17,6 +17,7 @@ import type {
   DramaMissingAnchorEntry,
   DramaShot,
   DramaShotAssetStateRef,
+  DramaShotSource,
   DramaStoryboard,
   DramaStoryboardTrimProposal,
   DramaStreamAssetPreview,
@@ -366,6 +367,10 @@ export function editDramaShots(
 
 export function indexDramaShots(board: DramaStoryboard) {
   const owner = new Map<DramaShot, string>();
+  const required = new Set<DramaShot>();
+  const citation = (src: DramaShotSource) => JSON.stringify([src.assetId, src.locator]);
+  const uncited = new Set(board.expectedBeatSources?.map(citation));
+  const covered = new Set<string>();
   const shots = new Map<string, DramaShot | null>();
   const label = (number: string, segmentId?: string | null) =>
     JSON.stringify([segmentId || null, number]);
@@ -378,15 +383,24 @@ export function indexDramaShots(board: DramaStoryboard) {
       const candidates = !shot.segmentId && segments?.filter((s) => s.shotIds?.includes(shot.number));
       const id = shot.segmentId || (candidates && candidates.length === 1 ? candidates[0]?.id : null);
       if (id) {
+        if (!covered.has(id)) required.add(shot);
+        covered.add(id);
         owner.set(shot, id);
         add(label(shot.number, id), shot);
+      } else if (board.l3Segments?.length) {
+        required.add(shot);
+      }
+      for (const source of shot.sources) {
+        if (uncited.delete(citation(source))) required.add(shot);
       }
       add(label(shot.number), shot);
       if (shot.shotKey) add(`key:${shot.shotKey}`, shot);
     }
   }
   const find = (number: string, segmentId?: string | null) => shots.get(label(number, segmentId));
-  return { find, owner, byKey: (key: string) => shots.get(`key:${key}`) };
+  const canDelete = (shot: DramaShot) =>
+    !required.has(shot) && !spokenLine(shot) && !shot.propTransitions?.length;
+  return { find, owner, canDelete, byKey: (key: string) => shots.get(`key:${key}`) };
 }
 
 export function renumberDramaShot(
@@ -876,7 +890,7 @@ export function applyTrimProposalToStoryboard(
   proposal: DramaStoryboardTrimProposal,
   modelMaxMs?: number,
 ): DramaStoryboard {
-  const { find, owner } = indexDramaShots(storyboard);
+  const { find, owner, canDelete } = indexDramaShots(storyboard);
   const targets = proposal.shotNumbers.map((n) => find(n.trim(), proposal.segmentId));
   if (!targets.length || targets.some((sh) => !sh) || new Set(targets).size !== targets.length)
     return storyboard;
@@ -969,7 +983,7 @@ export function applyTrimProposalToStoryboard(
       let shots = scene.shots;
       for (let i = shots.length - 1; i >= 0 && shots.length > 1; i--) {
         const shot = scene.shots[i]!;
-        if (targets.includes(shot) && !spokenLine(shot) && !shot.propTransitions?.length) {
+        if (targets.includes(shot) && canDelete(shot)) {
           removed.add(shot);
           shots = editDramaShots(shots, i, null);
         }

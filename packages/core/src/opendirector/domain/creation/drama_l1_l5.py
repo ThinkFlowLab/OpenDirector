@@ -107,9 +107,7 @@ from .drama_script import (
     strip_leading_speaker_prefix,
 )
 from .drama_table_parser import (
-    _parse_delimited_table_rows,
     detect_ten_column_table_in_rows,
-    is_ten_column_director_table,
     match_ten_column_headers,
     parse_ten_column_director_table,
 )
@@ -148,7 +146,6 @@ __all__ = [
     'StoryboardBlastRadius',
     'StoryboardTrimProposal',
     'VideoCapabilityProfile',
-    '_parse_delimited_table_rows',
     'build_cjk_safe_at_token_pattern',
     'build_episode_trim_proposals',
     'build_l1_constitution',
@@ -179,7 +176,6 @@ __all__ = [
     'infer_shot_tension_intensity',
     'is_collective_ensemble_label',
     'is_minor_or_extra_character_name',
-    'is_ten_column_director_table',
     'lint_clean_room_prompt_leaks',
     'match_ten_column_headers',
     'next_patch_segment_id',

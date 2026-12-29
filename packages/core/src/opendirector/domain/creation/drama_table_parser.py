@@ -7,7 +7,7 @@ prop, garment, occupation, or screenplay noun lists.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 import csv
 from io import StringIO
 import math
@@ -16,7 +16,9 @@ from typing import Any
 from uuid import UUID
 
 from .drama_registry import (
+    DRAMA_CREATION_COPY,
     ShotAssetStateRef,
+    infer_drama_locale,
     compute_compile_clip_duration_ms,
     format_mm_ss,
     is_collective_ensemble_label,
@@ -25,9 +27,10 @@ from .drama_registry import (
 )
 from .drama_script import (
     L3_FORBIDDEN_CAMERA_TERMS,
-    L3FunctionKind,
     L3Segment,
     parse_structured_dialogue_cell,
+    sanitize_shot_key,
+    storyboard_error,
 )
 
 _SHOT_ID_PARTS_RE = re.compile(
@@ -53,10 +56,6 @@ _TEN_COL_HEADER_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
-def _parse_delimited_table_rows(raw_text: str) -> list[list[str]]:
-    return [cells for _, cells in parse_delimited_table_with_locators(raw_text)]
-
-
 def parse_delimited_table_with_locators(raw_text: str) -> list[tuple[str, list[str]]]:
     """Parse TSV, CSV, or Markdown pipe table text (preserving multiline RFC-4180 quoted cells)."""
     cleaned = (raw_text or '').lstrip('\ufeff')
@@ -71,8 +70,12 @@ def parse_delimited_table_with_locators(raw_text: str) -> list[tuple[str, list[s
         for line_num, ln in non_empty_lines:
             s = ln.strip()
             if not s.startswith('|'):
+                if line_num != non_empty_lines[0][0] or not s.startswith('#'):
+                    md_rows.append((f'L{line_num}', [s]))
                 continue
-            cells = [c.strip() for c in s.strip('|').split('|')]
+            fields = next(csv.reader([s.removeprefix('|').removesuffix('|')], delimiter='|',
+                                     escapechar='\\', quoting=csv.QUOTE_NONE))
+            cells = [c.strip().replace('<br>', '\n') for c in fields]
             if all(not c or set(c) <= {'-', ':', ' '} for c in cells):
                 continue
             md_rows.append((f'L{line_num}', cells))
@@ -114,12 +117,6 @@ def detect_ten_column_table_in_rows(rows: list[list[str]]) -> tuple[int | None, 
     return None, {}
 
 
-def is_ten_column_director_table(raw_text: str) -> bool:
-    rows = _parse_delimited_table_rows(raw_text)
-    hdr_idx, _ = detect_ten_column_table_in_rows(rows)
-    return hdr_idx is not None
-
-
 def _collect_structural_table_props(
     raw_shot_records: list[dict[str, Any]],
     existing_assets: tuple[Any, ...],
@@ -137,7 +134,6 @@ def _collect_structural_table_props(
                     'aliases': (pname,),
                     'anchor': getattr(ex, 'anchor', '') or getattr(ex, 'description', '') or pname,
                     'stateVariants': dict(getattr(ex, 'stateVariants', {}) or {}),
-                    'isPlotCritical': bool(getattr(ex, 'isPlotCritical', False)) or True,
                 }
 
     explicit_mentions: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
@@ -153,7 +149,7 @@ def _collect_structural_table_props(
     for pname, recs in explicit_mentions.items():
         if pname in prop_candidates:
             continue
-        distinct_shots = list(dict.fromkeys(r['number'] for r in recs))
+        distinct_shots = {r['shotKey'] for r in recs}
         has_closeup = any('特写' in r['framing'] or 'close' in r['framing'].lower() for r in recs)
         if len(distinct_shots) >= 2 or has_closeup:
             prop_candidates[pname] = {
@@ -162,7 +158,6 @@ def _collect_structural_table_props(
                 'aliases': (pname,),
                 'anchor': pname,
                 'stateVariants': {},
-                'isPlotCritical': has_closeup,
             }
 
     out: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -184,6 +179,7 @@ def parse_ten_column_director_table(
     source_asset_id: UUID,
     locator_prefix: str = 'R',
     row_locators: list[str] | None = None,
+    locale: str | None = None,
     explicit_title: str | None = None,
     existing_assets: tuple[Any, ...] = (),
 ) -> dict[str, Any] | None:
@@ -195,6 +191,8 @@ def parse_ten_column_director_table(
     scene_title_by_id: OrderedDict[str, str] = OrderedDict()
     episode_id = '1'
     for meta_row in rows[:hdr_idx]:
+        if len(meta_row) == 1 and not _SCENE_ID_PREFIX_RE.match(meta_row[0]) and meta_row[0] != explicit_title:
+            raise storyboard_error('storyboard_table_mixed_sources', locale)
         for cell in meta_row:
             c = cell.strip()
             m_sc = _SCENE_ID_PREFIX_RE.match(c)
@@ -216,8 +214,10 @@ def parse_ten_column_director_table(
 
     for offset, row in enumerate(rows[hdr_idx + 1 :], start=hdr_idx + 2):
         shot_num = _cell(row, 'shot')
-        if not shot_num:
+        if not any(row):
             continue
+        if not shot_num or detect_ten_column_table_in_rows([row])[0] is not None:
+            raise storyboard_error('storyboard_table_mixed_sources', locale)
         m_banner = _SCENE_ID_PREFIX_RE.match(shot_num)
         if m_banner and not _SHOT_ID_PARTS_RE.match(shot_num):
             sid = m_banner.group('sid')
@@ -225,6 +225,8 @@ def parse_ten_column_director_table(
             current_scene_id = sid
             continue
 
+        if len(row) == 1:
+            raise storyboard_error('storyboard_table_mixed_sources', locale)
         marker_x = shot_col_idx > 0 and row[0].strip().lower() == 'x'
         m_parts = _SHOT_ID_PARTS_RE.match(shot_num)
         if m_parts:
@@ -247,9 +249,10 @@ def parse_ten_column_director_table(
                 'locator': row_locators[offset - 1] if row_locators is not None else f'{locator_prefix}{offset}',
                 'sceneId': current_scene_id,
                 'number': shot_num,
+                'shotKey': re.sub(r'[^A-Za-z0-9_\-]+', '_', shot_num),
                 'durationMs': dur_ms,
                 'framing': _cell(row, 'framing'),
-                'cameraMove': _cell(row, 'cameraMove') or '固定',
+                'cameraMove': _cell(row, 'cameraMove'),
                 'firstFrame': _cell(row, 'firstFrame'),
                 'actionAndLanding': _cell(row, 'actionAndLanding'),
                 'dialogueRaw': _cell(row, 'dialogue'),
@@ -261,6 +264,24 @@ def parse_ten_column_director_table(
 
     if not raw_shot_records:
         return None
+
+    content_locale = infer_drama_locale(
+        *(rec[key] for rec in raw_shot_records for key in ('firstFrame', 'actionAndLanding', 'dialogueRaw')),
+        fallback=infer_drama_locale(explicit_title, *rows[hdr_idx], fallback=locale),
+    )
+    copy = DRAMA_CREATION_COPY[content_locale]
+    key_counts = Counter(sanitize_shot_key(rec['shotKey'], '') for rec in raw_shot_records)
+    for index, rec in enumerate(raw_shot_records, 1):
+        key = sanitize_shot_key(rec['shotKey'], '')
+        if key and key_counts[key] == 1:
+            continue
+        key = sanitize_shot_key(f"row_{rec['locator']}", f'row_{index}')
+        suffix = 0
+        while key in key_counts:
+            suffix += 1
+            key = f'row_{index}_{suffix}'
+        rec['shotKey'] = key
+        key_counts[key] = 1
 
     char_specs_by_short: OrderedDict[str, dict[str, Any]] = OrderedDict()
     for ex in existing_assets:
@@ -318,7 +339,7 @@ def parse_ten_column_director_table(
                         'key': ckey,
                         'name': sn,
                         'fullName': sn,
-                        'roleDesc': f'{sn}，跨镜固定五官发型与体型特征',
+                        'roleDesc': '',
                         'baseOutfit': '',
                         'stateOutfits': {},
                         'existing': None,
@@ -334,16 +355,16 @@ def parse_ten_column_director_table(
         sc_shots = [r for r in raw_shot_records if r['sceneId'] == sid]
         clean_loc_name = _SCENE_ID_PREFIX_RE.sub(r'\g<rest>', stitle).strip() or stitle
         establishing = next(
-            (r['firstFrame'] for r in sc_shots if '全景' in r['framing'] and len(r['firstFrame']) >= 8),
+            (r['firstFrame'] for r in sc_shots if ('全景' in r['framing'] or 'wide' in r['framing'].lower()) and r['firstFrame']),
             sc_shots[0]['firstFrame'] if sc_shots else clean_loc_name,
         )
         scene_specs_by_id[sid] = {
             'key': skey,
             'sceneId': sid,
             'name': clean_loc_name,
-            'anchor': f'{clean_loc_name}固定建筑结构与主陈设肌理',
+            'anchor': copy['scene_consistency_suffix'].format(name=clean_loc_name),
             'spatialTopology': establishing,
-            'timeStates': {'default': f'{clean_loc_name}实景主色调与环境光'},
+            'timeStates': {'default': establishing or clean_loc_name},
         }
 
     prop_specs = _collect_structural_table_props(raw_shot_records, existing_assets)
@@ -355,7 +376,6 @@ def parse_ten_column_director_table(
             unregistered_candidate_names.add(dtmp.speakerRef.partition(':')[2])
 
     l3_segments: list[L3Segment] = []
-    segment_id_by_shot_num: dict[str, str] = {}
     for sid, stitle in scene_title_by_id.items():
         sc_recs = [r for r in raw_shot_records if r['sceneId'] == sid]
         if not sc_recs:
@@ -364,20 +384,10 @@ def parse_ten_column_director_table(
         chunks = [sc_recs[i : i + chunk_size] for i in range(0, len(sc_recs), chunk_size)]
         for seg_idx, chunk in enumerate(chunks, 1):
             seg_id = f'{sid}-seg{seg_idx}'
-            if seg_idx == 1 and sid.endswith('-1'):
-                fn: L3FunctionKind = '钩子'
-            elif seg_idx == len(chunks) and sid == list(scene_title_by_id.keys())[-1]:
-                fn = '收尾钩'
-            elif seg_idx == len(chunks):
-                fn = '冲突'
-            elif seg_idx >= 3:
-                fn = '反转'
-            else:
-                fn = '升级'
             dur_sec = sum(r['durationMs'] for r in chunk) / 1000.0
             first_act = chunk[0]['actionAndLanding']
             last_act = chunk[-1]['actionAndLanding']
-            raw_ev = f"{first_act.split('。')[0]}；{last_act.split('。')[0]}" if first_act != last_act else first_act
+            raw_ev = ' → '.join(dict.fromkeys(filter(None, (first_act, last_act))))
             for cam_w in L3_FORBIDDEN_CAMERA_TERMS:
                 raw_ev = raw_ev.replace(cam_w, '')
             raw_ev = (
@@ -386,22 +396,21 @@ def parse_ten_column_director_table(
                 .replace('画左', '左侧')
                 .replace('画右', '右侧')
                 .strip(' ；;，,。.')
-                or f'{stitle}第{seg_idx}段剧情推进'
+                or stitle
             )
-            shot_ids_tuple = tuple(r['number'] for r in chunk)
-            for s_no in shot_ids_tuple:
-                segment_id_by_shot_num[s_no] = seg_id
+            for rec in chunk:
+                rec['segmentId'] = seg_id
             l3_segments.append(
                 L3Segment(
                     id=seg_id,
                     sceneId=sid,
                     sceneTitle=stitle,
-                    function=fn,
+                    function='setup' if content_locale == 'en-US' else '铺垫',
                     event=raw_ev[:240],
-                    emotionCurve='压迫对峙→情绪升级' if fn in {'冲突', '升级'} else '悬念骤起→定格留钩',
+                    emotionCurve='',
                     budgetSec=round(dur_sec, 1),
                     sourceLocators=tuple(r['locator'] for r in chunk),
-                    shotIds=shot_ids_tuple,
+                    shotIds=tuple(r['number'] for r in chunk),
                 )
             )
 
@@ -483,16 +492,16 @@ def parse_ten_column_director_table(
         compiled_scenes_shots[sid].append(
             {
                 'number': s_num,
-                'shotKey': re.sub(r'[^A-Za-z0-9_\-]+', '_', s_num),
+                'shotKey': rec['shotKey'],
                 'sceneId': sid,
-                'segmentId': segment_id_by_shot_num.get(s_num),
+                'segmentId': rec['segmentId'],
                 'startTimecode': start_tc,
                 'durationMs': rec['durationMs'],
                 'compileClipDurationMs': compute_compile_clip_duration_ms(rec['durationMs']),
                 'shotSizeAndAngle': framing_str or None,
                 'shotSize': sz_part.strip() or None,
                 'cameraAngle': ang_part.strip() or None,
-                'cameraMove': rec['cameraMove'],
+                'cameraMove': rec['cameraMove'] or copy['static_camera'],
                 'subjectRefs': tuple(subj_refs),
                 'counterpartRefs': tuple(counter_refs),
                 'environmentRef': ShotAssetStateRef(assetKey=f"@{sc_spec['key']}", stateKey='default'),
@@ -518,10 +527,11 @@ def parse_ten_column_director_table(
     inferred_ep_title = (
         (explicit_title or '').strip()
         or ' / '.join(_SCENE_ID_PREFIX_RE.sub(r'\g<rest>', t).strip() for t in list(scene_title_by_id.values())[:2])
-        or '短剧导演分镜总表'
+        or copy['default_drama_title']
     )
     return {
         'episodeId': episode_id,
+        'contentLocale': content_locale,
         'title': inferred_ep_title[:100],
         'totalDurationMs': running_ms,
         'formattedTotalDuration': format_mm_ss(running_ms),
