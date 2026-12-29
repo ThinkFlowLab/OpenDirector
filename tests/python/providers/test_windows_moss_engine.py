@@ -692,6 +692,117 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
     assert not (installer.layout.models / bad.path).exists()
 
 
+def test_installer_state_write_retries_transient_access_denied(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    installer = MossInstaller(tmp_path)
+    original_replace = module.os.replace
+    calls = []
+
+    def guarded_replace(source, destination):
+        calls.append((Path(source), Path(destination)))
+        if len(calls) <= 2:
+            raise PermissionError(errno.EACCES, 'Access is denied', str(destination))
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(module.os, 'replace', guarded_replace)
+    snapshot = installer.record_phase('checking_environment', step='source',
+                                      milestone='checking_environment')
+    assert len(calls) == 3
+    assert snapshot['phase'] == 'checking_environment'
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['phase'] == 'checking_environment'
+    assert state['step'] == 'source'
+    assert installer.current_phase() == 'checking_environment'
+    assert not installer.layout.state.with_name(installer.layout.state.name + '.tmp').exists()
+
+
+def test_installer_state_write_does_not_retry_disk_full(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    installer = MossInstaller(tmp_path)
+    calls = []
+
+    def disk_full(source, destination):
+        calls.append((Path(source), Path(destination)))
+        raise OSError(errno.ENOSPC, 'No space left on device')
+
+    monkeypatch.setattr(module.os, 'replace', disk_full)
+    with pytest.raises(OSError) as raised:
+        installer.record_phase('downloading_weights')
+    assert raised.value.errno == errno.ENOSPC
+    assert len(calls) == 1
+
+
+def test_installer_state_writes_serialize_across_progress_threads(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    installer = MossInstaller(tmp_path)
+    original_replace = module.os.replace
+    first_enter = threading.Event()
+    second_enter = threading.Event()
+    second_started = threading.Event()
+    overlap = []
+    errors = []
+
+    def guarded_replace(source, destination):
+        if not first_enter.is_set():
+            first_enter.set()
+            if second_enter.wait(0.5):
+                overlap.append(True)
+        else:
+            second_enter.set()
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(module.os, 'replace', guarded_replace)
+
+    def write(phase, started=None):
+        if started is not None:
+            started.set()
+        try:
+            installer.record_phase(phase, step='weights', milestone='weights')
+        except Exception as error:
+            errors.append(error)
+
+    first = threading.Thread(target=write, args=('downloading_weights',))
+    first.start()
+    assert first_enter.wait(2)
+    second = threading.Thread(target=write, args=('checking_environment', second_started))
+    second.start()
+    assert second_started.wait(2)
+    first.join(5)
+    second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+    assert not errors
+    assert not overlap
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['phase'] in {'downloading_weights', 'checking_environment'}
+
+
+def test_installer_progress_callback_runs_after_state_lock_release(tmp_path):
+    installer = MossInstaller(tmp_path)
+    done = threading.Event()
+    errors = []
+
+    def callback(snapshot):
+        def write():
+            try:
+                installer.record_phase('downloading_weights', step='weights', milestone='weights')
+            except Exception as error:
+                errors.append(error)
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=write)
+        thread.start()
+        assert done.wait(2)
+        thread.join(2)
+
+    installer.record_phase('checking_environment', step='source', milestone='checking_environment',
+                           progress=callback)
+    assert not errors
+
+
 def test_moss_install_phases_persist_timestamps_and_milestones(tmp_path, monkeypatch):
     from opendirector.local_comfyui import installer as module
     from opendirector.local_comfyui import modelscope

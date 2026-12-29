@@ -241,6 +241,7 @@ class ComfyUIInstaller:
         self.source_host = ''
         self._active_state: dict | None = None
         self._active_progress: Callable[[dict], None] | None = None
+        self._state_lock = threading.RLock()
 
     @property
     def platform_ok(self) -> bool:
@@ -251,11 +252,22 @@ class ComfyUIInstaller:
         return catalog.runtime_artifacts()
 
     def _write_state(self, state: dict) -> None:
-        path = self.layout.state
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + '.tmp')
-        temporary.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
-        os.replace(temporary, path)
+        with self._state_lock:
+            path = self.layout.state
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(path.name + '.tmp')
+            temporary.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+            for attempt in range(5):
+                try:
+                    os.replace(temporary, path)
+                    return
+                except OSError as error:
+                    if error.errno == errno.ENOSPC:
+                        raise
+                    transient = isinstance(error, PermissionError) or error.errno in (errno.EACCES, errno.EPERM)
+                    if not transient or attempt == 4:
+                        raise
+                    time.sleep(0.03 * (attempt + 1))
 
     def _phase_update(self, state: dict, phase: str, *, step: str | None = None,
                       milestone: str | None = None, extra: dict | None = None,
@@ -279,65 +291,72 @@ class ComfyUIInstaller:
         state['lastProgressAt'] = now
 
     def progress_snapshot(self, state: dict | None = None) -> dict:
-        value = state if state is not None else _read_json(self.layout.state)
-        return {key: value[key] for key in self.progress_keys if key in value and value[key] is not None}
+        with self._state_lock:
+            value = state if state is not None else _read_json(self.layout.state)
+            return {key: value[key] for key in self.progress_keys if key in value and value[key] is not None}
 
     def record_phase(self, phase: str, *, step: str | None = None, milestone: str | None = None,
                      progress: Callable[[dict], None] | None = None, reset: bool = False,
                      **extra) -> dict:
-        state = self._active_state if self._active_state is not None else _read_json(self.layout.state)
-        self._phase_update(state, phase, step=step, milestone=milestone, extra=extra, reset=reset)
-        self._write_state(state)
-        snapshot = self.progress_snapshot(state)
-        callback = progress or (self._active_progress if self._active_state is not None else None)
+        with self._state_lock:
+            state = self._active_state if self._active_state is not None else _read_json(self.layout.state)
+            self._phase_update(state, phase, step=step, milestone=milestone, extra=extra, reset=reset)
+            self._write_state(state)
+            snapshot = self.progress_snapshot(state)
+            callback = progress or (self._active_progress if self._active_state is not None else None)
         if callback:
             callback(snapshot)
         return snapshot
 
     def current_phase(self) -> str | None:
-        phase = _read_json(self.layout.state).get('phase')
-        return phase if isinstance(phase, str) and phase else None
+        with self._state_lock:
+            phase = _read_json(self.layout.state).get('phase')
+            return phase if isinstance(phase, str) and phase else None
 
     def reset_preflight_phase(self) -> None:
-        path = self.layout.state
-        if not path.exists():
-            return
-        state = _read_json(path)
-        for key in ('errorCode', 'failureStage', 'failedAt'):
-            state.pop(key, None)
-        self._phase_update(state, 'checking_environment', milestone='checking_environment', reset=True)
-        self._write_state(state)
+        with self._state_lock:
+            path = self.layout.state
+            if not path.exists():
+                return
+            state = _read_json(path)
+            for key in ('errorCode', 'failureStage', 'failedAt'):
+                state.pop(key, None)
+            self._phase_update(state, 'checking_environment', milestone='checking_environment', reset=True)
+            self._write_state(state)
 
     def failure_info(self) -> tuple[str | None, str | None]:
-        state = _read_json(self.layout.state)
-        code = state.get('errorCode')
-        stage = state.get('failureStage')
-        return (code if isinstance(code, str) and code else None,
-                stage if isinstance(stage, str) and stage else None)
+        with self._state_lock:
+            state = _read_json(self.layout.state)
+            code = state.get('errorCode')
+            stage = state.get('failureStage')
+            return (code if isinstance(code, str) and code else None,
+                    stage if isinstance(stage, str) and stage else None)
 
     def record_failure(self, code: str, stage: str | None = None) -> None:
-        state = self._active_state if self._active_state is not None else _read_json(self.layout.state)
-        now = int(time.time() * 1000)
-        if not isinstance(state.get('phase'), str):
-            state['phase'] = stage or 'checking_environment'
-        state['errorCode'] = code
-        state['failureStage'] = stage or state['phase']
-        state['failedAt'] = now
-        state['lastProgressAt'] = now
-        self._write_state(state)
+        with self._state_lock:
+            state = self._active_state if self._active_state is not None else _read_json(self.layout.state)
+            now = int(time.time() * 1000)
+            if not isinstance(state.get('phase'), str):
+                state['phase'] = stage or 'checking_environment'
+            state['errorCode'] = code
+            state['failureStage'] = stage or state['phase']
+            state['failedAt'] = now
+            state['lastProgressAt'] = now
+            self._write_state(state)
 
     def clear_failure(self) -> None:
-        path = self.layout.state
-        if not path.exists() and self._active_state is None:
-            return
-        state = self._active_state if self._active_state is not None else _read_json(path)
-        changed = False
-        for key in ('errorCode', 'failureStage', 'failedAt'):
-            if key in state:
-                state.pop(key, None)
-                changed = True
-        if changed:
-            self._write_state(state)
+        with self._state_lock:
+            path = self.layout.state
+            if not path.exists() and self._active_state is None:
+                return
+            state = self._active_state if self._active_state is not None else _read_json(path)
+            changed = False
+            for key in ('errorCode', 'failureStage', 'failedAt'):
+                if key in state:
+                    state.pop(key, None)
+                    changed = True
+            if changed:
+                self._write_state(state)
 
     def _check_cancelled(self) -> None:
         if self.cancel.is_set():
@@ -721,10 +740,11 @@ class ComfyUIInstaller:
         return {capability for capability in stored if capability in ids}
 
     def _write_enabled(self, enabled: set[str]) -> None:
-        state = _read_json(self.layout.state)
-        state['enabledCapabilities'] = sorted(enabled)
-        state['capabilities'] = sorted(enabled)
-        self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        with self._state_lock:
+            state = _read_json(self.layout.state)
+            state['enabledCapabilities'] = sorted(enabled)
+            state['capabilities'] = sorted(enabled)
+            self._write_state(state)
 
     def uninstall(self, *, capabilities=None, models: bool = False,
                   framework: bool = False) -> InstallStatus:
@@ -778,23 +798,25 @@ class ComfyUIInstaller:
             self.layout.root, self.layout.models, files, ready, verify=True,
             runtime_cached=cached, runtime_dir=self.layout.shared, cancel=self.cancel))
         total = catalog.artifact_bytes(files)
-        state = _read_json(self.layout.state)
         started = int(time.time())
         selected = list(capabilities or self.default_capabilities)
-        for key in (*self.phase_scoped, 'phase', 'phaseStartedAt', 'lastProgressAt',
-                    'milestone', 'milestoneAt', 'errorCode', 'failureStage', 'failedAt'):
-            state.pop(key, None)
-        state.update({'startedAt': started, 'comfyuiVersion': catalog.COMFYUI_VERSION,
-                      'capabilities': selected})
+        with self._state_lock:
+            state = _read_json(self.layout.state)
+            for key in (*self.phase_scoped, 'phase', 'phaseStartedAt', 'lastProgressAt',
+                        'milestone', 'milestoneAt', 'errorCode', 'failureStage', 'failedAt'):
+                state.pop(key, None)
+            state.update({'startedAt': started, 'comfyuiVersion': catalog.COMFYUI_VERSION,
+                          'capabilities': selected})
+            self._active_state = state
+            self._active_progress = progress
 
         def emit(phase: str, *, step: str, milestone: str, **extra) -> None:
-            self._phase_update(state, phase, step=step, milestone=milestone, extra=extra)
-            self._write_state(state)
+            with self._state_lock:
+                self._phase_update(state, phase, step=step, milestone=milestone, extra=extra)
+                self._write_state(state)
+                snapshot = self.progress_snapshot(state)
             if progress:
-                progress(self.progress_snapshot(state))
-
-        self._active_state = state
-        self._active_progress = progress
+                progress(snapshot)
         try:
             emit('checking_environment', step='source', milestone='checking_environment')
             self.layout.ensure()
@@ -808,11 +830,11 @@ class ComfyUIInstaller:
                                    artifact=name, downloaded=done, total=total,
                                    percent=round(done * 100 / total) if total else 0))
             self._check_cancelled()
-            state.update({'installedAt': int(time.time()),
-                          'enabledCapabilities': sorted(self._enabled_capabilities() | set(selected))})
             emit('finalizing_download', step='installed', milestone='installation_complete',
-                 downloaded=total, percent=100)
+                 downloaded=total, percent=100, installedAt=int(time.time()),
+                 enabledCapabilities=sorted(self._enabled_capabilities() | set(selected)))
             return self.status(capabilities=capabilities)
         finally:
-            self._active_state = None
-            self._active_progress = None
+            with self._state_lock:
+                self._active_state = None
+                self._active_progress = None
