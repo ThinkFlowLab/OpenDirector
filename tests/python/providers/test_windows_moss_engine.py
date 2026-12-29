@@ -827,6 +827,73 @@ def test_moss_start_and_restart_expose_in_progress_state_during_slow_start(tmp_p
     assert second['statusRevision'] > first['statusRevision']
 
 
+def test_moss_deployment_discards_stale_scan_after_concurrent_restart(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    manager = engine.manager
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2i': True}, 'running': True,
+    }
+    entered = threading.Event()
+    release_status = threading.Event()
+    restart_entered = threading.Event()
+    release_restart = threading.Event()
+    gate = {'blocked': False}
+
+    def status_value():
+        value = dict(status)
+        if gate['blocked']:
+            entered.set()
+            assert release_status.wait(5)
+        return value
+
+    def stop_blocked():
+        restart_entered.set()
+        assert release_restart.wait(5)
+        return True
+
+    monkeypatch.setattr(manager, 'status', status_value)
+    monkeypatch.setattr(manager, 'stop', stop_blocked)
+    monkeypatch.setattr(engine, 'start_and_connect', lambda accelerated: None)
+
+    engine._begin_attempt()
+    before = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert before['state'] == 'ready' and before['attempt'] == 1
+
+    async def scenario():
+        gate['blocked'] = True
+        scan = asyncio.create_task(LocalEngines(engine).capture())
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            restart = asyncio.create_task(engine.execute(
+                recipe, LocalAction(action='restart', deployment_id=moss.RECIPE_ID)))
+            try:
+                assert await asyncio.to_thread(restart_entered.wait, 5)
+                assert engine._attempt == before['attempt'] + 1
+                release_status.set()
+                detail, revision, catalog_revision = await asyncio.wait_for(scan, 5)
+            finally:
+                release_restart.set()
+            await asyncio.wait_for(restart, 5)
+        finally:
+            gate['blocked'] = False
+            release_status.set()
+            release_restart.set()
+        record = next(item for item in detail['deployments'] if item['recipeId'] == moss.RECIPE_ID)
+        assert record['state'] == 'starting'
+        assert record['attempt'] == before['attempt'] + 1
+        assert record['progress'] == {'phase': 'launching_process'}
+        assert record['statusRevision'] == revision
+        assert catalog_revision == engine.catalog_revision
+        after = await engine.deployment(moss.RECIPE_ID)
+        assert after['attempt'] == before['attempt'] + 1
+        assert after['state'] == 'ready'
+        return record, after
+
+    asyncio.run(scenario())
+
+
 def test_moss_busy_start_check_does_not_expose_starting_state_or_rewind_counters(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
     recipe, = engine.recipes()
