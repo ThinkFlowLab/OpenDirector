@@ -1125,7 +1125,7 @@ def build_rule_draft_storyboard(
 
     if pending_sound_cues and scenes_out:
         def _norm_sc_label(val: str) -> str:
-            return re.sub(r'[\s·\-—:：()（）]+', '', val.strip().lower())
+            return re.sub(r'[\s·—:：()（）]+', '', val.strip().lower())
 
         def _matches_scene(query: str, sc_idx: int, sc: Scene) -> bool:
             q_norm = _norm_sc_label(query)
@@ -1133,7 +1133,7 @@ def build_rule_draft_storyboard(
                 return False
             t_norm = _norm_sc_label(sc.title)
             sid_norm = _norm_sc_label(sc.sceneId or f'1-{sc_idx}')
-            if q_norm in {t_norm, sid_norm, str(sc_idx), f'1{sc_idx}' if False else f'1-{sc_idx}'.replace('-', '')}:
+            if q_norm in {t_norm, sid_norm, str(sc_idx), f'1-{sc_idx}'}:
                 return True
             if q_norm in {f'scene{sc_idx}', f'场{sc_idx}', f'第{sc_idx}场'}:
                 return True

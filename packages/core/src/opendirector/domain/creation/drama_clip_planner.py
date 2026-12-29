@@ -105,26 +105,42 @@ def extract_video_capability_profile(
 
     dedup_durs = tuple(sorted(set(supported_durs)))
     if dedup_durs:
-        dedup_durs = tuple(
+        filtered_durs = tuple(
             sec for sec in dedup_durs
-            if (style_min_ms is None or sec * 1000 >= style_min_ms)
-            and (style_max_ms is None or sec * 1000 <= style_max_ms)
-        ) or dedup_durs
-        min_ms = max(1000, int(round(dedup_durs[0] * 1000)))
-        max_ms = max(min_ms, int(round(dedup_durs[-1] * 1000)))
+            if (style_min_ms is None or round(sec * 1000) >= style_min_ms)
+            and (style_max_ms is None or round(sec * 1000) <= style_max_ms)
+        )
+        if filtered_durs:
+            dedup_durs = filtered_durs
+            min_ms = max(1000, int(round(dedup_durs[0] * 1000)))
+            max_ms = max(min_ms, int(round(dedup_durs[-1] * 1000)))
+        else:
+            raw_tier_min = max(1000, int(round(dedup_durs[0] * 1000)))
+            raw_tier_max = max(raw_tier_min, int(round(dedup_durs[-1] * 1000)))
+            eff_min = style_min_ms if style_min_ms is not None else raw_tier_min
+            eff_max = style_max_ms if style_max_ms is not None else raw_tier_max
+            if eff_min > eff_max:
+                raise ValueError(f'Inverted style clip duration bounds: {eff_min} > {eff_max}')
+            min_ms = max(1000, eff_min)
+            max_ms = max(min_ms, eff_max)
     else:
         bounds = {**(vcaps if isinstance(vcaps, dict) else {}), **(video_rules or {})}
         raw_min = bounds.get('minDurationSeconds')
         raw_max = bounds.get('maxDurationSeconds')
         declared_min = round(raw_min * 1000) if isinstance(raw_min, (int, float)) else None
         declared_max = round(raw_max * 1000) if isinstance(raw_max, (int, float)) else None
+        if style_min_ms is not None and style_max_ms is not None and style_min_ms > style_max_ms:
+            raise ValueError(f'Inverted style clip duration bounds: {style_min_ms} > {style_max_ms}')
         min_ms = declared_min or style_min_ms or 4000
         max_ms = declared_max or style_max_ms or 15000
         min_ms = min(min_ms, max_ms)
-        requested_min = max(min_ms, style_min_ms or min_ms)
-        requested_max = min(max_ms, style_max_ms or max_ms)
-        if requested_min <= requested_max:
-            min_ms, max_ms = requested_min, requested_max
+        eff_min = max(min_ms, style_min_ms) if style_min_ms is not None else min_ms
+        eff_max = min(max_ms, style_max_ms) if style_max_ms is not None else max_ms
+        if eff_min <= eff_max:
+            min_ms, max_ms = eff_min, eff_max
+        elif style_max_ms is not None and style_max_ms < min_ms:
+            min_ms = max(1000, style_min_ms if style_min_ms is not None else style_max_ms)
+            max_ms = max(min_ms, style_max_ms)
 
     direct_video = is_direct_reference_video_rules(video_rules)
     max_refs = style_max_refs
