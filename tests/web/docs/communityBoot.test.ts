@@ -5,6 +5,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import {
+  registerCommunityLocale,
+  unregisterCommunityLocale,
+} from "../../../apps/web/src/i18n/community.ts";
+import {
+  applyDocumentLocale,
+  detectLocale,
+  LOCALE_KEY,
+} from "../../../apps/web/src/i18n/locale.ts";
+import {
   COMMUNITY_LOCALE_PLACEHOLDER,
   communityLocaleMetaPlugin,
   injectCommunityLocaleBootMeta,
@@ -163,5 +172,145 @@ test("Community boot metadata — plugin injection and pre-React document state"
     );
   } finally {
     await rm(localesDir, { recursive: true, force: true });
+  }
+});
+
+function runReactLocale(options: {
+  saved: string | null;
+  language: string;
+}): { lang: string; dir: string; locale: string } {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const documentElement = {
+    lang: "",
+    dir: "",
+    dataset: {} as Record<string, string>,
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    value: { languages: [options.language] },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (key: string) => (key === LOCALE_KEY ? options.saved : null),
+    },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "document", {
+    value: { documentElement },
+    configurable: true,
+  });
+  try {
+    const locale = detectLocale();
+    applyDocumentLocale(locale);
+    return {
+      lang: documentElement.lang,
+      dir: documentElement.dir,
+      locale: documentElement.dataset.locale,
+    };
+  } finally {
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+    if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+    if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+    else delete (globalThis as { document?: unknown }).document;
+  }
+}
+
+test("Community boot metadata — saved locale policy and browser fallback match React", async () => {
+  const rawHtml = await readFile(resolve("apps/web/index.html"), "utf8");
+  const meta = [
+    {
+      locale: "ar-EG",
+      direction: "rtl" as const,
+      title: "OpenDirector · استوديو",
+      description: "وصف عربي",
+    },
+    { locale: "en-GB", direction: "ltr" as const },
+    {
+      locale: "fr-FR",
+      direction: "ltr" as const,
+      title: "OpenDirector · Studio",
+      description: "Description française",
+    },
+  ];
+  for (const entry of meta) {
+    registerCommunityLocale({
+      locale: entry.locale,
+      direction: entry.direction,
+      messages: {},
+      sourceFingerprints: {},
+    });
+  }
+  try {
+    const html = injectCommunityLocaleBootMeta(rawHtml, meta);
+    const cases: Array<{
+      name: string;
+      saved: string | null;
+      language: string;
+      expected: string;
+      dir: "ltr" | "rtl";
+    }> = [
+      { name: "saved zh-CN", saved: "zh-CN", language: "en-US", expected: "zh-CN", dir: "ltr" },
+      { name: "saved en-US", saved: "en-US", language: "zh-CN", expected: "en-US", dir: "ltr" },
+      { name: "saved RTL community", saved: "ar-EG", language: "en-US", expected: "ar-EG", dir: "rtl" },
+      { name: "saved LTR community", saved: "fr-FR", language: "zh-CN", expected: "fr-FR", dir: "ltr" },
+      { name: "non-canonical underscore saved", saved: "fr_fr", language: "zh-CN", expected: "zh-CN", dir: "ltr" },
+      { name: "non-canonical lower-case saved", saved: "en-us", language: "ar-EG", expected: "ar-EG", dir: "rtl" },
+      { name: "saved with surrounding whitespace", saved: " en-US ", language: "zh-CN", expected: "zh-CN", dir: "ltr" },
+      { name: "prototype constructor key", saved: "constructor", language: "zh-CN", expected: "zh-CN", dir: "ltr" },
+      { name: "prototype __proto__ key", saved: "__proto__", language: "ar-EG", expected: "ar-EG", dir: "rtl" },
+      { name: "prototype toString key", saved: "toString", language: "en-US", expected: "en-US", dir: "ltr" },
+      { name: "unknown saved locale", saved: "not-a-locale", language: "zh-CN", expected: "zh-CN", dir: "ltr" },
+      { name: "browser exact community", saved: null, language: "ar-EG", expected: "ar-EG", dir: "rtl" },
+      { name: "browser primary community", saved: null, language: "ar-SA", expected: "ar-EG", dir: "rtl" },
+      { name: "browser exact official", saved: null, language: "zh-CN", expected: "zh-CN", dir: "ltr" },
+      { name: "browser Chinese primary fallback", saved: null, language: "zh-Hant", expected: "zh-CN", dir: "ltr" },
+      { name: "browser English fallback", saved: null, language: "en-AU", expected: "en-US", dir: "ltr" },
+      { name: "browser unknown language", saved: null, language: "ja-JP", expected: "en-US", dir: "ltr" },
+    ];
+    for (const item of cases) {
+      const boot = runBoot(html, { saved: item.saved, language: item.language });
+      const react = runReactLocale({ saved: item.saved, language: item.language });
+      assert.deepEqual(
+        { lang: boot.lang, dir: boot.dir, locale: boot.locale },
+        react,
+        `${item.name}: boot and React document locale must match`,
+      );
+      assert.deepEqual(
+        react,
+        { lang: item.expected, dir: item.dir, locale: item.expected },
+        `${item.name}: expected locale`,
+      );
+    }
+
+    const prototypeSaved = runBoot(html, { saved: "constructor", language: "ar-EG" });
+    assert.deepEqual(prototypeSaved, {
+      lang: "ar-EG",
+      dir: "rtl",
+      locale: "ar-EG",
+      title: "OpenDirector · استوديو",
+      description: "وصف عربي",
+    });
+    const rejectedNonCanonical = runBoot(html, { saved: "fr_fr", language: "zh-CN" });
+    assert.deepEqual(rejectedNonCanonical, {
+      lang: "zh-CN",
+      dir: "ltr",
+      locale: "zh-CN",
+      title: "OpenDirector · 创作画布",
+      description: "中文默认描述",
+    });
+    const rejectedNonCanonicalEnglish = runBoot(html, { saved: "fr_fr", language: "en-US" });
+    assert.deepEqual(rejectedNonCanonicalEnglish, {
+      lang: "en-US",
+      dir: "ltr",
+      locale: "en-US",
+      title: ENGLISH_TITLE,
+      description: ENGLISH_DESCRIPTION,
+    });
+  } finally {
+    for (const entry of meta) unregisterCommunityLocale(entry.locale);
   }
 });
