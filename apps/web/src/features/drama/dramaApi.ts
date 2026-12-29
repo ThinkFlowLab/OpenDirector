@@ -1209,13 +1209,13 @@ export function sanitizeStyleForBackend(
       100,
     ),
     stylePrompt: (style?.stylePrompt ?? "").slice(0, 2000),
-    imageModelConfigId: isValidUuid(style?.imageModelConfigId)
+    imageModelConfigId: style?.imageModelConfigId?.trim()
       ? style.imageModelConfigId.trim()
       : null,
-    videoModelConfigId: isValidUuid(style?.videoModelConfigId)
+    videoModelConfigId: style?.videoModelConfigId?.trim()
       ? style.videoModelConfigId.trim()
       : null,
-    speechModelConfigId: isValidUuid(style?.speechModelConfigId)
+    speechModelConfigId: style?.speechModelConfigId?.trim()
       ? style.speechModelConfigId.trim()
       : null,
     ...(style?.minClipDurationMs
@@ -1428,20 +1428,30 @@ export function sanitizeStoryboardForBackend(
         }
         seenShotKeys.add(shotKey);
 
-        const validSources = (shot.sources ?? [])
-          .filter((src) => isValidUuid(src.assetId))
+        const explicitSources = (shot.sources ?? [])
+          .filter(
+            (src) =>
+              Boolean(src.assetId?.trim()) &&
+              src.assetId.trim() !== "local-script",
+          )
           .map((src) => ({
             assetId: src.assetId.trim(),
             locator: (src.locator?.trim() || "L1").slice(0, 100),
+            ...(src.excerpt?.trim()
+              ? { excerpt: src.excerpt.trim().slice(0, 1000) }
+              : {}),
           }));
         const sources =
-          validSources.length > 0
-            ? validSources
+          explicitSources.length > 0
+            ? explicitSources
             : fallbackSourceId
               ? [{ assetId: fallbackSourceId, locator: `L${globalShot}` }]
               : (shot.sources ?? []).map((src) => ({
                   assetId: src.assetId,
                   locator: (src.locator?.trim() || "L1").slice(0, 100),
+                  ...(src.excerpt?.trim()
+                    ? { excerpt: src.excerpt.trim().slice(0, 1000) }
+                    : {}),
                 }));
 
         const visualPrompt = shot.visualPrompt?.trim() || null;
@@ -1656,6 +1666,13 @@ export function sanitizeStoryboardForBackend(
                 foreshadowingTag: {
                   role: shot.foreshadowingTag.role,
                   pairId: shot.foreshadowingTag.pairId.slice(0, 80),
+                  ...(shot.foreshadowingTag.assetKey?.trim()
+                    ? {
+                        assetKey: shot.foreshadowingTag.assetKey
+                          .trim()
+                          .slice(0, 120),
+                      }
+                    : {}),
                 },
               }
             : {}),
@@ -1791,30 +1808,54 @@ export function clearLocalWorkingDraft(projectId: string): void {
   }
 }
 
+function hasMalformedDraftRequestIds(
+  payload: DramaStoryboardDraftRequest,
+): boolean {
+  return (
+    Boolean(payload.assetId?.trim() && !isValidUuid(payload.assetId)) ||
+    Boolean(
+      (payload.assetIds ?? []).some((id) => id.trim() && !isValidUuid(id)),
+    ) ||
+    Boolean(
+      payload.llmModelConfigId?.trim() &&
+        !isValidUuid(payload.llmModelConfigId),
+    ) ||
+    Boolean(payload.operationId?.trim() && !isValidUuid(payload.operationId)) ||
+    Boolean(
+      payload.style?.imageModelConfigId?.trim() &&
+        !isValidUuid(payload.style.imageModelConfigId),
+    ) ||
+    Boolean(
+      payload.style?.videoModelConfigId?.trim() &&
+        !isValidUuid(payload.style.videoModelConfigId),
+    ) ||
+    Boolean(
+      payload.style?.speechModelConfigId?.trim() &&
+        !isValidUuid(payload.style.speechModelConfigId),
+    )
+  );
+}
+
 function buildNormalizedDraftBody(
   payload: DramaStoryboardDraftRequest,
 ): DramaStoryboardDraftRequest {
-  const validAssetIds = (payload.assetIds ?? []).filter((id) =>
-    isValidUuid(id),
-  );
-  const validPrimaryId = isValidUuid(payload.assetId)
-    ? payload.assetId.trim()
-    : undefined;
+  const nonEmptyAssetIds = (payload.assetIds ?? [])
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const primaryId = payload.assetId?.trim() || undefined;
+  const llmModelId = payload.llmModelConfigId?.trim() || undefined;
+  const opId = payload.operationId?.trim() || undefined;
   return {
-    ...(validPrimaryId ? { assetId: validPrimaryId } : {}),
-    ...(validAssetIds.length > 0 ? { assetIds: validAssetIds } : {}),
+    ...(primaryId ? { assetId: primaryId } : {}),
+    ...(nonEmptyAssetIds.length > 0 ? { assetIds: nonEmptyAssetIds } : {}),
     ...(payload.text != null ? { text: payload.text } : {}),
     ...(payload.title?.trim()
       ? { title: payload.title.trim().slice(0, 100) }
       : {}),
     ...(payload.style ? { style: sanitizeStyleForBackend(payload.style) } : {}),
     ...(payload.parseMode ? { parseMode: payload.parseMode } : {}),
-    ...(isValidUuid(payload.llmModelConfigId)
-      ? { llmModelConfigId: payload.llmModelConfigId.trim() }
-      : {}),
-    ...(isValidUuid(payload.operationId)
-      ? { operationId: payload.operationId }
-      : {}),
+    ...(llmModelId ? { llmModelConfigId: llmModelId } : {}),
+    ...(opId ? { operationId: opId } : {}),
   };
 }
 
@@ -1893,7 +1934,15 @@ export async function streamStoryboardFromScript(
     response = await sessionFetch(paths.draftStream, { ...json("POST", body), signal });
     if (!response.ok) throw await responseError(response);
   } catch (error) {
-    if (signal?.aborted || body.parseMode !== "rule" || !body.text?.trim() || !isOfflineFallbackError(error)) throw error;
+    if (
+      signal?.aborted ||
+      hasMalformedDraftRequestIds(payload) ||
+      body.parseMode !== "rule" ||
+      !body.text?.trim() ||
+      !isOfflineFallbackError(error)
+    ) {
+      throw error;
+    }
     options.onIndeterminateFallback?.();
     return localRuleDraft(projectId, body, options.existingAssets);
   }
@@ -1983,6 +2032,9 @@ export async function streamStoryboardFromScript(
       }
     } finally {
       signal?.removeEventListener("abort", onAbort);
+      if (!completedResponse) {
+        await reader.cancel().catch(() => {});
+      }
       reader.releaseLock();
     }
   }
@@ -2026,14 +2078,17 @@ export async function placeStoryboard(
   signal?: AbortSignal,
 ): Promise<DramaStoryboardPlaceResponse> {
   const paths = dramaStoryboardPaths(projectId);
+  const rawOpId = payload.operationId?.trim();
   const body: DramaStoryboardPlaceRequest = {
     confirmedVersion: payload.confirmedVersion,
     mode: payload.mode,
     ...(payload.storyboard ? { storyboard: payload.storyboard } : {}),
     ...(payload.draft !== undefined ? { draft: payload.draft } : {}),
-    operationId: isValidUuid(payload.operationId)
-      ? payload.operationId
-      : crypto.randomUUID(),
+    operationId: rawOpId
+      ? rawOpId
+      : isValidUuid(payload.confirmedVersion)
+        ? payload.confirmedVersion.trim()
+        : crypto.randomUUID(),
   };
   const receipt = await request<DramaStoryboardPlaceResponse>(paths.place, {
     ...json("POST", body),
@@ -2075,11 +2130,17 @@ export function readPendingPlaceOperation(
 export function writePendingPlaceOperation(
   projectId: string,
   op: DramaPendingPlaceOperation,
-): void {
+): boolean {
   try {
     sessionStorage.setItem(pendingPlaceKey(projectId), JSON.stringify(op));
+    const verified = readPendingPlaceOperation(projectId);
+    return Boolean(
+      verified &&
+        verified.operationId === op.operationId &&
+        verified.confirmedVersion === op.confirmedVersion,
+    );
   } catch {
-    return;
+    return false;
   }
 }
 
@@ -2107,7 +2168,7 @@ export async function rebreakStoryboardSegment(
       ? { instruction: payload.instruction.trim().slice(0, 2000) }
       : {}),
     ...(payload.parseMode ? { parseMode: payload.parseMode } : {}),
-    ...(isValidUuid(payload.llmModelConfigId)
+    ...(payload.llmModelConfigId?.trim()
       ? { llmModelConfigId: payload.llmModelConfigId.trim() }
       : {}),
   };

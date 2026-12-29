@@ -1,6 +1,6 @@
 # Short Drama Studio
 
-Open **Drama** on the canvas toolbar in an editable project. Paste the script, drag a file from your computer into the script box, or choose **Upload File** to browse local files. Scene headings and one speaker per line make the source easier to check.
+Open **Drama Studio** on the canvas toolbar in an editable project. Paste the script, drag a file from your computer into the script box, or choose **Upload File** to browse local files. Scene headings and one speaker per line make the source easier to check.
 
 - **Rule-Based Fast Parse** uses a local parser. **AI Director Breakdown** sends the script to the selected text model. The provider may charge for that request.
 - Choose **Break down script**. Review the assets and shots, then select **Place Draft Only** to save the drafts and references on the canvas. Resolve any blocking issues first. Placement submits no media jobs.

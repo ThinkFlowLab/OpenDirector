@@ -1,6 +1,6 @@
 export const drama = {
   "drama.entry.button": "短剧工作室",
-  "drama.entry.rail": "短剧",
+  "drama.entry.rail": "短剧工作室",
 
   "drama.modal.title": "短剧工作室",
   "drama.step.aria": "短剧工作室步骤导航",
@@ -160,6 +160,8 @@ export const drama = {
 
   "drama.gate.placeUncertainNotice":
     "前一次落画布响应中断，已保留原操作 ID。点击「仅放入草稿」将自动核对回执并安全重放，不会重复创建节点。",
+  "drama.gate.pendingStorageUnavailableError":
+    "当前浏览器无法持久化落画布操作标识，为防止断链重试产生重复节点，已阻止本次提交。",
 
   "drama.template.defaultDramaTitle": "短剧分镜",
   "drama.template.defaultSceneTitle": "第 {index} 场",

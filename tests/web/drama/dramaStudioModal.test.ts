@@ -12,12 +12,14 @@ const [
     computePhysicalBreakdownProgress,
     sanitizeRestoredDramaStyleModelIds,
   },
+  { computeBreakdownSceneProgress },
   { I18nProvider, useI18n },
   { readLocalWorkingDraft, readPendingPlaceOperation, writeLocalWorkingDraft },
   { resolveDefaultModelConfigId },
   { creationClient },
 ] = await Promise.all([
   import("../../../apps/web/src/features/drama/ShortDramaStudioModal.tsx"),
+  import("../../../apps/web/src/features/drama/dramaStreamTelemetry.ts"),
   import("../../../apps/web/src/i18n/I18nProvider.tsx"),
   import("../../../apps/web/src/features/drama/dramaApi.ts"),
   import("../../../apps/web/src/features/providers/modelResolution.ts"),
@@ -2558,5 +2560,537 @@ test("model selection respects availability and preserves deliberate user choice
   assert.equal(preservedUserChoice.style?.imageModelConfigId, cloudId);
   assert.deepEqual(preservedUserChoice.restoredUserChangedFields, {
     imageModelConfigId: true,
+  });
+
+  const deferredWhileCatalogLoading = sanitizeRestoredDramaStyleModelIds({
+    cachedStyle: { ...baseInitialStyle, imageModelConfigId: cloudId },
+    initialStyle: { ...baseInitialStyle, imageModelConfigId: null },
+    hasCachedScenes: true,
+    userChangedModelFields: { imageModelConfigId: true },
+    serviceModels: [],
+  });
+  assert.equal(
+    deferredWhileCatalogLoading.style?.imageModelConfigId,
+    cloudId,
+  );
+  assert.deepEqual(deferredWhileCatalogLoading.restoredUserChangedFields, {
+    imageModelConfigId: true,
+  });
+});
+
+test("computeBreakdownSceneProgress tracks active scene in no-heading fallback instead of jumping to total", () => {
+  const displaySegments = [
+    { id: "seg_001", locator: "L1", kind: "action", preview: "Rain falls." },
+    { id: "seg_002", locator: "L2", kind: "action", preview: "Door opens." },
+    { id: "seg_003", locator: "L3", kind: "action", preview: "Roof chase." },
+  ];
+  const liveL3Segments = [
+    { id: "1-1-seg1", sceneId: "1-1", function: "setup", event: "A", budgetSec: 8 },
+    { id: "1-2-seg1", sceneId: "1-2", function: "conflict", event: "B", budgetSec: 8 },
+    { id: "1-3-seg1", sceneId: "1-3", function: "climax", event: "C", budgetSec: 8 },
+  ];
+  const onFirstShot = computeBreakdownSceneProgress({
+    displaySegments,
+    liveL3Segments,
+    liveShots: [
+      {
+        number: "1-1-01",
+        sceneTitle: "Scene 1",
+        durationMs: 4000,
+        visualSnippet: "Rain",
+        segmentIds: ["1-1-seg1"],
+        segmentId: "1-1-seg1",
+      },
+    ],
+    activeSegmentCursorIndex: 0,
+    coveredSegmentIndex: 1,
+    vfxCompleting: false,
+    liveStage: "staging_shots",
+  });
+  assert.deepEqual(onFirstShot, { current: 1, total: 3 });
+
+  const onSecondScene = computeBreakdownSceneProgress({
+    displaySegments,
+    liveL3Segments,
+    liveShots: [
+      {
+        number: "1-2-01",
+        sceneTitle: "Scene 2",
+        durationMs: 4000,
+        visualSnippet: "Door",
+        segmentIds: ["1-2-seg1"],
+        segmentId: "1-2-seg1",
+      },
+    ],
+    activeSegmentCursorIndex: 1,
+    coveredSegmentIndex: 2,
+    vfxCompleting: false,
+    liveStage: "staging_shots",
+  });
+  assert.deepEqual(onSecondScene, { current: 2, total: 3 });
+
+  const onComplete = computeBreakdownSceneProgress({
+    displaySegments,
+    liveL3Segments,
+    liveShots: [],
+    activeSegmentCursorIndex: 0,
+    coveredSegmentIndex: 3,
+    vfxCompleting: false,
+    liveStage: "complete",
+  });
+  assert.deepEqual(onComplete, { current: 3, total: 3 });
+});
+
+test("cached draft model selection survives mount before model catalog loads", async (ctx) => {
+  const pid = "aaaaaaaa-1111-4111-8111-111111111111";
+  const srcId = "bbbbbbbb-2222-4222-8222-222222222222";
+  const defaultImgId = "cccccccc-3333-4333-8333-333333333333";
+  const chosenImgId = "dddddddd-4444-4444-8444-444444444444";
+
+  const makeImageModel = (id: string, modelId: string) => ({
+    id,
+    kind: "image" as const,
+    url: "https://api.example.com/v1",
+    modelId,
+    connectionType: "api" as const,
+    protocol: "openai" as const,
+    authMode: "bearer" as const,
+    proxyMode: "direct" as const,
+    storageReady: true,
+    inputRules: {
+      profile: "openai-images",
+      allowedKinds: ["text", "image"],
+      maxImages: 4,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+    },
+    availability: {
+      configId: id,
+      modelId,
+      identity: `id:${id}`,
+      autoCheck: false,
+      status: "available" as const,
+      reasonCode: "supported",
+      checkedAt: Date.now(),
+      expiresAt: Date.now() + 600_000,
+      revision: "r1",
+      operations: [],
+    },
+  });
+
+  ctx.mock.method(globalThis, "fetch", async () => projectResponse(pid, "Deferred Catalog", srcId));
+
+  await withStudio(async (ui) => {
+    writeLocalWorkingDraft(pid, {
+      storyboard: {
+        title: "Delayed Catalog Episode",
+        overview: "One shot.",
+        style: {
+          aspectRatio: "9:16",
+          stylePreset: "none",
+          stylePrompt: "",
+          imageModelConfigId: chosenImgId,
+          videoModelConfigId: null,
+          speechModelConfigId: null,
+        },
+        assets: [],
+        scenes: [
+          {
+            sceneId: "1-1",
+            title: "Scene 1",
+            shots: [
+              {
+                number: "1-1-01",
+                shotKey: "s01_01",
+                sceneId: "1-1",
+                durationMs: 4000,
+                text: "Opening shot.",
+                sources: [{ assetId: srcId, locator: "L1" }],
+              },
+            ],
+          },
+        ],
+      },
+      scriptText: "## Scene 1\nOpening shot.",
+      scriptEditedSinceUpload: false,
+      analyzedScriptSig: JSON.stringify(["## Scene 1\nOpening shot.", []]),
+      attachments: [],
+      sourceAssetIds: [srcId],
+      parseMode: "rule",
+      llmModelConfigId: null,
+      userEditedTitle: true,
+      userChangedModelFields: { imageModelConfigId: true },
+      updatedAt: new Date().toISOString(),
+    });
+
+    await ui.render(pid, "Deferred Catalog", { models: [] });
+    await settle(360);
+    const savedBeforeCatalog = readLocalWorkingDraft(pid);
+    assert.equal(savedBeforeCatalog?.storyboard.style?.imageModelConfigId, chosenImgId);
+    assert.equal(savedBeforeCatalog?.userChangedModelFields?.imageModelConfigId, true);
+
+    await ui.render(pid, "Deferred Catalog", {
+      models: [
+        makeImageModel(defaultImgId, "default-image"),
+        makeImageModel(chosenImgId, "chosen-image"),
+      ] as never,
+    });
+    await settle(360);
+    const savedAfterCatalog = readLocalWorkingDraft(pid);
+    assert.equal(savedAfterCatalog?.storyboard.style?.imageModelConfigId, chosenImgId);
+    assert.equal(savedAfterCatalog?.userChangedModelFields?.imageModelConfigId, true);
+  });
+});
+
+test("deleting a non-last scene or shot then adding produces unique identifiers", async (ctx) => {
+  const pid = "eeeeeeee-1111-4111-8111-111111111111";
+  const srcId = "ffffffff-2222-4222-8222-222222222222";
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/storyboard/preview")) {
+      return Response.json({
+        version: "12345678-1234-4234-8234-123456789012",
+        operationId: "12345678-1234-4234-8234-123456789012",
+        projectId: pid,
+        eventCursor: 2,
+        mode: "workbench_workflow",
+        workflowId: "wf_ids",
+        title: "Unique IDs",
+        overview: "Three scenes.",
+        sources: [],
+        shotCount: 3,
+        durationMs: 12000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    return projectResponse(pid, "Unique IDs", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    writeLocalWorkingDraft(pid, {
+      storyboard: {
+        episodeId: "1",
+        title: "Unique IDs",
+        overview: "Three scenes.",
+        idsFrozen: false,
+        assets: [],
+        scenes: [
+          {
+            sceneId: "1-1",
+            title: "Scene 1",
+            shots: [
+              {
+                number: "1-1-01",
+                shotKey: "s01_01",
+                sceneId: "1-1",
+                durationMs: 4000,
+                text: "Shot 1",
+                sources: [{ assetId: srcId, locator: "L1" }],
+              },
+              {
+                number: "1-1-02",
+                shotKey: "s01_02",
+                sceneId: "1-1",
+                durationMs: 4000,
+                text: "Shot 2",
+                sources: [{ assetId: srcId, locator: "L2" }],
+              },
+              {
+                number: "1-1-03",
+                shotKey: "s01_03",
+                sceneId: "1-1",
+                durationMs: 4000,
+                text: "Shot 3",
+                sources: [{ assetId: srcId, locator: "L3" }],
+              },
+            ],
+          },
+          {
+            sceneId: "1-2",
+            title: "Scene 2",
+            shots: [
+              {
+                number: "1-2-01",
+                shotKey: "s02_01",
+                sceneId: "1-2",
+                durationMs: 4000,
+                text: "Scene 2 Shot 1",
+                sources: [{ assetId: srcId, locator: "L4" }],
+              },
+            ],
+          },
+          {
+            sceneId: "1-3",
+            title: "Scene 3",
+            shots: [
+              {
+                number: "1-3-01",
+                shotKey: "s03_01",
+                sceneId: "1-3",
+                durationMs: 4000,
+                text: "Scene 3 Shot 1",
+                sources: [{ assetId: srcId, locator: "L5" }],
+              },
+            ],
+          },
+        ],
+      },
+      scriptText: "## Scene 1\nShot 1\n## Scene 2\nShot 2\n## Scene 3\nShot 3",
+      scriptEditedSinceUpload: false,
+      analyzedScriptSig: JSON.stringify([
+        "## Scene 1\nShot 1\n## Scene 2\nShot 2\n## Scene 3\nShot 3",
+        [],
+      ]),
+      attachments: [],
+      sourceAssetIds: [srcId],
+      parseMode: "rule",
+      llmModelConfigId: null,
+      userEditedTitle: true,
+      updatedAt: new Date().toISOString(),
+    });
+
+    await ui.render(pid, "Unique IDs");
+    await ui.step(3, 30);
+
+    const deleteShotBtns = ui.container.queryAll(
+      (n) =>
+        n.tagName === "BUTTON" &&
+        (n.getAttribute("aria-label") ?? "").includes("1-1-02"),
+    );
+    assert.equal(deleteShotBtns.length >= 1, true);
+    await ui.click(deleteShotBtns[0]!, 20);
+
+    const addShotBtns = ui.container.queryAll(
+      (n) =>
+        n.tagName === "BUTTON" &&
+        ((n.textContent ?? "").includes("添加镜头") ||
+          (n.textContent ?? "").includes("Add Shot")),
+    );
+    assert.equal(addShotBtns.length >= 1, true);
+    await ui.click(addShotBtns[0]!, 20);
+
+    const deleteSceneBtns = ui.container.queryAll(
+      (n) =>
+        n.tagName === "BUTTON" &&
+        ((n.getAttribute("aria-label") ?? "").includes("删除场次") ||
+          (n.getAttribute("aria-label") ?? "").includes("Delete Scene") ||
+          (n.textContent ?? "").includes("删除场次") ||
+          (n.textContent ?? "").includes("Delete Scene")),
+    );
+    assert.equal(deleteSceneBtns.length >= 2, true);
+    await ui.click(deleteSceneBtns[1]!, 20);
+
+    const addSceneBtn = ui.container.queryAll(
+      (n) =>
+        n.tagName === "BUTTON" &&
+        ((n.textContent ?? "").includes("添加场次") ||
+          (n.textContent ?? "").includes("新增场次") ||
+          (n.textContent ?? "").includes("Add Scene")),
+    )[0]!;
+    assert.ok(addSceneBtn);
+    await ui.click(addSceneBtn, 20);
+
+    await settle(350);
+    const updated = readLocalWorkingDraft(pid)?.storyboard;
+    assert.ok(updated);
+    const sceneIds = updated.scenes.map((s) => s.sceneId);
+    assert.equal(new Set(sceneIds).size, sceneIds.length);
+    assert.deepEqual(sceneIds, ["1-1", "1-3", "1-4"]);
+
+    const allShotNums = updated.scenes.flatMap((s) => s.shots.map((sh) => sh.number));
+    assert.equal(new Set(allShotNums).size, allShotNums.length);
+    assert.deepEqual(
+      updated.scenes[0]!.shots.map((sh) => sh.number),
+      ["1-1-01", "1-1-03", "1-1-04"],
+    );
+  });
+});
+
+test("disabled sessionStorage blocks non-recoverable placement and replays server-committed identity without duplicates", async (ctx) => {
+  const pid = "13579bdf-2468-4135-8246-13579bdf2468";
+  const srcId = "2468ace0-1357-4246-8135-2468ace01357";
+  const previewVer1 = "aaaaaaaa-0000-4000-8000-000000000001";
+  const previewVer2 = "aaaaaaaa-0000-4000-8000-000000000002";
+  const serverOpId = "bbbbbbbb-0000-4000-8000-000000000001";
+
+  let allowServerRecoverableOp = false;
+  let serverCommitted = false;
+  let dropFirstPlaceResponse = true;
+  const placePayloadOps: Array<{ operationId: string; confirmedVersion: string }> = [];
+  let appliedPlacements = 0;
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: pid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Quota Safe Episode",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      return Response.json({
+        version: serverCommitted ? previewVer2 : previewVer1,
+        ...(allowServerRecoverableOp ? { operationId: serverOpId } : {}),
+        ...(serverCommitted
+          ? {
+              committedPlacement: {
+                operationId: serverOpId,
+                confirmedVersion: previewVer1,
+              },
+            }
+          : {}),
+        projectId: pid,
+        eventCursor: serverCommitted ? 3 : 2,
+        mode: "workbench_workflow",
+        workflowId: "wf_quota",
+        title: "Quota Safe Episode",
+        overview: "One shot.",
+        sources: [],
+        shotCount: 1,
+        durationMs: 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      placePayloadOps.push({
+        operationId: body.operationId,
+        confirmedVersion: body.confirmedVersion,
+      });
+      if (!serverCommitted) {
+        serverCommitted = true;
+        appliedPlacements += 1;
+      } else {
+        assert.equal(body.operationId, serverOpId);
+        assert.equal(body.confirmedVersion, previewVer1);
+      }
+      if (dropFirstPlaceResponse) {
+        dropFirstPlaceResponse = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        commandId: body.operationId,
+        projectId: pid,
+        status: "applied",
+        eventCursor: 3,
+        placedItemIds: ["item-1"],
+      });
+    }
+    return projectResponse(pid, "Quota Safe", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    const rawStorage = globalThis.sessionStorage;
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem: () => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        },
+        removeItem: () => {},
+        clear: () => {},
+        key: () => null,
+        length: 0,
+      },
+    });
+    try {
+      await ui.render(pid, "Quota Safe", {
+        onBackendPlaced: async () => {},
+      });
+      await ui.script("## Scene 1\nHero enters.");
+      await ui.step(3, 40);
+      await settle(320);
+
+      const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+      assert.equal(placeBtn().disabled, false);
+      await ui.click(placeBtn(), 40);
+      assert.equal(placePayloadOps.length, 0);
+      assert.equal(ui.byClass("cw-drama-top-error").length, 1);
+
+      allowServerRecoverableOp = true;
+      await ui.step(2, 20);
+      await ui.step(3, 40);
+      await settle(320);
+      await ui.click(placeBtn(), 40);
+      assert.equal(placePayloadOps.length, 1);
+      assert.equal(appliedPlacements, 1);
+      assert.equal(placePayloadOps[0]!.operationId, serverOpId);
+    } finally {
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        value: rawStorage,
+      });
+    }
+  });
+
+  await withStudio(async (ui) => {
+    const rawStorage = globalThis.sessionStorage;
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem: () => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        },
+        removeItem: () => {},
+        clear: () => {},
+        key: () => null,
+        length: 0,
+      },
+    });
+    try {
+      let placedCountOnReopen = 0;
+      await ui.render(pid, "Quota Safe", {
+        onBackendPlaced: async () => {
+          placedCountOnReopen += 1;
+        },
+      });
+      await ui.script("## Scene 1\nHero enters.");
+      await ui.step(3, 40);
+      await settle(320);
+
+      const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+      await ui.click(placeBtn(), 40);
+      assert.equal(placePayloadOps.length, 2);
+      assert.equal(appliedPlacements, 1);
+      assert.equal(placedCountOnReopen, 1);
+    } finally {
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        value: rawStorage,
+      });
+    }
   });
 });

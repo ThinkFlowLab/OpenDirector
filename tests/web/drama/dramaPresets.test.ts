@@ -13,6 +13,7 @@ import type {
 } from "../../../apps/web/src/i18n/types.ts";
 import {
   applyTrimProposalToStoryboard,
+  boundPropKeys,
   CHINESE_CHARS_PER_SECOND,
   computeShotTightenFloorMs,
   computeSpokenDialogueFloorSec,
@@ -33,10 +34,12 @@ import {
   extendShotToSuggestedDuration,
   inferDramaTitleFromScript,
   isShotDurationConflict,
+  parseEntityToken,
   presetPromptFor,
   recommendedShotDurationMs,
   renumberDramaShot,
   resolveCleanDramaBatchTitle,
+  stripAtRef,
   tightenAllStoryboardSlack,
   totalStoryboardDurationMs,
   totalStoryboardShots,
@@ -584,6 +587,197 @@ test("unfrozen shot renumbering preserves scene selectors and updates only exact
     updated.scenes[0]!.shots[0]!.environmentRef?.stateKey,
     "1-1-03+",
   );
+
+  const collidingStateBoard: DramaStoryboard = {
+    ...board,
+    assets: [
+      {
+        ...board.assets![0]!,
+        timeStates: {
+          "1-1-02": "Dusk",
+          "1-1-03": "Midnight",
+        },
+      },
+    ],
+  };
+  const rejectedCollision = renumberDramaShot(
+    collidingStateBoard,
+    0,
+    0,
+    "1-1-03",
+  );
+  assert.equal(rejectedCollision, collidingStateBoard);
+  assert.deepEqual(rejectedCollision.assets![0]!.timeStates, {
+    "1-1-02": "Dusk",
+    "1-1-03": "Midnight",
+  });
+
+  const crossSegmentBoard: DramaStoryboard = {
+    title: "Cross Segment",
+    overview: "Cross Segment",
+    assets: [
+      {
+        key: "scene_01",
+        name: "Scene",
+        description: "",
+        kind: "scene",
+        timeStates: { "1-1-02+": "After" },
+      },
+    ],
+    l3Segments: [
+      {
+        id: "1-1-seg1",
+        sceneId: "1-1",
+        sceneTitle: "S1",
+        function: "setup",
+        event: "A",
+        emotionCurve: "",
+        budgetSec: 4,
+        shotIds: ["1-1-02"],
+      },
+      {
+        id: "1-2-seg1",
+        sceneId: "1-2",
+        sceneTitle: "S2",
+        function: "conflict",
+        event: "B",
+        emotionCurve: "",
+        budgetSec: 4,
+        shotIds: ["1-2-01"],
+      },
+    ],
+    scenes: [
+      {
+        sceneId: "1-1",
+        title: "S1",
+        shots: [
+          {
+            number: "1-1-02",
+            segmentId: "1-1-seg1",
+            durationMs: 2000,
+            text: "A",
+            sources: [],
+          },
+        ],
+      },
+      {
+        sceneId: "1-2",
+        title: "S2",
+        shots: [
+          {
+            number: "1-2-01",
+            segmentId: "1-2-seg1",
+            durationMs: 2000,
+            text: "B",
+            sources: [],
+          },
+        ],
+      },
+    ],
+  };
+  assert.equal(
+    renumberDramaShot(crossSegmentBoard, 0, 0, "1-2-01"),
+    crossSegmentBoard,
+  );
+  assert.equal(
+    renumberDramaShot(crossSegmentBoard, 0, 0, "02"),
+    crossSegmentBoard,
+  );
+});
+
+test("parseEntityToken, boundPropKeys and editDramaShots normalize hyphenated and versioned asset references", () => {
+  const known = ["char_01", "prop_01", "prop_06", "prop_red-cup"];
+  assert.deepEqual(parseEntityToken("@char_01:costume", known), {
+    key: "char_01",
+    stateKey: "costume",
+    revision: null,
+  });
+  assert.deepEqual(parseEntityToken("@prop_06:used-常态", known), {
+    key: "prop_06",
+    stateKey: "used",
+    revision: null,
+  });
+  assert.deepEqual(parseEntityToken("@char_01@v2-换装态", known), {
+    key: "char_01",
+    stateKey: "换装态",
+    revision: 2,
+  });
+  assert.deepEqual(parseEntityToken("@prop_01-used", known), {
+    key: "prop_01",
+    stateKey: "used",
+    revision: null,
+  });
+  assert.deepEqual(parseEntityToken("@prop_red-cup@v3-used", known), {
+    key: "prop_red-cup",
+    stateKey: "used",
+    revision: 3,
+  });
+  assert.deepEqual(parseEntityToken("prop_08_prop_06_used", known), {
+    key: "prop_06",
+    stateKey: "used",
+    revision: null,
+  });
+  assert.equal(stripAtRef("@prop_red-cup-used", known), "prop_red-cup");
+
+  const shot = {
+    number: "1-1-01",
+    durationMs: 2500,
+    text: "Cup and coat",
+    sources: [{ assetId: "src_1", locator: "L1", excerpt: "Cup on table" }],
+    characterKeys: ["@char_01-换装态"],
+    propKeys: ["prop_01", "prop_red-cup"],
+    dominantSubjectKey: "@prop_red-cup-used",
+    subjectRefs: [{ assetKey: "@char_01-换装态", stateKey: "换装态" }],
+    propStateRefs: [
+      { assetKey: "@prop_01-used", stateKey: "used" },
+      { assetKey: "@prop_red-cup-used", stateKey: "used" },
+    ],
+    propTransitions: [
+      { assetKey: "@prop_01-used", location: "placed" as const },
+      {
+        assetKey: "@prop_red-cup-used",
+        location: "held" as const,
+        holderRef: "@char_01-换装态",
+      },
+    ],
+    pinnedAssetRevisions: {
+      "@char_01@v2-换装态": 2,
+      "@prop_01@v2-used": 2,
+      "@prop_red-cup@v3-used": 3,
+    },
+  };
+  assert.deepEqual(boundPropKeys(shot), ["prop_01", "prop_red-cup"]);
+
+  const afterPropDetach = editDramaShots(
+    [shot],
+    0,
+    { propKeys: ["prop_01"] },
+    known,
+  )[0]!;
+  assert.deepEqual(afterPropDetach.propKeys, ["prop_01"]);
+  assert.deepEqual(afterPropDetach.excludedPropKeys, ["prop_red-cup"]);
+  assert.equal(afterPropDetach.dominantSubjectKey, undefined);
+  assert.deepEqual(afterPropDetach.propStateRefs, [
+    { assetKey: "@prop_01-used", stateKey: "used" },
+  ]);
+  assert.deepEqual(afterPropDetach.propTransitions, [
+    { assetKey: "@prop_01-used", location: "placed" },
+  ]);
+  assert.deepEqual(afterPropDetach.pinnedAssetRevisions, {
+    "@char_01@v2-换装态": 2,
+    "@prop_01@v2-used": 2,
+  });
+
+  const afterCharDetach = editDramaShots(
+    [afterPropDetach],
+    0,
+    { characterKeys: [] },
+    known,
+  )[0]!;
+  assert.deepEqual(afterCharDetach.subjectRefs, []);
+  assert.deepEqual(afterCharDetach.pinnedAssetRevisions, {
+    "@prop_01@v2-used": 2,
+  });
 });
 
 test("trim merges reject different speakers, stale model limits and unreadable lines", () => {

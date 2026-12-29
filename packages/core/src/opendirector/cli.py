@@ -2072,13 +2072,34 @@ def storyboard_preview(ctx: typer.Context,
     emit(result)
 
 
-def _storyboard_draft(file, version):
-    from opendirector.domain.creation.storyboard import confirmed_storyboard, storyboard_error
+def _storyboard_draft_envelope(file, version):
+    from opendirector.domain.creation.storyboard import Storyboard, confirmed_storyboard, storyboard_error
 
     try:
-        return confirmed_storyboard(_read_cli_text_source(file, max_bytes=4 * 1024 * 1024), version)
-    except (OSError, ValueError) as error:
+        raw_text = _read_cli_text_source(file, max_bytes=4 * 1024 * 1024)
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed, dict):
+            raise storyboard_error('storyboard_draft')
+        embedded_storyboard: dict | None = None
+        if 'batch' in parsed and isinstance(parsed.get('batch'), dict):
+            batch_dict = parsed['batch']
+            if parsed.get('storyboard') is not None:
+                embedded_storyboard = Storyboard.model_validate(parsed['storyboard']).model_dump(mode='json')
+            raw_batch = json.dumps(batch_dict, ensure_ascii=False)
+        else:
+            batch_dict = parsed
+            raw_batch = raw_text
+        payload, fingerprint = confirmed_storyboard(raw_batch, version)
+        return payload, fingerprint, batch_dict, embedded_storyboard
+    except ProjectError:
+        raise
+    except (OSError, ValueError, TypeError) as error:
         raise storyboard_error('storyboard_draft') from error
+
+
+def _storyboard_draft(file, version):
+    payload, fingerprint, _, _ = _storyboard_draft_envelope(file, version)
+    return payload, fingerprint
 
 
 @group("canvas").command("storyboard-diff", help="Compare proposed shot text with the placed draft and current canvas.",
@@ -2122,10 +2143,16 @@ def storyboard_place(ctx: typer.Context,
     client.command = ctx.command_path
     from opendirector.domain.creation.storyboard import storyboard_placement_mode
 
-    batch, _ = _storyboard_draft(file, confirmed_version)
+    batch, _, batch_dict, embedded_storyboard = _storyboard_draft_envelope(file, confirmed_version)
     mode = storyboard_placement_mode(batch)
     op_id = client.operation_id or confirmed_version
-    payload = dict(confirmedVersion=str(confirmed_version), mode=mode, operationId=str(op_id))
+    payload = dict(
+        confirmedVersion=str(confirmed_version),
+        mode=mode,
+        draft=batch_dict,
+        **({'storyboard': embedded_storyboard} if embedded_storyboard is not None else {}),
+        operationId=str(op_id),
+    )
     if client.live:
         result = _call_with_identity(client.call, 'storyboard_place', payload, identity=op_id)
     else:

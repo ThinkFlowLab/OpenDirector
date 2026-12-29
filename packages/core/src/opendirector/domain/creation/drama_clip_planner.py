@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence, Set as AbstractSet
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -206,6 +206,20 @@ class ClipPlan(Contract):
         description='Intensity-driven soft target duration in milliseconds used when packing.',
     )
     isPackedMultiShot: bool = Field(default=False, description='True when packing >= 2 fine-grained sub-shots.')
+    feasible: bool = Field(
+        default=True,
+        description='False when the clip exceeds model duration bounds or has no legal duration tier.',
+    )
+    exceedsMaxDuration: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description='True when clip editing duration exceeds model maxDurationMs.',
+    )
+    infeasibleReason: Literal['duration_exceeds_max', 'no_supported_duration_tier'] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description='Explicit infeasibility code when the clip cannot satisfy model duration constraints.',
+    )
 
 
 def is_unbroken_speech_continuation(prev_shot: Shot, next_shot: Shot) -> bool:
@@ -399,13 +413,20 @@ def plan_capability_clips(
         seg = segments_by_id.get(sh.segmentId) if sh.segmentId else None
         return infer_shot_tension_intensity(sh, seg)
 
-    def _snap_compile_ms(dur_ms: int) -> int:
-        return compute_compile_clip_duration_ms(
-            dur_ms,
-            min_clip_ms=capabilities.minDurationMs,
-            max_clip_ms=capabilities.maxDurationMs,
-            supported_durations_sec=capabilities.supportedDurationsSec,
-        )
+    def _snap_compile_ms(dur_ms: int) -> tuple[int, Literal['duration_exceeds_max', 'no_supported_duration_tier'] | None]:
+        try:
+            snapped = compute_compile_clip_duration_ms(
+                dur_ms,
+                min_clip_ms=capabilities.minDurationMs,
+                max_clip_ms=capabilities.maxDurationMs,
+                supported_durations_sec=capabilities.supportedDurationsSec,
+            )
+        except ValueError:
+            fallback = max(capabilities.minDurationMs, min(capabilities.maxDurationMs, dur_ms))
+            return fallback, 'no_supported_duration_tier'
+        if dur_ms > capabilities.maxDurationMs or dur_ms > snapped:
+            return snapped, 'duration_exceeds_max'
+        return snapped, None
 
     def _finalize_clip(
         scene_idx: int,
@@ -419,7 +440,8 @@ def plan_capability_clips(
         sub_shots = scoped_clip_shots(tuple(item[1] for item in group), group_sizes)
         sub_nums = tuple(sh.number for sh in sub_shots)
         total_dur_ms = sum(sh.durationMs for sh in sub_shots)
-        compile_ms = _snap_compile_ms(total_dur_ms)
+        compile_ms, infeasible_reason = _snap_compile_ms(total_dur_ms)
+        exceeds_max = total_dur_ms > capabilities.maxDurationMs or infeasible_reason == 'duration_exceeds_max'
         peak_int = max(_shot_intensity(sh) for sh in sub_shots)
         soft_ms = compute_intensity_soft_target_ms(
             peak_int,
@@ -464,6 +486,9 @@ def plan_capability_clips(
             peakTensionIntensity=peak_int,
             softTargetDurationMs=soft_ms,
             isPackedMultiShot=(len(sub_shots) > 1),
+            feasible=(infeasible_reason is None),
+            exceedsMaxDuration=exceeds_max,
+            infeasibleReason=infeasible_reason,
         )
 
     def _fits(shots: list[Shot]) -> bool:

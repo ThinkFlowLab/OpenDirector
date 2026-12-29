@@ -149,6 +149,12 @@ class ForeshadowingTag(Contract):
 
     role: ForeshadowingRole = Field(description='plant (natural action embed) or payoff (dramatic callback).')
     pairId: str = Field(min_length=1, max_length=80, description='Shared identifier linking plant -> payoff.')
+    assetKey: str | None = Field(
+        default=None,
+        max_length=120,
+        exclude_if=lambda value: value is None,
+        description='Optional canonical @prop_id associated with this plant/payoff.',
+    )
 
 
 class ShotDialogueSpec(Contract):
@@ -204,6 +210,12 @@ class DialogueTurn(Contract):
 class Citation(Contract):
     assetId: UUID = Field(description='Registered source document.')
     locator: Identifier = Field(description='Paragraph, sheet cell or line range.')
+    excerpt: str | None = Field(
+        default=None,
+        max_length=2000,
+        exclude_if=lambda value: value is None,
+        description='Optional source excerpt preview.',
+    )
 
 
 class Shot(Contract):
@@ -466,19 +478,47 @@ class Shot(Contract):
             return copied
         return value
 
-    @model_validator(mode='after')
-    def reconcile_detached_props(self) -> Shot:
+    def _reconcile_detached_props_with_keys(self, known_keys: Iterable[str] = ()) -> Shot:
         if not self.excludedPropKeys:
             return self
-        excluded = set(self.excludedPropKeys)
+        known_tuple = tuple(known_keys)
+        normalized_excluded = tuple(
+            dict.fromkeys(
+                norm
+                for raw in self.excludedPropKeys
+                if (norm := strip_at_prefix(raw, known_tuple))
+            )
+        )
+        if normalized_excluded != self.excludedPropKeys:
+            object.__setattr__(self, 'excludedPropKeys', normalized_excluded)
+        excluded = set(normalized_excluded)
+        if not excluded:
+            return self
+        effective_known = tuple(dict.fromkeys([*known_tuple, *normalized_excluded]))
         for field in ('propKeys', 'propStateRefs', 'propTransitions'):
             refs = getattr(self, field)
-            kept = tuple(r for r in refs if strip_at_prefix(r if isinstance(r, str) else r.assetKey) not in excluded)
+            kept = tuple(
+                r
+                for r in refs
+                if strip_at_prefix(r if isinstance(r, str) else r.assetKey, effective_known) not in excluded
+            )
             if len(kept) != len(refs):
                 object.__setattr__(self, field, kept)
-        if strip_at_prefix(self.dominantSubjectKey) in excluded:
+        if strip_at_prefix(self.dominantSubjectKey, effective_known) in excluded:
             object.__setattr__(self, 'dominantSubjectKey', None)
+        if self.pinnedAssetRevisions:
+            kept_revs = {
+                k: v
+                for k, v in self.pinnedAssetRevisions.items()
+                if strip_at_prefix(k, effective_known) not in excluded
+            }
+            if len(kept_revs) != len(self.pinnedAssetRevisions):
+                object.__setattr__(self, 'pinnedAssetRevisions', kept_revs)
         return self
+
+    @model_validator(mode='after')
+    def reconcile_detached_props(self) -> Shot:
+        return self._reconcile_detached_props_with_keys()
 
     @property
     def screenText(self) -> str | None:
@@ -567,7 +607,14 @@ class Storyboard(Contract):
 
     @model_validator(mode='after')
     def unique_keys(self):
-        unique([asset.key for asset in self.assets], 'drama asset keys')
+        known_keys = [asset.key for asset in self.assets]
+        unique(known_keys, 'drama asset keys')
+        if known_keys:
+            known_tuple = tuple(known_keys)
+            for scene in self.scenes:
+                for shot in scene.shots:
+                    if shot.excludedPropKeys:
+                        shot._reconcile_detached_props_with_keys(known_tuple)
         all_shots = [shot for scene in self.scenes for shot in scene.shots]
         effective_keys = [effective_shot_key(shot, idx) for idx, shot in enumerate(all_shots, 1)]
         if len(set(effective_keys)) != len(effective_keys):
@@ -690,7 +737,9 @@ def storyboard_clip_bounds_ms(plan: Storyboard) -> tuple[int, int]:
             min_ms = style.minClipDurationMs
         if 'maxClipDurationMs' in style.model_fields_set:
             max_ms = style.maxClipDurationMs
-    return min(min_ms, max_ms), max_ms
+    if min_ms > max_ms:
+        raise ValueError(f'minClipDurationMs ({min_ms}) must not exceed maxClipDurationMs ({max_ms})')
+    return min_ms, max_ms
 
 
 def with_derived_timecodes(plan: Storyboard) -> Storyboard:
@@ -958,12 +1007,20 @@ def collect_shot_referenced_asset_keys(
     known_asset_keys: Iterable[str] = (),
 ) -> list[str]:
     """Return ordered distinct L2 asset keys referenced by `shot` (CJK-safe, excluding `@unregistered:*`)."""
+    base_known = tuple(known_asset_keys)
+    excluded = {
+        norm
+        for raw in (getattr(shot, 'excludedPropKeys', ()) or ())
+        if (norm := strip_at_prefix(raw, base_known))
+    }
+    known_pool: set[str] = set(base_known) | excluded
     keys: list[str] = []
 
     def _add(raw: str | None):
-        k = strip_at_prefix(raw)
+        k = strip_at_prefix(raw, known_pool)
         if k and not k.startswith('unregistered:') and k not in keys:
             keys.append(k)
+            known_pool.add(k)
 
     for sref in getattr(shot, 'subjectRefs', ()) or ():
         _add(sref.assetKey)
@@ -987,8 +1044,10 @@ def collect_shot_referenced_asset_keys(
     for move in getattr(shot, 'propTransitions', ()):
         _add(move.assetKey)
         _add(move.holderRef)
+    ftag = getattr(shot, 'foreshadowingTag', None)
+    if ftag is not None and getattr(ftag, 'assetKey', None):
+        _add(ftag.assetKey)
 
-    known_pool = set(known_asset_keys) | set(keys)
     for field_txt in (
         getattr(shot, 'firstFrame', None),
         getattr(shot, 'actionAndLanding', None),
@@ -1002,7 +1061,6 @@ def collect_shot_referenced_asset_keys(
         if field_txt:
             for tok in scan_at_entity_keys(field_txt, known_pool):
                 _add(tok)
-    excluded = getattr(shot, 'excludedPropKeys', ())
     return [key for key in keys if key not in excluded]
 
 
@@ -1106,8 +1164,12 @@ def infer_shot_tension_intensity(shot: Any, segment: L3Segment | None = None) ->
     return 6
 
 
+CHINESE_CHARS_PER_SECOND = 3.5
+ENGLISH_WORDS_PER_SECOND = 2.5
+
+
 def estimate_dialogue_duration_ms(dialogue: str) -> int:
-    """Estimate spoken dialogue duration at natural short-drama delivery (3.8 CJK chars/s, 2.6 Latin words/s)."""
+    """Estimate spoken dialogue duration at natural short-drama delivery (3.5 CJK chars/s, 2.5 Latin words/s)."""
     cleaned = (dialogue or '').strip()
     if not cleaned:
         return 0
@@ -1115,7 +1177,7 @@ def estimate_dialogue_duration_ms(dialogue: str) -> int:
     latin_words = len(_LATIN_WORD_RE.findall(cleaned))
     if cjk_chars == 0 and latin_words == 0:
         return 0
-    seconds = (cjk_chars / 3.8) + (latin_words / 2.6)
+    seconds = (cjk_chars / CHINESE_CHARS_PER_SECOND) + (latin_words / ENGLISH_WORDS_PER_SECOND)
     return max(1, math.ceil(seconds * 1000))
 
 
@@ -1288,7 +1350,7 @@ def check_storyboard_dialogue_timing(plan: Storyboard) -> list[dict]:
 
 
 def _dialogue_floor_ms(line: str, *, is_split_beat: bool = False) -> int:
-    """Causal natural speaking floor (`4.0 CJK chars/s` or `2.6 English words/s` + concise beat margin)."""
+    """Causal natural speaking floor (`3.5 CJK chars/s` or `2.5 English words/s` + concise beat margin)."""
     pure = (line or '').strip()
     if not pure:
         return 0
@@ -1297,7 +1359,7 @@ def _dialogue_floor_ms(line: str, *, is_split_beat: bool = False) -> int:
     if cjk_chars == 0 and latin_words == 0:
         return 0
     margin = 0.25 if is_split_beat else 0.5
-    seconds = max(cjk_chars / 4.0 + margin, cjk_chars / 3.8) + latin_words / 2.6
+    seconds = max(cjk_chars / 4.0 + margin, cjk_chars / CHINESE_CHARS_PER_SECOND) + latin_words / ENGLISH_WORDS_PER_SECOND
     min_floor = 2000 if is_split_beat else 2500
     return max(min_floor, int(math.ceil(seconds * 2.0) * 500))
 

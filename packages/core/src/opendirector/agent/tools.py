@@ -447,6 +447,7 @@ def tools() -> list[dict]:
             'properties': {
                 'confirmedVersion': {'type': 'string', 'format': 'uuid', 'description': 'Exact version UUID returned by storyboard_preview and approved by the user.'},
                 'storyboard': storyboard_value,
+                'draft': {'type': ['object', 'string'], 'description': 'Optional saved placement draft JSON for cache-free verification.'},
                 'mode': {**placement_mode, 'description': 'Placement mode matching the approved preview.'},
                 'operationId': {'type': 'string', 'format': 'uuid', 'description': 'Optional stable operation ID for idempotent retries.'},
             },
@@ -463,6 +464,7 @@ def tools() -> list[dict]:
                 'version': {'type': 'string', 'format': 'uuid', 'description': 'Confirmed version UUID of the placed storyboard.'},
                 'changes': revision_schema['properties']['changes'],
                 'storyboard': storyboard_value,
+                'draft': {'type': ['object', 'string'], 'description': 'Optional saved placement draft JSON for cache-free comparison.'},
                 'mode': {**placement_mode, 'description': 'Mode used when the storyboard was placed.'},
             },
             '$defs': revision_defs,
@@ -924,12 +926,21 @@ class AgentTools:
                     ver = TOOL_UUID.validate_python(arguments['version'])
                     rev = StoryboardRevision.model_validate({'changes': arguments['changes']})
                     plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
+                    draft_arg = arguments.get('draft')
+                    if draft_arg is not None and not isinstance(draft_arg, (dict, str)):
+                        raise ValueError('draft must be a JSON object or string')
                     mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
                 except (KeyError, ValueError, ValidationError) as err:
                     err._invalid_tool_input = True
                     raise
                 return await asyncio.to_thread(
-                    self.storyboard.diff_storyboard, project_id, version=ver, revision=rev, storyboard=plan, mode=mode,
+                    self.storyboard.diff_storyboard,
+                    project_id,
+                    version=ver,
+                    revision=rev,
+                    draft=draft_arg,
+                    storyboard=plan,
+                    mode=mode,
                 )
             if name == 'storyboard_draft':
                 from opendirector.application.creation.creation_storyboard import StoryboardDraftRequest
@@ -965,6 +976,9 @@ class AgentTools:
                 try:
                     confirmed_ver = TOOL_UUID.validate_python(arguments['confirmedVersion'])
                     plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
+                    draft_arg = arguments.get('draft')
+                    if draft_arg is not None and not isinstance(draft_arg, (dict, str)):
+                        raise ValueError('draft must be a JSON object or string')
                     mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
                     op_id = TOOL_UUID.validate_python(arguments['operationId']) if arguments.get('operationId') else None
                 except (KeyError, ValueError, ValidationError) as err:
@@ -973,7 +987,12 @@ class AgentTools:
                 cmd_id = op_id or await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
                 command, meta = await asyncio.to_thread(
                     self.storyboard.build_place_command,
-                    project_id, confirmed_version=confirmed_ver, mode=mode, storyboard=plan, operation_id=cmd_id,
+                    project_id,
+                    confirmed_version=confirmed_ver,
+                    mode=mode,
+                    storyboard=plan,
+                    draft=draft_arg,
+                    operation_id=cmd_id,
                 )
                 receipt_dict = await self._journal_project_write(
                     project_id, turn_id, session, call_id, command,
@@ -982,7 +1001,7 @@ class AgentTools:
                 )
                 _, extra = await asyncio.to_thread(
                     self.storyboard.finish_placement, command, CommandReceipt.model_validate(receipt_dict),
-                    meta, confirmed_ver, mode, plan,
+                    meta, confirmed_ver, mode, plan, draft=draft_arg,
                 )
                 return {**receipt_dict, **extra}
 

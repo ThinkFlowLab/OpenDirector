@@ -26,8 +26,26 @@ from opendirector.agent.tools import AgentTools, tools as agent_tool_schemas
 from opendirector.application.creation.creation_canvas import asset_ref, current_asset
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.creation.creation_storyboard import CreationStoryboardService
-from opendirector.domain.creation.base import digest
+from opendirector.domain.creation.assets import AssetRef
+from opendirector.domain.creation.base import CanvasItemVersion, Point, digest
+from opendirector.domain.creation.canvas import EditorBinding, EditorRef, SubjectCanvasItem
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.drama_canvas_projector import (
+    _adapt_video_parameters,
+    confirmed_storyboard,
+    resolve_default_video_resolution,
+    resolve_video_shot_frame_binding,
+    storyboard_diff,
+    storyboard_placement_mode,
+)
+from opendirector.domain.creation.drama_diagnostics import (
+    run_l5_gate_checklist,
+    verify_draft_artifact_readback,
+    verify_place_artifact_readback,
+)
+from opendirector.domain.creation.drama_script import ShotDialogueSpec
+from opendirector.domain.creation.editors import SubjectData, SubjectDocument
+from opendirector.domain.creation.generation import PinnedReference
 from opendirector.domain.creation.storyboard import (
     Citation,
     DramaStyleSpec,
@@ -1084,7 +1102,7 @@ def test_director_tsv_preserves_multiline_cues_and_reports_missing_speakers(tmp_
         '1-1-01\t00:00\t2\t全景·俯拍\t固定\t米洛举手\t米洛指向北方\t"米洛（轻声）\n看，"\t海浪声\t米洛·安德森，观测员\n'
         '1-1-02\t00:02\t3\t近景·平视\t缓推\t瑞雅抬头\t瑞雅点头\t"米洛（画外续）\n北边那颗星又亮起来了。"\t风声\t延续上镜字幕\n'
         '1-1-03\t00:05\t4\t中景·侧拍\t固定\t瑞雅拿起相机\t瑞雅按下快门\t\t快门声\t瑞雅·森田，摄影师\n'
-        '1-2-01\t00:09\t2\t特写·俯拍\t固定\t测绘员打开星图\t米洛看图\t"测绘员（认真）\n两次观测的位置恰好重合了。"\t纸声\n'
+        '1-2-01\t00:09\t2\t特写·俯拍\t固定\t@unregistered:测绘员 打开星图\t米洛看图\t"米洛（认真）\n两次观测的位置恰好重合了。"\t纸声\n'
     )
     draft = service.draft_from_script(pid, text=table, session=session, locale='zh-CN')
     sb = Storyboard.model_validate(draft['storyboard'])
@@ -2188,3 +2206,515 @@ def test_noop_placement_does_not_publish_a_project_change():
         result = client.post(f'/api/creation/projects/{pid}/storyboard/place', json={'confirmedVersion': str(uuid4())})
     assert result.status_code == 200 and result.json()['status'] == 'noop'
     hub.publish_commit.assert_not_called()
+
+
+def test_draft_readback_detects_dialogue_binding_and_per_shot_duration_drift(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    src = import_project_file(store, pid, session, 'script.md', b'Lin speaks to Zhou.')
+    plan = one_scene(
+        'Signal',
+        'Scene 1',
+        scene_id='1-1',
+        overview='Two characters in a room.',
+        assets=(
+            make_asset('char_01', 'character', 'Lin', description='Lead investigator'),
+            make_asset('char_02', 'character', 'Zhou', description='Partner'),
+            make_asset('scene_01', 'scene', 'Control Room', description='Blue console room'),
+        ),
+        shots=(
+            make_shot(
+                '1-1-01',
+                3000,
+                'Lin checks the panel.',
+                src.id,
+                'L1',
+                characterKeys=('char_01',),
+                sceneKey='scene_01',
+                speakerKey='char_01',
+                subjectRefs=(state_ref('@char_01'),),
+                environmentRef=state_ref('@scene_01'),
+                firstFrame='@scene_01 medium shot of @char_01 standing by the panel.',
+                actionAndLanding='@char_01 presses the blue switch.',
+                speech=ShotDialogueSpec(speakerRef='@char_01', speakerLabel='Lin', line='Hold the line.'),
+            ),
+            make_shot(
+                '1-1-02',
+                3000,
+                'Zhou watches the door.',
+                src.id,
+                'L2',
+                characterKeys=('char_02',),
+                sceneKey='scene_01',
+                speakerKey='char_02',
+                subjectRefs=(state_ref('@char_02'),),
+                environmentRef=state_ref('@scene_01'),
+                firstFrame='@scene_01 close-up of @char_02 by the doorway.',
+                actionAndLanding='@char_02 turns toward the corridor.',
+                speech=ShotDialogueSpec(speakerRef='@char_02', speakerLabel='Zhou', line='Someone is coming.'),
+            ),
+        ),
+    )
+    snap = store.snapshot(pid)
+    clean_report = verify_draft_artifact_readback(
+        plan,
+        plan,
+        snap,
+        expected_source_asset_ids=(src.id,),
+        locale='en-US',
+    )
+    assert clean_report.passed is True
+
+    mutated_line_shot = plan.scenes[0].shots[0].model_copy(
+        update={
+            'dialogueSpec': ShotDialogueSpec(speakerRef='@char_01', speakerLabel='Lin', line='Cut the power.'),
+        }
+    )
+    mutated_line_plan = plan.model_copy(
+        update={'scenes': (plan.scenes[0].model_copy(update={'shots': (mutated_line_shot, plan.scenes[0].shots[1])}),)}
+    )
+    line_report = verify_draft_artifact_readback(plan, mutated_line_plan, snap, locale='en-US')
+    assert line_report.passed is False
+    assert any(d.code == 'draft_shot_fields_mismatch' and 'dialogueSpec' in (d.expected or '') for d in line_report.discrepancies)
+
+    mutated_binding_shot = plan.scenes[0].shots[0].model_copy(
+        update={
+            'characterKeys': ('char_02',),
+            'speakerKey': 'char_02',
+            'subjectRefs': (state_ref('@char_02'),),
+        }
+    )
+    mutated_binding_plan = plan.model_copy(
+        update={'scenes': (plan.scenes[0].model_copy(update={'shots': (mutated_binding_shot, plan.scenes[0].shots[1])}),)}
+    )
+    binding_report = verify_draft_artifact_readback(plan, mutated_binding_plan, snap, locale='en-US')
+    assert binding_report.passed is False
+    assert any(d.code == 'draft_shot_fields_mismatch' for d in binding_report.discrepancies)
+
+    swapped_dur_plan = plan.model_copy(
+        update={
+            'scenes': (
+                plan.scenes[0].model_copy(
+                    update={
+                        'shots': (
+                            plan.scenes[0].shots[0].model_copy(update={'durationMs': 2000}),
+                            plan.scenes[0].shots[1].model_copy(update={'durationMs': 4000}),
+                        )
+                    }
+                ),
+            )
+        }
+    )
+    dur_report = verify_draft_artifact_readback(plan, swapped_dur_plan, snap, locale='en-US')
+    assert dur_report.passed is False
+    assert any(d.code == 'draft_shot_fields_mismatch' and 'durationMs' in (d.expected or '') for d in dur_report.discrepancies)
+
+
+def test_locked_subject_pinned_source_version_direct_video_mode_and_place_readback(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    src = import_project_file(store, pid, session, 'episode.md', b'Lin enters the room.')
+    ref_img = import_project_file(store, pid, session, 'lin.png', png_bytes('teal'), expected_kind='image')
+
+    subj_doc_id = uuid4()
+    subj_item_id = uuid4()
+    subj_doc = SubjectDocument(
+        id=subj_doc_id,
+        projectId=pid,
+        kind='subject',
+        data=SubjectData(
+            description='Lead character sheet',
+            category='character',
+            main=AssetRef(
+                assetId=ref_img.id,
+                kind='image',
+                revision=ref_img.revision,
+                fingerprint=ref_img.fingerprint,
+            ),
+        ),
+    )
+    subj_item = SubjectCanvasItem(
+        id=subj_item_id,
+        projectId=pid,
+        kind='subject',
+        title='Lin',
+        position=Point(x=0, y=0),
+        width=220,
+        height=160,
+        locked=True,
+        binding=EditorBinding(role='editor', objectRef=EditorRef(id=subj_doc_id, kind='subject')),
+    )
+    assert send(store, pid, 'editor.create', session=session, document=subj_doc).status == 'applied'
+    assert send(store, pid, 'canvas.show', session=session, item=subj_item, positionSpace='canvas').status == 'applied'
+
+    locked_snap = store.snapshot(pid)
+    persisted_subj = next(it for it in locked_snap.canvasItems if it.id == subj_item_id)
+
+    plan = one_scene(
+        'Signal',
+        'Scene 1',
+        scene_id='1-1',
+        overview='Locked subject projection check.',
+        style=DramaStyleSpec(stylePreset='none', progressivePlacement=True),
+        assets=(
+            make_asset(
+                'char_01',
+                'character',
+                'Lin',
+                description='Lead investigator',
+                existingSubjectItemId=subj_item_id,
+            ),
+            make_asset('scene_01', 'scene', 'Hall', description='Concrete hall'),
+        ),
+        shots=(
+            make_shot(
+                '1-1-01',
+                4000,
+                'Lin steps into the hall.',
+                src.id,
+                'L1',
+                characterKeys=('char_01',),
+                sceneKey='scene_01',
+                subjectRefs=(state_ref('@char_01'),),
+                environmentRef=state_ref('@scene_01'),
+                firstFrame='@scene_01 wide shot of @char_01 standing at the entrance.',
+                actionAndLanding='@char_01 walks forward and stops.',
+            ),
+        ),
+    )
+
+    prog_batch, prog_preview = prepare_storyboard(locked_snap, plan, mode='workbench_workflow')
+    assert prog_preview['mode'] == 'progressive_workflow'
+    assert storyboard_placement_mode(prog_batch.payload) == 'progressive_workflow'
+    confirmed_payload, _ = confirmed_storyboard(
+        prog_batch.model_dump_json(),
+        UUID(prog_preview['version']),
+    )
+    assert storyboard_placement_mode(confirmed_payload) == 'progressive_workflow'
+
+    pinned_refs = [
+        ref
+        for op in prog_batch.payload.operations
+        if op.type == 'canvas.createGeneration'
+        for ref in op.payload.references
+        if isinstance(ref, PinnedReference)
+    ]
+    assert len(pinned_refs) == 1
+    assert pinned_refs[0].sourceVersion == CanvasItemVersion(
+        objectType='canvas_item',
+        id=persisted_subj.id,
+        revision=persisted_subj.revision,
+    )
+
+    wb_plan = plan.model_copy(update={'style': DramaStyleSpec(stylePreset='none', progressivePlacement=False)})
+    wb_batch, wb_preview = prepare_storyboard(locked_snap, wb_plan, mode='workbench_workflow')
+    assert wb_preview['mode'] == 'workbench_workflow'
+    assert storyboard_placement_mode(wb_batch.payload) == 'workbench_workflow'
+    apply_receipt = send(
+        store,
+        pid,
+        'creation.batch',
+        session=session,
+        operations=[op.model_dump(mode='json') for op in wb_batch.payload.operations],
+    )
+    assert apply_receipt.status == 'applied', apply_receipt
+    after_wb = store.snapshot(pid)
+    assert len(after_wb.jobs) == 0
+
+    wb_readback = verify_place_artifact_readback(
+        after_wb,
+        expected_meta=wb_preview,
+        mode='workbench_workflow',
+        locale='en-US',
+    )
+    assert wb_readback.passed is True
+
+    vid_id = UUID(wb_preview['shots'][0]['videoItemId'])
+    missing_video_snap = after_wb.model_copy(
+        update={'canvasItems': tuple(it for it in after_wb.canvasItems if it.id != vid_id)}
+    )
+    missing_vid_report = verify_place_artifact_readback(
+        missing_video_snap,
+        expected_meta=wb_preview,
+        mode='workbench_workflow',
+        locale='en-US',
+    )
+    assert missing_vid_report.passed is False
+    assert any(d.code == 'place_shot_node_missing' for d in missing_vid_report.discrepancies)
+
+    missing_edges_snap = after_wb.model_copy(update={'references': ()})
+    missing_edge_report = verify_place_artifact_readback(
+        missing_edges_snap,
+        expected_meta=wb_preview,
+        mode='workbench_workflow',
+        locale='en-US',
+    )
+    assert missing_edge_report.passed is False
+    assert any(d.code == 'place_reference_edge_missing' for d in missing_edge_report.discrepancies)
+
+    text_node_id = UUID(wb_preview['shots'][0]['textItemId'])
+    diff_res = storyboard_diff(
+        after_wb,
+        wb_batch.payload,
+        StoryboardRevision(changes=(ShotChange(itemId=text_node_id, text='Updated shot text\n\n[1] L1'),)),
+        lambda _aid: None,
+    )
+    assert len(diff_res['changes']) == 1
+    assert diff_res['changes'][0]['status'] == 'review'
+
+    from opendirector.domain.providers import higgsfield
+
+    direct_video_model = {
+        'id': str(uuid4()),
+        'url': higgsfield.BASE,
+        'kind': 'video',
+        'modelId': higgsfield.MUSE,
+        'protocol': 'higgsfield_open',
+        'connectionType': 'api',
+        'authMode': 'bearer',
+    }
+    direct_rules = {
+        'allowedKinds': ('text', 'image', 'audio'),
+        'maxImages': 4,
+        'videoModes': ('reference', 'first_frame'),
+        'generateAudioOptions': (True, False),
+        'audioReferenceStandalone': True,
+        'referenceImageResolutions': ('720P', '1080P'),
+        'videoCapabilities': {
+            'defaultResolution': '720P',
+            'outputs': [{'resolution': '720P', 'durations': [5, 10]}],
+        },
+        'aspectRatios': ('16:9',),
+    }
+    assert resolve_video_shot_frame_binding(direct_rules) == ('reference', 'reference')
+    assert resolve_default_video_resolution(direct_rules, video_mode='reference', has_image_refs=True) == '720P'
+    assert _adapt_video_parameters('9:16', 4.0, direct_rules) == ('16:9', 5.0, True, 'model_capability_aligned')
+
+    direct_batch, direct_preview = prepare_storyboard(
+        locked_snap,
+        plan,
+        mode='progressive_workflow',
+        video_model_config=direct_video_model,
+    )
+    assert direct_preview['resolvedCapabilities']['videoModel']['directReferenceVideo'] is True
+    assert direct_preview['shots'][0]['imageItemId'] is None
+    assert direct_preview['shots'][0]['videoItemId'] is not None
+    direct_pinned = [
+        ref
+        for op in direct_batch.payload.operations
+        if op.type == 'canvas.createGeneration'
+        for ref in op.payload.references
+        if isinstance(ref, PinnedReference)
+    ]
+    assert direct_pinned and direct_pinned[0].sourceVersion == CanvasItemVersion(
+        objectType='canvas_item',
+        id=persisted_subj.id,
+        revision=persisted_subj.revision,
+    )
+
+    oversized_plan = one_scene(
+        'Too Long',
+        'Scene 1',
+        scene_id='1-1',
+        overview='Single 18s unsplittable shot.',
+        shots=(
+            make_shot(
+                '1-1-01',
+                18000,
+                'Continuous 18-second aerial shot.',
+                src.id,
+                'L1',
+                firstFrame='Aerial view over desert ridge.',
+                actionAndLanding='Helicopter rises into the clouds.',
+            ),
+        ),
+    )
+    l5 = run_l5_gate_checklist(oversized_plan, snapshot=locked_snap, locale='en-US')
+    assert l5.passed is False
+    assert any(item.code == 'l5_clip_duration_infeasible' and item.severity == 'blocker' for item in l5.items)
+
+
+def test_stream_unexpected_producer_error_emits_typed_localized_error_frame():
+    from fastapi import FastAPI
+    from opendirector_api.storyboard import storyboard_routes
+
+    pid = uuid4()
+
+    async def crashing_stream(_prepared):
+        yield {'type': 'anchoring_done', 'parseMode': 'llm', 'totalSegments': 1}
+        raise RuntimeError('unexpected provider serialization crash')
+
+    service = Mock(
+        prepare_draft_context=Mock(return_value={'wroteTextAsset': False}),
+        stream_prepared_draft=crashing_stream,
+    )
+    app = FastAPI()
+    app.include_router(storyboard_routes(None, Mock(), service=service))
+
+    with TestClient(app) as client:
+        en_resp = client.post(
+            f'/api/creation/projects/{pid}/storyboard/draft/stream',
+            json={'text': 'Scene 1'},
+            headers={'Accept-Language': 'en-US'},
+        )
+        assert en_resp.status_code == 200
+        en_frames = [json.loads(line) for line in en_resp.text.splitlines() if line.strip()]
+        assert [f['type'] for f in en_frames] == ['anchoring_done', 'error']
+        assert en_frames[1]['code'] == 'storyboard_stream_failed'
+        assert en_frames[1]['status'] == 500
+        assert 'failed unexpectedly' in en_frames[1]['detail'].lower()
+        assert not any('\u4e00' <= ch <= '\u9fff' for ch in en_frames[1]['detail'])
+
+        zh_resp = client.post(
+            f'/api/creation/projects/{pid}/storyboard/draft/stream',
+            json={'text': 'Scene 1'},
+            headers={'Accept-Language': 'zh-CN'},
+        )
+        zh_frames = [json.loads(line) for line in zh_resp.text.splitlines() if line.strip()]
+        assert zh_frames[-1]['type'] == 'error'
+        assert zh_frames[-1]['code'] == 'storyboard_stream_failed'
+        assert '流式拆镜' in zh_frames[-1]['detail']
+
+
+def test_malformed_draft_payloads_and_invalid_ids_return_422_without_side_effects(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    src = import_project_file(store, pid, session, 'base.md', b'Scene 1\nLin: Hello.\n')
+    llm_calls = 0
+
+    def spy_completer(_cfg, _req):
+        nonlocal llm_calls
+        llm_calls += 1
+        return '{}'
+
+    configs = ModelConfigs(store.local.repository)
+    configs.save(
+        'agent',
+        'http://127.0.0.1:19999/v1',
+        'deepseek-flash',
+        'sk-test',
+        connection_type='api',
+        protocol='openai',
+        capability_auto_check=False,
+    )
+    app = create_app(store.local)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session, 'Accept-Language': 'en-US'}
+    base_url = f'/api/creation/projects/{pid}/storyboard'
+    before_assets = store.snapshot(pid).assets
+
+    with TestClient(app, headers=headers) as client:
+        for bad_draft in ({'bad': True}, 'not-json'):
+            place_res = client.post(
+                f'{base_url}/place',
+                json={'confirmedVersion': str(uuid4()), 'draft': bad_draft},
+            )
+            assert place_res.status_code == 422
+            assert place_res.json()['code'] == 'storyboard_draft'
+
+            diff_res = client.post(
+                f'{base_url}/diff',
+                json={
+                    'version': str(uuid4()),
+                    'changes': [{'itemId': str(uuid4()), 'text': 'Updated\n\n[1] L1'}],
+                    'draft': bad_draft,
+                },
+            )
+            assert diff_res.status_code == 422
+            assert diff_res.json()['code'] == 'storyboard_draft'
+
+        for bad_draft_req in (
+            {'assetIds': [str(src.id), 'not-a-uuid']},
+            {'assetId': 'not-a-uuid', 'text': 'Scene 2\nLin: Unsaved.'},
+            {'text': 'Scene 2\nLin: Unsaved.', 'llmModelConfigId': 'bad-model-id'},
+            {'text': 'Scene 2\nLin: Unsaved.', 'style': {'imageModelConfigId': 'bad-image-id'}},
+        ):
+            r_sync = client.post(f'{base_url}/draft', json=bad_draft_req)
+            assert r_sync.status_code == 422
+            r_stream = client.post(f'{base_url}/draft/stream', json=bad_draft_req)
+            assert r_stream.status_code == 422
+
+    assert llm_calls == 0
+    assert store.snapshot(pid).assets == before_assets
+
+
+def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only_files(tmp_path, monkeypatch):
+    store, pid, session = make_project_case(tmp_path)
+    _, ids = save_mock_configs(store.local.repository)
+    src = import_project_file(store, pid, session, 'legacy.md', b'## Scene 1 Pier\nJo: Ready.\n')
+
+    legacy_plan = one_scene(
+        'Legacy Harbor',
+        'Pier',
+        overview='Harbor at dusk.',
+        shots=(make_shot('01', 4000, 'Jo checks the mooring rope.', src.id, 'L1'),),
+    )
+    legacy_batch, legacy_preview = prepare_storyboard(store.snapshot(pid), legacy_plan, mode='text_only')
+    legacy_file = tmp_path / 'legacy_text_draft.json'
+    legacy_file.write_text(legacy_batch.model_dump_json(), encoding='utf-8')
+
+    base_args = ['--project', str(pid), 'canvas']
+    with monkeypatch.context() as warm_mp:
+        fresh_client = TestClient(create_app(LocalProjects(tmp_path)), headers={'X-OpenDirector-Request': '1'})
+        runner, _ = _route_cli(warm_mp, fresh_client, session)
+        legacy_placed = runner.invoke(
+            cli.app,
+            [*base_args, 'storyboard-place', '--file', str(legacy_file), '--confirmed-version', legacy_preview['version']],
+        )
+        assert legacy_placed.exit_code == 0, legacy_placed.output
+        assert json.loads(legacy_placed.output)['status'] == 'applied'
+
+        blocked_legacy_plan = one_scene(
+            'Blocked Harbor',
+            'Pier',
+            overview='Oversized single shot.',
+            shots=(make_shot('01', 18000, 'Continuous 18-second take.', src.id, 'L1'),),
+        )
+        blocked_legacy_batch, blocked_legacy_prev = prepare_storyboard(
+            CreationProjects(LocalProjects(tmp_path)).snapshot(pid),
+            blocked_legacy_plan,
+            mode='text_only',
+        )
+        blocked_legacy_file = tmp_path / 'blocked_legacy.json'
+        blocked_legacy_file.write_text(blocked_legacy_batch.model_dump_json(), encoding='utf-8')
+        blocked_res = runner.invoke(
+            cli.app,
+            [
+                *base_args,
+                'storyboard-place',
+                '--file',
+                str(blocked_legacy_file),
+                '--confirmed-version',
+                blocked_legacy_prev['version'],
+            ],
+        )
+        assert blocked_res.exit_code != 0 and isinstance(blocked_res.exception, ProjectError)
+        assert blocked_res.exception.code == 'storyboard_l5_blocked'
+
+        wb_plan = _static_shot_plan(src.id, ids, blocker=False)
+        wb_plan_file = tmp_path / 'wb_plan.json'
+        wb_draft_file = tmp_path / 'wb_draft.json'
+        wb_plan_file.write_text(wb_plan.model_dump_json(), encoding='utf-8')
+        wb_prev = runner.invoke(
+            cli.app,
+            [*base_args, 'storyboard-preview', '--file', str(wb_plan_file), '--mode', 'workbench_workflow', '--save', str(wb_draft_file)],
+        )
+        assert wb_prev.exit_code == 0, wb_prev.output
+        wb_ver = json.loads(wb_prev.output)['version']
+
+    state_dir = store.local.repository / 'storyboard-state'
+    for preview_file in state_dir.glob('preview-*.json'):
+        preview_file.unlink()
+
+    with monkeypatch.context() as cold_mp:
+        cold_client = TestClient(create_app(LocalProjects(tmp_path)), headers={'X-OpenDirector-Request': '1'})
+        cold_runner, _ = _route_cli(cold_mp, cold_client, session)
+        wb_placed = cold_runner.invoke(
+            cli.app,
+            [*base_args, 'storyboard-place', '--file', str(wb_draft_file), '--confirmed-version', wb_ver],
+        )
+    assert wb_placed.exit_code == 0, wb_placed.output
+    wb_receipt = json.loads(wb_placed.output)
+    assert wb_receipt['status'] == 'applied'
+    assert wb_receipt['readbackVerification']['passed'] is True
+
+    service_recover = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path)))
+    _, repreview = service_recover.preview_storyboard(pid, wb_plan, mode='workbench_workflow')
+    assert repreview.get('committedPlacement') is not None
+    assert repreview['committedPlacement']['confirmedVersion'] == wb_ver

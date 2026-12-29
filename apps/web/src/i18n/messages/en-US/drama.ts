@@ -1,6 +1,6 @@
 export const drama = {
   "drama.entry.button": "Short Drama Studio",
-  "drama.entry.rail": "Drama",
+  "drama.entry.rail": "Drama Studio",
 
   "drama.modal.title": "Short Drama Studio",
   "drama.step.aria": "Short Drama Studio steps",
@@ -169,6 +169,8 @@ export const drama = {
 
   "drama.gate.placeUncertainNotice":
     "The previous placement response was interrupted. Confirming again will check the server receipt and safely replay the original operationId without duplicates.",
+  "drama.gate.pendingStorageUnavailableError":
+    "Browser storage could not persist the placement operation ID. Submission was blocked to prevent duplicate canvas nodes on retry.",
 
   "drama.template.defaultDramaTitle": "Short Drama Storyboard",
   "drama.template.defaultSceneTitle": "Scene {index}",

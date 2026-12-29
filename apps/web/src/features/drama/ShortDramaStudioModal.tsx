@@ -398,10 +398,16 @@ export function ShortDramaStudioModal({
   const userEditedTitleRef = useRef(false);
   const [loadedProject, setLoadedProject] = useState<string>();
   const draftPlaced = useRef(false);
+  const pendingCatalogRestoreRef = useRef<{
+    projectId: string;
+    hasCachedScenes: boolean;
+    userChangedModelFields?: DramaUserChangedModelFields;
+  } | null>(null);
 
   useEffect(() => {
     if (loadedProject === projectId) return;
     const cached = readLocalWorkingDraft(projectId);
+    const catalogLoaded = serviceModels.length > 0;
     if (cached?.storyboard) {
       const hasCachedScenes = (cached.storyboard.scenes?.length ?? 0) > 0;
       const rawCachedStyle = cached.storyboard.style;
@@ -423,7 +429,15 @@ export function ShortDramaStudioModal({
           hasCachedScenes,
           userChangedModelFields: cached.userChangedModelFields,
           serviceModels,
+          catalogLoaded,
         });
+      pendingCatalogRestoreRef.current = catalogLoaded
+        ? null
+        : {
+            projectId,
+            hasCachedScenes,
+            userChangedModelFields: cached.userChangedModelFields,
+          };
       userChangedModelFieldsRef.current = restoredUserChangedFields;
       userEditedTitleRef.current = cached.userEditedTitle ?? false;
       setStoryboard((prev) => ({
@@ -471,11 +485,48 @@ export function ShortDramaStudioModal({
       if (cached.llmModelConfigId !== undefined) {
         setLlmModelConfigId(cached.llmModelConfigId ?? "");
       }
+    } else {
+      pendingCatalogRestoreRef.current = null;
     }
     setPendingPlaceState(readPendingPlaceOperation(projectId));
     draftPlaced.current = false;
     setLoadedProject(projectId);
   }, [projectId, initialStyle, loadedProject, serviceModels]);
+
+  useEffect(() => {
+    const pendingRestore = pendingCatalogRestoreRef.current;
+    if (
+      loadedProject !== projectId ||
+      !pendingRestore ||
+      pendingRestore.projectId !== projectId ||
+      serviceModels.length === 0
+    ) {
+      return;
+    }
+    pendingCatalogRestoreRef.current = null;
+    setStoryboard((prev) => {
+      const mergedUserFields: DramaUserChangedModelFields = {
+        ...(pendingRestore.userChangedModelFields ?? {}),
+        ...userChangedModelFieldsRef.current,
+      };
+      const { style: reconciledStyle, restoredUserChangedFields } =
+        sanitizeRestoredDramaStyleModelIds({
+          cachedStyle: prev.style ?? undefined,
+          initialStyle,
+          hasCachedScenes:
+            pendingRestore.hasCachedScenes || (prev.scenes?.length ?? 0) > 0,
+          userChangedModelFields: mergedUserFields,
+          serviceModels,
+          catalogLoaded: true,
+        });
+      userChangedModelFieldsRef.current = restoredUserChangedFields;
+      if (!reconciledStyle) return prev;
+      return {
+        ...prev,
+        style: reconciledStyle,
+      };
+    });
+  }, [loadedProject, projectId, initialStyle, serviceModels]);
 
   useEffect(() => {
     if (loadedProject !== projectId || readOnly) return;
@@ -1262,6 +1313,22 @@ export function ShortDramaStudioModal({
             isCurrentContext(capturedProjectId, capturedInstallVersion)
           ) {
             setPreviewState({ key: preparedPayloadKey, payload: sanitized, response });
+            if (response.committedPlacement) {
+              setPendingPlaceState((prev) =>
+                prev &&
+                prev.mode === placeMode &&
+                prev.storyboardKey === preparedPayloadKey
+                  ? prev
+                  : {
+                      operationId: response.committedPlacement!.operationId,
+                      confirmedVersion:
+                        response.committedPlacement!.confirmedVersion,
+                      mode: placeMode,
+                      storyboardKey: preparedPayloadKey,
+                      status: "uncertain",
+                    },
+              );
+            }
           }
         } catch (err) {
           if (
@@ -1450,43 +1517,83 @@ export function ShortDramaStudioModal({
     "local-script";
 
   const addScene = () => {
-    const nextIdx = storyboard.scenes.length + 1;
-    const epId = storyboard.episodeId?.trim() || "1";
-    const scId = `${epId}-${nextIdx}`;
-    const defaultSceneKey =
-      assets.find((a) => a.kind === "scene")?.key ?? null;
-    const shotKey = `s${String(nextIdx).padStart(2, "0")}_sh_${crypto.randomUUID().slice(0, 6)}`;
-    const newScene: DramaScene = {
-      sceneId: scId,
-      title: t("drama.shots.sceneDefaultTitle", { index: nextIdx }),
-      shots: [
-        {
-          number: `${scId}-01`,
-          shotKey,
-          sceneId: scId,
-          durationMs: DEFAULT_SHOT_DURATION_MS,
-          text: "",
-          sources: [{ assetId: primaryKnownSourceId, locator: "L1" }],
-          characterKeys: [],
-          sceneKey: defaultSceneKey,
-          propKeys: [],
-          visualPrompt: "",
-          motionPrompt: "",
-          speakerKey: null,
-          dialogue: null,
-          soundCue: null,
-        },
-      ],
-    };
+    const shotUuidSuffix = crypto.randomUUID().slice(0, 6);
+    let createdShotKey = "";
     setPreviewExpiredBanner(false);
-    setStoryboard((prev) =>
-      withDerivedDramaTimecodes({
+    setStoryboard((prev) => {
+      const epId = prev.episodeId?.trim() || "1";
+      const epPrefix = `${epId}-`;
+      const usedSceneIds = new Set<string>();
+      const usedShotNumbers = new Set<string>();
+      let maxSceneIdx = prev.scenes.length;
+      prev.scenes.forEach((sc, idx) => {
+        const sid = sc.sceneId?.trim() || `${epId}-${idx + 1}`;
+        usedSceneIds.add(sid);
+        if (sid.startsWith(epPrefix)) {
+          const parsed = Number.parseInt(sid.slice(epPrefix.length), 10);
+          if (Number.isFinite(parsed) && parsed > maxSceneIdx) {
+            maxSceneIdx = parsed;
+          }
+        }
+        for (const sh of sc.shots) {
+          usedShotNumbers.add(sh.number);
+          if (sh.number.startsWith(epPrefix)) {
+            const mScene = /^(\d+)-/.exec(sh.number.slice(epPrefix.length));
+            if (mScene) {
+              const parsedShotScene = Number.parseInt(mScene[1]!, 10);
+              if (
+                Number.isFinite(parsedShotScene) &&
+                parsedShotScene > maxSceneIdx
+              ) {
+                maxSceneIdx = parsedShotScene;
+              }
+            }
+          }
+        }
+      });
+      let nextIdx = maxSceneIdx + 1;
+      while (
+        usedSceneIds.has(`${epId}-${nextIdx}`) ||
+        usedShotNumbers.has(`${epId}-${nextIdx}-01`)
+      ) {
+        nextIdx += 1;
+      }
+      const scId = `${epId}-${nextIdx}`;
+      const defaultSceneKey =
+        (prev.assets ?? []).find((a) => a.kind === "scene")?.key ?? null;
+      createdShotKey = `s${String(nextIdx).padStart(2, "0")}_sh_${shotUuidSuffix}`;
+      const newScene: DramaScene = {
+        sceneId: scId,
+        title: t("drama.shots.sceneDefaultTitle", { index: nextIdx }),
+        shots: [
+          {
+            number: `${scId}-01`,
+            shotKey: createdShotKey,
+            sceneId: scId,
+            durationMs: DEFAULT_SHOT_DURATION_MS,
+            text: "",
+            sources: [{ assetId: primaryKnownSourceId, locator: "L1" }],
+            characterKeys: [],
+            sceneKey: defaultSceneKey,
+            propKeys: [],
+            visualPrompt: "",
+            motionPrompt: "",
+            speakerKey: null,
+            dialogue: null,
+            soundCue: null,
+          },
+        ],
+      };
+      return withDerivedDramaTimecodes({
         ...prev,
         scenes: [...prev.scenes, newScene],
-      }),
-    );
+      });
+    });
     setActiveSceneTab("all");
-    setExpandedShotIds((prev) => new Set([...prev, shotKey]));
+    if (createdShotKey) {
+      const keyToExpand = createdShotKey;
+      setExpandedShotIds((prev) => new Set([...prev, keyToExpand]));
+    }
   };
 
   const deleteScene = (sceneIndex: number) => {
@@ -1502,43 +1609,74 @@ export function ShortDramaStudioModal({
 
   const addShotToScene = (sceneIndex: number) => {
     const shotKey = `s${String(sceneIndex + 1).padStart(2, "0")}_sh_${crypto.randomUUID().slice(0, 6)}`;
-    const allNums = storyboard.scenes.flatMap((sc) =>
-      sc.shots.map((sh) => sh.number),
-    );
-    updateScene(sceneIndex, (scene) => {
-      const epId = storyboard.episodeId?.trim() || "1";
-      const scId = scene.sceneId?.trim() || `${epId}-${sceneIndex + 1}`;
-      const lastShot = scene.shots.at(-1);
-      const nextNum = storyboard.idsFrozen
-        ? nextPatchShotNumber(allNums, lastShot?.number, scId)
-        : `${scId}-${String(scene.shots.length + 1).padStart(2, "0")}`;
+    setPreviewExpiredBanner(false);
+    setStoryboard((prev) => {
+      const targetScene = prev.scenes[sceneIndex];
+      if (!targetScene) return prev;
+      const allNums = prev.scenes.flatMap((sc) =>
+        sc.shots.map((sh) => sh.number),
+      );
+      const usedNums = new Set(allNums);
+      const epId = prev.episodeId?.trim() || "1";
+      const scId = targetScene.sceneId?.trim() || `${epId}-${sceneIndex + 1}`;
+      const lastShot = targetScene.shots.at(-1);
+      let nextNum: string;
+      if (prev.idsFrozen) {
+        nextNum = nextPatchShotNumber(allNums, lastShot?.number, scId);
+      } else {
+        const scPrefix = `${scId}-`;
+        let maxShotIdx = targetScene.shots.length;
+        for (const sh of targetScene.shots) {
+          const tail = sh.number.startsWith(scPrefix)
+            ? sh.number.slice(scPrefix.length)
+            : sh.number;
+          const mIdx = /^(\d+)/.exec(tail);
+          if (mIdx) {
+            const parsed = Number.parseInt(mIdx[1]!, 10);
+            if (Number.isFinite(parsed) && parsed > maxShotIdx) {
+              maxShotIdx = parsed;
+            }
+          }
+        }
+        let candidateIdx = maxShotIdx + 1;
+        nextNum = `${scId}-${String(candidateIdx).padStart(2, "0")}`;
+        while (usedNums.has(nextNum)) {
+          candidateIdx += 1;
+          nextNum = `${scId}-${String(candidateIdx).padStart(2, "0")}`;
+        }
+      }
       const previousSceneKey =
         lastShot?.sceneKey ??
-        assets.find((a) => a.kind === "scene")?.key ??
+        (prev.assets ?? []).find((a) => a.kind === "scene")?.key ??
         null;
-      return {
-        ...scene,
-        shots: [
-          ...scene.shots,
-          {
-            number: nextNum,
-            shotKey,
-            sceneId: scId,
-            segmentId: lastShot?.segmentId ?? null,
-            durationMs: DEFAULT_SHOT_DURATION_MS,
-            text: "",
-            sources: [{ assetId: primaryKnownSourceId, locator: "L1" }],
-            characterKeys: [],
-            sceneKey: previousSceneKey,
-            propKeys: [],
-            visualPrompt: "",
-            motionPrompt: "",
-            speakerKey: null,
-            dialogue: null,
-            soundCue: null,
-          },
-        ],
-      };
+      const nextScenes = prev.scenes.map((sc, idx) =>
+        idx !== sceneIndex
+          ? sc
+          : {
+              ...sc,
+              shots: [
+                ...sc.shots,
+                {
+                  number: nextNum,
+                  shotKey,
+                  sceneId: scId,
+                  segmentId: lastShot?.segmentId ?? null,
+                  durationMs: DEFAULT_SHOT_DURATION_MS,
+                  text: "",
+                  sources: [{ assetId: primaryKnownSourceId, locator: "L1" }],
+                  characterKeys: [],
+                  sceneKey: previousSceneKey,
+                  propKeys: [],
+                  visualPrompt: "",
+                  motionPrompt: "",
+                  speakerKey: null,
+                  dialogue: null,
+                  soundCue: null,
+                },
+              ],
+            },
+      );
+      return withDerivedDramaTimecodes({ ...prev, scenes: nextScenes });
     });
     setExpandedShotIds((prev) => new Set([...prev, shotKey]));
   };
@@ -1906,6 +2044,7 @@ export function ShortDramaStudioModal({
     setPlacing(true);
     try {
       const { payload: sanitized, response: activePreview } = previewState;
+      const committed = activePreview.committedPlacement ?? null;
       const storedPending = readPendingPlaceOperation(capturedProjectId) ?? pendingPlaceState;
       const reusePending =
         storedPending &&
@@ -1913,15 +2052,30 @@ export function ShortDramaStudioModal({
         storedPending.storyboardKey === preparedPayloadKey
           ? storedPending
           : null;
-      const operationId = reusePending?.operationId ?? crypto.randomUUID();
+      const confirmedVersion =
+        committed?.confirmedVersion ??
+        reusePending?.confirmedVersion ??
+        activePreview.version;
+      const operationId =
+        committed?.operationId ??
+        reusePending?.operationId ??
+        activePreview.operationId ??
+        crypto.randomUUID();
       const pendingOp: DramaPendingPlaceOperation = {
         operationId,
-        confirmedVersion: reusePending?.confirmedVersion ?? activePreview.version,
+        confirmedVersion,
         mode: placeMode,
         storyboardKey: preparedPayloadKey,
         status: "submitting",
       };
-      writePendingPlaceOperation(capturedProjectId, pendingOp);
+      const persisted = writePendingPlaceOperation(capturedProjectId, pendingOp);
+      const hasServerRecoverableIdentity = Boolean(
+        committed?.operationId || activePreview.operationId,
+      );
+      if (!persisted && !hasServerRecoverableIdentity) {
+        setError(t("drama.gate.pendingStorageUnavailableError"));
+        return;
+      }
       setPendingPlaceState(pendingOp);
 
       let receipt;
