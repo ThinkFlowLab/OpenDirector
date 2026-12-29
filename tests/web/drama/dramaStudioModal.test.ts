@@ -13,16 +13,14 @@ const [
     sanitizeRestoredDramaStyleModelIds,
   },
   { I18nProvider, useI18n },
-  { readLocalWorkingDraft, readPendingPlaceOperation },
+  { readLocalWorkingDraft, readPendingPlaceOperation, writeLocalWorkingDraft },
   { resolveDefaultModelConfigId },
-  { useWorkspaceGeneration },
   { creationClient },
 ] = await Promise.all([
   import("../../../apps/web/src/features/drama/ShortDramaStudioModal.tsx"),
   import("../../../apps/web/src/i18n/I18nProvider.tsx"),
   import("../../../apps/web/src/features/drama/dramaApi.ts"),
   import("../../../apps/web/src/features/providers/modelResolution.ts"),
-  import("../../../apps/web/src/features/canvas/workspace/useWorkspaceGeneration.ts"),
   import("../../../apps/web/src/backend/creationClient.ts"),
 ]);
 hooks.deregister();
@@ -47,7 +45,6 @@ function studioControls(container: FakeDomNode, root: ReturnType<typeof createRo
         projectTitle,
         canvasNodes: [],
         models: [],
-        testShowStepTabs: true,
         onClose: () => {},
         ...overrides,
       });
@@ -275,6 +272,76 @@ test("switching projects aborts the old draft and changing language preserves th
 
     const draftB = readLocalWorkingDraft(pidB);
     assert.notEqual(draftB?.storyboard.title, "Stale Project A Storyboard");
+  });
+});
+
+test("imported script edits survive immediate reopen, append and reanalysis with matching sources", async (ctx) => {
+  const [pid, uploaded, appended, revised, mixed] = Array.from({ length: 5 }, () => crypto.randomUUID());
+  const { fingerprint } = await import("../../../apps/web/src/backend/generation.ts");
+  const original = "Ada: Red.";
+  const edit = "Ada: 青!  ";
+  const extra = "Bo: Green.";
+  const requests: Array<{ assetIds?: string[]; text?: string }> = [];
+  const client = creationClient(pid);
+  const files = new Map<string, File>([[uploaded, new File(["doc"], "one.docx")], [appended, new File([extra], "two.txt")]]);
+  const catalog = await Promise.all([...files].map(async ([id, file]) => ({
+    id, name: file.name, kind: id === uploaded ? "file" : "text", available: true,
+    fingerprint: await fingerprint(file),
+  })));
+  ctx.mock.method(client, "blob", async (id: string) => files.get(id));
+  const write = ctx.mock.method(client, "writeText", async () => ({ assetId: mixed }));
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/reference-catalog")) return Response.json(catalog);
+    if (url.endsWith("/" + uploaded + "/text")) return Response.json({ text: original });
+    if (url.endsWith("/storyboard/draft/stream")) {
+      const { text, assetIds } = JSON.parse(String(init?.body));
+      requests.push({ text, assetIds });
+      const ids = assetIds ?? [text === edit ? crypto.randomUUID() : revised];
+      const sources = ids.map((assetId: string) => ({ assetId, locator: "L1" }));
+      const shot = { number: "01", durationMs: 4000, text: text ?? original, sources };
+      return draftEvents({ type: "complete", response: {
+        projectId: pid, sourceAssetId: ids[0], sourceAssetIds: ids, timingWarnings: [],
+        storyboard: { title: "A", overview: "", scenes: [{ title: "A", shots: [shot] }] },
+      }});
+    }
+    return projectResponse(pid, "A", revised);
+  });
+  await withStudio(async (ui) => {
+    const open = () => ui.render(pid, "A");
+    const close = () => ui.render("other", "Other");
+    const upload = (id: string) => act(async () => {
+      const input = ui.container.queryAll((n) => n.getAttribute("accept")?.includes(".docx") ?? false)[0]!;
+      invokeReactProp(input, "onChange", { target: { files: [files.get(id)] } });
+      await wait(30);
+    });
+    await open();
+    await upload(uploaded);
+    await ui.step(2, 30);
+    assert.deepEqual(requests[0], { assetIds: [uploaded], text: undefined });
+    await ui.step(1);
+    await ui.script(edit);
+    await close();
+    assert.equal(readLocalWorkingDraft(pid)?.scriptText, edit);
+    await open();
+    await ui.step(2, 30);
+    assert.deepEqual(requests[1], { text: edit, assetIds: undefined });
+    await ui.step(1);
+    await upload(appended);
+    await ui.step(2, 30);
+    await close();
+    const saved = readLocalWorkingDraft(pid)!;
+    assert.deepEqual(requests[2], { text: edit + "\n\n" + extra, assetIds: undefined });
+    assert.deepEqual(saved.attachments?.map((file) => file.assetId), [uploaded, appended]);
+    assert.deepEqual(saved.sourceAssetIds, [revised]);
+    assert.equal(saved.storyboard.scenes[0]?.shots[0]?.sources[0]?.assetId, revised);
+
+    writeLocalWorkingDraft(pid, { ...saved, attachments: [{ ...saved.attachments![0]!, extractedText: "" }] });
+    await open();
+    await ui.script(edit);
+    await ui.step(2, 30);
+    assert.equal(write.mock.calls[0]?.arguments[1], edit);
+    assert.deepEqual(requests[3], { assetIds: [mixed, uploaded], text: undefined });
   });
 });
 
@@ -523,7 +590,7 @@ test("retrying uncertain placement checks its receipt and reuses the original op
     }
     if (url.endsWith("/storyboard/preview")) {
       return Response.json({
-        version: previewVer,
+        version: placeOpIds.length ? crypto.randomUUID() : previewVer,
         projectId: pid,
         eventCursor: 2,
         mode: "workbench_workflow",
@@ -555,6 +622,7 @@ test("retrying uncertain placement checks its receipt and reuses the original op
       });
     }
     if (url.endsWith("/storyboard/place")) {
+      assert.equal(body.confirmedVersion, previewVer);
       placeOpIds.push(String(body?.operationId));
       if (failFirstPlace) {
         failFirstPlace = false;
@@ -605,6 +673,9 @@ test("retrying uncertain placement checks its receipt and reuses the original op
     assert.equal(pendingAfterDrop?.status, "uncertain");
     assert.equal(pendingAfterDrop?.operationId, placeOpIds[0]);
 
+    await ui.step(2);
+    await ui.step(3);
+    await settle(350);
     await ui.click(ui.primary(), 30);
     assert.equal(localFallbackCalls, 0);
     assert.equal(receiptQueries, 1);
@@ -1391,7 +1462,7 @@ test("registration clears blockers and rebreaking preserves shot data until a ma
 
     await ui.step(3, 30);
     await settle(300);
-    assert.equal(previewModes[0], "progressive_workflow");
+    assert.equal(previewModes[0], "workbench_workflow");
     for (const { code, message } of continuityIssues) {
       const issue = ui.container.queryAll((n) => n.getAttribute("data-l5-code") === code)[0];
       assert.ok(issue?.textContent.includes(message));
@@ -2120,7 +2191,7 @@ test("duration readback tracks trims, edits, tightening and a switch to natural 
   });
 });
 
-test("live model changes enable cast generation while placing a draft alone starts no jobs", async (ctx) => {
+test("model changes refresh the reference budget and placement starts no jobs", async (ctx) => {
   const pid = "88888888-1111-4222-8333-999999999999";
   const museImageId = "7f3d8d36-3126-4b67-8b34-988d5b294e4d";
   const anchor1Id = "aaaaaaaa-0001-4000-8000-000000000001";
@@ -2153,7 +2224,7 @@ test("live model changes enable cast generation while placing a draft alone star
   };
 
   const previewImageModelIds: Array<string | null | undefined> = [];
-  const pipelineRuns: string[][] = [];
+  const unexpectedWrites: string[] = [];
   let placeCalls = 0;
 
   ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2162,7 +2233,7 @@ test("live model changes enable cast generation while placing a draft alone star
     if (url.endsWith("/storyboard/draft")) {
       return Response.json({
         storyboard: {
-          title: "Dual CTA Pilot",
+          title: "Studio preview",
           overview: "Test",
           assets: [
             {
@@ -2221,6 +2292,9 @@ test("live model changes enable cast generation while placing a draft alone star
         version: "bbbbbbbb-1111-4222-8333-cccccccccccc",
         mode: "progressive_workflow",
         title: "Pilot",
+        l5Checklist: {
+          items: [{ severity: body.storyboard.style.imageModelConfigId ? "warning" : "blocker", code: "l5_prop_location_conflict", message: "Check continuity" }],
+        },
         progressivePlacement: true,
         resolvedCapabilities: { videoModel: { directReferenceVideo: true } },
         clipPlans: [
@@ -2299,17 +2373,16 @@ test("live model changes enable cast generation while placing a draft alone star
         ],
       });
     }
+    if (url.endsWith("/storyboard/draft/stream")) return new Response(null, { status: 404 });
+    if (init?.method === "POST") unexpectedWrites.push(url);
     return projectResponse(pid, "Pilot", srcId);
   });
 
   await withStudio(async (ui) => {
     const renderModal = (models: unknown[]) =>
-      ui.render(pid, "Dual CTA Pilot", {
+      ui.render(pid, "Studio preview", {
         models: models as never,
         onBackendPlaced: async () => {},
-        onRunSelectionPipeline: async (ids) => {
-          pipelineRuns.push([...ids]);
-        },
       });
     await renderModal([]);
 
@@ -2319,9 +2392,7 @@ test("live model changes enable cast generation while placing a draft alone star
     await settle(550);
 
     const draftOnlyBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
-    const placeAndGenBtn = () => ui.byTestId("drama-place-and-generate")[0]!;
-    assert.equal(draftOnlyBtn().disabled, false);
-    assert.equal(placeAndGenBtn().disabled, true);
+    assert.equal(draftOnlyBtn().disabled, true);
 
     await renderModal([museImageModel]);
     await settle(360);
@@ -2331,277 +2402,10 @@ test("live model changes enable cast generation while placing a draft alone star
     assert.match(attached!, /Nova, Hall, Key/);
     assert.doesNotMatch(attached!, /Mug/);
     assert.match(dropped!, /Mug/);
-    assert.equal(placeAndGenBtn().disabled, false);
-    assert.equal(
-      (placeAndGenBtn().getAttribute("class") ?? "").includes("cw-domain-primary"),
-      true,
-    );
-
+    assert.equal(draftOnlyBtn().disabled, false);
     await ui.click(draftOnlyBtn(), 40);
     assert.equal(placeCalls, 1);
-    assert.equal(pipelineRuns.length, 0);
-
-    await ui.click(placeAndGenBtn(), 40);
-    assert.equal(placeCalls, 2);
-    assert.deepEqual(pipelineRuns, [[anchor1Id, anchor2Id, anchor3Id]]);
-  });
-});
-
-test("Generate Film adjusts durations, places the full graph and starts autopilot once", async (ctx) => {
-  const pid = "99000000-0000-4000-8000-000000000001";
-  const museImgId = "99000000-0000-4000-8000-000000000011";
-  const museVidId = "99000000-0000-4000-8000-000000000022";
-  const allGenNodeIds = ["n-anchor-1", "n-shot-img-1", "n-shot-vid-1"];
-
-  let placedShotDurationMs = 0;
-  let placedTargetDurationSec: number | null | undefined = undefined;
-  let expandPrepareOutputNodes = false;
-  const backendPlacedFocusCalls: string[][] = [];
-  const autopilotLaunches: Array<{
-    wfId: string;
-    ids?: readonly string[];
-  }> = [];
-  let closedCount = 0;
-
-  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const body = init?.body ? JSON.parse(String(init.body)) : {};
-    if (url.endsWith("/storyboard/draft/stream")) {
-      return draftEvents(
-        {
-          type: "anchoring_done",
-          parseMode: "rule",
-          modelName: null,
-          inputMode: "prose",
-          totalSegments: 2,
-          charCount: 80,
-          segments: [{ id: "seg_001", locator: "L1", kind: "dialogue", preview: "Line 1" }],
-        },
-        {
-          type: "complete",
-          response: {
-            projectId: pid,
-            sourceAssetId: "99000000-0000-4000-8000-000000000099",
-            sourceAssetIds: ["99000000-0000-4000-8000-000000000099"],
-            storyboard: {
-              title: "Direct Film Drama",
-              overview: "1 scene, 1 shot",
-              style: {
-                aspectRatio: "9:16",
-                stylePreset: "none",
-                stylePrompt: "",
-                targetEpisodeDurationSec: 5,
-              },
-              assets: [
-                {
-                  key: "char_01",
-                  kind: "character",
-                  name: "Aria",
-                  description: "Lead heroine",
-                  preset: "three-view",
-                },
-              ],
-              scenes: [
-                {
-                  sceneId: "1-1",
-                  title: "Scene 1 Rooftop",
-                  shots: [
-                    {
-                      number: "1-1-01",
-                      shotKey: "s01_sh001",
-                      durationMs: 2000,
-                      text: "Aria delivers long rooftop line",
-                      firstFrame: "Aria stands on rooftop edge",
-                      actionAndLanding: "Turns toward camera decisively",
-                      characterKeys: ["char_01"],
-                      speakerKey: "char_01",
-                      dialogue:
-                        "今晚这栋大楼顶层所有的灯光都会为我们点亮，谁也不能夺走属于我们的舞台！",
-                      dialogueSpec: {
-                        speakerRef: "@char_01",
-                        deliveryMode: "on_screen",
-                        line: "今晚这栋大楼顶层所有的灯光都会为我们点亮，谁也不能夺走属于我们的舞台！",
-                      },
-                      sources: [
-                        {
-                          assetId: "99000000-0000-4000-8000-000000000099",
-                          locator: "L1",
-                        },
-                      ],
-                    },
-                    ...Array.from({ length: 6 }, (_, idx) => ({
-                      number: `1-1-0${idx + 2}`,
-                      shotKey: `s01_sh00${idx + 2}`,
-                      durationMs: 22000,
-                      text: `Aria rooftop speech beat ${idx + 2}`,
-                      firstFrame: "Aria faces city skyline",
-                      actionAndLanding: "Steps forward speaking",
-                      characterKeys: ["char_01"],
-                      speakerKey: "char_01",
-                      dialogue:
-                        "这是属于我们整整十年的心血与承诺，每一张设计图纸、每一盏亲手点亮的橱窗，都在替我们证明真相从未被掩埋，今晚我一定要让所有人亲眼见证这一切！",
-                      dialogueSpec: {
-                        speakerRef: "@char_01",
-                        deliveryMode: "on_screen",
-                        line: "这是属于我们整整十年的心血与承诺，每一张设计图纸、每一盏亲手点亮的橱窗，都在替我们证明真相从未被掩埋，今晚我一定要让所有人亲眼见证这一切！",
-                      },
-                      sources: [
-                        {
-                          assetId: "99000000-0000-4000-8000-000000000099",
-                          locator: `L${idx + 2}`,
-                        },
-                      ],
-                    })),
-                  ],
-                },
-              ],
-            },
-            totalDurationMs: 2000,
-            formattedDuration: "00:02",
-            timingWarnings: [],
-            l5Checklist: {
-              passed: true,
-              qualityPassed: true,
-              blockerCount: 0,
-              warningCount: 0,
-              items: [],
-              trimProposals: [],
-            },
-            breakdownMeta: {
-              engine: "rule",
-              modelName: null,
-              harnessValidated: true,
-              repairAttempts: 0,
-              notes: [],
-            },
-          },
-        },
-      );
-    }
-    if (url.endsWith("/storyboard/preview")) {
-      return Response.json({
-        version: "99000000-0000-4000-8000-0000000000aa",
-        mode: "progressive_workflow",
-        timingWarnings: [],
-        shotCount: 1,
-      });
-    }
-    if (url.endsWith("/storyboard/place")) {
-      placedShotDurationMs = body.storyboard?.scenes?.[0]?.shots?.[0]?.durationMs ?? 0;
-      placedTargetDurationSec = body.storyboard?.style?.targetEpisodeDurationSec;
-      return Response.json({
-        status: "applied",
-        workflowId: "wf_direct_01",
-        eventCursor: 20,
-        placedItemIds: ["n-anchor-1", "n-shot-img-1"],
-      });
-    }
-    if (url.endsWith("/storyboard/expand-shots")) {
-      expandPrepareOutputNodes = Boolean(body.prepareOutputNodes);
-      return Response.json({
-        status: "applied",
-        projectId: pid,
-        workflowId: "wf_direct_01",
-        eventCursor: 21,
-        createdVideoCount: 1,
-        createdAudioCount: 0,
-        createdVideoItemIds: ["n-shot-vid-1"],
-        createdAudioItemIds: [],
-        targetItemIds: ["n-shot-vid-1"],
-        allGenerationItemIds: allGenNodeIds,
-        timelineItemId: "n-timeline-1",
-        finalCutItemId: "n-final-cut-1",
-      });
-    }
-    return Response.json({
-      project: { id: pid, revision: 1, title: "Test" },
-      assets: [
-        {
-          id: "99000000-0000-4000-8000-000000000099",
-          projectId: pid,
-          revision: 1,
-          kind: "text",
-          name: "script.md",
-          fingerprint: `sha256:${"a".repeat(64)}`,
-          metadata: { mimeType: "text/markdown", size: 64 },
-          provenance: { source: "upload" },
-        },
-      ],
-      canvasItems: [],
-      generationSpecs: [],
-      references: [],
-      editorDocuments: [],
-      jobs: [],
-      results: [],
-      eventCursor: 21,
-    });
-  });
-
-  await withStudio(async (ui) => {
-    const models = [
-      {
-        id: museImgId,
-        kind: "image",
-        name: "Muse Image 2",
-        protocol: "openrouter",
-        modelName: "meta/muse-image-2",
-        baseUrl: "https://openrouter.ai/api/v1",
-        hasKey: true,
-        availability: { status: "available" },
-        inputRules: { aspectRatios: ["9:16", "16:9"] },
-      },
-      {
-        id: museVidId,
-        kind: "video",
-        name: "Muse Video 2",
-        protocol: "openrouter",
-        modelName: "meta/muse-video-2",
-        baseUrl: "https://openrouter.ai/api/v1",
-        hasKey: true,
-        availability: { status: "available" },
-        videoCapabilities: { maxDurationSeconds: 30 },
-        inputRules: { aspectRatios: ["9:16", "16:9"], frameRoles: [] },
-      },
-    ];
-
-    await ui.render(pid, "Direct Film Project", {
-      testShowStepTabs: false,
-      models: models as never,
-      onBackendPlaced: async (ids) => {
-        backendPlacedFocusCalls.push([...ids]);
-      },
-      onLaunchDirectFilmAutopilot: (wfId, ids) => {
-        autopilotLaunches.push({ wfId, ids });
-      },
-      onClose: () => {
-        closedCount += 1;
-      },
-    });
-
-    assert.equal(ui.byClass("cw-drama-stepper").length, 0);
-    assert.equal(ui.steps().length, 0);
-
-    const footerBtns = ui.container
-      .queryAll((n) => n.tagName === "FOOTER")[0]!
-      .queryAll((n) => n.tagName === "BUTTON");
-    assert.equal(footerBtns.length, 2);
-    const directFilmBtn = ui.byTestId("drama-direct-film-cta")[0]!;
-    assert.ok(directFilmBtn);
-    assert.equal((directFilmBtn.getAttribute("class") ?? "").includes("cw-domain-primary"), true);
-
-    await ui.script(
-      "## 第一场 天台\nAria：今晚这栋大楼顶层所有的灯光都会为我们点亮，谁也不能夺走属于我们的舞台！",
-    );
-
-    await ui.click(directFilmBtn, 80);
-
-    assert.equal(placedShotDurationMs >= 10000, true);
-    assert.equal(placedTargetDurationSec, 0);
-    assert.equal(expandPrepareOutputNodes, true);
-    assert.equal(backendPlacedFocusCalls.length, 1);
-    assert.equal(backendPlacedFocusCalls[0]!.includes("n-final-cut-1"), true);
-    assert.equal(closedCount, 1);
-    assert.deepEqual(autopilotLaunches, [{ wfId: "wf_direct_01", ids: allGenNodeIds }]);
+    assert.deepEqual(unexpectedWrites, []);
   });
 });
 
@@ -2739,57 +2543,5 @@ test("model selection respects availability and preserves deliberate user choice
   assert.equal(preservedUserChoice.style?.imageModelConfigId, cloudId);
   assert.deepEqual(preservedUserChoice.restoredUserChangedFields, {
     imageModelConfigId: true,
-  });
-});
-
-test("a rejected drama selection leaves the active pipeline untouched", async (ctx) => {
-  await withFakeDom(async (container) => {
-    const projectId = crypto.randomUUID();
-    const dramaItem = crypto.randomUUID();
-    const client = creationClient(projectId);
-    client.snapshot = {
-      canvasItems: [{ id: dramaItem, tags: ["drama:next"] }],
-    } as unknown as typeof client.snapshot;
-    const active = {
-      executionId: crypto.randomUUID(),
-      scope: { kind: "selection", itemIds: ["unrelated"] },
-      status: "running",
-      steps: [{ itemId: "unrelated", status: "running" }],
-    };
-    ctx.mock.method(globalThis, "fetch", async (_: RequestInfo, init: RequestInit) => {
-      const { type } = JSON.parse(String(init.body));
-      return Response.json(type === "pipeline.executions.list" ? { executions: [active] } : active);
-    });
-    const calls: string[] = [];
-    ctx.mock.method(client, "command", async (type: string) => {
-      calls.push(type);
-      if (type === "pipeline.start") throw new Error("selection rejected");
-    });
-    const doc = { id: projectId, nodes: [] };
-    const runtime = {
-      doc,
-      historyRef: { current: { present: doc } },
-      mounted: { current: true },
-      backendCatalog: { connected: false },
-      jobs: [],
-      arrivingNodes: new Set(),
-      persist: async () => true,
-      notify: () => {},
-      t: (id: string) => id,
-    } as unknown as Parameters<typeof useWorkspaceGeneration>[0];
-    function Workspace() {
-      useWorkspaceGeneration(runtime, false);
-      return null;
-    }
-    const root = createRoot(container as unknown as Element);
-    try {
-      await act(async () => root.render(createElement(Workspace)));
-      assert.equal(runtime.activePipeline?.executionId, active.executionId);
-      await act(async () => runtime.runSelectionPipeline([dramaItem]));
-      assert.deepEqual(calls, ["pipeline.start"]);
-      assert.equal(runtime.activePipeline?.executionId, active.executionId);
-    } finally {
-      await act(async () => root.unmount());
-    }
   });
 });

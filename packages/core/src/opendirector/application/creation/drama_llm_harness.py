@@ -59,6 +59,7 @@ from .drama_stream_scanner import (
     _scan_batch_shots_stream,
     _scan_object_fields,
     _shot_dict_to_preview,
+    parse_stream_duration_ms,
 )
 from opendirector.domain.creation.drama_diagnostics import (
     dialogue_defects,
@@ -322,6 +323,16 @@ def _shot_framing(raw: Any) -> tuple[str | None, str | None, str | None]:
     return framing, size if 0 < len(size) <= 80 else None, angle if 0 < len(angle) <= 160 else None
 
 
+def _prop_moves(raw: dict[str, Any]) -> list[PropTransition]:
+    moves = raw.get('propTransitions', ())
+    if not isinstance(moves, (tuple, list)):
+        raise HarnessValidationError(['propTransitions must be an array of object moves.'])
+    try:
+        return [PropTransition.model_validate(move) for move in moves]
+    except ValueError as exc:
+        raise HarnessValidationError([f'Invalid propTransitions entry: {exc}']) from exc
+
+
 def _direct_shot_fields(raw: dict[str, Any], resolve_key: Callable[[str], str | None]) -> dict[str, Any]:
     def registered(token: Any) -> str | None:
         key = str(token or '').strip()
@@ -330,13 +341,12 @@ def _direct_shot_fields(raw: dict[str, Any], resolve_key: Callable[[str], str | 
         resolved = resolve_key(key)
         return f'@{resolved}' if resolved else key
 
-    transitions = raw.get('propTransitions') or ()
     return {
         'beatKind': raw.get('beatKind') or None,
         'dominantSubjectKey': registered(raw.get('dominantSubjectKey')),
         'propTransitions': [
-            {**item, 'assetKey': registered(item.get('assetKey')), 'holderRef': registered(item.get('holderRef'))}
-            if isinstance(item, dict) else item for item in transitions
+            {**move.model_dump(), 'assetKey': registered(move.assetKey), 'holderRef': registered(move.holderRef)}
+            for move in _prop_moves(raw)
         ],
         'beatGroupId': str(raw.get('beatGroupId') or '').strip()[:80] or None,
         'blockingPosition': str(raw.get('blockingPosition') or '').strip()[:400] or None,
@@ -433,29 +443,6 @@ def _localize_harness_reason(issues_or_msg: Sequence[str] | str, locale: str) ->
     localized = [_localize_harness_issue(p, locale) for p in parts[:4]]
     sep = '；' if locale == 'zh-CN' else '; '
     return sep.join(localized)[:240]
-
-
-def _parse_duration_ms_value(raw: Any) -> int | None:
-    if isinstance(raw, bool) or raw is None:
-        return None
-    if isinstance(raw, (int, float)):
-        if not math.isfinite(raw) or raw <= 0:
-            return None
-        ms = round(float(raw) * 1000) if float(raw) <= 60 else round(float(raw))
-        return max(1000, min(600_000, ms))
-    if isinstance(raw, str):
-        s = raw.strip()
-        if not s:
-            return None
-        m_ms = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:ms|毫秒)', s, re.IGNORECASE)
-        if m_ms:
-            return max(1000, min(600_000, round(float(m_ms.group(1)))))
-        m_sec = re.search(r'(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?|秒)?', s, re.IGNORECASE)
-        if m_sec:
-            val = float(m_sec.group(1))
-            ms = round(val * 1000) if val <= 120 else round(val)
-            return max(1000, min(600_000, ms))
-    return None
 
 
 def resolve_drama_llm_config(
@@ -1168,7 +1155,7 @@ def _compile_llm_storyboard_with_diagnostics(
             if isinstance(raw_st, str) and raw_st.strip():
                 explicit_st = raw_st.strip()
             raw_ref = raw_ref.get('assetKey') or raw_ref.get('key') or raw_ref.get('name') or ''
-        if raw_ref is None or isinstance(raw_ref, (list, tuple, set, bool)):
+        if not isinstance(raw_ref, str):
             return '', explicit_st
         raw_s = str(raw_ref).strip()
         if not raw_s or any(ch in raw_s for ch in '{}[]'):
@@ -1685,7 +1672,7 @@ def _compile_llm_storyboard_with_diagnostics(
             if explicit_source_ms is None and num_str in expected_row_by_num:
                 explicit_source_ms = expected_row_by_num[num_str].explicit_duration_ms
 
-            dur_ms = _parse_duration_ms_value(raw_sh.get('durationMs'))
+            dur_ms = parse_stream_duration_ms(raw_sh.get('durationMs'))
             if explicit_source_ms is not None:
                 dur_ms = explicit_source_ms
             elif dur_ms is None:
@@ -2548,9 +2535,9 @@ def _salvage_pass1_l2_l3(raw_text: str, plan: AnchoredScriptPlan, style: DramaSt
         if root_b >= 0:
             tf = _scan_object_fields(cleaned, root_b)
             if 'assets' in tf and tf['assets'][0] == 'array':
-                parsed['assets'], _ = _extract_array_objects(cleaned, tf['assets'][1] + 1)
+                parsed['assets'], _, _ = _extract_array_objects(cleaned, tf['assets'][1] + 1)
             if 'l3Segments' in tf and tf['l3Segments'][0] == 'array':
-                parsed['l3Segments'], _ = _extract_array_objects(cleaned, tf['l3Segments'][1] + 1)
+                parsed['l3Segments'], _, _ = _extract_array_objects(cleaned, tf['l3Segments'][1] + 1)
 
     episode_id = str(parsed.get('episodeId') or '1').strip()[:24] or '1'
     title = (
@@ -2942,16 +2929,16 @@ def _diagnose_scene_l4_output(
                 if r_tok and r_tok not in known_keys and _normalize_name(r_tok) not in known_norm_names:
                     issues.append(f"Shot '{num}' references undefined asset key '{r_tok}'.")
 
-        for move in sh.get('propTransitions') or ():
-            if not isinstance(move, dict) or kinds.get(strip_at_prefix(move.get('assetKey'))) != 'prop':
+        try:
+            moves = _prop_moves(sh)
+        except HarnessValidationError as exc:
+            issues.append(f"Shot '{num}' {exc}")
+            moves = ()
+        for transition in moves:
+            if kinds.get(strip_at_prefix(transition.assetKey)) != 'prop':
                 issues.append(f"Shot '{num}' must use only registered props as propTransitions.assetKey.")
                 continue
-            holder = strip_at_prefix(move.get('holderRef'))
-            try:
-                transition = PropTransition.model_validate({**move, 'holderRef': holder or None})
-            except ValueError as exc:
-                issues.append(f"Shot '{num}' has an invalid propTransitions entry: {exc}")
-                continue
+            holder = strip_at_prefix(transition.holderRef)
             if (transition.location == 'held') != bool(holder) or (holder and kinds.get(holder) != 'character'):
                 issues.append(f"Shot '{num}' needs a registered character as holderRef only for held props.")
 
@@ -4175,9 +4162,12 @@ def rebreak_l3_segment(
                 )
             if not isinstance(cand_shots, list) or not cand_shots:
                 raise HarnessValidationError(['`shots` must be a non-empty array.'])
-            raw_new_shots = [s for s in cand_shots if isinstance(s, dict)]
-            if not raw_new_shots:
+            candidates = [s for s in cand_shots if isinstance(s, dict)]
+            if not candidates:
                 raise HarnessValidationError(['`shots` contained no valid shot objects.'])
+            for candidate in candidates:
+                _prop_moves(candidate)
+            raw_new_shots = candidates
             engine_used = 'llm'
         except Exception as exc:
             if parse_mode == 'llm':
@@ -4241,7 +4231,7 @@ def rebreak_l3_segment(
 
     def _state_ref(raw: Any, kind: str) -> ShotAssetStateRef | None:
         token = raw.get('assetKey') if isinstance(raw, dict) else raw
-        key, state, _ = parse_entity_token(str(token or ''), assets_by_key)
+        key, state, _ = parse_entity_token(token, assets_by_key)
         resolved = _resolve_rebreak_asset_key(key, kind)
         if not resolved:
             return None
@@ -4266,7 +4256,7 @@ def rebreak_l3_segment(
         used_ids.add(assigned_num)
         rsh = _normalize_raw_shot_aliases(rsh)
 
-        dur_ms = _parse_duration_ms_value(rsh.get('durationMs')) or suggested_duration_ms
+        dur_ms = parse_stream_duration_ms(rsh.get('durationMs')) or suggested_duration_ms
         direct_fields = _direct_shot_fields(rsh, _resolve_rebreak_asset_key)
         for field in ('shotProse', 'blockingPosition', 'facingDirection', 'clipSceneBlocking', 'clipAudioDirection'):
             if direct_fields[field]:

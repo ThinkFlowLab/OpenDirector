@@ -3,7 +3,7 @@
 Open **Drama** on the canvas toolbar in an editable project. Paste the script or select a text or document asset in that project. Scene headings and one speaker per line make the source easier to check.
 
 - **Rule-Based Fast Parse** uses a local parser. **AI Director Breakdown** sends the script to the selected text model. The provider may charge for that request.
-- **Generate Film** starts the automated workflow. When suitable models are configured this action can start paid media jobs. For a review without media submission, use the storyboard preview API. Use **Place Draft Only** if you are already on the shot review screen.
+- Choose **Break down script**. Review the assets and shots, then select **Place Draft Only** to save the drafts and references on the canvas. Resolve any blocking issues first. Placement submits no media jobs.
 - Check the asset list, speaker names, order of silent actions, and clip durations. The opening frame describes what is visible before the action. The shot describes the change. Appearance references and the final position or holder of a prop are separate.
 - Review references on the canvas before generation. A connection describes an input. It does not prove that a file has been generated or approved. Reopen the project to inspect saved edits.
 

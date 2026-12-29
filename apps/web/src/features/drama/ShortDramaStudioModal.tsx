@@ -22,7 +22,7 @@ import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { EditorModeSwitchContext } from "../canvas/workspace/WorkspaceModeSwitch.tsx";
 import { useReferenceUploads } from "../library/useReferenceUploads.tsx";
 import { SEED_AUDIO_VOICE_PRESETS } from "../media-tools/audioTask.ts";
-import type { CanvasNode, Point } from "../providers/model.ts";
+import type { CanvasNode } from "../providers/model.ts";
 import {
   modelAvailabilityTier,
   resolveDefaultModelConfigId,
@@ -34,7 +34,6 @@ import {
   clearPendingPlaceOperation,
   computeLocalTimingWarnings,
   computeQuickDramaScriptStats,
-  expandStoryboardShots,
   extractScriptFileText,
   formatDramaTimecodeMmSs,
   isPreviewExpiredError,
@@ -50,7 +49,6 @@ import {
   sanitizeStoryboardForBackend,
   ScriptFileFormatError,
   streamStoryboardFromScript,
-  syncStoryboardTimeline,
   withDerivedDramaTimecodes,
   writeLocalWorkingDraft,
   writePendingPlaceOperation,
@@ -60,7 +58,6 @@ import { DramaBreakdownStage } from "./DramaBreakdownStage.tsx";
 import { DramaDirectorScriptStep } from "./DramaDirectorScriptStep.tsx";
 import {
   applyTrimProposalToStoryboard,
-  autoOptimizeStoryboardTiming,
   computeShotTightenFloorMs,
   computeSpokenDialogueFloorSec,
   computeTightenableSlackSec,
@@ -119,7 +116,6 @@ import type {
   DramaStyleSpec,
   DramaUserChangedModelFields,
 } from "./dramaTypes.ts";
-import { discoverDramaWorkflows } from "./dramaWorkflowDiscovery.ts";
 import "./short-drama-studio.css";
 
 export {
@@ -137,24 +133,30 @@ export interface ShortDramaStudioModalProps {
   lockedNodeIds?: ReadonlySet<string>;
   models: readonly ModelConfig[];
   preferredModels?: PreferredModels;
-  getPlacementOrigin?: () => Point;
   onOpenModelSettings?: (kind: SettingsModelKind) => void;
   onBackendPlaced?: (
     createdItemIds: readonly string[],
-    workflowId?: string,
     minEventCursor?: number,
   ) => Promise<void>;
-  onRunSelectionPipeline?: (
-    itemIds: readonly string[],
-    cachePolicy?: "reuse" | "force_from_node" | "force_all",
-  ) => Promise<void>;
-  onLaunchDirectFilmAutopilot?: (
-    workflowId: string,
-    initialGenerationItemIds?: readonly string[],
-  ) => void;
   onNotify?: (message: string) => void;
   onClose: () => void;
-  testShowStepTabs?: boolean;
+}
+
+function episodeBudget(actualDurationSec: number, target: number) {
+  const episodeOverBudget = target > 0 && actualDurationSec > target * 1.2 + 1e-6;
+  const excess = episodeOverBudget ? actualDurationSec - target : 0;
+  return {
+    actualDurationSec,
+    episodeOverBudget,
+    overBudgetPct: episodeOverBudget
+      ? Math.round((excess / target) * 1000) / 10
+      : 0,
+    excessSec: Math.round(excess * 10) / 10,
+  };
+}
+
+function scriptSignature(text: string, attachments: DramaScriptAttachment[]) {
+  return JSON.stringify([text, attachments.map(({ id, assetId }) => [id, assetId])]);
 }
 
 export function ShortDramaStudioModal({
@@ -168,11 +170,8 @@ export function ShortDramaStudioModal({
   preferredModels,
   onOpenModelSettings,
   onBackendPlaced,
-  onRunSelectionPipeline,
-  onLaunchDirectFilmAutopilot,
   onNotify,
   onClose,
-  testShowStepTabs = false,
 }: ShortDramaStudioModalProps) {
   const { locale } = useI18n();
   const t = useT();
@@ -249,6 +248,7 @@ export function ShortDramaStudioModal({
   const [previewExpiredBanner, setPreviewExpiredBanner] = useState(false);
   const [previewState, setPreviewState] = useState<{
     key: string;
+    payload: DramaStoryboard;
     response: DramaStoryboardPreviewResponse;
   } | null>(null);
   const [pendingPlaceState, setPendingPlaceState] =
@@ -256,10 +256,7 @@ export function ShortDramaStudioModal({
       readPendingPlaceOperation(projectId),
     );
   const [assetFilter, setAssetFilter] = useState<AssetFilter>("all");
-  const [placeMode, setPlaceMode] = useState<DramaPlaceMode>(
-    "progressive_workflow",
-  );
-  const [syncTimelineAfterPlace, setSyncTimelineAfterPlace] = useState(false);
+  const [placementChoice, setPlaceMode] = useState<DramaPlaceMode>();
   const [modelVoices, setModelVoices] = useState<VoiceRecord[]>([]);
 
   const [showL1Drawer, setShowL1Drawer] = useState(false);
@@ -398,7 +395,8 @@ export function ShortDramaStudioModal({
     assets: [],
   }));
   const userEditedTitleRef = useRef(false);
-  const draftLoaded = useRef(false);
+  const [loadedProject, setLoadedProject] = useState<string>();
+  const draftPlaced = useRef(false);
 
   useEffect(() => {
     const cached = readLocalWorkingDraft(projectId);
@@ -439,10 +437,20 @@ export function ShortDramaStudioModal({
         style: cleanedCachedStyle ?? prev.style ?? initialStyle,
         assets: cached.storyboard.assets ?? prev.assets ?? [],
       }));
-      if (cached.scriptText !== undefined) setScriptText(cached.scriptText);
-      if (cached.attachments?.length) setAttachments(cached.attachments);
-      if (cached.sourceAssetIds?.length) {
-        setSourceAssetIds(cached.sourceAssetIds);
+      const text = cached.scriptText ?? "";
+      const files = cached.attachments ?? [];
+      const edited =
+        cached.scriptEditedSinceUpload ??
+        text !== files.map((file) => file.extractedText).filter(Boolean).join("\n\n");
+      setScriptText(text);
+      setScriptEditedSinceUpload(edited);
+      setAttachments(files);
+      setSourceAssetIds(cached.sourceAssetIds ?? []);
+      if (hasCachedScenes) {
+        setAnalyzedScriptSig(
+          cached.analyzedScriptSig ??
+            (edited && files.length ? "" : scriptSignature(text, files)),
+        );
       }
       if (cached.breakdownMeta !== undefined) {
         setBreakdownMeta(cached.breakdownMeta);
@@ -469,41 +477,25 @@ export function ShortDramaStudioModal({
       if (cached.llmModelConfigId !== undefined) {
         setLlmModelConfigId(cached.llmModelConfigId ?? "");
       }
-      if (cached.storyboard.scenes.length > 0) {
-        setAnalyzedScriptSig(
-          JSON.stringify({
-            text: (cached.scriptText ?? "").trim(),
-            attachments: (cached.attachments ?? []).map(
-              (a) =>
-                `${a.name}:${a.assetId ?? ""}:${a.extractedText?.length ?? 0}`,
-            ),
-          }),
-        );
-      }
     }
     setPendingPlaceState(readPendingPlaceOperation(projectId));
-    draftLoaded.current = true;
+    draftPlaced.current = false;
+    setLoadedProject(projectId);
   }, [projectId, initialStyle]);
 
   useEffect(() => {
-    if (!draftLoaded.current || readOnly) return;
+    if (loadedProject !== projectId || readOnly) return;
     const capturedProjectId = projectId;
     const capturedInstallVersion = projectInstallVersion;
-    const timer = window.setTimeout(() => {
-      if (!isCurrentContext(capturedProjectId, capturedInstallVersion)) return;
-      const mergedSourceIds = [
-        ...new Set([
-          ...attachments
-            .map((item) => item.assetId)
-            .filter((id): id is string => isValidUuid(id)),
-          ...sourceAssetIds.filter((id) => isValidUuid(id)),
-        ]),
-      ];
+    const save = () => {
+      if (draftPlaced.current) return;
       writeLocalWorkingDraft(capturedProjectId, {
         storyboard,
         scriptText,
+        scriptEditedSinceUpload,
+        analyzedScriptSig,
         attachments,
-        sourceAssetIds: mergedSourceIds,
+        sourceAssetIds,
         breakdownMeta,
         l5Checklist: draftL5Checklist,
         readbackVerification: draftReadbackReport,
@@ -513,15 +505,24 @@ export function ShortDramaStudioModal({
         userChangedModelFields: { ...userChangedModelFieldsRef.current },
         updatedAt: new Date().toISOString(),
       });
+    };
+    const timer = window.setTimeout(() => {
+      if (isCurrentContext(capturedProjectId, capturedInstallVersion)) save();
     }, 300);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (!mountedRef.current) save();
+    };
   }, [
+    loadedProject,
     projectId,
     projectInstallVersion,
     isCurrentContext,
     readOnly,
     storyboard,
     scriptText,
+    scriptEditedSinceUpload,
+    analyzedScriptSig,
     attachments,
     sourceAssetIds,
     breakdownMeta,
@@ -547,6 +548,11 @@ export function ShortDramaStudioModal({
   );
   const activeVideoModel =
     videoModels.find((m) => m.id === style.videoModelConfigId) ?? videoModels[0];
+  const directReferenceVideo =
+    activeVideoModel?.inputRules?.videoModes?.includes("reference") &&
+    activeVideoModel.inputRules.maxImages > 1;
+  const placeMode = placementChoice ??
+    (directReferenceVideo ? "progressive_workflow" : "workbench_workflow");
   const modelMaxMs = activeVideoModel
     ? resolveMaxVideoClipDurationMs(activeVideoModel, style)
     : undefined;
@@ -731,13 +737,7 @@ export function ShortDramaStudioModal({
   );
 
   const currentScriptSig = useMemo(
-    () =>
-      JSON.stringify({
-        text: scriptText.trim(),
-        attachments: attachments.map(
-          (a) => `${a.name}:${a.assetId ?? ""}:${a.extractedText?.length ?? 0}`,
-        ),
-      }),
+    () => scriptSignature(scriptText, attachments),
     [scriptText, attachments],
   );
 
@@ -775,29 +775,13 @@ export function ShortDramaStudioModal({
     [t],
   );
 
-  const removeAttachment = useCallback((attId: string) => {
-    setAttachments((prev) => {
-      const target = prev.find((item) => item.id === attId);
-      const remaining = prev.filter((item) => item.id !== attId);
-      if (target) {
-        if (target.extractedText) {
-          setScriptText((curr) =>
-            removeExtractedScriptBlock(curr, target.extractedText),
-          );
-        }
-        if (
-          target.assetId &&
-          !remaining.some((item) => item.assetId === target.assetId)
-        ) {
-          setSourceAssetIds((ids) =>
-            ids.filter((id) => id !== target.assetId),
-          );
-        }
-      }
-      return remaining;
-    });
+  const removeAttachment = (attId: string) => {
+    const target = attachments.find((item) => item.id === attId);
+    if (!target) return;
+    setAttachments((prev) => prev.filter((item) => item.id !== attId));
+    setScriptText((text) => removeExtractedScriptBlock(text, target.extractedText));
     setPreviewState(null);
-  }, []);
+  };
 
   const handleScriptFiles = async (files: File[]) => {
     if (!files.length || readOnly) return;
@@ -810,27 +794,30 @@ export function ShortDramaStudioModal({
     try {
       const nextAttachments: DramaScriptAttachment[] = [];
       const extractedBlocks: string[] = [];
-      const registeredIds: string[] = [];
       const failures: string[] = [];
 
       for (const file of files) {
         if (controller.signal.aborted) return;
         try {
+          const register = async () => {
+            const upload = /\.tsv$/i.test(file.name)
+              ? new File([file], file.name + ".txt", { type: "text/plain" })
+              : file;
+            return (await uploads.prepare([upload], controller.signal))[0]?.id;
+          };
           const extracted = await extractScriptFileText(file, {
-            allowBackendOnlyBinary: true,
+            projectId: capturedProjectId,
+            signal: controller.signal,
+            register,
           });
-          let registeredAssetId: string | null = null;
-          try {
-            const uploaded = await uploads.prepare([file], controller.signal);
-            registeredAssetId = uploaded[0]?.id ?? null;
-            if (registeredAssetId) registeredIds.push(registeredAssetId);
-          } catch (uploadErr) {
-            if (controller.signal.aborted) return;
-            if (!extracted.text) throw uploadErr;
-            failures.push(`${file.name} (${errorMessage(uploadErr)})`);
-          }
-          if (!extracted.text && !registeredAssetId) {
-            throw new ScriptFileFormatError("empty_file", file.name);
+          let registeredAssetId = extracted.assetId;
+          if (!registeredAssetId) {
+            try {
+              registeredAssetId = await register();
+            } catch (uploadErr) {
+              if (controller.signal.aborted) return;
+              failures.push(`${file.name} (${errorMessage(uploadErr)})`);
+            }
           }
           nextAttachments.push({
             id: crypto.randomUUID(),
@@ -849,23 +836,10 @@ export function ShortDramaStudioModal({
       if (!isCurrentContext(capturedProjectId, capturedInstallVersion)) return;
 
       if (nextAttachments.length > 0) {
-        const hadManualTextBefore = Boolean(
-          scriptText.trim() && attachments.length === 0,
-        );
         setAttachments((prev) => [...prev, ...nextAttachments]);
-        if (registeredIds.length > 0) {
-          setSourceAssetIds((prev) => [
-            ...new Set([...prev, ...registeredIds]),
-          ]);
-        }
-        if (extractedBlocks.length > 0) {
-          setScriptText((prev) =>
-            [prev.trim(), ...extractedBlocks].filter(Boolean).join("\n\n"),
-          );
-          if (!hadManualTextBefore) {
-            setScriptEditedSinceUpload(false);
-          }
-        }
+        setScriptText((prev) =>
+          [prev, ...extractedBlocks].filter(Boolean).join("\n\n"),
+        );
         if (!storyboard.title.trim() && nextAttachments[0]) {
           const baseTitle = nextAttachments[0].name
             .replace(/\.[^.]+$/, "")
@@ -932,13 +906,6 @@ export function ShortDramaStudioModal({
     );
     setAnalyzing(true);
     try {
-      const uploadedIds = attachments
-        .map((item) => item.assetId)
-        .filter((id): id is string => isValidUuid(id));
-      const allAttachmentsUploaded =
-        attachments.length > 0 && uploadedIds.length === attachments.length;
-      const useUploadedAssets =
-        allAttachmentsUploaded && !scriptEditedSinceUpload;
       const chosenLlmId =
         effectiveParseMode === "llm"
           ? isValidUuid(llmModelConfigId)
@@ -950,6 +917,22 @@ export function ShortDramaStudioModal({
           ? storyboard.title.trim()
           : inferDramaTitleFromScript(scriptText, attachments[0]?.name);
       const inferredTitle = explicitOrFileTitle || undefined;
+      const uploadedIds = attachments.map((file) => file.assetId).filter(isValidUuid);
+      const useOriginals =
+        !scriptEditedSinceUpload && attachments.length > 0 &&
+        uploadedIds.length === attachments.length;
+      const assetIds = useOriginals
+        ? uploadedIds
+        : attachments.filter((file) => !file.extractedText)
+            .map((file) => file.assetId)
+            .filter(isValidUuid);
+      if (!useOriginals && assetIds.length && scriptText.trim()) {
+        const written = await creationClient(capturedProjectId).writeText(
+          inferredTitle || "short-drama-script", scriptText,
+        );
+        controller.signal.throwIfAborted();
+        assetIds.unshift(written.assetId);
+      }
 
       const handleStreamEvent = (ev: DramaDraftStreamEvent) => {
         if (
@@ -968,9 +951,7 @@ export function ShortDramaStudioModal({
       const { response, source } = await streamStoryboardFromScript(
         capturedProjectId,
         {
-          ...(useUploadedAssets
-            ? { assetIds: uploadedIds }
-            : { text: scriptText }),
+          ...(assetIds.length ? { assetIds } : { text: scriptText }),
           title: inferredTitle,
           style,
           parseMode: effectiveParseMode,
@@ -1030,9 +1011,7 @@ export function ShortDramaStudioModal({
         : response.sourceAssetId
           ? [response.sourceAssetId]
           : [];
-      if (resolvedSrcIds.length > 0) {
-        setSourceAssetIds(resolvedSrcIds);
-      }
+      setSourceAssetIds(resolvedSrcIds);
 
       const generated = response.storyboard;
       const previousByKey = new Map(assets.map((item) => [item.key, item]));
@@ -1171,31 +1150,24 @@ export function ShortDramaStudioModal({
   };
 
   const hasScriptInput = Boolean(
-    scriptText.trim() || attachments.some((item) => item.assetId),
+    scriptText.trim() || attachments.some((item) => !item.extractedText && item.assetId),
   );
 
   const goToStep = async (target: WizardStep) => {
     setError("");
     setPreviewExpiredBanner(false);
-    if (target > 1 && !hasScriptInput && !storyboard.scenes.length) {
+    if (target > 1 && !hasScriptInput && (isScriptModifiedSinceBreakdown || !storyboard.scenes.length)) {
       setError(t("drama.import.requiredHint"));
       return;
     }
     if (
-      target >= 2 &&
+      target > 1 &&
+      hasScriptInput &&
       (isScriptModifiedSinceBreakdown ||
-        (assets.length === 0 && storyboard.scenes.length === 0)) &&
-      hasScriptInput
+        (!storyboard.scenes.length && (target === 3 || !assets.length)))
     ) {
-      const res = await runBreakdown(assets.length > 0);
-      if (!res.ok) return;
-    } else if (
-      target === 3 &&
-      (storyboard.scenes.length === 0 || isScriptModifiedSinceBreakdown) &&
-      hasScriptInput
-    ) {
-      const res = await runBreakdown(true);
-      if (!res.ok) return;
+      const result = await runBreakdown(assets.length > 0);
+      if (!result.ok) return;
     }
     setStep(target);
   };
@@ -1208,10 +1180,8 @@ export function ShortDramaStudioModal({
     const client = creationClient(capturedProjectId);
     const projectAssets = client.snapshot?.assets ?? [];
     const existingRegistered = [
-      ...attachments
-        .map((a) => a.assetId)
-        .filter((id): id is string => Boolean(id)),
       ...sourceAssetIds,
+      ...(!scriptEditedSinceUpload ? attachments.map((a) => a.assetId) : []),
     ].find(
       (id) =>
         isValidUuid(id) &&
@@ -1222,7 +1192,7 @@ export function ShortDramaStudioModal({
     if (existingRegistered) return existingRegistered;
 
     const textToRegister =
-      scriptText.trim() ||
+      scriptText ||
       storyboard.scenes
         .flatMap((sc) => [sc.title, ...sc.shots.map((sh) => sh.text)])
         .join("\n");
@@ -1241,6 +1211,7 @@ export function ShortDramaStudioModal({
     projectInstallVersion,
     isCurrentContext,
     sourceAssetIds,
+    scriptEditedSinceUpload,
     attachments,
     scriptText,
     storyboard,
@@ -1295,7 +1266,7 @@ export function ShortDramaStudioModal({
             !controller.signal.aborted &&
             isCurrentContext(capturedProjectId, capturedInstallVersion)
           ) {
-            setPreviewState({ key: preparedPayloadKey, response });
+            setPreviewState({ key: preparedPayloadKey, payload: sanitized, response });
           }
         } catch (err) {
           if (
@@ -1394,6 +1365,7 @@ export function ShortDramaStudioModal({
         shots: scene.shots.map((shot) => ({
           ...shot,
           characterKeys: shot.characterKeys?.filter((k) => k !== key),
+          excludedPropKeys: shot.excludedPropKeys?.filter((k) => k !== key),
           propKeys: shot.propKeys?.filter((k) => k !== key),
           ...omitShotDirectionAsset(shot, key),
           sceneKey: shot.sceneKey === key ? null : shot.sceneKey,
@@ -1479,9 +1451,7 @@ export function ShortDramaStudioModal({
 
   const primaryKnownSourceId =
     sourceAssetIds.find((id) => isValidUuid(id)) ??
-    attachments
-      .map((a) => a.assetId)
-      .find((id): id is string => isValidUuid(id)) ??
+    (!scriptEditedSinceUpload ? attachments.map((a) => a.assetId).find(isValidUuid) : null) ??
     "local-script";
 
   const addScene = () => {
@@ -1730,25 +1700,12 @@ export function ShortDramaStudioModal({
       if (!prev) return prev;
       const actual =
         Math.round(totalStoryboardDurationMs(storyboard) / 100) / 10;
-      const over =
-        normalizedTarget > 0 && actual > normalizedTarget * 1.2 + 1e-6;
-      const pct =
-        over && normalizedTarget > 0
-          ? Math.round(
-              ((actual - normalizedTarget) / normalizedTarget) * 1000,
-            ) / 10
-          : 0;
-      const excess = over
-        ? Math.round((actual - normalizedTarget) * 10) / 10
-        : 0;
+      const budget = episodeBudget(actual, normalizedTarget);
       return {
         ...prev,
         targetDurationSec: normalizedTarget,
-        actualDurationSec: actual,
-        episodeOverBudget: over,
-        overBudgetPct: pct,
-        excessSec: excess,
-        trimProposals: over ? prev.trimProposals : [],
+        ...budget,
+        trimProposals: budget.episodeOverBudget ? prev.trimProposals : [],
       };
     });
     if (notifyUser) {
@@ -1790,14 +1747,7 @@ export function ShortDramaStudioModal({
         style.targetEpisodeDurationSec ??
         prev.targetDurationSec ??
         DEFAULT_TARGET_EPISODE_DURATION_SEC;
-      const over = target > 0 && updatedTotalSec > target * 1.2 + 1e-6;
-      const pct =
-        over && target > 0
-          ? Math.round(((updatedTotalSec - target) / target) * 1000) / 10
-          : 0;
-      const excess = over
-        ? Math.round((updatedTotalSec - target) * 10) / 10
-        : 0;
+      const budget = episodeBudget(updatedTotalSec, target);
       const remainingProposals = (prev.trimProposals ?? []).filter(
         (p) =>
           p.id !== proposal.id &&
@@ -1805,12 +1755,9 @@ export function ShortDramaStudioModal({
       );
       return {
         ...prev,
-        actualDurationSec: updatedTotalSec,
         totalTightenableSec: nextSlack.totalSavedSec,
-        episodeOverBudget: over,
-        overBudgetPct: pct,
-        excessSec: excess,
-        trimProposals: over ? remainingProposals : [],
+        ...budget,
+        trimProposals: budget.episodeOverBudget ? remainingProposals : [],
       };
     });
     onNotify?.(
@@ -1839,25 +1786,15 @@ export function ShortDramaStudioModal({
         style.targetEpisodeDurationSec ??
         prev.targetDurationSec ??
         DEFAULT_TARGET_EPISODE_DURATION_SEC;
-      const over = target > 0 && updatedTotalSec > target * 1.2 + 1e-6;
-      const pct =
-        over && target > 0
-          ? Math.round(((updatedTotalSec - target) / target) * 1000) / 10
-          : 0;
-      const excess = over
-        ? Math.round((updatedTotalSec - target) * 10) / 10
-        : 0;
+      const budget = episodeBudget(updatedTotalSec, target);
       const remainingNonTighten = (prev.trimProposals ?? []).filter(
         (p) => p.action !== "tighten",
       );
       return {
         ...prev,
-        actualDurationSec: updatedTotalSec,
         totalTightenableSec: 0,
-        episodeOverBudget: over,
-        overBudgetPct: pct,
-        excessSec: excess,
-        trimProposals: over ? remainingNonTighten : [],
+        ...budget,
+        trimProposals: budget.episodeOverBudget ? remainingNonTighten : [],
       };
     });
     onNotify?.(
@@ -1962,8 +1899,8 @@ export function ShortDramaStudioModal({
     }
   };
 
-  const handlePlaceOnCanvas = async (autoStartAnchors = false) => {
-    if (readOnly || placing) return;
+  const handlePlaceOnCanvas = async () => {
+    if (!canConfirmPlace || !previewState) return;
     const shotCount = totalStoryboardShots(storyboard);
     if (shotCount === 0) return;
     const capturedProjectId = projectId;
@@ -1972,46 +1909,10 @@ export function ShortDramaStudioModal({
     setError("");
     setPlacing(true);
     try {
-      const rawStoryboard: DramaStoryboard = {
-        ...storyboard,
-        title: resolveCleanDramaBatchTitle({
-          storyboardTitle: storyboard.title,
-          scriptText,
-          attachmentName: attachments[0]?.name,
-          hostProjectTitle: projectTitle,
-          userEditedTitle: userEditedTitleRef.current,
-          fallbackTitle: t("drama.defaultTitle"),
-        }),
-        style,
-        assets,
-      };
-
-      const fallbackSourceId = await ensureRegisteredSourceAssetId();
-      if (
-        controller.signal.aborted ||
-        !isCurrentContext(capturedProjectId, capturedInstallVersion)
-      ) {
-        return;
-      }
-      const sanitized = sanitizeStoryboardForBackend(rawStoryboard, {
-        fallbackSourceAssetId: fallbackSourceId,
-        projectAssets:
-          creationClient(capturedProjectId).snapshot?.assets ?? [],
-      });
-
-      const activePreview =
-        previewState?.key === preparedPayloadKey
-          ? previewState.response
-          : null;
-      if (!activePreview) {
-        setError(t("drama.gate.previewRequired"));
-        return;
-      }
-
+      const { payload: sanitized, response: activePreview } = previewState;
       const storedPending = readPendingPlaceOperation(capturedProjectId);
       const reusePending =
         storedPending &&
-        storedPending.confirmedVersion === activePreview.version &&
         storedPending.mode === placeMode &&
         storedPending.storyboardKey === preparedPayloadKey
           ? storedPending
@@ -2019,7 +1920,7 @@ export function ShortDramaStudioModal({
       const operationId = reusePending?.operationId ?? crypto.randomUUID();
       const pendingOp: DramaPendingPlaceOperation = {
         operationId,
-        confirmedVersion: activePreview.version,
+        confirmedVersion: reusePending?.confirmedVersion ?? activePreview.version,
         mode: placeMode,
         storyboardKey: preparedPayloadKey,
         status: "submitting",
@@ -2027,7 +1928,7 @@ export function ShortDramaStudioModal({
       writePendingPlaceOperation(capturedProjectId, pendingOp);
       setPendingPlaceState(pendingOp);
 
-      if (reusePending?.status === "uncertain") {
+      if (reusePending) {
         await queryCommandReceipt(
           capturedProjectId,
           operationId,
@@ -2040,7 +1941,7 @@ export function ShortDramaStudioModal({
         receipt = await placeStoryboard(
           capturedProjectId,
           {
-            confirmedVersion: activePreview.version,
+            confirmedVersion: pendingOp.confirmedVersion,
             mode: placeMode,
             storyboard: sanitized,
             operationId,
@@ -2068,6 +1969,7 @@ export function ShortDramaStudioModal({
           if (isCurrentContext(capturedProjectId, capturedInstallVersion)) {
             setPreviewState({
               key: preparedPayloadKey,
+              payload: sanitized,
               response: refreshedPreview,
             });
             setPreviewExpiredBanner(true);
@@ -2092,6 +1994,7 @@ export function ShortDramaStudioModal({
 
       clearPendingPlaceOperation(capturedProjectId);
       setPendingPlaceState(null);
+      draftPlaced.current = true;
       clearLocalWorkingDraft(capturedProjectId);
       if (
         receipt.readbackVerification &&
@@ -2108,91 +2011,16 @@ export function ShortDramaStudioModal({
         );
       }
 
-      if (
-        syncTimelineAfterPlace &&
-        (placeMode === "workbench_workflow" ||
-          placeMode === "progressive_workflow")
-      ) {
-        try {
-          const syncRes = await syncStoryboardTimeline(
-            capturedProjectId,
-            {
-              workflowId: receipt.workflowId,
-              aspectRatio: sanitized.style?.aspectRatio,
-              storyboard: sanitized,
-            },
-            controller.signal,
-          );
-          if (
-            syncRes.readbackVerification &&
-            !syncRes.readbackVerification.passed &&
-            isCurrentContext(capturedProjectId, capturedInstallVersion)
-          ) {
-            onNotify?.(
-              t("drama.bar.readbackFailToast", {
-                count: syncRes.readbackVerification.discrepancies.length,
-                summary:
-                  syncRes.readbackVerification.discrepancies[0]?.message ??
-                  syncRes.readbackVerification.summary,
-              }),
-            );
-          }
-        } catch (syncErr) {
-          if (isCurrentContext(capturedProjectId, capturedInstallVersion)) {
-            onNotify?.(
-              t("drama.gate.placeSyncFailedToast", {
-                error: errorMessage(syncErr),
-              }),
-            );
-          }
-        }
-      }
-
       const changedCanvasItemIds =
         receipt.placedItemIds && receipt.placedItemIds.length > 0
           ? receipt.placedItemIds
           : (receipt.changed ?? [])
               .filter((entry) => entry.objectType === "canvas_item")
               .map((entry) => entry.id);
-      let stage1RunIds: string[] = [];
-      let expandedAllGenIds: string[] = [];
-      let finalEventCursor = receipt.eventCursor ?? undefined;
-      let allFocusCanvasIds = changedCanvasItemIds;
-      const fullAutopilot =
-        autoStartAnchors &&
-        imageModels.length > 0 &&
-        videoModels.length > 0 &&
-        placeMode === "progressive_workflow";
-
-      if (fullAutopilot && receipt.workflowId) {
-        const expanded = await expandStoryboardShots(
-          capturedProjectId,
-          {
-            workflowId: receipt.workflowId,
-            storyboard: sanitized,
-            prepareOutputNodes: true,
-          },
-          controller.signal,
-        ).catch(() => null);
-        if (expanded) {
-          expandedAllGenIds = expanded.allGenerationItemIds ?? [];
-          finalEventCursor = expanded.eventCursor ?? finalEventCursor;
-          allFocusCanvasIds = [
-            ...new Set([
-              ...changedCanvasItemIds,
-              ...expanded.createdVideoItemIds,
-              ...(expanded.timelineItemId ? [expanded.timelineItemId] : []),
-              ...(expanded.finalCutItemId ? [expanded.finalCutItemId] : []),
-            ]),
-          ];
-        }
-      }
-
       try {
         await onBackendPlaced?.(
-          allFocusCanvasIds,
-          receipt.workflowId,
-          finalEventCursor,
+          changedCanvasItemIds,
+          receipt.eventCursor ?? undefined,
         );
       } catch (refreshErr) {
         if (isCurrentContext(capturedProjectId, capturedInstallVersion)) {
@@ -2203,264 +2031,11 @@ export function ShortDramaStudioModal({
       if (!isCurrentContext(capturedProjectId, capturedInstallVersion)) return;
       onNotify?.(
         t("drama.gate.placedToast", {
-          title: rawStoryboard.title,
+          title: sanitized.title,
           shots: shotCount,
         }),
       );
-      if (
-        autoStartAnchors &&
-        (placeMode === "progressive_workflow" ||
-          placeMode === "workbench_workflow")
-      ) {
-        if (
-          fullAutopilot &&
-          receipt.workflowId &&
-          onLaunchDirectFilmAutopilot
-        ) {
-          onClose();
-          onLaunchDirectFilmAutopilot(
-            receipt.workflowId,
-            expandedAllGenIds.length > 0 ? expandedAllGenIds : undefined,
-          );
-          return;
-        }
-        if (expandedAllGenIds.length > 0) {
-          stage1RunIds = expandedAllGenIds;
-        } else {
-          const discovered = discoverDramaWorkflows(
-            creationClient(capturedProjectId).snapshot,
-          );
-          const placedWf =
-            (receipt.workflowId
-              ? discovered.find((w) => w.workflowId === receipt.workflowId)
-              : undefined) ?? discovered[discovered.length - 1];
-          if (placedWf && placedWf.stage1PendingAnchorIds.length > 0) {
-            stage1RunIds = [...placedWf.stage1PendingAnchorIds];
-          } else {
-            const fallbackAnchors = (receipt.assetPlacements ?? [])
-              .map((a) => a.anchorImageItemId)
-              .filter((id): id is string => Boolean(id));
-            if (fallbackAnchors.length > 0) {
-              stage1RunIds = [...new Set(fallbackAnchors)];
-            } else if (placedWf && placedWf.stage2PendingFrameIds.length > 0) {
-              stage1RunIds = [...placedWf.stage2PendingFrameIds];
-            }
-          }
-        }
-      }
       onClose();
-      if (stage1RunIds.length > 0 && onRunSelectionPipeline) {
-        void onRunSelectionPipeline(stage1RunIds, "reuse");
-      }
-    } catch (err) {
-      if (
-        !controller.signal.aborted &&
-        isCurrentContext(capturedProjectId, capturedInstallVersion)
-      ) {
-        setError(errorMessage(err));
-      }
-    } finally {
-      releaseScopedController(controller);
-      if (isCurrentContext(capturedProjectId, capturedInstallVersion)) {
-        setPlacing(false);
-      }
-    }
-  };
-
-  const handleDirectFilmFromStep1 = async () => {
-    if (readOnly || placing || showVfxStage) return;
-    if (!hasScriptInput && storyboard.scenes.length === 0) {
-      setError(t("drama.import.requiredHint"));
-      return;
-    }
-    setError("");
-    setPreviewExpiredBanner(false);
-
-    let workingSb = storyboard;
-    let workingChecklist = draftL5Checklist;
-    let knownSrcIds = sourceAssetIds;
-
-    if (storyboard.scenes.length === 0 || isScriptModifiedSinceBreakdown) {
-      const broken = await runBreakdown(assets.length > 0);
-      if (!broken.ok || !broken.storyboard) return;
-      workingSb = broken.storyboard;
-      workingChecklist = broken.l5Checklist ?? null;
-      if (broken.sourceAssetIds?.length) {
-        knownSrcIds = broken.sourceAssetIds;
-      }
-    }
-
-    const hasHardUnregisteredBlocker = Boolean(
-      workingChecklist?.items.some(
-        (it) =>
-          it.severity === "blocker" && it.code === "l2_unregistered_asset_ref",
-      ),
-    );
-
-    if (!hasHardUnregisteredBlocker) {
-      const optimized = autoOptimizeStoryboardTiming(workingSb, {
-        maxClipDurationMs: modelMaxMs,
-        adaptTargetToNaturalFloor: true,
-      });
-      workingSb = withDerivedDramaTimecodes(optimized.storyboard);
-      setStoryboard(workingSb);
-      if (
-        optimized.lengthenedCount > 0 ||
-        optimized.splitShotCount > 0 ||
-        optimized.tightenedCount > 0 ||
-        optimized.adaptedToNaturalDuration
-      ) {
-        onNotify?.(
-          t("drama.timing.autoOptimizedToast", {
-            timecode: formatDramaTimecodeMmSs(optimized.totalDurationMs),
-          }),
-        );
-      }
-    } else {
-      setStep(3);
-      return;
-    }
-
-    const shotCount = totalStoryboardShots(workingSb);
-    if (shotCount === 0) return;
-
-    const capturedProjectId = projectId;
-    const capturedInstallVersion = projectInstallVersion;
-    const controller = createScopedController();
-    setPlacing(true);
-    try {
-      const rawStoryboard: DramaStoryboard = {
-        ...workingSb,
-        title: resolveCleanDramaBatchTitle({
-          storyboardTitle: workingSb.title,
-          scriptText,
-          attachmentName: attachments[0]?.name,
-          hostProjectTitle: projectTitle,
-          userEditedTitle: userEditedTitleRef.current,
-          fallbackTitle: t("drama.defaultTitle"),
-        }),
-        style: workingSb.style ?? style,
-      };
-
-      const fallbackSourceId =
-        knownSrcIds.find((id) => isValidUuid(id)) ??
-        (await ensureRegisteredSourceAssetId());
-      if (
-        controller.signal.aborted ||
-        !isCurrentContext(capturedProjectId, capturedInstallVersion)
-      ) {
-        return;
-      }
-      const sanitized = sanitizeStoryboardForBackend(rawStoryboard, {
-        fallbackSourceAssetId: fallbackSourceId,
-        projectAssets:
-          creationClient(capturedProjectId).snapshot?.assets ?? [],
-      });
-
-      const previewRes = await previewStoryboard(
-        capturedProjectId,
-        {
-          storyboard: sanitized,
-          mode: "progressive_workflow",
-        },
-        controller.signal,
-      );
-      if (
-        controller.signal.aborted ||
-        !isCurrentContext(capturedProjectId, capturedInstallVersion)
-      ) {
-        return;
-      }
-
-      const receipt = await placeStoryboard(
-        capturedProjectId,
-        {
-          confirmedVersion: previewRes.version,
-          mode: "progressive_workflow",
-          storyboard: sanitized,
-          operationId: crypto.randomUUID(),
-        },
-        controller.signal,
-      );
-      if (
-        controller.signal.aborted ||
-        !isCurrentContext(capturedProjectId, capturedInstallVersion)
-      ) {
-        return;
-      }
-
-      clearPendingPlaceOperation(capturedProjectId);
-      setPendingPlaceState(null);
-      clearLocalWorkingDraft(capturedProjectId);
-
-      const expanded = receipt.workflowId
-        ? await expandStoryboardShots(
-            capturedProjectId,
-            {
-              workflowId: receipt.workflowId,
-              storyboard: sanitized,
-              prepareOutputNodes: true,
-            },
-            controller.signal,
-          ).catch(() => null)
-        : null;
-
-      const basePlacedIds =
-        receipt.placedItemIds && receipt.placedItemIds.length > 0
-          ? receipt.placedItemIds
-          : (receipt.changed ?? [])
-              .filter((entry) => entry.objectType === "canvas_item")
-              .map((entry) => entry.id);
-      const allFocusIds = [
-        ...new Set([
-          ...basePlacedIds,
-          ...(expanded?.createdVideoItemIds ?? []),
-          ...(expanded?.timelineItemId ? [expanded.timelineItemId] : []),
-          ...(expanded?.finalCutItemId ? [expanded.finalCutItemId] : []),
-        ]),
-      ];
-
-      await onBackendPlaced?.(
-        allFocusIds,
-        receipt.workflowId,
-        expanded?.eventCursor ?? receipt.eventCursor ?? undefined,
-      );
-      if (!isCurrentContext(capturedProjectId, capturedInstallVersion)) return;
-
-      const hasModelsForAutopilot =
-        imageModels.length > 0 && videoModels.length > 0;
-      if (!hasModelsForAutopilot) {
-        onClose();
-        onNotify?.(t("drama.step1.directFilmMissingModelsNotice"));
-        return;
-      }
-
-      const allGenIds = expanded?.allGenerationItemIds ?? [];
-      onClose();
-      if (receipt.workflowId && onLaunchDirectFilmAutopilot) {
-        onLaunchDirectFilmAutopilot(
-          receipt.workflowId,
-          allGenIds.length > 0 ? allGenIds : undefined,
-        );
-      } else if (onRunSelectionPipeline) {
-        if (allGenIds.length > 0) {
-          void onRunSelectionPipeline(allGenIds, "reuse");
-        } else {
-          const discovered = discoverDramaWorkflows(
-            creationClient(capturedProjectId).snapshot,
-          );
-          const placedWf =
-            (receipt.workflowId
-              ? discovered.find((w) => w.workflowId === receipt.workflowId)
-              : undefined) ?? discovered[discovered.length - 1];
-          if (placedWf && placedWf.allPendingGenerationIds.length > 0) {
-            void onRunSelectionPipeline(
-              placedWf.allPendingGenerationIds,
-              "reuse",
-            );
-          }
-        }
-      }
     } catch (err) {
       if (
         !controller.signal.aborted &&
@@ -2529,9 +2104,7 @@ export function ShortDramaStudioModal({
       : undefined;
   const draftReferences =
     !currentPreview &&
-    (placeMode === "progressive_workflow" || style.progressivePlacement) &&
-    activeVideoModel?.inputRules?.videoModes?.includes("reference") &&
-    activeVideoModel.inputRules.maxImages > 1
+    placeMode === "progressive_workflow" && directReferenceVideo
       ? draftL5Checklist?.missingAnchors
       : undefined;
   const partitionedAssets = useMemo(
@@ -2582,24 +2155,18 @@ export function ShortDramaStudioModal({
     currentPreview?.l5Checklist ?? draftL5Checklist ?? null;
   const effectiveBlastRadius =
     currentPreview?.blastRadius ?? draftBlastRadius ?? null;
-  const hasUnregisteredL2Blocker = Boolean(
-    placeMode !== "text_only" &&
-      effectiveL5Checklist &&
-      effectiveL5Checklist.items.some(
-        (it) =>
-          it.severity === "blocker" && it.code === "l2_unregistered_asset_ref",
-      ),
-  );
+  const placementBlocked =
+    effectiveL5Checklist?.items.some((item) => item.severity === "blocker") ?? false;
 
   const hasMatchingUncertainPlace = Boolean(
-    pendingPlaceState?.status === "uncertain" &&
+    pendingPlaceState &&
       pendingPlaceState.storyboardKey === preparedPayloadKey,
   );
   const canConfirmPlace =
     !readOnly &&
     !placing &&
     totalShots > 0 &&
-    !hasUnregisteredL2Blocker &&
+    !placementBlocked &&
     !isScriptModifiedSinceBreakdown &&
     !previewLoading &&
     Boolean(currentPreview);
@@ -2666,23 +2233,11 @@ export function ShortDramaStudioModal({
     [storyboard],
   );
 
-  const isEpisodeOverBudget = Boolean(
-    effectiveTargetDurationSec > 0 &&
-      effectiveActualDurationSec > effectiveTargetDurationSec * 1.2 + 1e-6,
-  );
-  const effectiveOverBudgetPct =
-    isEpisodeOverBudget && effectiveTargetDurationSec > 0
-      ? Math.round(
-          ((effectiveActualDurationSec - effectiveTargetDurationSec) /
-            effectiveTargetDurationSec) *
-            1000,
-        ) / 10
-      : 0;
-  const effectiveExcessSec = isEpisodeOverBudget
-    ? Math.round(
-        (effectiveActualDurationSec - effectiveTargetDurationSec) * 10,
-      ) / 10
-    : 0;
+  const {
+    episodeOverBudget: isEpisodeOverBudget,
+    overBudgetPct: effectiveOverBudgetPct,
+    excessSec: effectiveExcessSec,
+  } = episodeBudget(effectiveActualDurationSec, effectiveTargetDurationSec);
 
   const effectiveTrimProposals = useMemo(() => {
     if (!isEpisodeOverBudget) return [];
@@ -2876,7 +2431,7 @@ export function ShortDramaStudioModal({
               </div>
 
               <div className="cw-drama-topbar-center">
-                {testShowStepTabs ? stepperNav : null}
+                {stepperNav}
               </div>
 
               <div className="cw-drama-topbar-right">
@@ -3175,20 +2730,6 @@ export function ShortDramaStudioModal({
                         </button>
                       ))}
                     </div>
-                    {(placeMode === "progressive_workflow" ||
-                      placeMode === "workbench_workflow") && (
-                      <label className="cw-domain-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={syncTimelineAfterPlace}
-                          disabled={readOnly || placing}
-                          onChange={(event) =>
-                            setSyncTimelineAfterPlace(event.target.checked)
-                          }
-                        />
-                        <span>{t("drama.gate.syncTimeline")}</span>
-                      </label>
-                    )}
                   </div>
                 )}
 
@@ -3218,7 +2759,7 @@ export function ShortDramaStudioModal({
                     {step === 3 && (
                       <>
                         <span className="cw-drama-footer-summary">
-                          {hasUnregisteredL2Blocker
+                          {placementBlocked
                             ? t("drama.l5.blockerGateHint")
                             : t("drama.shotlist.footerStats", {
                                 scenes: storyboard.scenes.length,
@@ -3243,90 +2784,27 @@ export function ShortDramaStudioModal({
                     <button type="button" disabled={placing} onClick={onClose}>
                       {t("common.cancel")}
                     </button>
-                    {step === 1 ? (
+                    {step < 3 ? (
                       <button
                         type="button"
-                        data-testid="drama-direct-film-cta"
+                        data-testid="drama-next"
                         className="cw-domain-primary"
-                        disabled={
-                          readOnly ||
-                          placing ||
-                          showVfxStage ||
-                          (!hasScriptInput && storyboard.scenes.length === 0)
-                        }
-                        onClick={() => void handleDirectFilmFromStep1()}
+                        disabled={readOnly || placing || (!hasScriptInput && !storyboard.scenes.length)}
+                        onClick={() => void goToStep(step === 1 ? 2 : 3)}
                       >
-                        <CanvasIcon name="play" size={13} />
-                        {placing
-                          ? t("drama.step1.directFilmRunning")
-                          : t("drama.step1.directFilmCta")}
-                      </button>
-                    ) : step === 2 ? (
-                      <button
-                        type="button"
-                        className="cw-domain-primary"
-                        disabled={showVfxStage}
-                        onClick={() => void goToStep(3)}
-                      >
-                        {t("drama.nav.next")}
+                        {step === 1 ? t("drama.step1.breakdown") : t("drama.nav.next")}
                         <CanvasIcon name="arrowRight" size={13} />
                       </button>
-                    ) : placeMode === "text_only" ? (
+                    ) : (
                       <button
                         type="button"
-                        className="cw-domain-primary"
                         data-testid="drama-place-draft-only"
+                        className="cw-domain-primary"
                         disabled={!canConfirmPlace}
-                        onClick={() => void handlePlaceOnCanvas(false)}
+                        onClick={() => void handlePlaceOnCanvas()}
                       >
-                        <CanvasIcon name="clapperboard" size={14} />
-                        {placing
-                          ? t("drama.gate.placing")
-                          : t("drama.shotlist.placeDraftOnlyCta")}
+                        {placing ? t("drama.gate.placing") : t("drama.shotlist.placeDraftOnlyCta")}
                       </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          data-testid="drama-place-draft-only"
-                          className={
-                            imageModels.length > 0
-                              ? undefined
-                              : "cw-domain-primary"
-                          }
-                          disabled={!canConfirmPlace}
-                          onClick={() => void handlePlaceOnCanvas(false)}
-                        >
-                          {placing
-                            ? t("drama.gate.placing")
-                            : t("drama.shotlist.placeDraftOnlyCta")}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="drama-place-and-generate"
-                          className={
-                            imageModels.length > 0
-                              ? "cw-domain-primary"
-                              : undefined
-                          }
-                          disabled={!canConfirmPlace || imageModels.length === 0}
-                          title={
-                            imageModels.length === 0
-                              ? t(
-                                  "drama.shotlist.placeAndGenerateNeedModelHint",
-                                )
-                              : undefined
-                          }
-                          onClick={() => void handlePlaceOnCanvas(true)}
-                        >
-                          <CanvasIcon name="play" size={13} />
-                          {placing
-                            ? t("drama.gate.placing")
-                            : videoModels.length > 0
-                              ? t("drama.shotlist.placeAndDirectFilmCta")
-                              : t("drama.shotlist.placeAndGenerateCta")}
-                        </button>
-                      </>
                     )}
                   </div>
                 </div>

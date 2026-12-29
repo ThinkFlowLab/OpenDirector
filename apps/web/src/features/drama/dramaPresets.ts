@@ -263,6 +263,15 @@ export function totalStoryboardDurationMs(storyboard: DramaStoryboard): number {
   );
 }
 
+export function boundPropKeys(shot: DramaShot): string[] {
+  const excluded = new Set(shot.excludedPropKeys);
+  return [...new Set([
+    ...(shot.propKeys ?? []),
+    ...(shot.propStateRefs ?? []).map((ref) => ref.assetKey),
+    ...(shot.propTransitions ?? []).map((move) => move.assetKey),
+  ].map(stripAtRef).filter((key) => key && !excluded.has(key)))];
+}
+
 export function omitShotDirectionAsset(shot: DramaShot, key: string) {
   const keep = (ref?: string | null) => stripAtRef(ref) !== key;
   return {
@@ -326,30 +335,30 @@ export function editDramaShots(
     }
     const edited = next[index]!;
     edited.shotProse = undefined;
-    const actionChanged =
-      edited.actionAndLanding !== shot.actionAndLanding ||
-      edited.motionPrompt !== shot.motionPrompt;
-    if (
-      actionChanged ||
-      edited.firstFrame !== shot.firstFrame ||
-      edited.visualPrompt !== shot.visualPrompt
-    ) {
-      edited.beatKind = patch.beatKind;
-      edited.dominantSubjectKey = patch.dominantSubjectKey;
-    }
-    if (actionChanged) edited.propTransitions = patch.propTransitions;
     const priorScene = stripAtRef(shot.sceneKey ?? shot.environmentRef?.assetKey);
     if ("sceneKey" in patch && priorScene && stripAtRef(patch.sceneKey) !== priorScene) {
       Object.assign(edited, omitShotDirectionAsset(edited, priorScene));
     }
-    for (const field of ["characterKeys", "propKeys"] as const) {
-      if (!patch[field]) continue;
-      for (const key of shot[field] ?? []) {
-        if (!patch[field].includes(key))
+    if (patch.characterKeys) {
+      for (const key of shot.characterKeys ?? []) {
+        if (!patch.characterKeys.includes(key))
           Object.assign(edited, omitShotDirectionAsset(edited, key));
       }
     }
-    if (edited.beatKind === "reaction" && spokenLine(edited))
+    if (patch.propKeys) {
+      const keep = new Set(patch.propKeys.map(stripAtRef));
+      const excluded = new Set(edited.excludedPropKeys);
+      for (const key of boundPropKeys(shot)) {
+        if (!keep.has(key)) {
+          excluded.add(key);
+          Object.assign(edited, omitShotDirectionAsset(edited, key));
+        }
+      }
+      for (const key of keep) excluded.delete(key);
+      edited.propKeys = [...keep];
+      edited.excludedPropKeys = excluded.size ? [...excluded] : undefined;
+    }
+    if (("dialogue" in patch || "dialogueSpec" in patch) && edited.beatKind === "reaction" && spokenLine(edited))
       edited.beatKind = undefined;
   }
   return next;
@@ -444,8 +453,9 @@ export function isMinorOrExtraCharacterName(
   return false;
 }
 
-function stripAtRef(raw: string | null | undefined): string {
-  return (raw ?? "").trim().replace(/^@+/, "");
+export function stripAtRef(raw: string | null | undefined): string {
+  const key = (raw ?? "").trim().replace(/^@+/, "");
+  return key.startsWith("unregistered:") ? key : key.split(/[@:]/, 1)[0]!;
 }
 
 export function selectCoreCanvasAnchorKeys(
@@ -675,10 +685,23 @@ function isSilentReaction(shot: TimedBeat): boolean {
   return shot.beatKind === "reaction" && !shot.propTransitions?.length && !spokenLine(shot);
 }
 
+function isReactionLeadIn(shot: DramaShot, next: DramaShot | undefined, maxMs: number) {
+  if (maxMs <= 6000 || !next || !isSilentReaction(shot)) return false;
+  const focus = (s: DramaShot) => stripAtRef(
+    s.dominantSubjectKey || s.subjectRefs?.[0]?.assetKey || (s.characterKeys?.length === 1 ? s.characterKeys[0] : ""),
+  );
+  const actor = focus(shot);
+  if (!actor || boundPropKeys(shot).includes(actor) || actor === shot.sceneKey) return false;
+  if (shot.sceneKey && next.sceneKey && shot.sceneKey !== next.sceneKey) return false;
+  if (next.dialogueSpec?.deliveryMode && next.dialogueSpec.deliveryMode !== "on_screen") return false;
+  if (spokenLine(next)) return trimSpeaker(next) === actor;
+  return next.beatKind === "action" &&
+    (focus(next) === actor || stripAtRef(next.subjectRefs?.[0]?.assetKey) === actor);
+}
+
 export function computeShotTightenFloorMs(
   shot: TimedBeat,
 ): number {
-  if (isSilentReaction(shot)) return MIN_REACTION_MS;
   const pure = extractPureSpokenDialogue(shot);
   if (!pure && !shot.dialogue?.trim()) return 2500;
   const spokenSec = Math.max(
@@ -878,8 +901,8 @@ export function applyTrimProposalToStoryboard(
       ];
       const mergedProps = [
         ...new Set([
-          ...(primary.propKeys ?? []),
-          ...(secondary.propKeys ?? []),
+          ...boundPropKeys(primary),
+          ...boundPropKeys(secondary),
         ]),
       ];
       const mergedSources = [
@@ -912,6 +935,9 @@ export function applyTrimProposalToStoryboard(
           : null,
         characterKeys: mergedChars,
         propKeys: mergedProps,
+        excludedPropKeys: [...new Set([
+          ...(primary.excludedPropKeys ?? []), ...(secondary.excludedPropKeys ?? []),
+        ])].filter((key) => !mergedProps.includes(key)),
         sources: mergedSources,
       };
       const shots = editDramaShots(scene.shots, firstIdx + 1, null);
@@ -936,14 +962,15 @@ export function applyTrimProposalToStoryboard(
         ((proposal.savedSec || 1.5) * 1000) / Math.max(1, targets.size),
       ),
     );
-    const tightenedShots = scene.shots.map((sh) => {
+    const tightenedShots = scene.shots.map((sh, index) => {
       if (!targets.has(sh.number)) return sh;
-      const speechFloor = computeShotTightenFloorMs(sh);
+      const lead = isReactionLeadIn(sh, scene.shots[index + 1], storyboardMaxClipMs(storyboard, modelMaxMs));
+      const speechFloor = lead ? MIN_REACTION_MS : computeShotTightenFloorMs(sh);
       const targetMs =
         targets.size === 1 && explicitTargetMs !== null
           ? explicitTargetMs
           : sh.durationMs - perShotSaveMs;
-      const maxMs = isSilentReaction(sh) ? MAX_REACTION_MS : sh.durationMs;
+      const maxMs = lead ? MAX_REACTION_MS : sh.durationMs;
       return {
         ...sh,
         durationMs: Math.min(sh.durationMs, maxMs, Math.max(speechFloor, targetMs)),
@@ -1032,62 +1059,6 @@ export function resolveMaxVideoClipDurationMs(
     return Math.min(60000, Math.round(style.maxClipDurationMs));
   }
   return 15000;
-}
-
-function patchAlphaSuffix(index: number): string {
-  const chars: string[] = [];
-  let n = index;
-  while (true) {
-    chars.push(String.fromCharCode(97 + (n % 26)));
-    n = Math.floor(n / 26) - 1;
-    if (n < 0) break;
-  }
-  return chars.reverse().join("");
-}
-
-function splitDialogueIntoFittingChunks(
-  line: string,
-  maxClipMs: number,
-): string[] {
-  const chunks: string[] = [];
-  const breaks = [
-    /[。！？!?；;….]+["”'’」』）)]*\s*/gu,
-    /[，,、：:—]+["”'’」』）)]*\s*/gu,
-    /\s+|(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{N}])/gu,
-  ];
-  while (computeShotTightenFloorMs({ dialogue: line }) > maxClipMs) {
-    let cut = 0;
-    for (const pattern of breaks) {
-      for (const match of line.matchAll(pattern)) {
-        const end = match.index + match[0].length;
-        const dialogue = line.slice(0, end);
-        if (computeShotTightenFloorMs({ dialogue }) > maxClipMs) break;
-        if (estimateDialogueSeconds(dialogue) > 0) cut = end;
-      }
-      if (cut) break;
-    }
-    if (!cut) break;
-    chunks.push(line.slice(0, cut));
-    line = line.slice(cut);
-  }
-  return [...chunks, line];
-}
-
-export interface DramaAutoOptimizeTimingOptions {
-  maxClipDurationMs?: number;
-  adaptTargetToNaturalFloor?: boolean;
-}
-
-export interface DramaAutoOptimizeTimingResult {
-  storyboard: DramaStoryboard;
-  lengthenedCount: number;
-  splitShotCount: number;
-  createdSubshotCount: number;
-  tightenedCount: number;
-  savedSlackSec: number;
-  adaptedToNaturalDuration: boolean;
-  maxClipDurationMs: number;
-  totalDurationMs: number;
 }
 
 const GENERIC_DRAMA_PLACEHOLDER_TITLES = new Set<string>([
@@ -1282,199 +1253,4 @@ export function resolveCleanDramaBatchTitle(options: {
     return sbTitle.slice(0, 80);
   }
   return (options.fallbackTitle ?? "Short Drama").trim() || "Short Drama";
-}
-
-export function autoOptimizeStoryboardTiming(
-  storyboard: DramaStoryboard,
-  options: DramaAutoOptimizeTimingOptions = {},
-): DramaAutoOptimizeTimingResult {
-  const effMaxClipMs = storyboardMaxClipMs(storyboard, options.maxClipDurationMs);
-
-  let lengthenedCount = 0;
-  let tightenedCount = 0;
-  let savedSlackSec = 0;
-  let splitShotCount = 0;
-  let createdSubshotCount = 0;
-  const shotIdReplacements = new Map<string, string[]>();
-  const usedIds = new Set(
-    storyboard.scenes.flatMap((scene) =>
-      scene.shots.flatMap((s) => [s.number, s.shotKey]),
-    ),
-  );
-
-  const pass1Scenes = storyboard.scenes.map((scene) => {
-    let nextShots: DramaShot[] = [];
-    for (const shot of scene.shots) {
-      if (isSilentReaction(shot)) {
-        const durationMs = Math.max(MIN_REACTION_MS, Math.min(MAX_REACTION_MS, shot.durationMs));
-        if (durationMs < shot.durationMs) {
-          tightenedCount++;
-          savedSlackSec += (shot.durationMs - durationMs) / 1000;
-        } else if (durationMs > shot.durationMs) {
-          lengthenedCount++;
-        }
-        nextShots.push({ ...shot, durationMs });
-        continue;
-      }
-      if (!extractPureSpokenDialogue(shot)) {
-        nextShots.push(shot);
-        continue;
-      }
-      const reqMs = computeShotTightenFloorMs(shot);
-      if (reqMs > effMaxClipMs) {
-        const line = shot.dialogueSpec?.line || shot.dialogue || "";
-        const chunks = splitDialogueIntoFittingChunks(line, effMaxClipMs);
-        if (chunks.length > 1) {
-          splitShotCount++;
-          createdSubshotCount += chunks.length - 1;
-          const numbers = [shot.number];
-          let suffix = 0;
-          nextShots.push(shot);
-          for (const [index, dialogue] of chunks.entries()) {
-            const part = {
-              durationMs: computeShotTightenFloorMs({ dialogue }),
-              text: shot.text.replace(line, () => dialogue),
-              dialogue,
-              dialogueSpec: {
-                ...shot.dialogueSpec,
-                line: dialogue,
-                isContinuation: index > 0 || !!shot.dialogueSpec?.isContinuation,
-                rawCell: null,
-              },
-            };
-            if (!index) {
-              nextShots = editDramaShots(nextShots, nextShots.length - 1, part);
-              continue;
-            }
-            let number: string;
-            do {
-              number = shot.number + patchAlphaSuffix(suffix++);
-            } while (usedIds.has(number));
-            usedIds.add(number);
-            numbers.push(number);
-            nextShots.push({
-              ...shot,
-              ...part,
-              number,
-              shotKey: number,
-              beatKind: undefined,
-              propTransitions: undefined,
-              shotProse: undefined,
-              clipSceneBlocking: undefined,
-              clipAudioDirection: undefined,
-              soundAndEdit: undefined,
-              soundCue: undefined,
-              actionAndLanding: undefined,
-              motionPrompt: undefined,
-              overlayContinueFromPrev: Boolean(shot.overlayText),
-            });
-          }
-          shotIdReplacements.set(shot.number, numbers);
-          continue;
-        }
-      }
-      if (reqMs <= shot.durationMs && shot.durationMs <= effMaxClipMs) {
-        nextShots.push(shot);
-        continue;
-      }
-      const clampedMs = Math.min(effMaxClipMs, Math.max(shot.durationMs, reqMs));
-      if (clampedMs !== shot.durationMs) {
-        lengthenedCount += 1;
-        nextShots.push({ ...shot, durationMs: clampedMs });
-      } else {
-        nextShots.push(shot);
-      }
-    }
-    return { ...scene, shots: nextShots };
-  });
-
-  let working: DramaStoryboard = {
-    ...storyboard,
-    scenes: pass1Scenes,
-    ...(shotIdReplacements.size > 0 && storyboard.l3Segments
-      ? {
-          l3Segments: storyboard.l3Segments.map((seg) =>
-            seg.shotIds
-              ? {
-                  ...seg,
-                  shotIds: seg.shotIds.flatMap(
-                    (sid) => shotIdReplacements.get(sid) ?? [sid],
-                  ),
-                }
-              : seg,
-          ),
-        }
-      : {}),
-  };
-
-  const targetSec =
-    storyboard.style?.targetEpisodeDurationSec ??
-    storyboard.l1Constitution?.targetEpisodeDurationSec ??
-    DEFAULT_TARGET_EPISODE_DURATION_SEC;
-
-  const pass1TotalMs = totalStoryboardDurationMs(working);
-  if (targetSec > 0 && pass1TotalMs > targetSec * 1000) {
-    const tightened = tightenAllStoryboardSlack(working);
-    if (tightened.updatedCount > 0) {
-      working = tightened.storyboard;
-      tightenedCount += tightened.updatedCount;
-      savedSlackSec += tightened.savedSec;
-    }
-  }
-
-  const finalTotalMs = totalStoryboardDurationMs(working);
-  const finalTotalSec = Math.round(finalTotalMs / 100) / 10;
-  const effMaxClipSec = Math.floor(effMaxClipMs / 1000);
-  let adaptedToNaturalDuration = false;
-
-  let nextStyle = working.style
-    ? { ...working.style, maxClipDurationMs: effMaxClipMs }
-    : undefined;
-  let nextL1 = working.l1Constitution
-    ? {
-        ...working.l1Constitution,
-        maxClipDurationSec: effMaxClipSec,
-      }
-    : undefined;
-
-  if (
-    options.adaptTargetToNaturalFloor &&
-    targetSec > 0 &&
-    finalTotalSec > targetSec * 1.2 + 1e-6
-  ) {
-    adaptedToNaturalDuration = true;
-    nextStyle = {
-      ...(nextStyle ?? {
-        aspectRatio: DEFAULT_DRAMA_ASPECT_RATIO,
-        stylePreset: DEFAULT_DRAMA_STYLE_PRESET,
-        stylePrompt: "",
-      }),
-      maxClipDurationMs: effMaxClipMs,
-      targetEpisodeDurationSec: 0,
-    };
-    if (nextL1) {
-      nextL1 = {
-        ...nextL1,
-        targetEpisodeDurationSec: 0,
-      };
-    }
-  }
-
-  working = {
-    ...working,
-    ...(nextStyle ? { style: nextStyle } : {}),
-    ...(nextL1 ? { l1Constitution: nextL1 } : {}),
-  };
-
-  return {
-    storyboard: working,
-    lengthenedCount,
-    splitShotCount,
-    createdSubshotCount,
-    tightenedCount,
-    savedSlackSec,
-    adaptedToNaturalDuration,
-    maxClipDurationMs: effMaxClipMs,
-    totalDurationMs: finalTotalMs,
-  };
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Sequence
+from itertools import groupby
 import math
 import re
 from typing import Any, Literal
@@ -14,6 +15,7 @@ from .drama_clip_planner import (
     ClipPlan,
     VideoCapabilityProfile,
     cross_clip_cut_defect,
+    has_temporal_or_continuity_jump,
     framing_scale_rank,
     is_unbroken_speech_continuation,
     plan_capability_clips,
@@ -42,6 +44,9 @@ from .drama_script import (
     count_spoken_units,
     extract_pure_spoken_text,
     infer_camera_movement_kind,
+    SINGLE_SHOT_MAX_MS,
+    effective_shot_key,
+    is_reaction_lead_in,
     is_silent_reaction,
     storyboard_clip_bounds_ms,
 )
@@ -584,57 +589,31 @@ def run_l5_gate_checklist(
         else [(f'scene_{idx}', list(sc.shots)) for idx, sc in enumerate(scenes, 1)]
     )
     for grp_id, grp_shots in by_group_for_rhythm:
-        run_size = ''
-        run_ids: list[str] = []
-        for sh in grp_shots:
-            sz = _extract_shot_size_prefix(sh)
-            if sz and sz == run_size:
-                run_ids.append(sh.number)
-            else:
-                if len(run_ids) >= 3:
-                    issues.append(
-                        L5GateIssue(
-                            id=f"c1-samesize-{grp_id}-{run_ids[0]}",
-                            chain='chain1_narrative',
-                            severity='warning',
-                            code='l4_same_shot_size_run',
-                            segmentId=grp_id if 'seg' in grp_id else None,
-                            shotId=run_ids[0],
-                            message=(
-                                f"{len(run_ids)} consecutive shots ({', '.join(run_ids)}) repeat shot size '{run_size}'."
-                                if is_en
-                                else f"连续 {len(run_ids)} 镜（{'、'.join(run_ids)}）重复使用同一景别「{run_size}」，易产生视觉疲劳。"
-                            ),
-                            suggestion=(
-                                'Alternate framing scale (e.g. insert a close-up reaction or wider two-shot).'
-                                if is_en
-                                else '建议穿插特写反应镜或双人中景拉开景别层次。'
-                            ),
-                        )
+        for run_size, group in groupby(grp_shots, key=_extract_shot_size_prefix):
+            if not run_size:
+                continue
+            run_ids = [shot.number for shot in group]
+            if len(run_ids) >= 3:
+                issues.append(
+                    L5GateIssue(
+                        id=f"c1-samesize-{grp_id}-{run_ids[0]}",
+                        chain='chain1_narrative',
+                        severity='warning',
+                        code='l4_same_shot_size_run',
+                        segmentId=grp_id if 'seg' in grp_id else None,
+                        shotId=run_ids[0],
+                        message=(
+                            f"{len(run_ids)} consecutive shots ({', '.join(run_ids)}) repeat shot size '{run_size}'."
+                            if is_en
+                            else f"连续 {len(run_ids)} 镜（{'、'.join(run_ids)}）重复使用同一景别「{run_size}」，易产生视觉疲劳。"
+                        ),
+                        suggestion=(
+                            'Alternate framing scale (e.g. insert a close-up reaction or wider two-shot).'
+                            if is_en
+                            else '建议穿插特写反应镜或双人中景拉开景别层次。'
+                        ),
                     )
-                run_size = sz
-                run_ids = [sh.number] if sz else []
-        if len(run_ids) >= 3:
-            issues.append(
-                L5GateIssue(
-                    id=f"c1-samesize-{grp_id}-{run_ids[0]}",
-                    chain='chain1_narrative',
-                    severity='warning',
-                    code='l4_same_shot_size_run',
-                    segmentId=grp_id if 'seg' in grp_id else None,
-                    shotId=run_ids[0],
-                    message=(
-                        f"{len(run_ids)} consecutive shots ({', '.join(run_ids)}) repeat shot size '{run_size}'."
-                        if is_en
-                        else f"连续 {len(run_ids)} 镜（{'、'.join(run_ids)}）重复使用同一景别「{run_size}」，易产生视觉疲劳。"
-                    ),
-                    suggestion=(
-                        'Alternate framing scale (e.g. insert a close-up reaction or wider two-shot).'
-                        if is_en
-                        else '建议穿插特写反应镜或双人中景拉开景别层次。'
-                    ),
                 )
-            )
 
     has_core_field_defect = False
     missing_dialogue_count = 0
@@ -794,10 +773,11 @@ def run_l5_gate_checklist(
             ))
 
     prop_locks, location_conflicts = prop_continuity(plan, locale=locale)
-    for index, (number, key, message) in enumerate(location_conflicts):
+    display_numbers = {effective_shot_key(sh, i): sh.number for i, (_, _, sh) in enumerate(all_shots, 1)}
+    for index, (shot_key, key, message) in enumerate(location_conflicts):
         issues.append(L5GateIssue(
             id=f'c2-location-{index}', chain='chain2_asset', auditPass='pass1_information',
-            code='l5_prop_location_conflict', severity='blocker', shotId=number,
+            code='l5_prop_location_conflict', severity='blocker', shotId=display_numbers[shot_key],
             assetKey=key, message=message,
             suggestion=('Keep the last visible placement or stage the move before the change.'
                         if is_en else '延续上镜落点，或先补足改变持有者或位置的动作。'),
@@ -1121,9 +1101,12 @@ def run_l5_gate_checklist(
     fast_cut_shots: list[str] = []
     two_sec_shots: list[str] = []
 
-    for _, _, sh in all_shots:
+    for i, (scene_index, _, sh) in enumerate(all_shots):
         dur_s = sh.durationMs / 1000.0
-        if is_silent_reaction(sh) and not 1200 <= sh.durationMs <= 2000:
+        following = all_shots[i + 1] if i + 1 < len(all_shots) else None
+        if (max_clip_ms > SINGLE_SHOT_MAX_MS and following and following[0] == scene_index
+                and not has_temporal_or_continuity_jump(sh, following[2])
+                and is_reaction_lead_in(sh, following[2]) and not 1200 <= sh.durationMs <= 2000):
             issues.append(L5GateIssue(
                 id=f'c3-reaction-{sh.number}', chain='chain3_timing', auditPass='pass2_rhythm',
                 code='l5_silent_reaction_duration', severity='blocker', shotId=sh.number,
@@ -1289,52 +1272,30 @@ def run_l5_gate_checklist(
                     )
                 )
 
-    mid_run: list[str] = []
-    for _, _, sh in all_shots:
-        if 3000 <= sh.durationMs <= 4000:
-            mid_run.append(sh.number)
-        else:
-            if len(mid_run) >= 5:
-                issues.append(
-                    L5GateIssue(
-                        id=f'c3-pptrhythm-{mid_run[0]}',
-                        chain='chain3_timing',
-                        severity='warning',
-                        code='l4_uniform_ppt_pacing',
-                        shotId=mid_run[0],
-                        message=(
-                            f"{len(mid_run)} consecutive shots ({mid_run[0]}..{mid_run[-1]}) stay in 3-4s uniform pacing."
-                            if is_en
-                            else f"连续 {len(mid_run)} 镜（{mid_run[0]}..{mid_run[-1]}）均停留在 3–4s 均匀时长，易显平淡。"
-                        ),
-                        suggestion=(
-                            'Mix in a 2s fast impact cut or a 5s+ emotional hold for dramatic contrast.'
-                            if is_en
-                            else '建议在动作爆点插入 2s 快切，或在核心对峙留出 5s+ 情绪长停。'
-                        ),
-                    )
+    for uniform, group in groupby(all_shots, key=lambda row: 3000 <= row[2].durationMs <= 4000):
+        if not uniform:
+            continue
+        mid_run = [shot.number for _, _, shot in group]
+        if len(mid_run) >= 5:
+            issues.append(
+                L5GateIssue(
+                    id=f'c3-pptrhythm-{mid_run[0]}',
+                    chain='chain3_timing',
+                    severity='warning',
+                    code='l4_uniform_ppt_pacing',
+                    shotId=mid_run[0],
+                    message=(
+                        f"{len(mid_run)} consecutive shots ({mid_run[0]}..{mid_run[-1]}) stay in 3-4s uniform pacing."
+                        if is_en
+                        else f"连续 {len(mid_run)} 镜（{mid_run[0]}..{mid_run[-1]}）均停留在 3–4s 均匀时长，易显平淡。"
+                    ),
+                    suggestion=(
+                        'Mix in a 2s fast impact cut or a 5s+ emotional hold for dramatic contrast.'
+                        if is_en
+                        else '建议在动作爆点插入 2s 快切，或在核心对峙留出 5s+ 情绪长停。'
+                    ),
                 )
-            mid_run = []
-    if len(mid_run) >= 5:
-        issues.append(
-            L5GateIssue(
-                id=f'c3-pptrhythm-{mid_run[0]}',
-                chain='chain3_timing',
-                severity='warning',
-                code='l4_uniform_ppt_pacing',
-                shotId=mid_run[0],
-                message=(
-                    f"{len(mid_run)} consecutive shots ({mid_run[0]}..{mid_run[-1]}) stay in 3-4s uniform pacing."
-                    if is_en
-                    else f"连续 {len(mid_run)} 镜（{mid_run[0]}..{mid_run[-1]}）均停留在 3–4s 均匀时长，易显平淡。"
-                ),
-                suggestion=(
-                    'Mix in a 2s fast impact cut or a 5s+ emotional hold for dramatic contrast.'
-                    if is_en
-                    else '建议在动作爆点插入 2s 快切，或在核心对峙留出 5s+ 情绪长停。'
-                ),
             )
-        )
 
     total_ms = sum(sh.durationMs for _, _, sh in all_shots)
     actual_ep_sec = round(total_ms / 1000.0, 1)
@@ -1682,55 +1643,28 @@ def run_l5_gate_checklist(
             )
 
     if len(planned_clips) >= 3 and any(cp.isPackedMultiShot for cp in planned_clips):
-        eq_run: list[str] = []
-        last_sec = -1
-        for cp in planned_clips:
-            c_sec = int(round(cp.durationMs / 1000.0))
-            if c_sec == last_sec:
-                eq_run.append(cp.clipLabel)
-            else:
-                if len(eq_run) >= 3:
-                    issues.append(
-                        L5GateIssue(
-                            id=f'p2-equalclips-{eq_run[0]}',
-                            chain='chain3_timing',
-                            auditPass='pass2_rhythm',
-                            severity='warning',
-                            code='l4_equal_clip_drumbeat_monotony',
-                            message=(
-                                f"{len(eq_run)} consecutive packed clips ({', '.join(eq_run)}) share identical {last_sec}s duration."
-                                if is_en
-                                else f"连续 {len(eq_run)} 个打包片段（{'、'.join(eq_run)}）时长均为 {last_sec}s，鼓点缺乏长短呼吸变奏。"
-                            ),
-                            suggestion=(
-                                'Vary breather vs climax clip durations so consecutive clips do not march at identical length.'
-                                if is_en
-                                else '建议拉开过渡片段与高潮片段的打包时长，避免连续 3 段等长鼓点。'
-                            ),
-                        )
+        for last_sec, group in groupby(planned_clips, key=lambda clip: round(clip.durationMs / 1000)):
+            eq_run = [clip.clipLabel for clip in group]
+            if len(eq_run) >= 3:
+                issues.append(
+                    L5GateIssue(
+                        id=f'p2-equalclips-{eq_run[0]}',
+                        chain='chain3_timing',
+                        auditPass='pass2_rhythm',
+                        severity='warning',
+                        code='l4_equal_clip_drumbeat_monotony',
+                        message=(
+                            f"{len(eq_run)} consecutive packed clips ({', '.join(eq_run)}) share identical {last_sec}s duration."
+                            if is_en
+                            else f"连续 {len(eq_run)} 个打包片段（{'、'.join(eq_run)}）时长均为 {last_sec}s，鼓点缺乏长短呼吸变奏。"
+                        ),
+                        suggestion=(
+                            'Vary breather vs climax clip durations so consecutive clips do not march at identical length.'
+                            if is_en
+                            else '建议拉开过渡片段与高潮片段的打包时长，避免连续 3 段等长鼓点。'
+                        ),
                     )
-                last_sec = c_sec
-                eq_run = [cp.clipLabel]
-        if len(eq_run) >= 3:
-            issues.append(
-                L5GateIssue(
-                    id=f'p2-equalclips-{eq_run[0]}',
-                    chain='chain3_timing',
-                    auditPass='pass2_rhythm',
-                    severity='warning',
-                    code='l4_equal_clip_drumbeat_monotony',
-                    message=(
-                        f"{len(eq_run)} consecutive packed clips ({', '.join(eq_run)}) share identical {last_sec}s duration."
-                        if is_en
-                        else f"连续 {len(eq_run)} 个打包片段（{'、'.join(eq_run)}）时长均为 {last_sec}s，鼓点缺乏长短呼吸变奏。"
-                    ),
-                    suggestion=(
-                        'Vary breather vs climax clip durations so consecutive clips do not march at identical length.'
-                        if is_en
-                        else '建议拉开过渡片段与高潮片段的打包时长，避免连续 3 段等长鼓点。'
-                    ),
                 )
-            )
 
     has_explicit_motion_meta = any(
         getattr(sh, 'cameraMovementKind', None) is not None or getattr(sh, 'tensionIntensity', None) is not None
@@ -1790,20 +1724,6 @@ def run_l5_gate_checklist(
     known_asset_keys = tuple(a.key for a in (getattr(plan, 'assets', ()) or ()))
 
     for cp_idx, cp in enumerate(planned_clips):
-        if len(cp.shots) == 1 and cp.compileClipDurationMs > 2000 and is_silent_reaction(cp.shots[0]):
-            issues.append(L5GateIssue(
-                id=f'p2-reaction-padding-{cp.clipKey}', chain='chain3_timing', auditPass='pass2_rhythm',
-                code='l5_isolated_reaction_padding', severity='warning' if max_clip_ms <= 6000 else 'blocker',
-                shotId=cp.shots[0].number,
-                message=(
-                    f"The model would generate {cp.compileClipDurationMs / 1000:g}s for one silent reaction."
-                    if is_en else f"模型将为单独的无声微反应生成 {cp.compileClipDurationMs / 1000:g} 秒画面。"
-                ),
-                suggestion=(
-                    'Combine the gesture with a neighboring shot containing movement or speech.'
-                    if is_en else '将微反应并入相邻的动作或发言镜头。'
-                ),
-            ))
         if cp_idx > 0 and planned_clips[cp_idx - 1].sceneIndex == cp.sceneIndex:
             tail, head = planned_clips[cp_idx - 1].shots[-1], cp.shots[0]
             defect = cross_clip_cut_defect(tail, head)
@@ -1874,7 +1794,7 @@ def run_l5_gate_checklist(
         premature_states: dict[str, set[tuple[str, str]]] = {}
         compiled_cp = compile_clip_prompts(plan, cp, locale=locale, premature_states=premature_states, prop_locks=prop_locks)
         clip_last_order = shot_order_tuple(cp.shots[-1].number, cp.sceneId)
-        for sh in cp.shots:
+        for shot_key, sh in zip(cp.subShotKeys, cp.shots):
             sh_ord = shot_order_tuple(sh.number, cp.sceneId) or clip_last_order
             if sh_ord is None:
                 continue
@@ -1889,7 +1809,7 @@ def run_l5_gate_checklist(
             for pr in getattr(sh, 'propStateRefs', ()) or ():
                 ak, pst, _ = parse_entity_token(pr.assetKey, known_keys=known_asset_keys)
                 ref_pairs.append((ak, pr.stateKey or pst))
-            ref_pairs.extend(sorted(premature_states.get(sh.number, ())))
+            ref_pairs.extend(sorted(premature_states.get(shot_key, ())))
             for ak, sk in dict.fromkeys(ref_pairs):
                 if not ak or not sk:
                     continue
@@ -1941,13 +1861,13 @@ def run_l5_gate_checklist(
                             ),
                         )
                     )
-        if not compiled_cp.videoPrompt.endswith(compiled_cp.l5RulesBlock):
+        if compiled_cp.l4VideoBlock not in compiled_cp.videoPrompt or compiled_cp.l2Block not in compiled_cp.videoPrompt:
             issues.append(L5GateIssue(
-                id=f'p3-native-audio-{cp.clipKey}', chain='chain3_timing', auditPass='pass3_immersion',
-                code='l5_truncated_audio_direction', severity='blocker', shotId=cp.shots[0].number,
+                id=f'p3-visual-length-{cp.clipKey}', chain='chain3_timing', auditPass='pass3_immersion',
+                code='l5_truncated_visual_direction', severity='blocker', shotId=cp.shots[0].number,
                 message=(
-                    'The compiled prompt cuts off the native audio instructions.'
-                    if is_en else '编译后的提示词过长，原生声音要求已被截断。'
+                    'The shot descriptions exceed the prompt limit after reserving space for audio.'
+                    if is_en else '保留声音要求后，画面描述超出提示词长度限制。'
                 ),
                 suggestion=(
                     'Shorten the visual description or split the clip at a change of subject.'

@@ -418,11 +418,11 @@ test("visual and action edits invalidate stale directing facts without dropping 
     propTransitions: [{ assetKey: "@prop_01", location: "removed" as const }],
   };
   const action = editDramaShots([shot], 0, { actionAndLanding: "Sits down" })[0]!;
-  assert.equal(action.beatKind, undefined);
-  assert.equal(action.dominantSubjectKey, undefined);
-  assert.equal(action.propTransitions, undefined);
+  assert.equal(action.beatKind, shot.beatKind);
+  assert.equal(action.dominantSubjectKey, shot.dominantSubjectKey);
+  assert.equal(action.propTransitions, shot.propTransitions);
   const visual = editDramaShots([shot], 0, { firstFrame: "Sky" })[0]!;
-  assert.equal(visual.dominantSubjectKey, undefined);
+  assert.equal(visual.dominantSubjectKey, shot.dominantSubjectKey);
   assert.equal(visual.propTransitions, shot.propTransitions);
   const sound = editDramaShots([shot], 0, { soundCue: "Rustle" })[0]!;
   assert.equal(sound.beatKind, shot.beatKind);
@@ -615,7 +615,7 @@ test("trim merges reject different speakers, stale model limits and unreadable l
   const reactionTrim = applyTrimProposalToStoryboard(board, {
     ...merge, action: "tighten", shotNumbers: [first.number], targetDurationMs: 3500,
   });
-  assert.equal(reactionTrim.scenes[0]!.shots[0]!.durationMs, 2000);
+  assert.equal(reactionTrim.scenes[0]!.shots[0]!.durationMs, 3500);
 });
 
 test("inferDramaTitleFromScript and resolveCleanDramaBatchTitle extract real drama titles and never fall back to host projectTitle", () => {

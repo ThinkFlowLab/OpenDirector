@@ -23,15 +23,16 @@ def appearance_rules(locale: str) -> str:
             'State variants describe visible material changes, never a change of owner or location. '
             'Use JSON objects keyed by state name for stateOutfits, stateVariants and timeStates. '
             'Ground anchor and baseOutfit in the period, workplace and actual occupation, including ensembles. '
-            'In civilian settings describe security and attendants in ordinary unarmed work uniforms without '
-            'firearms or military body armor unless the source establishes weapons or military operations. '
+            'Follow the script for plainclothes or armed roles, including security and attendants. '
+            'In ordinary civilian settings keep them unarmed unless explicitly armed. Never add firearms '
+            'or military body armor without source support. '
             'Register movable fixtures and unique objects as distinct props with short stable names. Keep their positions out of permanent scenery. Preserve stated counts and wardrobe. Do not add accessories or layers. Separate a unique object from similar background dressing. Never invent a duplicate.'
         )
     return (
         '资产键分别按 char_01、scene_01、prop_01 递增。按叙事职能分类，非人主体可以是角色，被动承受动作的物件即使占满画面也仍是道具。每项必填专属视觉 anchor。场景卡 anchor、spatialTopology 和 timeStates 只写固定空间和光影，严禁包含另有卡片的人或物。状态变体只写可见材质变化，不写持有人或位置。'
         'stateOutfits、stateVariants、timeStates 按状态名写成 JSON 对象，无则省略。'
-        '人物及群演的 anchor、baseOutfit 严格遵循年代、场所和职业。在民事场所，安保及随行人员须明确为非武装日常职业装，'
-        '无枪械、无军用战术装甲，除非原文明示武器或军事行动。可移走的陈设和独特物件均单独建卡，取简短唯一名称。保留原文人数、服饰与物件形制，不自行添加配饰或外层。独特物件与同类背景杂物分开，临时位置不写入永久空间。'
+        '人物及群演的 anchor、baseOutfit 严格遵循年代、场所和职业。安保及随行人员的便衣或武装以原文为准。'
+        '普通民事场所原文未写武装则保持非武装，不擅加枪械或军用重甲。可移走的陈设和独特物件均单独建卡，取简短唯一名称。保留原文人数、服饰与物件形制，不自行添加配饰或外层。独特物件与同类背景杂物分开，临时位置不写入永久空间。'
     )
 
 
@@ -39,7 +40,7 @@ def continuity_rules(locale: str) -> str:
     if locale == 'en-US':
         return """Direct the whole scene in source order. Distinguish what is already visible, what changes on camera and what the next shot inherits.
 Coverage. Cite every requiredSourceIdsInOrder entry in segmentIds, including silent beats and separate caption rows. Keep L3 segmentId separate. Place lettering and all directions about captions exclusively in overlayText, outside visual and sound prose. When mandatorySpokenLinesChecklist is present it defines the spoken shots. Copy one row per shot into dialogueSpec.line, preserving speakerRef, isContinuation, spaces and punctuation. Repeated source IDs denote successive parts of one turn. Never perform both the full turn and its parts.
-Focus. Set dominantSubjectKey to the complete registered key of the visible focus, independent of the voice, or null for a view without a focal subject. Use beatKind reaction for a silent micro-expression (1200–2000 ms), action for physical change, hold for sustained compositions. Keep preparation and its ensuing line or motion together in one beatGroupId and clip, preferably inside the first second. Give one framing per shot in shotSizeAndAngle. Vary adjacent angles. At a clip boundary switch focus or jump at least two framing sizes. Use off_screen for a continuing speaker over another view. Never invent a listener.
+Focus. Set dominantSubjectKey to the complete registered key of the visible focus, independent of the voice, or null for a view without a focal subject. Use beatKind reaction for a silent micro-expression (1200–2000 ms only for a lead-in to the same performer’s next line or burst in a shared clip), action for physical change, hold for sustained compositions. Preserve independent pauses and single-shot model timing. Keep preparation and its ensuing line or motion together in one beatGroupId and clip, preferably inside the first second. Give one framing per shot in shotSizeAndAngle. Vary adjacent angles. At a clip boundary switch focus or jump at least two framing sizes. Use off_screen for a continuing speaker over another view. Never invent a listener.
 Opening. Imagine the still photograph immediately before the first gesture. Describe that same instant in sceneBlocking and the first shot’s firstFrame. Give fixed geography and light first. Then locate each visible subject and object once by its spatial relation using @ with full registered names. Every shot needs its own still firstFrame. Use a place for blockingPosition and a direction for facingDirection. A route, movement in progress or outcome belongs only in the action.
 Change. Only shotProse and actionAndLanding perform the visible beat. Play each gesture once, without restating the setup, dialogue or camera terms. Prefer a steady camera for speech and reactions. Use motivated movement in at most half the shots. Follow the source for tensionIntensity (1–10), letting it drop at least two points in a lull supported by the source.
 Appearance. In propStateRefs list every visible or handled prop using {"assetKey":"@prop_01","stateKey":"<registered appearance>"}. Use stateKey only in state references, and only when that appearance becomes visible.
@@ -47,7 +48,7 @@ Physical continuity. Record every pickup, release, handoff, removal, placement o
 Sound. audioDirection covers ambience, physical Foley and scripted delivery. Never add voices or vocal effects. The compiler supplies silence restrictions once."""
     return """按原文顺序推演整场。分清起幅已有的事实、镜内发生的变化和下一镜继承的结果。
 覆盖。按 requiredSourceIdsInOrder 逐项在 segmentIds 引用原文编号，无声节拍与独立字幕行也要引用。L3 节拍另填 segmentId。字幕原文只放在 overlayText，画面和声音描述不提字幕及其排版。有 mandatorySpokenLinesChecklist 时以清单确定发言镜数，逐行各拍一镜。dialogueSpec.line 只抄对应行，保留 speakerRef、isContinuation、空格和标点。同一原文编号的多行是连续分句，不能再重复整句。
-视点。dominantSubjectKey 填画面焦点的完整登记键，与声源分开，无明确主体的空镜填 null。beatKind 区分 reaction 无声微反应（1200–2000 毫秒）、action 实质动作、hold 持续构图。起势与本人紧接的开口或动作锁定同一 beatGroupId、同一 clip，优先融入开口镜首秒。shotSizeAndAngle 每镜只给一个景别和一个角度。相邻镜变换视角，跨段换主体或拉开至少两级景别。切换视点时用 off_screen 延续原说话人的声音，独处不虚构听者。
+视点。dominantSubjectKey 填画面焦点的完整登记键，与声源分开，无明确主体的空镜填 null。beatKind 区分 reaction 无声微反应（仅与同一表演者下一镜开口或爆发同段的起势限 1200–2000 毫秒）、action 实质动作、hold 持续构图。保留独立停顿与单镜模型时长。起势与本人紧接的开口或动作锁定同一 beatGroupId、同一 clip，优先融入开口镜首秒。shotSizeAndAngle 每镜只给一个景别和一个角度。相邻镜变换视角，跨段换主体或拉开至少两级景别。切换视点时用 off_screen 延续原说话人的声音，独处不虚构听者。
 起幅。把本段想象成一张在起势之前拍下的照片。sceneBlocking 和首镜 firstFrame 必须是同一时刻。先写固定空间和光色，再用 @登记全名 交代每个可见主体与物件的相对位置，各写一次。每镜都要有独立的静态 firstFrame。blockingPosition 只填地点，facingDirection 只填朝向。路径、进行中的动作和结果全部留在动作栏。
 变化。只有 shotProse 和 actionAndLanding 演出本镜可见的变化。每个动作只演一次，不复述落位、台词、机位或运镜。发言和反应优先固定机位，仅位移需要时运镜，全场运动镜头至多一半。按原文起伏填写 tensionIntensity（1–10），峰值后若原文有余波，至少回落两级。
 外观。propStateRefs 记录入画或接触的道具，格式 {"assetKey":"@prop_01","stateKey":"<已登记的外观态>"}。stateKey 只属于外观引用，只有该外观首次可见时才切换。

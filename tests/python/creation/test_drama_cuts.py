@@ -49,12 +49,13 @@ def test_move_only_the_lead_in_to_the_next_clip(gesture, delivery):
     clips = plan_capability_clips(plan, profile)
     assert [c.subShotNumbers for c in clips] == [('1-1-01',), ('1-1-02', '1-1-03')]
     assert clips[0].shots[0].clipAudioDirection is None
-    assert clips[1].durationMs == 8000
+    assert clips[1].durationMs == 10000
     assert plan.scenes[0].shots[1].durationMs == 4000
     assert 'l5_silent_reaction_duration' in {it.code for it in run_l5_gate_checklist(plan).items}
     fitted, _ = auto_optimize_storyboard_timing(plan, enforce_limits_only=True)
     assert fitted.scenes[0].shots[1].beatKind == 'reaction'
     assert fitted.scenes[0].shots[1].durationMs == 2000
+    assert plan_capability_clips(fitted, profile)[1].durationMs == 8000
     assert not any(it.code.startswith('l5_cross_clip_') for it in run_l5_gate_checklist(fitted).items)
     forced = plan_capability_clips(fitted, profile, unpacked_shot_keys={'1-1-03'})
     for locale in ('zh-CN', 'en-US'):
@@ -86,9 +87,9 @@ def test_reaction_limits_preserve_physical_motion_and_minimum_model_tier():
     line = _shot(4, dialogue='Wait.', shotProse='眼神微变。')
     assert not any(is_silent_reaction(s) for s in (action, hold, line))
     fitted, _ = auto_optimize_storyboard_timing(_plan(glance, action, hold))
-    assert [s.durationMs for s in fitted.scenes[0].shots] == [1200, 5000, 4000]
+    assert [s.durationMs for s in fitted.scenes[0].shots] == [900, 5000, 4000]
     lone, = plan_capability_clips(_plan(glance), VideoCapabilityProfile())
-    assert (lone.durationMs, lone.compileClipDurationMs) == (1200, 4000)
+    assert (lone.durationMs, lone.compileClipDurationMs) == (900, 4000)
 
 
 def test_reference_budget_can_prevent_moving_a_gesture_and_repeated_prop_moves_are_not_synthesized():
@@ -112,16 +113,16 @@ def test_reference_budget_can_prevent_moving_a_gesture_and_repeated_prop_moves_a
     assert rest and all(not s.propTransitions and s.beatKind is None for s in rest)
 
 
-def test_fit_uses_reaction_slack_and_flags_impossible_solo_generation():
+def test_fit_uses_only_bound_reaction_slack_and_does_not_retime_solo_generation():
     prep = _shot(1, beatKind='reaction', duration=2000, beatGroupId='a')
     burst = _shot(2, beatKind='action', duration=13500, beatGroupId='b')
     plan = _plan(prep, burst)
     fitted, _ = auto_optimize_storyboard_timing(plan, enforce_limits_only=True)
-    for source in (plan, fitted):
-        clip, = plan_capability_clips(source, VideoCapabilityProfile())
-        assert [s.durationMs for s in clip.shots] == [1500, 13500]
+    clip, = plan_capability_clips(fitted, VideoCapabilityProfile())
+    assert [s.durationMs for s in clip.shots] == [1500, 13500]
+    assert clip.shots == fitted.scenes[0].shots
     solo = run_l5_gate_checklist(_plan(prep))
-    assert any(i.code == 'l5_isolated_reaction_padding' and i.severity == 'blocker' for i in solo.items)
+    assert not any(i.code == 'l5_isolated_reaction_padding' for i in solo.items)
 
 
 @pytest.mark.parametrize(('locale', 'words', 'quiet', 'listeners', 'extra'), [
@@ -142,7 +143,7 @@ def test_native_gate_occurs_once_in_audio_and_never_in_visual_blocks(locale, wor
     assert extra in prompts.l5RulesBlock and listeners in prompts.l5RulesBlock
     assert prompts.videoPrompt.count(words) == 1 and quiet not in prompts.imagePrompt
     solo = compile_shot_prompts(board, pause, locale=locale)
-    assert solo.editDurationMs == 2000 and solo.compileClipDurationMs == 4000
+    assert solo.editDurationMs == 4000 and solo.compileClipDurationMs == 4000
     assert quiet not in solo.l4VideoBlock and extra in solo.l5RulesBlock
     assert solo.l5RulesBlock.count(quiet) == 1
     off = reply.model_copy(update={'dialogueSpec': reply.dialogueSpec.model_copy(update={'deliveryMode': 'off_screen'})})
@@ -211,24 +212,30 @@ def test_native_gate_follows_the_quote_without_an_extra_delivery_cue():
     assert 'vocal texture:' not in prompt.l5RulesBlock.lower()
 
 
-def test_l5_blocks_a_clip_when_the_prompt_limit_cuts_off_the_audio_gate():
+def test_l5_blocks_truncated_visuals_but_preserves_complete_audio_gate():
     shots = [_shot(i, beatGroupId='shared', shotProse='The tide rises. ' * 460) for i in (1, 2, 3)]
     board = _plan(*shots)
     clip, = plan_capability_clips(board, VideoCapabilityProfile())
     check = run_l5_gate_checklist(board, planned_clips=(clip,), locale='en-US')
-    assert any(item.code == 'l5_truncated_audio_direction' and item.severity == 'blocker' for item in check.items)
+    from opendirector.domain.creation.drama_prompt_compiler import compile_clip_prompts, render_video_prompt
+
+    result = compile_clip_prompts(board, clip, locale='en-US')
+    styled = render_video_prompt(result.l2Block, result.l4VideoBlock, result.l5RulesBlock, 'Art ' * 1000)
+    assert len(styled) <= 20000 and styled.endswith(result.l5RulesBlock)
+    assert 'No BGM, no burned-in subtitles' in styled and 'No extra voices' in styled
+    assert any(item.code == 'l5_truncated_visual_direction' and item.severity == 'blocker' for item in check.items)
 
 
 @pytest.mark.parametrize(('gesture', 'movement'), [
     ('她垂眼打量，唇角微抿。', '她走下台阶，垂眼打量。'),
     ('He glances up.', 'He glances down and walks across the deck.'),
 ])
-def test_generic_action_tag_does_not_override_a_silent_micro_gesture(gesture, movement):
+def test_explicit_action_retains_authored_duration_even_with_a_micro_gesture(gesture, movement):
     look = _shot(1, duration=3500, beatKind='action', shotProse=gesture)
     move = _shot(2, duration=3500, beatKind='action', shotProse=movement)
-    assert is_silent_reaction(look) and not is_silent_reaction(move)
+    assert not is_silent_reaction(look) and not is_silent_reaction(move)
     board, _ = auto_optimize_storyboard_timing(_plan(look, move), enforce_limits_only=True)
-    assert [s.durationMs for s in board.scenes[0].shots] == [2000, 3500]
+    assert [s.durationMs for s in board.scenes[0].shots] == [3500, 3500]
 
 
 @pytest.mark.parametrize(('levels', 'expected'), [
@@ -271,13 +278,13 @@ def test_delivery_hints_and_foley_do_not_override_the_vocal_gate(locale, directi
     assert effect not in prompt.videoPrompt
 
 
-def test_identical_framing_changes_at_an_off_screen_cutaway():
+def test_keep_authored_framing_at_an_off_screen_cutaway_inside_a_clip():
     previous = _shot(1, beatGroupId='beat', shotSizeAndAngle='Medium shot')
     next_shot = _shot(2, beatGroupId='beat', shotSizeAndAngle='Medium shot',
                       dialogueSpec={'line': 'Wait.', 'speakerRef': '@char_02', 'deliveryMode': 'off_screen'})
     result, _ = auto_optimize_storyboard_timing(_plan(previous, next_shot), enforce_limits_only=True)
     a, b = result.scenes[0].shots
-    assert a.shotSizeAndAngle != b.shotSizeAndAngle
+    assert a.shotSizeAndAngle == b.shotSizeAndAngle == "Medium shot"
 
 
 def test_reverse_angle_cannot_displace_the_following_reaction_from_its_turn():

@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
-import {
-  dramaStoryboardPaths,
-  unpackStoryboardClip,
-} from "../../../apps/web/src/features/drama/dramaApi.ts";
 import { partitionStoryboardAssets } from "../../../apps/web/src/features/drama/dramaPresets.ts";
-import { discoverDramaWorkflows } from "../../../apps/web/src/features/drama/dramaWorkflowDiscovery.ts";
 import { drama as enDrama } from "../../../apps/web/src/i18n/messages/en-US/drama.ts";
 import { drama as zhDrama } from "../../../apps/web/src/i18n/messages/zh-CN/drama.ts";
 
@@ -32,110 +26,6 @@ test("zh-CN and en-US drama message catalogs have identical keys and zero Chines
       );
     }
   }
-});
-
-test("discoverDramaWorkflows parses packed multi-shot clips, exposes selectedPackedClips, and preserves decimal unpack order", () => {
-  const pid = "11111111-1111-4111-8111-111111111111";
-  const packedItemId = "22222222-2222-4222-8222-222222222221";
-  const unpackedAId = "22222222-2222-4222-8222-222222222222";
-  const unpackedBId = "22222222-2222-4222-8222-222222222223";
-  const specPacked = "33333333-3333-4333-8333-333333333331";
-  const specA = "33333333-3333-4333-8333-333333333332";
-  const specB = "33333333-3333-4333-8333-333333333333";
-
-  const clips = [
-    {
-      id: unpackedBId,
-      spec: specB,
-      shot: "s01_sh004",
-      order: 2.02,
-      duration: 3,
-      x: 800,
-    },
-    {
-      id: packedItemId,
-      spec: specPacked,
-      shot: "s01_sh001",
-      order: 1,
-      duration: 9,
-      x: 100,
-    },
-    {
-      id: unpackedAId,
-      spec: specA,
-      shot: "s01_sh003",
-      order: 2.01,
-      duration: 4,
-      x: 450,
-    },
-  ];
-  const snapshot = {
-    project: { id: pid, revision: 3, name: "Draft" },
-    eventCursor: 3,
-    assets: [],
-    editorDocuments: [],
-    references: [],
-    results: [],
-    jobs: [],
-    canvasItems: clips.map(({ id, spec, shot, order, duration, x }) => ({
-      id,
-      projectId: pid,
-      revision: 1,
-      kind: "video",
-      title: shot,
-      position: { x, y: 120 },
-      width: 300,
-      height: 440,
-      zIndex: Math.floor(order),
-      visible: true,
-      locked: false,
-      tags: [
-        "drama:wfclean001",
-        "drama-role:shot-video",
-        "drama-ratio:9:16",
-        `drama-shot:${shot}`,
-        `drama-order:${order}`,
-        `drama-duration-ms:${duration * 1000}`,
-        ...(id === packedItemId
-          ? [
-              "drama-packed:1",
-              "drama-subshots:s01_sh001,s01_sh002",
-              "drama-subshot-nums:1-1-01,1-1-02",
-            ]
-          : []),
-      ],
-      binding: {
-        role: "generation",
-        objectRef: { objectType: "generation_spec", id: spec, revision: 1 },
-      },
-    })),
-    generationSpecs: clips.map(({ spec, shot, duration }) => ({
-      id: spec,
-      projectId: pid,
-      revision: 1,
-      kind: "video",
-      modelConfigId: null,
-      prompt: shot,
-      parameters: { aspectRatio: "9:16", durationSeconds: duration },
-      currentResultId: null,
-    })),
-  } as unknown as ProjectSnapshot;
-
-  const [wf] = discoverDramaWorkflows(snapshot, [], [packedItemId]);
-  assert.ok(wf);
-  assert.deepEqual(
-    wf.shots.map((s) => s.shotKey),
-    ["s01_sh001", "s01_sh003", "s01_sh004"],
-  );
-  assert.equal(wf.shots[0]?.isPackedMultiShot, true);
-  assert.deepEqual(wf.shots[0]?.subShotNumbers, ["1-1-01", "1-1-02"]);
-  assert.equal(wf.selectedPackedClips?.length, 1);
-  assert.deepEqual(wf.selectedPackedClips?.[0], {
-    shotKey: "s01_sh001",
-    clipItemId: packedItemId,
-    subShotKeys: ["s01_sh001", "s01_sh002"],
-    subShotNumbers: ["1-1-01", "1-1-02"],
-  });
 });
 
 test("progressive references honor each clip's own image budget and replace draft hints", () => {
@@ -184,7 +74,7 @@ test("progressive references honor each clip's own image budget and replace draf
   );
 });
 
-test("partitionStoryboardAssets uses structural ensemble grammar without hardcoded occupation blacklists and unpackStoryboardClip posts canonical route", async () => {
+test("partitionStoryboardAssets uses structural ensemble grammar without hardcoded occupation blacklists", () => {
   const partitioned = partitionStoryboardAssets({
     assets: [
       {
@@ -241,51 +131,6 @@ test("partitionStoryboardAssets uses structural ensemble grammar without hardcod
     partitioned.secondaryAssets.map((a) => a.key),
     ["char_crowd", "prop_cup"],
   );
-
-  const pid = "44444444-4444-4444-8444-444444444444";
-  const clipId = "55555555-5555-4555-8555-555555555555";
-  assert.equal(
-    dramaStoryboardPaths(pid).unpackClip,
-    `/creation/projects/${pid}/storyboard/unpack-clip`,
-  );
-
-  const originalFetch = globalThis.fetch;
-  let capturedUrl = "";
-  let capturedBody: Record<string, unknown> | null = null;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.endsWith("/api/session")) {
-      return Response.json({ sessionToken: "tok" });
-    }
-    capturedUrl = url;
-    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<
-      string,
-      unknown
-    >;
-    return Response.json({
-      status: "applied",
-      projectId: pid,
-      workflowId: "wfclean001",
-      sourceClipItemId: clipId,
-      eventCursor: 9,
-      unpackedCount: 2,
-      createdItemIds: ["a", "b"],
-      createdShotKeys: ["s01_sh001", "s01_sh002"],
-    });
-  }) as typeof fetch;
-
-  try {
-    const res = await unpackStoryboardClip(pid, {
-      workflowId: "wfclean001",
-      clipItemId: clipId,
-    });
-    assert.ok(capturedUrl.endsWith(`/storyboard/unpack-clip`));
-    assert.equal(capturedBody?.["clipItemId"], clipId);
-    assert.equal(capturedBody?.["workflowId"], "wfclean001");
-    assert.equal(res.unpackedCount, 2);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
 
   const withActiveEnsemble = partitionStoryboardAssets({
     assets: [

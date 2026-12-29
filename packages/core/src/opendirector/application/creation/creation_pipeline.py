@@ -188,32 +188,12 @@ class PipelineExecutor:
         snapshot = self.projects.snapshot(project_id)
         harness_models = {UUID(harness_config_id(active_harness, kind)): harness_model_id or 'default'
                           for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
-        assets_by_id = {asset.id: asset for asset in snapshot.assets}
-        proj_dir = None
-        if hasattr(self.projects, '_published_manifest'):
-            try:
-                proj_dir, _ = self.projects._published_manifest(snapshot.project.id)
-            except Exception:
-                proj_dir = None
-
-        def _asset_available(aid: UUID) -> bool:
-            asset = assets_by_id.get(aid)
-            if asset is None:
-                return False
-            if proj_dir is None:
-                return True
-            if (proj_dir / asset.path).exists():
-                return True
-            linked = getattr(self.projects, 'linked_command_id', None)
-            return bool(linked and linked(asset))
-
         return snapshot, compile_pipeline(
             snapshot,
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
             harness_models=harness_models,
-            asset_available=_asset_available,
         )
 
     async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
@@ -407,7 +387,6 @@ class PipelineExecutor:
                             self.generation.media_inputs.require_pipeline(
                                 project_id, execution_id, session, input_fingerprint, record['linkedInputs'])
                         record['pauseRequested'] = False
-                        record.pop('circuitBroken', None)
                         record['status'] = 'queued'
                     elif action == 'cancel':
                         if status in TERMINAL_EXECUTION_STATUSES:
@@ -428,7 +407,6 @@ class PipelineExecutor:
                         self._reconcile_retry(record)
                         record['pauseRequested'] = False
                         record['cancelRequested'] = False
-                        record.pop('circuitBroken', None)
                         record['issue'] = None
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
@@ -866,10 +844,7 @@ class PipelineExecutor:
                 if not in_flight:
                     if record.get('cancelRequested'):
                         record['status'] = 'cancelled'
-                    elif record.get('circuitBroken') or (
-                        record.get('pauseRequested')
-                        and any(step['status'] in {'pending', 'ready'} for step in record['steps'])
-                    ):
+                    elif record.get('pauseRequested') and any(step['status'] in {'pending', 'ready'} for step in record['steps']):
                         record['status'] = 'paused'
                     elif any(step['status'] == 'awaiting_input' for step in record['steps']):
                         record['status'] = 'awaiting_input'
@@ -900,48 +875,11 @@ class PipelineExecutor:
                             step['issue'] = issue
                             if record.get('issue') is None:
                                 record['issue'] = issue
-                            err_text = str(error)
-                            err_msg_low = err_text.lower()
-                            is_circuit_breaker_error = (
-                                error.code in {
-                                    'quota',
-                                    'insufficient_quota',
-                                    'authentication',
-                                    'authentication_failed',
-                                    'invalid_api_key',
-                                    'geo_restricted',
-                                    'region_restricted',
-                                }
-                                or any(
-                                    token in err_msg_low
-                                    for token in (
-                                        'http 402',
-                                        'insufficient credits',
-                                        'insufficient quota',
-                                        'insufficient_quota',
-                                        'insufficient balance',
-                                        'quota exceeded',
-                                        'http 401',
-                                        'invalid api key',
-                                        'not available in your region',
-                                        'geo restriction',
-                                    )
-                                )
-                                or any(
-                                    zh_token in err_text
-                                    for zh_token in ('额度不足', '余额不足', '地区限制', '密钥无效')
-                                )
-                            )
+                            _mark_downstream_skipped(steps_by_id, item_id)
                             if record.get('stopOnFailure'):
-                                _mark_downstream_skipped(steps_by_id, item_id)
                                 for pending_step in record['steps']:
                                     if pending_step['status'] in {'pending', 'ready'}:
                                         pending_step['status'] = 'cancelled'
-                            elif is_circuit_breaker_error:
-                                record['pauseRequested'] = True
-                                record['circuitBroken'] = True
-                            else:
-                                _mark_downstream_skipped(steps_by_id, item_id)
                         record['updatedAt'] = time_ns()
                         await self._persist(record)
                     except Exception as error:

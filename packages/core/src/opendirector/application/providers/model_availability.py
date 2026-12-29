@@ -9,7 +9,6 @@ from collections import Counter
 from math import ceil, lcm
 import hashlib
 import json
-import threading
 from urllib.parse import urlsplit
 
 from opendirector.domain.providers import bailian, capability_contract
@@ -203,78 +202,6 @@ class ModelAvailability:
     def __init__(self, configs, probe=None):
         self.configs = configs
         self.probe = probe or CapabilityProbe()
-        self._runtime_lock = threading.Lock()
-        self._runtime_health: dict[str, dict] = {}
-
-    def _lookup_private_config(self, config_id: str) -> dict | None:
-        if self.configs is None or not config_id:
-            return None
-        try:
-            for _, private in self.configs.catalog_snapshot():
-                if str(private.get('id')) == str(config_id):
-                    return private
-        except Exception:
-            pass
-        try:
-            for item in self.configs.list():
-                if str(item.get('id')) == str(config_id):
-                    return self.configs.resolve(str(config_id), item['kind'])
-        except Exception:
-            pass
-        return None
-
-    def record_execution_outcome(
-        self,
-        config_id: str,
-        *,
-        status: str,
-        reason_code: str,
-        ttl_seconds: float = 1800.0,
-        checked_at: float | None = None,
-    ) -> None:
-        if not config_id or status not in {'available', 'unavailable'} or ttl_seconds <= 0:
-            return
-        cid = str(config_id)
-        private = self._lookup_private_config(cid)
-        cfg_identity = identity(private) if private is not None else None
-        mono_now = self.probe.clock()
-        wall_now = self.probe.wall_clock()
-        checked = wall_now if checked_at is None else float(checked_at)
-        entry = {
-            'identity': cfg_identity,
-            'status': status,
-            'reasonCode': reason_code,
-            'checked': checked,
-            'expires': checked + float(ttl_seconds),
-            'valid_until': mono_now + float(ttl_seconds),
-        }
-        with self._runtime_lock:
-            self._runtime_health[cid] = entry
-
-    def clear_runtime_health(self, config_id: str | None = None) -> None:
-        with self._runtime_lock:
-            if config_id is None:
-                self._runtime_health.clear()
-            else:
-                self._runtime_health.pop(str(config_id), None)
-
-    def _active_runtime_health(self, config: dict) -> dict | None:
-        cid = str(config.get('id') or '')
-        if not cid:
-            return None
-        now = self.probe.clock()
-        with self._runtime_lock:
-            entry = self._runtime_health.get(cid)
-            if entry is None:
-                return None
-            if entry['valid_until'] <= now:
-                self._runtime_health.pop(cid, None)
-                return None
-            expected_identity = entry.get('identity')
-            if expected_identity is not None and expected_identity != identity(config):
-                self._runtime_health.pop(cid, None)
-                return None
-            return dict(entry)
 
     def prepare(self, config, *, manual=False):
         if config.get('connectionType') != 'harness':
@@ -511,50 +438,10 @@ class ModelAvailability:
         states = {item['status'] for item in operations}
         state = ('unavailable' if states == {'unavailable'} else 'available' if states == {'available'} else 'unknown')
         observation = self.probe.peek(config)
-        reason_code = (
-            operations[0]['reasonCode']
-            if operations and len(states) == 1
-            else 'mixed_operations'
-            if operations
-            else 'adapter_not_mapped'
-        )
-        checked_at = round(observation.checked * 1000) if observation else None
-        expires_at = min((item['expiresAt'] for item in operations if item['expiresAt'] is not None), default=None)
-
-        runtime = self._active_runtime_health(config)
-        if runtime is not None:
-            rt_status = runtime['status']
-            rt_reason = runtime['reasonCode']
-            rt_checked_ms = round(runtime['checked'] * 1000)
-            rt_expires_ms = round(runtime['expires'] * 1000)
-            if rt_status == 'unavailable':
-                probe_recovered = (
-                    rt_reason == 'connection_failed'
-                    and observation is not None
-                    and observation.checked > runtime['checked']
-                    and (state == 'available' or observation.reason not in {'connection_failed', 'query_timeout', 'query_failed'})
-                )
-                if not probe_recovered:
-                    state = 'unavailable'
-                    reason_code = rt_reason
-                    checked_at = rt_checked_ms
-                    expires_at = rt_expires_ms
-            elif rt_status == 'available' and state == 'unknown':
-                probe_failed_after = (
-                    observation is not None
-                    and observation.checked > runtime['checked']
-                    and observation.reason in {'connection_failed', 'authentication_failed'}
-                )
-                if not probe_failed_after:
-                    state = 'available'
-                    reason_code = rt_reason
-                    checked_at = rt_checked_ms
-                    expires_at = rt_expires_ms
-
         value = dict(configId=config.get('id'), modelId=config['modelId'], identity=identity(config), autoCheck=automatic(config),
-                     status=state, reasonCode=reason_code,
-                     checkedAt=checked_at,
-                     expiresAt=expires_at, operations=operations)
+                     status=state, reasonCode=(operations[0]['reasonCode'] if operations and len(states) == 1 else 'mixed_operations' if operations else 'adapter_not_mapped'),
+                     checkedAt=round(observation.checked * 1000) if observation else None,
+                     expiresAt=min((item['expiresAt'] for item in operations if item['expiresAt'] is not None), default=None), operations=operations)
         return {**value, 'revision': _revision(value)}
 
     def list(self):
@@ -573,9 +460,6 @@ class ModelAvailability:
         values = self.configs.list()
         if selected is not None and selected - {item['id'] for item in values}:
             raise ProjectError('模型配置已被删除，请重新加载。', 404)
-        if manual and selected is not None:
-            for cid in selected:
-                self.clear_runtime_health(str(cid))
         seen, configs = set(), []
         for item in values:
             if selected is not None and item['id'] not in selected:

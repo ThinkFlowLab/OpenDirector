@@ -41,9 +41,8 @@ def _skip_ws(buf: str, idx: int) -> int:
     return idx
 
 
-def _extract_array_objects(buf: str, array_body_start: int) -> tuple[list[dict[str, Any]], bool]:
-    """Extract every closed `{...}` JSON object inside a JSON array body starting right after `[`."""
-    objs: list[dict[str, Any]] = []
+def _array_slices(buf: str, array_body_start: int) -> tuple[list[str], bool, str | None]:
+    slices: list[str] = []
     in_str = False
     esc = False
     brace_depth = 0
@@ -71,68 +70,28 @@ def _extract_array_objects(buf: str, array_body_start: int) -> tuple[list[dict[s
             if brace_depth > 0:
                 brace_depth -= 1
                 if brace_depth == 0 and bracket_depth == 0 and obj_start >= 0:
-                    raw_obj = buf[obj_start : i + 1]
+                    slices.append(buf[obj_start : i + 1])
                     obj_start = -1
-                    try:
-                        parsed = json.loads(raw_obj)
-                        if isinstance(parsed, dict):
-                            objs.append(parsed)
-                    except json.JSONDecodeError:
-                        pass
         elif ch == '[':
             if brace_depth > 0:
                 bracket_depth += 1
         elif ch == ']':
             if brace_depth == 0 and bracket_depth == 0:
-                return objs, True
+                return slices, True, None
             if bracket_depth > 0:
                 bracket_depth -= 1
+    return slices, False, buf[obj_start:] if obj_start >= 0 else None
 
-    return objs, False
 
-
-def _find_unclosed_array_object_tail(buf: str, array_body_start: int) -> str | None:
-    """Return the raw unclosed `{...` tail inside an array starting right after `[`, or `None` if no object is open."""
-    in_str = False
-    esc = False
-    brace_depth = 0
-    bracket_depth = 0
-    obj_start = -1
-
-    for i in range(array_body_start, len(buf)):
-        ch = buf[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == '\\':
-                esc = True
-            elif ch == '"':
-                in_str = False
+def _extract_array_objects(buf: str, array_body_start: int) -> tuple[list[dict[str, Any]], bool, str | None]:
+    slices, closed, tail = _array_slices(buf, array_body_start)
+    objects = []
+    for raw in slices:
+        try:
+            objects.append(json.loads(raw))
+        except json.JSONDecodeError:
             continue
-
-        if ch == '"':
-            in_str = True
-        elif ch == '{':
-            if brace_depth == 0 and bracket_depth == 0:
-                obj_start = i
-            brace_depth += 1
-        elif ch == '}':
-            if brace_depth > 0:
-                brace_depth -= 1
-                if brace_depth == 0 and bracket_depth == 0:
-                    obj_start = -1
-        elif ch == '[':
-            if brace_depth > 0:
-                bracket_depth += 1
-        elif ch == ']':
-            if brace_depth == 0 and bracket_depth == 0:
-                return None
-            if bracket_depth > 0:
-                bracket_depth -= 1
-
-    if obj_start >= 0 and brace_depth > 0:
-        return buf[obj_start:]
-    return None
+    return objects, closed, tail
 
 
 def _read_possibly_open_json_string(buf: str, quote_idx: int) -> str:
@@ -293,52 +252,6 @@ def _scan_object_fields(buf: str, obj_open_brace_idx: int) -> dict[str, tuple[st
     return found
 
 
-def _extract_scene_slices(buf: str, scenes_body_start: int) -> list[str]:
-    """Return raw JSON substrings for every closed AND currently-open scene object inside `"scenes": [`."""
-    slices: list[str] = []
-    in_str = False
-    esc = False
-    brace_depth = 0
-    bracket_depth = 0
-    scene_start = -1
-
-    for i in range(scenes_body_start, len(buf)):
-        ch = buf[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == '\\':
-                esc = True
-            elif ch == '"':
-                in_str = False
-            continue
-
-        if ch == '"':
-            in_str = True
-        elif ch == '{':
-            if brace_depth == 0 and bracket_depth == 0:
-                scene_start = i
-            brace_depth += 1
-        elif ch == '}':
-            if brace_depth > 0:
-                brace_depth -= 1
-                if brace_depth == 0 and bracket_depth == 0 and scene_start >= 0:
-                    slices.append(buf[scene_start : i + 1])
-                    scene_start = -1
-        elif ch == '[':
-            if brace_depth > 0:
-                bracket_depth += 1
-        elif ch == ']':
-            if brace_depth == 0 and bracket_depth == 0:
-                break
-            if bracket_depth > 0:
-                bracket_depth -= 1
-
-    if scene_start >= 0:
-        slices.append(buf[scene_start:])
-    return slices
-
-
 def _read_partial_json_string(buf: str, quote_idx: int) -> str | None:
     """Read a complete `"..."` string starting at `quote_idx`, or `None` if not closed yet."""
     if quote_idx < 0 or quote_idx >= len(buf) or buf[quote_idx] != '"':
@@ -463,9 +376,7 @@ class IncrementalStoryboardStreamScanner:
         unclosed_asset_tail: str | None = None
         if 'assets' in top_fields and top_fields['assets'][0] == 'array':
             assets_open = top_fields['assets'][1]
-            parsed_assets, assets_array_closed = _extract_array_objects(cleaned, assets_open + 1)
-            if not assets_array_closed:
-                unclosed_asset_tail = _find_unclosed_array_object_tail(cleaned, assets_open + 1)
+            parsed_assets, assets_array_closed, unclosed_asset_tail = _extract_array_objects(cleaned, assets_open + 1)
             for idx, item in enumerate(self._expand_raw_assets(parsed_assets), 1):
                 if not isinstance(item, dict):
                     continue
@@ -483,9 +394,7 @@ class IncrementalStoryboardStreamScanner:
         unclosed_l3_tail: str | None = None
         if 'l3Segments' in top_fields and top_fields['l3Segments'][0] == 'array':
             l3_open = top_fields['l3Segments'][1]
-            parsed_l3, l3_array_closed = _extract_array_objects(cleaned, l3_open + 1)
-            if not l3_array_closed:
-                unclosed_l3_tail = _find_unclosed_array_object_tail(cleaned, l3_open + 1)
+            parsed_l3, l3_array_closed, unclosed_l3_tail = _extract_array_objects(cleaned, l3_open + 1)
             for idx, seg_item in enumerate(parsed_l3, 1):
                 sid = str(seg_item.get('id') or f'1-1-seg{idx}').strip()
                 ev = str(seg_item.get('event') or '').strip()
@@ -510,7 +419,9 @@ class IncrementalStoryboardStreamScanner:
         if 'scenes' in top_fields and top_fields['scenes'][0] == 'array':
             current_phase = 'staging_shots'
             scenes_open = top_fields['scenes'][1]
-            scene_slices = _extract_scene_slices(cleaned, scenes_open + 1)
+            scene_slices, _, partial_scene = _array_slices(cleaned, scenes_open + 1)
+            if partial_scene:
+                scene_slices.append(partial_scene)
             for sc_idx, scene_slice in enumerate(scene_slices, 1):
                 sc_fields = _scan_object_fields(scene_slice, 0)
                 sc_title = ''
@@ -520,7 +431,7 @@ class IncrementalStoryboardStreamScanner:
                     sc_title = f'Scene {sc_idx}'
                 if 'shots' in sc_fields and sc_fields['shots'][0] == 'array':
                     shots_open = sc_fields['shots'][1]
-                    parsed_shots, shots_closed = _extract_array_objects(scene_slice, shots_open + 1)
+                    parsed_shots, shots_closed, unclosed_sh = _extract_array_objects(scene_slice, shots_open + 1)
                     for sh in parsed_shots:
                         preview_obj, valid_segs = _shot_dict_to_preview(
                             sh,
@@ -537,7 +448,6 @@ class IncrementalStoryboardStreamScanner:
                             last_seen_seg_id = s_str
                         latest_shots.append(preview_obj)
                     if not shots_closed and sc_idx == len(scene_slices):
-                        unclosed_sh = _find_unclosed_array_object_tail(scene_slice, shots_open + 1)
                         streaming_preview = _extract_live_streaming_preview(
                             unclosed_sh,
                             kind='shot',
@@ -639,7 +549,7 @@ def _scan_batch_shots_stream(
 
     if 'clips' in top_fields and top_fields['clips'][0] == 'array':
         clips_open = top_fields['clips'][1]
-        parsed_clips, is_closed = _extract_array_objects(cleaned, clips_open + 1)
+        parsed_clips, is_closed, unclosed_clip = _extract_array_objects(cleaned, clips_open + 1)
         flat_shots = _flatten_clip_objects_to_shots(
             parsed_clips,
             scene_id=scene_id,
@@ -658,10 +568,9 @@ def _scan_batch_shots_stream(
                 if sid not in covered_segs:
                     covered_segs.append(sid)
         if not is_closed:
-            unclosed_clip = _find_unclosed_array_object_tail(cleaned, clips_open + 1)
             c_fields = _scan_object_fields(unclosed_clip, 0) if (unclosed_clip and unclosed_clip.startswith('{')) else {}
             if 'shots' in c_fields and c_fields['shots'][0] == 'array':
-                in_prog_shots, in_prog_closed = _extract_array_objects(unclosed_clip, c_fields['shots'][1] + 1)
+                in_prog_shots, in_prog_closed, unclosed_sh = _extract_array_objects(unclosed_clip, c_fields['shots'][1] + 1)
                 for offset_i, sh in enumerate(in_prog_shots):
                     sh_live = dict(sh)
                     if not sh_live.get('number'):
@@ -677,7 +586,6 @@ def _scan_batch_shots_stream(
                         if sid not in covered_segs:
                             covered_segs.append(sid)
                 if not in_prog_closed:
-                    unclosed_sh = _find_unclosed_array_object_tail(unclosed_clip, c_fields['shots'][1] + 1)
                     live_preview = _extract_live_streaming_preview(
                         unclosed_sh,
                         kind='shot',
@@ -691,7 +599,7 @@ def _scan_batch_shots_stream(
 
     if 'shots' in top_fields and top_fields['shots'][0] == 'array':
         shots_open = top_fields['shots'][1]
-        parsed_shots, is_closed = _extract_array_objects(cleaned, shots_open + 1)
+        parsed_shots, is_closed, unclosed_tail = _extract_array_objects(cleaned, shots_open + 1)
         for offset, sh in enumerate(parsed_shots):
             if not sh.get('number'):
                 sh = dict(sh, number=f'{scene_id}-{next_shot_index + offset:02d}')
@@ -707,7 +615,6 @@ def _scan_batch_shots_stream(
                 if sid not in covered_segs:
                     covered_segs.append(sid)
         if not is_closed:
-            unclosed_tail = _find_unclosed_array_object_tail(cleaned, shots_open + 1)
             live_preview = _extract_live_streaming_preview(
                 unclosed_tail,
                 kind='shot',

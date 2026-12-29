@@ -231,6 +231,10 @@ class Shot(Contract):
         exclude_if=lambda value: not value,
         description='Ordered prop asset keys appearing in this shot.',
     )
+    excludedPropKeys: tuple[Identifier, ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Explicitly detached props. A prose mention cannot reattach them.',
+    )
     visualPrompt: str | None = Field(
         default=None,
         max_length=20000,
@@ -462,6 +466,20 @@ class Shot(Contract):
             return copied
         return value
 
+    @model_validator(mode='after')
+    def reconcile_detached_props(self) -> Shot:
+        if not self.excludedPropKeys:
+            return self
+        excluded = set(self.excludedPropKeys)
+        for field in ('propKeys', 'propStateRefs', 'propTransitions'):
+            refs = getattr(self, field)
+            kept = tuple(r for r in refs if strip_at_prefix(r if isinstance(r, str) else r.assetKey) not in excluded)
+            if len(kept) != len(refs):
+                object.__setattr__(self, field, kept)
+        if strip_at_prefix(self.dominantSubjectKey) in excluded:
+            object.__setattr__(self, 'dominantSubjectKey', None)
+        return self
+
     @property
     def screenText(self) -> str | None:
         return self.overlayText
@@ -628,7 +646,6 @@ class StoryboardRevision(Contract):
 
 _STORYBOARD_ERROR_STATUS = {
     'storyboard_llm_unconfigured': 409,
-    'storyboard_clip_not_packed': 409,
 }
 
 
@@ -985,7 +1002,8 @@ def collect_shot_referenced_asset_keys(
         if field_txt:
             for tok in scan_at_entity_keys(field_txt, known_pool):
                 _add(tok)
-    return keys
+    excluded = getattr(shot, 'excludedPropKeys', ())
+    return [key for key in keys if key not in excluded]
 
 
 def mentions_character_name(text: str, name: str) -> bool:
@@ -1149,17 +1167,17 @@ _PHYSICAL_ACTION = re.compile(
 
 
 def is_silent_reaction(shot: Shot) -> bool:
-    """A generic action label must not stretch a solitary glance into a sustained shot."""
-    if shot.beatKind == 'hold':
+    """Explicit motion and holds take precedence over inferred gestures."""
+    if shot.beatKind in {'action', 'hold'}:
         return False
     if shot.propTransitions or extract_shot_dialogue(shot):
         return False
-    if shot.beatKind == 'reaction':
-        return True
     subject = dominant_subject_key(shot)
     if (not subject or subject in shot.propKeys
             or any(strip_at_prefix(p.assetKey) == subject for p in shot.propStateRefs)):
         return False
+    if shot.beatKind == 'reaction':
+        return True
     action = shot.actionAndLanding or shot.motionPrompt
     motion = ' '.join(filter(None, (action, shot.shotProse)))
     motion = motion or shot.firstFrame or shot.visualPrompt or shot.text
@@ -1212,26 +1230,23 @@ def is_reaction_lead_in(shot: Shot, following: Shot) -> bool:
     if not subject:
         return False
     speech = following.dialogueSpec
-    if speech and speech.deliveryMode == 'voiceover':
+    if speech and speech.deliveryMode != 'on_screen':
         return False
-    speaker = strip_at_prefix((speech.speakerRef if speech else None) or following.speakerKey)
-    if subject == speaker and (speech or following.dialogue):
-        return True
+    if extract_shot_dialogue(following):
+        speaker = strip_at_prefix((speech.speakerRef if speech else None) or following.speakerKey)
+        return speaker == subject
     actor = strip_at_prefix(following.subjectRefs[0].assetKey) if following.subjectRefs else None
-    return (
-        (subject == dominant_subject_key(following) or (following.beatKind == 'action' and subject == actor))
-        and following.beatKind != 'hold'
-        and not is_silent_reaction(following)
-    )
+    return following.beatKind == 'action' and subject in (dominant_subject_key(following), actor)
 
 
 def fit_silent_reaction(shot: Shot, following: Shot | None = None, *, max_clip_ms: int | None = None) -> Shot:
-    if not is_silent_reaction(shot):
+    if (not following or (max_clip_ms is not None and max_clip_ms <= SINGLE_SHOT_MAX_MS)
+            or not is_reaction_lead_in(shot, following)):
         return shot
     duration = min(2000, max(1200, shot.durationMs))
-    if following and max_clip_ms and max_clip_ms > SINGLE_SHOT_MAX_MS:
+    if max_clip_ms:
         available = max_clip_ms - following.durationMs
-        if 1200 <= available < duration and is_reaction_lead_in(shot, following):
+        if 1200 <= available < duration:
             duration = available
     if shot.beatKind == 'reaction' and shot.durationMs == duration:
         return shot
@@ -1561,7 +1576,7 @@ _LEADING_SIZE = re.compile(
 
 
 def _reframe_forced_cuts(plan: Storyboard, *, is_en: bool, segment_id: str | None) -> Storyboard:
-    """Separate forced cuts and identical successive angles during a single spoken turn."""
+    """Adjust conflicting boundaries only. Preserve authored angles inside clips."""
     from .drama_clip_planner import VideoCapabilityProfile, cross_clip_cut_defect, plan_capability_clips
 
     min_ms, max_ms = storyboard_clip_bounds_ms(plan)
@@ -1587,15 +1602,7 @@ def _reframe_forced_cuts(plan: Storyboard, *, is_en: bool, segment_id: str | Non
             prev = shots[i - 1]
             if not static_opening_frame(sh.firstFrame or sh.visualPrompt, sh.shotProse):
                 continue
-            if offset + i in cuts:
-                if cross_clip_cut_defect(prev, sh) != 'l5_cross_clip_jump_cut':
-                    continue
-            elif not (
-                sh.beatGroupId and sh.shotSizeAndAngle and prev.shotSizeAndAngle == sh.shotSizeAndAngle
-                and sh.dialogueSpec and sh.dialogueSpec.deliveryMode != 'voiceover'
-                and (sh.dialogueSpec.isContinuation or sh.dialogueSpec.deliveryMode == 'off_screen')
-                and framing_scale_rank(sh) is not None
-            ):
+            if offset + i not in cuts or cross_clip_cut_defect(prev, sh) != 'l5_cross_clip_jump_cut':
                 continue
             left = framing_scale_rank(prev, landing=True)
             if left == 4:
@@ -1605,9 +1612,12 @@ def _reframe_forced_cuts(plan: Storyboard, *, is_en: bool, segment_id: str | Non
             else:
                 size = 'Medium shot' if is_en else '中景'
             framing = sh.shotSizeAndAngle or sh.shotSize or ''
+            suffix = _LEADING_SIZE.sub('', framing).strip() if _LEADING_SIZE.match(framing) else ''
+            angle = suffix.lstrip('·・,， ').strip() or sh.cameraAngle
             fields = {
                 'shotSize': size,
-                'shotSizeAndAngle': _LEADING_SIZE.sub(size, framing) if _LEADING_SIZE.match(framing) else size,
+                'cameraAngle': angle,
+                'shotSizeAndAngle': size + suffix if suffix else (f'{size}·{angle}' if angle else size),
             }
             for name in ('visualPrompt', 'firstFrame', 'shotProse', 'actionAndLanding', 'motionPrompt'):
                 value = getattr(sh, name)
@@ -1677,6 +1687,9 @@ def auto_optimize_storyboard_timing(
             first_budget_ms = eff_max_clip_ms - (new_shots[-1].durationMs if lead_in else 0)
             if not pure_spoken:
                 following = scene.shots[index + 1] if index + 1 < len(scene.shots) else None
+                if following and (has_temporal_or_continuity_jump(shot, following)
+                                  or (segment_id and following.segmentId != segment_id)):
+                    following = None
                 fitted = fit_silent_reaction(shot, following, max_clip_ms=eff_max_clip_ms)
                 if fitted.durationMs < shot.durationMs:
                     saved_slack_ms += shot.durationMs - fitted.durationMs

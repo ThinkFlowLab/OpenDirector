@@ -29,6 +29,10 @@ export type ModelResolution =
   | { status: "orphaned"; modelConfigId: string }
   | { status: "unconfigured" };
 
+/**
+ * The API does not promise an order, so sort by model name first. Ties fall back
+ * to the configuration id, which keeps the default stable across reloads.
+ */
 const UNAVAILABLE_AVAILABILITY_REASONS = new Set([
   "connection_failed",
   "authentication_failed",
@@ -37,12 +41,6 @@ const UNAVAILABLE_AVAILABILITY_REASONS = new Set([
   "endpoint_not_found",
 ]);
 
-/**
- * Provider-agnostic health tier:
- *   `0`: confirmed `available`
- *   `1`: `unknown` / unchecked
- *   `2`: confirmed `unavailable` (or probe/runtime transport/auth/quota failure)
- */
 export function modelAvailabilityTier(
   model: Pick<ModelConfig, "availability">,
 ): 0 | 1 | 2 {
@@ -60,7 +58,7 @@ export function modelAvailabilityTier(
   return 1;
 }
 
-export interface ProjectBoundNodeLike {
+interface ProjectBoundNodeLike {
   readonly type?: string;
   readonly data?: {
     readonly settings?: {
@@ -69,7 +67,7 @@ export interface ProjectBoundNodeLike {
   };
 }
 
-export function inferProjectBoundModelId(
+function inferProjectBoundModelId(
   mode: GenerationKind,
   nodes: readonly ProjectBoundNodeLike[] | undefined,
   models: readonly ModelConfig[],
@@ -100,7 +98,7 @@ export function inferProjectBoundModelId(
   return null;
 }
 
-export interface ResolveDefaultModelOptions {
+interface ResolveDefaultModelOptions {
   readonly explicitId?: string | null;
   readonly projectNodes?: readonly ProjectBoundNodeLike[];
   readonly projectModelId?: string | null;
@@ -168,20 +166,17 @@ function candidates(mode: GenerationKind, models: readonly ModelConfig[]) {
   return models
     .filter((model) => model.kind === mode && isGenerationModel(model))
     .sort(
-      (a, b) =>
-        Number(a.connectionType === "harness") -
-          Number(b.connectionType === "harness") ||
-        modelAvailabilityTier(a) - modelAvailabilityTier(b) ||
-        a.modelId.localeCompare(b.modelId) ||
-        a.id.localeCompare(b.id),
+      (a, b) => Number(a.connectionType === "harness") - Number(b.connectionType === "harness")
+        || a.modelId.localeCompare(b.modelId) || a.id.localeCompare(b.id),
     );
 }
 
 /**
  * Resolve only; persisting the outcome is the caller's decision.
  *
- * `preferred` carries the model the assistant picker or project continuity is
- * using for this kind unless that configuration is currently `unavailable`.
+ * `preferred` carries the model the assistant picker is using for this kind.
+ * A node without its own model follows it, so creating a node and opening the
+ * chat never disagree about which model will run.
  */
 export function resolveGenerationModel(
   settings: Pick<GenerationSettings, "modelConfigId">,
@@ -201,9 +196,7 @@ export function resolveGenerationModel(
         }
       : { status: "orphaned", modelConfigId: id };
   }
-  const rawChosen = available.find((model) => model.id === preferred?.[mode]);
-  const chosen =
-    rawChosen && modelAvailabilityTier(rawChosen) < 2 ? rawChosen : undefined;
+  const chosen = available.find((model) => model.id === preferred?.[mode]);
   const fallback = chosen ?? available[0];
   return fallback
     ? {

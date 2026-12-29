@@ -50,7 +50,6 @@ from .drama_registry import (
     visible_shot_assets,
 )
 from .drama_script import (
-    fit_silent_reaction,
     static_opening_frame,
     DialogueTurn,
     Shot,
@@ -211,13 +210,20 @@ _EXTRA_VOICE = re.compile(
 
 
 def _drop_extra_voices(cue: str) -> str:
-    return re.sub(
-        r'[^，,。；;、.]+[，,。；;、.]?',
-        lambda m: '' if _EXTRA_VOICE.search(m[0]) and not re.search(
-            r'不发|禁止|禁加|禁额外|无声|没有|不得|\b(?:no|without|never|silent)\b', m[0], re.I,
-        ) else m[0],
-        cue,
-    ).strip(' ，,。.;；、')
+    def clean(match: re.Match[str]) -> str:
+        clause = match[0]
+        if not _EXTRA_VOICE.search(clause) or re.search(
+            r'不发|禁止|禁加|禁额外|无声|没有|不得|\b(?:no|without|never|silent)\b', clause, re.I,
+        ):
+            return clause
+        parts = re.split(r'(\s+and\s+|\s*&\s*|和|与|以及)', clause, flags=re.I)
+        kept = ''
+        for i in range(0, len(parts), 2):
+            if not _EXTRA_VOICE.search(parts[i]):
+                kept += (parts[i - 1] if kept else '') + parts[i]
+        return kept
+
+    return re.sub(r'[^，,。；;、.]+', clean, cue).strip(' ，,。.;；、')
 
 
 def _clean_diegetic_sound_cue(raw_cue: str | None, assets_by_key: dict[str, Any], locale: str) -> str:
@@ -327,6 +333,15 @@ def _opening_only(text: str, shot: Shot) -> str:
     return '\n'.join(lines)
 
 
+def render_video_prompt(blocking: str, sequence: str, audio: str, style: str = '') -> str:
+    """Keep the acoustic rules intact, spending spare capacity on optional styling last."""
+    budget = 20000 - len(audio) - 4
+    head = blocking[:max(0, budget - min(len(sequence), budget // 2))]
+    body = f'{head}\n\n{sequence[:budget - len(head)]}\n\n{audio}'
+    style = sanitize_clean_room_prompt(style.strip())
+    return f'{style}\n{body}' if style and style not in body and len(style) + len(body) < 20000 else body
+
+
 def compile_clip_prompts(
     plan: Any,
     clip: ClipPlan,
@@ -357,12 +372,13 @@ def compile_clip_prompts(
     pinned_revs: dict[str, int] = {}
     attached_set = set(clip.attachedReferenceKeys)
     first_shot = clip.shots[0]
-    opens_scene = first_shot.number == plan.scenes[clip.sceneIndex - 1].shots[0].number
+    first_index = 1 + sum(len(sc.shots) for sc in plan.scenes[:clip.sceneIndex - 1])
+    opens_scene = clip.clipKey == effective_shot_key(plan.scenes[clip.sceneIndex - 1].shots[0], first_index)
     eff_scene_id = clip.sceneId or getattr(first_shot, 'sceneId', None) or '1-1'
     clip_start_order = shot_order_tuple(first_shot.number, eff_scene_id)
     entry_explicit_states = _explicit_state_overrides_for_shot(first_shot, tuple(assets_by_key.keys()))
 
-    def _gate_states(text: str, shot: Shot) -> str:
+    def _gate_states(text: str, shot: Shot, shot_key: str) -> str:
         """Check rendered display tags too, including authored prose without structured refs."""
         order = shot_order_tuple(shot.number, eff_scene_id)
         if not order or '@' not in text:
@@ -394,7 +410,7 @@ def compile_clip_prompts(
                 boundary = r'(?![A-Za-z0-9_-])' if tag.endswith(('态', '场景')) else r'(?![\w-])'
                 text, count = re.subn(re.escape(tag) + boundary, lambda _: current, text, flags=re.IGNORECASE)
                 if count and premature_states is not None:
-                    premature_states.setdefault(shot.number, set()).add((key, state))
+                    premature_states.setdefault(shot_key, set()).add((key, state))
         return text
 
     scene_tags: list[str] = []
@@ -589,7 +605,7 @@ def compile_clip_prompts(
         p2_str = '；'.join(cast_blocking_bits) + '。' if cast_blocking_bits else ''
         scene_blocking_block = '【场景与落位】' + p1_str + (f'\n{p2_str}' if (p1_str and p2_str) else p2_str)
 
-    for later in clip.shots[1:]:
+    for later_key, later in zip(clip.subShotKeys[1:], clip.shots[1:]):
         if later.shotProse or not later.clipSceneBlocking or later.beatGroupId == first_shot.beatGroupId:
             continue
         placement = re.sub(r'^(?:\[Scene\s*&\s*Blocking\]|【场景与落位】)\s*', '', later.clipSceneBlocking, flags=re.I)
@@ -598,10 +614,10 @@ def compile_clip_prompts(
         if any(visible_asset_mentions(placement, assets_by_key)):
             continue
         if placement and placement not in scene_blocking_block:
-            scene_blocking_block += '\n' + _gate_states(placement, later)
+            scene_blocking_block += '\n' + _gate_states(placement, later, later_key)
     if prop_locks is None:
         prop_locks, _ = prop_continuity(plan, locale=locale)
-    opening = prop_locks.get(first_shot.number, {})
+    opening = prop_locks.get(clip.clipKey, {})
     bound = _placement_mentions(scene_blocking_block, assets_by_key, attached_set)
     for key, match in sorted(bound.items(), key=lambda pair: pair[1].start(), reverse=True):
         if match[0].startswith('@') and match[0][1:] == assets_by_key[key].name:
@@ -639,14 +655,14 @@ def compile_clip_prompts(
         dedupe_expanded_entity_mentions(scene_blocking_block, assets_by_key.values())
     )
 
-    scene_blocking_block = _gate_states(scene_blocking_block, first_shot)
+    scene_blocking_block = _gate_states(scene_blocking_block, first_shot, clip.clipKey)
     shot_lines: list[str] = []
     sound_cues: list[str] = []
     vocal_stress_cues: list[str] = []
 
     for idx, sub_shot in enumerate(clip.shots, 1):
-        sec_val = sub_shot.durationMs / 1000.0
-        sec_label = f'{int(sec_val)}s' if abs(sec_val - round(sec_val)) < 0.05 else f'{sec_val:.1f}s'
+        sub_key = clip.subShotKeys[idx - 1]
+        sec_label = f'{sub_shot.durationMs / 1000:.3f}'.rstrip('0').rstrip('.') + 's'
 
         framing = clean_and_expand_prose(
             getattr(sub_shot, 'shotSizeAndAngle', None) or getattr(sub_shot, 'shotSize', None) or '',
@@ -686,7 +702,7 @@ def compile_clip_prompts(
             assets_by_key,
             locale,
         )
-        scue = _gate_states(scue, sub_shot)
+        scue = _gate_states(scue, sub_shot, sub_key)
         if scue and scue not in sound_cues:
             sound_cues.append(scue)
         for t in turns:
@@ -708,7 +724,7 @@ def compile_clip_prompts(
             shot_line = f'Shot {idx} (~{sec_label}): {framing}, {cam_move}. {body_motion}'
         else:
             shot_line = f'镜头 {idx}（约{sec_label}）：{framing}，{cam_move}。{body_motion}'
-        shot_lines.append(_gate_states(shot_line, sub_shot))
+        shot_lines.append(_gate_states(shot_line, sub_shot, sub_key))
 
     shot_sequence_header = '[Shot Sequence]' if is_en else '【镜头序列】'
     shot_sequence_block = sanitize_clean_room_prompt(
@@ -736,12 +752,16 @@ def compile_clip_prompts(
         if is_en else f'【起幅画面】{opening}。无烧录字幕、无文字叠加、无水印。'
     )
 
-    image_seq_block = _gate_states(image_seq_block, first_shot)
+    image_seq_block = _gate_states(image_seq_block, first_shot, clip.clipKey)
 
+    offscreen = False
+    on_screen = False
     actual_speaker_keys: set[str] = set()
     actual_speaker_aliases: set[str] = set()
     for sh in clip.shots:
         for turn in extract_dialogue_turns(sh, assets_by_key, locale=locale):
+            offscreen |= turn.deliveryMode != 'on_screen'
+            on_screen |= turn.deliveryMode == 'on_screen'
             spk_key = strip_at_prefix(getattr(turn, 'speakerKey', None) or '')
             if spk_key:
                 actual_speaker_keys.add(spk_key)
@@ -751,7 +771,7 @@ def compile_clip_prompts(
                 for part in re.split(r'[·・\s]+', spk_name):
                     if len(part) >= 2:
                         actual_speaker_aliases.add(part.casefold())
-    clip_has_spoken_dialogue = bool(actual_speaker_keys or actual_speaker_aliases)
+    clip_has_spoken_dialogue = on_screen or offscreen
     non_speaking_aliases: set[str] = set()
     for ak, asset in assets_by_key.items():
         if getattr(asset, 'kind', None) != 'character' or ak in actual_speaker_keys:
@@ -820,7 +840,7 @@ def compile_clip_prompts(
         return ('; ' if en_mode else '；').join(part for part in parts if part)
 
     audio_parts: list[str] = []
-    for sh in clip.shots:
+    for sub_key, sh in zip(clip.subShotKeys, clip.shots):
         if not sh.clipAudioDirection:
             continue
         expanded = clean_and_expand_prose(sh.clipAudioDirection, assets_by_key, locale=locale)
@@ -831,7 +851,7 @@ def compile_clip_prompts(
         stripped = re.sub(header, '', expanded, flags=re.I).strip(' ;,.；，。')
         body = _prune_non_speaking_vocal_tail(stripped, en_mode=is_en)
         body = strip_non_diegetic_audio_and_subtitle_clauses(body, locale=locale).strip(' ;,.；，。')
-        body = _gate_states(_drop_extra_voices(body), sh)
+        body = _gate_states(_drop_extra_voices(body), sh, sub_key)
         if body and body not in audio_parts:
             audio_parts.append(body)
     if not audio_parts:
@@ -846,26 +866,44 @@ def compile_clip_prompts(
             'vocal texture: ' + ', '.join(vocal_stress_cues[:3])
             if is_en else '人声质感：' + '、'.join(vocal_stress_cues[:3])
         )
+    visible_cast = bool(clip.inFrameCharacterKeys) or any(
+        sh.subjectRefs or sh.counterpartRefs or sh.characterKeys
+        or getattr(assets_by_key.get(strip_at_prefix(sh.dominantSubjectKey)), 'kind', '') == 'character'
+        for sh in clip.shots
+    )
     if is_en:
-        gate = (
-            'Listeners and anyone in a silent shot keep their lips closed. Only the named speaker delivers each scripted line once'
-            if clip_has_spoken_dialogue else 'Everyone keeps their lips closed. Ambience and physical Foley only'
-        )
-        audio_parts.append(gate + '. No extra voices, laughter, scoffs, sighs or commands')
+        header = '[Audio Direction] No BGM, no burned-in subtitles; '
+        sep, stop = '; ', '.'
+        gate = 'No human voices. Ambience and physical Foley only'
+        if clip_has_spoken_dialogue:
+            gate = 'Only the named speaker delivers each scripted line once'
+            if on_screen:
+                gate = 'Listeners and anyone in a silent shot keep their lips closed. ' + gate
+            if offscreen and visible_cast:
+                gate += '. During voice-over or off-screen lines everyone on screen keeps their lips closed, without lip-sync'
+        elif visible_cast:
+            gate = 'Everyone keeps their lips closed. Ambience and physical Foley only'
+        gate += '. No extra voices, laughter, scoffs, sighs or commands'
     else:
-        gate = '无对白镜头及画内听者全程闭唇不发声，仅指定发言者逐字说原台词一次' if clip_has_spoken_dialogue else '全程闭唇不发声，仅保留环境声与动作拟音'
-        audio_parts.append(gate + '，禁额外笑声、冷哼、叹气或口令词')
-    audio_direction_block = (
-        '[Audio Direction] No BGM, no burned-in subtitles; ' + '; '.join(audio_parts) + '.'
-        if is_en else '【声音要求】禁 BGM、禁字幕；' + '；'.join(audio_parts) + '。'
-    )
+        header = '【声音要求】禁 BGM、禁字幕；'
+        sep, stop = '；', '。'
+        gate = '无人声，仅保留环境声与动作拟音'
+        if clip_has_spoken_dialogue:
+            gate = '仅指定发言者逐字说原台词一次'
+            if on_screen:
+                gate = '无对白镜头及画内听者全程闭唇不发声，' + gate
+            if offscreen and visible_cast:
+                gate += '，独白或画外音期间画内人物全程闭唇，不张口配口型'
+        elif visible_cast:
+            gate = '全程闭唇不发声，仅保留环境声与动作拟音'
+        gate += '，禁额外笑声、冷哼、叹气或口令词'
 
-    audio_direction_block = sanitize_clean_room_prompt(
-        dedupe_expanded_entity_mentions(audio_direction_block, assets_by_key.values())
-    )
-
+    ambience = sanitize_clean_room_prompt(
+        dedupe_expanded_entity_mentions(sep.join(audio_parts), assets_by_key.values())
+    )[:4000].rstrip(' ;；')
+    audio_direction_block = header + (ambience + sep if ambience else '') + gate + stop
     image_prompt = image_seq_block[:20000]
-    video_prompt = f'{scene_blocking_block}\n\n{shot_sequence_block}\n\n{audio_direction_block}'[:20000]
+    video_prompt = render_video_prompt(scene_blocking_block, shot_sequence_block, audio_direction_block)
 
     return CompiledShotPrompts(
         shotId=clip.clipLabel,
@@ -895,12 +933,25 @@ def compile_shot_prompts(
     """Compile a single `Shot` through the exact same canonical Stage 4 3-part clean-room compiler."""
     assets_by_key = {a.key: a for a in (getattr(plan, 'assets', ()) or ())}
     min_ms, max_ms = storyboard_clip_bounds_ms(plan)
-    shot = fit_silent_reaction(shot)
-    eff_scene_id = getattr(shot, 'sceneId', None) or scene_id or '1-1'
+    candidates = [
+        (scene_index, member)
+        for scene_index, scene in enumerate(plan.scenes, 1) for member in scene.shots
+    ]
+    matches = [
+        (i, index) for i, (index, member) in enumerate(candidates, 1)
+        if member is shot or (shot.shotKey and member.shotKey == shot.shotKey)
+    ]
+    if not matches:
+        matches = [
+            (i, index) for i, (index, member) in enumerate(candidates, 1)
+            if (not scene_id or plan.scenes[index - 1].sceneId == scene_id) and member == shot
+        ]
+    ordinal, scene_index = matches[0] if len(matches) == 1 else (len(candidates) + 1, 1)
+    shot_key = effective_shot_key(shot, ordinal)
+    eff_scene_id = scene_id or plan.scenes[scene_index - 1].sceneId or f"{getattr(plan, 'episodeId', 1)}-{scene_index}"
     if shot.beatGroupId and (shot.clipSceneBlocking or shot.clipAudioDirection):
         group_sizes = Counter(
-            sibling.beatGroupId for sc in plan.scenes if not sc.sceneId or sc.sceneId == eff_scene_id
-            for sibling in sc.shots if sibling.beatGroupId
+            sibling.beatGroupId for sibling in plan.scenes[scene_index - 1].shots if sibling.beatGroupId
         )
         shot, = scoped_clip_shots((shot,), group_sizes)
 
@@ -923,13 +974,13 @@ def compile_shot_prompts(
 
     single_clip = ClipPlan(
         clipIndex=1,
-        clipKey=effective_shot_key(shot, 1),
+        clipKey=shot_key,
         clipLabel=shot.number,
-        sceneIndex=1,
+        sceneIndex=scene_index,
         sceneId=eff_scene_id,
         sceneTitle=scene_title,
         shots=(shot,),
-        subShotKeys=(effective_shot_key(shot, 1),),
+        subShotKeys=(shot_key,),
         subShotNumbers=(shot.number,),
         durationMs=shot.durationMs,
         compileClipDurationMs=compute_compile_clip_duration_ms(

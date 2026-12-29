@@ -58,11 +58,6 @@ import { CanvasPlaybackProvider } from "../CanvasMediaPreview";
 import { CanvasNotifications } from "../CanvasNotifications";
 
 import { CanvasToolRail } from "../CanvasToolRail";
-import {
-  DramaDirectorBar,
-  type DramaDirectorBarProps,
-} from "../../drama/DramaDirectorBar";
-import { useViewport } from "@xyflow/react";
 import { canStartReference, connectedCreationKinds } from "../connectionPolicy";
 import { REFERENCE_PORT_ICON_SIZE, REFERENCE_PORT_SIZE, referencePortDirection, referencePortIcon } from "../connectionPorts";
 import { batchCreationKinds, SELECTION_PADDING, SELECTION_PORT_SIZE } from "../selectionReferences";
@@ -73,7 +68,7 @@ import { canvasDotGrid } from "../creationRipples.ts";
 import "../node-reference-ports.css";
 import "../control-theme.css";
 import { CANVAS_CREATION_TOOLS } from "../../media-tools/creationTools";
-import { absolutePosition, arrangeNodes, boundsOfNodes } from "../geometry";
+import { absolutePosition, arrangeNodes } from "../geometry";
 
 import "../../library/library.css";
 
@@ -331,24 +326,9 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
 
   const [focusVideoLimit, setFocusVideoLimit] = useState(false);
   const [dramaStudioOpen, setDramaStudioOpen] = useState(false);
-  const [dramaAutopilotRequest, setDramaAutopilotRequest] = useState<{
-    workflowId: string;
-    nonce: number;
-    initialGenerationItemIds?: readonly string[];
-  } | null>(null);
-  const [liveSnapshotVersion, setLiveSnapshotVersion] = useState(0);
   useEffect(() => {
     setDramaStudioOpen(false);
-    setDramaAutopilotRequest(null);
   }, [doc.id]);
-  useEffect(() => {
-    if (!ready) return;
-    const client = creationClient(doc.id);
-    setLiveSnapshotVersion(client.snapshot?.eventCursor ?? 0);
-    return client.listen((snap) => {
-      setLiveSnapshotVersion(snap.eventCursor);
-    });
-  }, [doc.id, ready]);
   const refreshCanvasFromBackend = useCallback(
     async (focusIds?: readonly string[], minEventCursor?: number) => {
       const targetProjectId = doc.id;
@@ -468,28 +448,12 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
                 focusSelection(visibleIds);
               } else {
                 selectionPresentation.userNavigation();
-                const focusNodes = mergedDoc.nodes.filter((n) =>
-                  visibleIds.includes(n.id),
-                );
-                const rawBounds = boundsOfNodes(focusNodes, mergedDoc.nodes);
-                if (rawBounds) {
-                  void flow.fitBounds(
-                    {
-                      x: rawBounds.x,
-                      y: rawBounds.y - 165,
-                      width: rawBounds.width,
-                      height: rawBounds.height + 165,
-                    },
-                    { padding: 0.16, duration: 250 },
-                  );
-                } else {
-                  void flow.fitView({
-                    nodes: visibleIds.map((id) => ({ id })),
-                    padding: 0.22,
-                    maxZoom: 1.1,
-                    duration: 250,
-                  });
-                }
+                void flow.fitView({
+                  nodes: visibleIds.map((id) => ({ id })),
+                  padding: 0.22,
+                  maxZoom: 1.1,
+                  duration: 250,
+                });
               }
             }
           });
@@ -1787,96 +1751,6 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
           onUpload={() => openFilePicker()}
           onDramaStudio={openDramaStudio}
         />
-        {ready && canvasVisible && (
-          <ViewportDramaDirectorBar
-            key={doc.id}
-            projectId={doc.id}
-            projectInstallVersion={rt.projectInstallVersion.current}
-            snapshot={creationClient(doc.id).snapshot}
-            snapshotVersion={liveSnapshotVersion}
-            liveNodes={doc.nodes}
-            selectedNodeIds={selected}
-            models={backendCatalog.models}
-            readOnly={readOnly}
-            viewportMoving={Boolean(viewportMoving)}
-            autopilotRequest={dramaAutopilotRequest}
-            activePipeline={activePipeline}
-            pipelineControlBusy={Boolean(pipelineControlBusy)}
-            onRunSelectionPipeline={rt.runSelectionPipeline}
-            onControlPipeline={controlPipeline}
-            onOpenPipelineDrawer={
-              activePipeline
-                ? () => setPipelineDrawerOpen((open) => !open)
-                : undefined
-            }
-            onSelectAndFocus={(ids) => {
-              const targetIds = ids.filter((id) =>
-                doc.nodes.some((n) => n.id === id),
-              );
-              if (targetIds.length > 0) {
-                setSelected(targetIds);
-                if (targetIds.length === 1) {
-                  focusSelection(targetIds);
-                } else {
-                  selectionPresentation.userNavigation();
-                  void flow.fitView({
-                    nodes: targetIds.map((id) => ({ id })),
-                    padding: 0.24,
-                    maxZoom: 1.1,
-                    duration: 250,
-                  });
-                }
-              }
-            }}
-            onFocusItems={(ids) => {
-              const targetIds = ids.filter((id) =>
-                doc.nodes.some((n) => n.id === id),
-              );
-              if (targetIds.length > 0) {
-                selectionPresentation.userNavigation();
-                const focusNodes = doc.nodes.filter((n) =>
-                  targetIds.includes(n.id),
-                );
-                const rawBounds = boundsOfNodes(focusNodes, doc.nodes);
-                if (rawBounds) {
-                  void flow.fitBounds(
-                    {
-                      x: rawBounds.x,
-                      y: rawBounds.y - 165,
-                      width: rawBounds.width,
-                      height: rawBounds.height + 165,
-                    },
-                    { padding: 0.16, duration: 250 },
-                  );
-                } else {
-                  void flow.fitView({
-                    nodes: targetIds.map((id) => ({ id })),
-                    padding: 0.22,
-                    maxZoom: 1.1,
-                    duration: 250,
-                  });
-                }
-              }
-            }}
-            onPersistCanvas={() => persist(historyRef.current.present, false)}
-            onRefreshCanvasFromBackend={(focusId, minCursor) =>
-              refreshCanvasFromBackend(
-                focusId ? [focusId] : undefined,
-                minCursor,
-              )
-            }
-            onOpenTimelineEditor={(tl) =>
-              rt.openProjectEditor({
-                kind: "timeline",
-                projectId: doc.id,
-                itemId: tl.itemId,
-                editorId: tl.editorId,
-                revision: tl.revision,
-              })
-            }
-            onNotify={notify}
-          />
-        )}
         {!doc.nodes.length && ready && (
           <div className="cw-empty">
             <h1>{t("canvas.workspace.empty.title")}</h1>
@@ -2853,23 +2727,14 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
             lockedNodeIds={lockedIds}
             models={backendCatalog.models}
             preferredModels={rt.assistantModels}
-            getPlacementOrigin={center}
             onOpenModelSettings={(kind) => {
               setSettingsModelKind(kind);
               setSettingsOpen(true);
             }}
-            onBackendPlaced={async (createdIds, _wfId, minEventCursor) => {
+            onBackendPlaced={async (createdIds, minEventCursor) => {
               if (workspaceMode === "agent") changeWorkspaceMode("canvas");
               await refreshCanvasFromBackend(createdIds, minEventCursor);
             }}
-            onRunSelectionPipeline={rt.runSelectionPipeline}
-            onLaunchDirectFilmAutopilot={(workflowId, initialGenerationItemIds) =>
-              setDramaAutopilotRequest({
-                workflowId,
-                nonce: Date.now(),
-                initialGenerationItemIds,
-              })
-            }
             onNotify={notify}
             onClose={() => setDramaStudioOpen(false)}
           />
@@ -2926,9 +2791,4 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
 
     </>
   );
-}
-
-function ViewportDramaDirectorBar(props: Omit<DramaDirectorBarProps, "viewport">) {
-  const viewport = useViewport();
-  return <DramaDirectorBar {...props} viewport={viewport} />;
 }

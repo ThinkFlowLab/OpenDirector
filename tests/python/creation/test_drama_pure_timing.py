@@ -111,7 +111,7 @@ def test_only_reframe_forced_jump_cut_preserving_angle_and_static_composition(ti
     assert cross_clip_cut_defect(a, b) == 'l5_cross_clip_jump_cut'
     assert cross_clip_cut_defect(first, second) is None
     assert abs(framing_scale_rank(first) - framing_scale_rank(second)) >= 2
-    assert second.shotSizeAndAngle.endswith(angle)
+    assert second.shotSizeAndAngle.endswith(angle) and second.cameraAngle == angle.lstrip("·, ")
     assert second.firstFrame.startswith(second.shotSize) and subject in second.firstFrame
     assert second.shotProse == b.shotProse and b.shotSizeAndAngle == framing + angle
     for change in ({'durationMs': 4000}, {'firstFrame': None}, {'continuityFromPrev': 'Years later'}):
@@ -119,7 +119,7 @@ def test_only_reframe_forced_jump_cut_preserving_angle_and_static_composition(ti
         assert keep.scenes[0].shots[1].shotSizeAndAngle == b.shotSizeAndAngle
 
 
-def test_unbroken_turn_changes_framing_on_identical_successive_views():
+def test_unbroken_turn_preserves_author_framing_for_identical_successive_views():
     board = _board(*(
         _shot(i, 4000, beatGroupId='a', shotSizeAndAngle='Close-up', speakerKey='char_01',
               dialogueSpec={'speakerRef': '@char_01', 'line': line, 'isContinuation': i > 1})
@@ -127,5 +127,5 @@ def test_unbroken_turn_changes_framing_on_identical_successive_views():
     ))
     fitted, _ = auto_optimize_storyboard_timing(board, enforce_limits_only=True)
     first, second = fitted.scenes[0].shots
-    assert framing_scale_rank(first) != framing_scale_rank(second)
+    assert first.shotSizeAndAngle == second.shotSizeAndAngle == 'Close-up'
     assert [s.dialogueSpec for s in (first, second)] == [s.dialogueSpec for s in board.scenes[0].shots]

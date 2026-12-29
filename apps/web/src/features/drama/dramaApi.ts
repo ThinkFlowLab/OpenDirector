@@ -14,8 +14,11 @@ import * as enScreenplay from "../../i18n/messages/en-US/screenplay.ts";
 import * as zhDrama from "../../i18n/messages/zh-CN/drama.ts";
 import * as zhScreenplay from "../../i18n/messages/zh-CN/screenplay.ts";
 import { isSoundSource, parseScreenplay } from "../canvas/screenplay.ts";
-import { readZip } from "../library/zipArchive.ts";
+import { chatDocumentMaxBytes, chatDocumentSizeError } from "../library/chatDocuments.ts";
+import { assertReferenceSize } from "../library/uploadPolicy.ts";
 import {
+  boundPropKeys,
+  stripAtRef,
   DEFAULT_DRAMA_ASPECT_RATIO,
   DEFAULT_DRAMA_STYLE_PRESET,
   DEFAULT_SHOT_DURATION_MS,
@@ -28,14 +31,9 @@ import type {
   DramaAssetKind,
   DramaAssetReference,
   DramaAssetSpec,
-  DramaBindModelsRequest,
-  DramaBindModelsResponse,
   DramaDraftStreamEvent,
-  DramaExpandShotsRequest,
-  DramaExpandShotsResponse,
   DramaLocalWorkingDraft,
   DramaPendingPlaceOperation,
-  DramaPipelinePlanResult,
   DramaRebreakSegmentRequest,
   DramaRebreakSegmentResponse,
   DramaScene,
@@ -43,20 +41,14 @@ import type {
   DramaShot,
   DramaShotSource,
   DramaStoryboard,
-  DramaStoryboardDiffRequest,
-  DramaStoryboardDiffResponse,
   DramaStoryboardDraftRequest,
   DramaStoryboardDraftResponse,
   DramaStoryboardPlaceRequest,
   DramaStoryboardPlaceResponse,
   DramaStoryboardPreviewRequest,
   DramaStoryboardPreviewResponse,
-  DramaStoryboardSyncTimelineRequest,
-  DramaStoryboardSyncTimelineResponse,
   DramaStyleSpec,
   DramaTimingWarning,
-  DramaUnpackClipRequest,
-  DramaUnpackClipResponse,
   DramaVoiceSelection,
 } from "./dramaTypes.ts";
 
@@ -74,13 +66,7 @@ export function dramaStoryboardPaths(projectId: string) {
     draftStream: `${base}/draft/stream`,
     preview: `${base}/preview`,
     place: `${base}/place`,
-    diff: `${base}/diff`,
-    syncTimeline: `${base}/sync-timeline`,
     rebreakSegment: `${base}/rebreak-segment`,
-    expandShots: `${base}/expand-shots`,
-    unpackClip: `${base}/unpack-clip`,
-    bindModels: `${base}/bind-models`,
-    renderCut: `${base}/render-cut`,
   } as const;
 }
 
@@ -205,162 +191,43 @@ export function classifyScriptFileName(
   };
 }
 
-function decodeXmlEntities(raw: string): string {
-  return raw
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16) || 32),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) =>
-      String.fromCodePoint(Number.parseInt(dec, 10) || 32),
-    )
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
-
-function extractDocxXmlText(documentXml: string): string {
-  const paragraphs: string[] = [];
-  for (const pMatch of documentXml.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g)) {
-    const inner = pMatch[1] ?? "";
-    const parts: string[] = [];
-    for (const token of inner.matchAll(
-      /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:(tab|br|cr)\b[^>]*\/>/g,
-    )) {
-      if (token[2] === "tab") parts.push("\t");
-      else if (token[2] === "br" || token[2] === "cr") parts.push("\n");
-      else if (token[1] !== undefined) parts.push(decodeXmlEntities(token[1]));
-    }
-    const line = parts.join("").trimEnd();
-    if (line.trim()) paragraphs.push(line);
-  }
-  return paragraphs.join("\n");
-}
-
-function parseSharedStringsXml(xml: string): string[] {
-  const strings: string[] = [];
-  for (const si of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
-    const chunks: string[] = [];
-    for (const t of (si[1] ?? "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)) {
-      chunks.push(decodeXmlEntities(t[1] ?? ""));
-    }
-    strings.push(chunks.join(""));
-  }
-  return strings;
-}
-
-function columnLettersToIndex(cellRef: string): number {
-  const letters = /^[A-Z]+/i.exec(cellRef)?.[0]?.toUpperCase() ?? "";
-  let index = 0;
-  for (let i = 0; i < letters.length; i++) {
-    index = index * 26 + (letters.charCodeAt(i) - 64);
-  }
-  return Math.max(0, index - 1);
-}
-
-function extractXlsxXmlText(files: Map<string, Uint8Array>): string {
-  const decoder = new TextDecoder();
-  const sharedBytes = files.get("xl/sharedStrings.xml");
-  const shared = sharedBytes
-    ? parseSharedStringsXml(decoder.decode(sharedBytes))
-    : [];
-  const sheetPaths = [...files.keys()]
-    .filter((path) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(path))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-  const lines: string[] = [];
-  for (const path of sheetPaths) {
-    const xml = decoder.decode(files.get(path)!);
-    for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-      const cells: string[] = [];
-      for (const cellMatch of (rowMatch[1] ?? "").matchAll(
-        /<c\b([^>]*)>([\s\S]*?)<\/c>/g,
-      )) {
-        const attrs = cellMatch[1] ?? "";
-        const body = cellMatch[2] ?? "";
-        const ref = /\br="([A-Z]+\d+)"/i.exec(attrs)?.[1];
-        const type = /\bt="([^"]+)"/.exec(attrs)?.[1] ?? "";
-        let value = "";
-        if (type === "inlineStr") {
-          const inlineParts: string[] = [];
-          for (const t of body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)) {
-            inlineParts.push(decodeXmlEntities(t[1] ?? ""));
-          }
-          value = inlineParts.join("");
-        } else {
-          const rawV = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? "";
-          if (type === "s") {
-            const idx = Number.parseInt(rawV, 10);
-            value = Number.isFinite(idx) ? (shared[idx] ?? "") : "";
-          } else {
-            value = decodeXmlEntities(rawV);
-          }
-        }
-        const cleaned = value.replace(/\r?\n/g, " ").trim();
-        const colIndex = ref ? columnLettersToIndex(ref) : cells.length;
-        while (cells.length < colIndex) cells.push("");
-        cells[colIndex] = cleaned;
-      }
-      if (cells.some((cell) => cell.length > 0)) {
-        lines.push(
-          cells
-            .map((cell) =>
-              cell.includes(",") || cell.includes('"')
-                ? `"${cell.replace(/"/g, '""')}"`
-                : cell,
-            )
-            .join(","),
-        );
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
 export async function extractScriptFileText(
   file: File,
-  options: { allowBackendOnlyBinary?: boolean } = {},
-): Promise<{ format: SupportedScriptFormat; text: string }> {
+  office?: {
+    projectId: string;
+    register: () => Promise<string | undefined>;
+    signal?: AbortSignal;
+  },
+): Promise<{ format: SupportedScriptFormat; text: string; assetId?: string }> {
   const classification = classifyScriptFileName(file.name);
   if (!classification.supported) {
     throw new ScriptFileFormatError(classification.code, file.name);
   }
   const { format } = classification;
-  if (
-    format === "txt" ||
-    format === "md" ||
-    format === "csv" ||
-    format === "tsv"
-  ) {
-    const text = (await file.text()).replace(/^\uFEFF/, "").trim();
-    if (!text) throw new ScriptFileFormatError("empty_file", file.name);
+  if (format === "docx" || format === "xlsx" || format === "csv") {
+    if (file.size > chatDocumentMaxBytes(file.name)) {
+      throw new Error(tNow(chatDocumentSizeError(file.name)));
+    }
+  } else {
+    assertReferenceSize("text", file.size);
+  }
+  if (format !== "docx" && format !== "xlsx") {
+    const text = await file.text();
+    if (!text.trim()) throw new ScriptFileFormatError("empty_file", file.name);
     return { format, text };
   }
-  try {
-    const entries = await readZip(file);
-    if (format === "docx") {
-      const docBytes = entries.get("word/document.xml");
-      const text = docBytes
-        ? extractDocxXmlText(new TextDecoder().decode(docBytes)).trim()
-        : "";
-      if (!text && !options.allowBackendOnlyBinary) {
-        throw new ScriptFileFormatError("empty_file", file.name);
-      }
-      return { format, text };
-    }
-    const text = extractXlsxXmlText(entries).trim();
-    if (!text && !options.allowBackendOnlyBinary) {
-      throw new ScriptFileFormatError("empty_file", file.name);
-    }
-    return { format, text };
-  } catch (error) {
-    if (error instanceof ScriptFileFormatError) throw error;
-    if (options.allowBackendOnlyBinary) {
-      return { format, text: "" };
-    }
-    throw new ScriptFileFormatError("empty_file", file.name);
-  }
+  const assetId = await office?.register();
+  if (!office || !isValidUuid(assetId)) throw new Error(tNow("errors.backend.sourceChanged"));
+  const path = `${creationPath(office.projectId)}/assets/${assetId}/text`;
+  const options = { signal: office.signal };
+  const document = format === "docx"
+    ? await request<{ text: string; tables?: unknown[] }>(path, options)
+    : null;
+  const text = document && !document.tables?.length
+    ? document.text
+    : await request<string>(path + "?canvas=true", options);
+  if (!text.trim()) throw new ScriptFileFormatError("empty_file", file.name);
+  return { format, text, assetId };
 }
 
 export function stripCharacterAnnotations(raw: string): string {
@@ -660,6 +527,31 @@ export function buildConsistentShotText(
     return vis || shot.number || "01";
   }
   return shot.text?.trim() || shot.number || "01";
+}
+
+function buildDramaOverview(
+  scenes: readonly DramaScene[],
+  assets: readonly DramaAssetSpec[],
+  catalog: typeof zhDrama.drama | typeof enDrama.drama,
+): string {
+  const count = (kind: DramaAssetKind) =>
+    assets.filter((asset) => asset.kind === kind).length;
+  const props = count("prop");
+  const shots = scenes.flatMap((scene) => scene.shots);
+  const durationMs = shots.reduce((sum, shot) => sum + shot.durationMs, 0);
+  return formatCreationTemplate(
+    props > 0
+      ? catalog["drama.template.overviewWithProps"]
+      : catalog["drama.template.overviewNoProps"],
+    {
+      scenes: scenes.length,
+      shots: shots.length,
+      seconds: Math.round(durationMs / 100) / 10,
+      chars: count("character"),
+      sceneAssets: count("scene"),
+      props,
+    },
+  );
 }
 
 function tryBuildCsvStoryboard(
@@ -985,36 +877,11 @@ export function buildLocalDramaStoryboard(
     catalog,
   );
   if (csvScenes && csvScenes.length > 0) {
-    const csvShotTotal = csvScenes.reduce((s, sc) => s + sc.shots.length, 0);
-    const csvSec =
-      Math.round(
-        csvScenes.reduce(
-          (s, sc) =>
-            s + sc.shots.reduce((a, sh) => a + sh.durationMs, 0),
-          0,
-        ) / 100,
-      ) / 10;
-    const charCnt = registry.list.filter((a) => a.kind === "character").length;
-    const scCnt = registry.list.filter((a) => a.kind === "scene").length;
-    const prCnt = registry.list.filter((a) => a.kind === "prop").length;
-    const csvOverview =
-      input.overview?.trim() ||
-      formatCreationTemplate(
-        prCnt > 0
-          ? catalog["drama.template.overviewWithProps"]
-          : catalog["drama.template.overviewNoProps"],
-        {
-          scenes: csvScenes.length,
-          shots: csvShotTotal,
-          seconds: csvSec,
-          chars: charCnt,
-          sceneAssets: scCnt,
-          props: prCnt,
-        },
-      );
     return {
       title: derivedTitle,
-      overview: csvOverview,
+      overview:
+        input.overview?.trim() ||
+        buildDramaOverview(csvScenes, registry.list, catalog),
       scenes: csvScenes,
       style: input.style ?? null,
       assets: registry.list,
@@ -1239,33 +1106,10 @@ export function buildLocalDramaStoryboard(
     }
   });
 
-  const totalShots = scenes.reduce((sum, s) => sum + s.shots.length, 0);
-  const totalSec =
-    Math.round(
-      scenes.reduce(
-        (sum, s) => sum + s.shots.reduce((a, sh) => a + sh.durationMs, 0),
-        0,
-      ) / 100,
-    ) / 10;
-  const charCount = registry.list.filter((a) => a.kind === "character").length;
-  const sceneAssetCount = registry.list.filter((a) => a.kind === "scene").length;
-  const propCount = registry.list.filter((a) => a.kind === "prop").length;
-  const defaultOverview = formatCreationTemplate(
-    propCount > 0
-      ? catalog["drama.template.overviewWithProps"]
-      : catalog["drama.template.overviewNoProps"],
-    {
-      scenes: scenes.length,
-      shots: totalShots,
-      seconds: totalSec,
-      chars: charCount,
-      sceneAssets: sceneAssetCount,
-      props: propCount,
-    },
-  );
   return {
     title: derivedTitle,
-    overview: input.overview?.trim() || defaultOverview,
+    overview:
+      input.overview?.trim() || buildDramaOverview(scenes, registry.list, catalog),
     scenes,
     style: input.style ?? null,
     assets: registry.list,
@@ -1390,7 +1234,6 @@ export function sanitizeStyleForBackend(
     speechModelConfigId: isValidUuid(style?.speechModelConfigId)
       ? style.speechModelConfigId.trim()
       : null,
-    ...(style?.progressivePlacement ? { progressivePlacement: true } : {}),
     ...(style?.minClipDurationMs
       ? { minClipDurationMs: Math.round(style.minClipDurationMs) }
       : {}),
@@ -1627,7 +1470,7 @@ export function sanitizeStoryboardForBackend(
         const characterKeys = (shot.characterKeys ?? []).filter((k) =>
           validAssetKeys.has(k),
         );
-        const propKeys = (shot.propKeys ?? []).filter((k) =>
+        const propKeys = boundPropKeys(shot).filter((k) =>
           validAssetKeys.has(k),
         );
         const sceneKey =
@@ -1676,6 +1519,7 @@ export function sanitizeStoryboardForBackend(
           ...(characterKeys.length > 0 ? { characterKeys } : {}),
           ...(sceneKey ? { sceneKey } : {}),
           ...(propKeys.length > 0 ? { propKeys } : {}),
+          ...(shot.excludedPropKeys?.length ? { excludedPropKeys: shot.excludedPropKeys } : {}),
           ...(visualPrompt ? { visualPrompt } : {}),
           ...(motionPrompt ? { motionPrompt } : {}),
           ...(speakerKey ? { speakerKey } : {}),
@@ -1743,7 +1587,7 @@ export function sanitizeStoryboardForBackend(
           ...(shot.propStateRefs?.length
             ? {
                 propStateRefs: shot.propStateRefs
-                  .filter((r) => r.assetKey?.trim())
+                  .filter((r) => propKeys.includes(stripAtRef(r.assetKey)))
                   .map((r) => ({
                     assetKey: r.assetKey.trim().slice(0, 120),
                     ...(r.stateKey?.trim()
@@ -1814,7 +1658,7 @@ export function sanitizeStoryboardForBackend(
           beatGroupId: shot.beatGroupId,
           beatKind: shot.beatKind,
           dominantSubjectKey: shot.dominantSubjectKey,
-          propTransitions: shot.propTransitions,
+          propTransitions: shot.propTransitions?.filter((move) => propKeys.includes(stripAtRef(move.assetKey))),
           blockingPosition: shot.blockingPosition,
           facingDirection: shot.facingDirection,
           shotProse: shot.shotProse,
@@ -1850,39 +1694,11 @@ export function sanitizeStoryboardForBackend(
   const cleanTitle = (
     storyboard.title?.trim() || catalog["drama.template.defaultDramaTitle"]
   ).slice(0, 100);
-  const totalShots = normalizedScenes.reduce(
-    (sum, sc) => sum + sc.shots.length,
-    0,
-  );
-  const totalSec =
-    Math.round(
-      normalizedScenes.reduce(
-        (sum, sc) => sum + sc.shots.reduce((a, sh) => a + sh.durationMs, 0),
-        0,
-      ) / 100,
-    ) / 10;
-  const charCnt = normalizedAssets.filter((a) => a.kind === "character").length;
-  const scCnt = normalizedAssets.filter((a) => a.kind === "scene").length;
-  const prCnt = normalizedAssets.filter((a) => a.kind === "prop").length;
-  const cleanOverview =
-    storyboard.overview?.trim() ||
-    formatCreationTemplate(
-      prCnt > 0
-        ? catalog["drama.template.overviewWithProps"]
-        : catalog["drama.template.overviewNoProps"],
-      {
-        scenes: normalizedScenes.length,
-        shots: totalShots,
-        seconds: totalSec,
-        chars: charCnt,
-        sceneAssets: scCnt,
-        props: prCnt,
-      },
-    );
-
   return {
     title: cleanTitle,
-    overview: cleanOverview,
+    overview:
+      storyboard.overview?.trim() ||
+      buildDramaOverview(normalizedScenes, normalizedAssets, catalog),
     scenes: normalizedScenes,
     style: sanitizeStyleForBackend(storyboard.style),
     ...(normalizedAssets.length > 0 ? { assets: normalizedAssets } : {}),
@@ -2312,18 +2128,6 @@ export async function placeStoryboard(
   });
 }
 
-export async function diffStoryboard(
-  projectId: string,
-  payload: DramaStoryboardDiffRequest,
-  signal?: AbortSignal,
-): Promise<DramaStoryboardDiffResponse> {
-  const paths = dramaStoryboardPaths(projectId);
-  return request<DramaStoryboardDiffResponse>(paths.diff, {
-    ...json("POST", payload),
-    signal,
-  });
-}
-
 const pendingPlaceKey = (projectId: string) =>
   `opendirector.drama.pendingPlace.v1:${projectId}`;
 
@@ -2395,57 +2199,6 @@ export async function queryCommandReceipt(
   }
 }
 
-export async function querySelectionPipelinePlan(
-  projectId: string,
-  itemIds: readonly string[],
-  cachePolicy: "reuse" | "force_from_node" | "force_all" = "reuse",
-  signal?: AbortSignal,
-): Promise<DramaPipelinePlanResult | null> {
-  const uniqueIds = [...new Set(itemIds.filter((id) => isValidUuid(id)))];
-  if (!isValidUuid(projectId) || uniqueIds.length === 0) return null;
-  return request<DramaPipelinePlanResult>(
-    `${creationPath(encodeURIComponent(projectId))}/queries`,
-    {
-      ...json("POST", {
-        type: "pipeline.plan",
-        queryId: crypto.randomUUID(),
-        projectId,
-        scope: { kind: "selection", itemIds: uniqueIds },
-        cachePolicy,
-      }),
-      signal,
-    },
-  );
-}
-
-export async function syncStoryboardTimeline(
-  projectId: string,
-  payload: DramaStoryboardSyncTimelineRequest,
-  signal?: AbortSignal,
-): Promise<DramaStoryboardSyncTimelineResponse> {
-  const paths = dramaStoryboardPaths(projectId);
-  const body: DramaStoryboardSyncTimelineRequest = {
-    ...(isValidUuid(payload.timelineItemId)
-      ? { timelineItemId: payload.timelineItemId }
-      : {}),
-    ...(payload.workflowId?.trim()
-      ? { workflowId: payload.workflowId.trim() }
-      : {}),
-    ...(payload.aspectRatio ? { aspectRatio: payload.aspectRatio } : {}),
-    ...(payload.title?.trim()
-      ? { title: payload.title.trim().slice(0, 255) }
-      : {}),
-    ...(payload.storyboard ? { storyboard: payload.storyboard } : {}),
-    operationId: isValidUuid(payload.operationId)
-      ? payload.operationId
-      : crypto.randomUUID(),
-  };
-  return request<DramaStoryboardSyncTimelineResponse>(paths.syncTimeline, {
-    ...json("POST", body),
-    signal,
-  });
-}
-
 export async function rebreakStoryboardSegment(
   projectId: string,
   payload: DramaRebreakSegmentRequest,
@@ -2467,107 +2220,6 @@ export async function rebreakStoryboardSegment(
       : {}),
   };
   return request<DramaRebreakSegmentResponse>(paths.rebreakSegment, {
-    ...json("POST", body),
-    signal,
-  });
-}
-
-export async function expandStoryboardShots(
-  projectId: string,
-  payload: DramaExpandShotsRequest,
-  signal?: AbortSignal,
-): Promise<DramaExpandShotsResponse> {
-  const paths = dramaStoryboardPaths(projectId);
-  const body: DramaExpandShotsRequest = {
-    ...(payload.workflowId?.trim()
-      ? { workflowId: payload.workflowId.trim() }
-      : {}),
-    ...(payload.shotKeys?.length ? { shotKeys: payload.shotKeys } : {}),
-    ...(payload.segmentId?.trim()
-      ? { segmentId: payload.segmentId.trim() }
-      : {}),
-    ...(payload.storyboard ? { storyboard: payload.storyboard } : {}),
-    ...(payload.prepareOutputNodes !== undefined
-      ? { prepareOutputNodes: Boolean(payload.prepareOutputNodes) }
-      : {}),
-    operationId: isValidUuid(payload.operationId)
-      ? payload.operationId
-      : crypto.randomUUID(),
-  };
-  return request<DramaExpandShotsResponse>(paths.expandShots, {
-    ...json("POST", body),
-    signal,
-  });
-}
-
-export async function bindStoryboardWorkflowModels(
-  projectId: string,
-  payload: DramaBindModelsRequest,
-  signal?: AbortSignal,
-): Promise<DramaBindModelsResponse> {
-  const paths = dramaStoryboardPaths(projectId);
-  const validItemIds = (payload.itemIds ?? []).filter((id) => isValidUuid(id));
-  const body: DramaBindModelsRequest = {
-    ...(payload.workflowId?.trim()
-      ? { workflowId: payload.workflowId.trim() }
-      : {}),
-    ...(validItemIds.length > 0 ? { itemIds: validItemIds } : {}),
-    operationId: isValidUuid(payload.operationId)
-      ? payload.operationId
-      : crypto.randomUUID(),
-  };
-  return request<DramaBindModelsResponse>(paths.bindModels, {
-    ...json("POST", body),
-    signal,
-  });
-}
-
-export async function renderStoryboardFinalCut(
-  projectId: string,
-  payload: import("./dramaTypes.ts").DramaRenderFinalCutRequest = {},
-  signal?: AbortSignal,
-): Promise<import("./dramaTypes.ts").DramaRenderFinalCutResponse> {
-  const paths = dramaStoryboardPaths(projectId);
-  const body: import("./dramaTypes.ts").DramaRenderFinalCutRequest = {
-    ...(isValidUuid(payload.timelineItemId)
-      ? { timelineItemId: payload.timelineItemId }
-      : {}),
-    ...(payload.workflowId?.trim()
-      ? { workflowId: payload.workflowId.trim() }
-      : {}),
-    ...(payload.aspectRatio ? { aspectRatio: payload.aspectRatio } : {}),
-    ...(payload.title?.trim() ? { title: payload.title.trim() } : {}),
-    ...(payload.storyboard ? { storyboard: payload.storyboard } : {}),
-    operationId: isValidUuid(payload.operationId)
-      ? payload.operationId
-      : crypto.randomUUID(),
-  };
-  return request<import("./dramaTypes.ts").DramaRenderFinalCutResponse>(
-    paths.renderCut,
-    {
-      ...json("POST", body),
-      signal,
-    },
-  );
-}
-
-export async function unpackStoryboardClip(
-  projectId: string,
-  payload: DramaUnpackClipRequest,
-  signal?: AbortSignal,
-): Promise<DramaUnpackClipResponse> {
-  const paths = dramaStoryboardPaths(projectId);
-  const body: DramaUnpackClipRequest = {
-    clipItemId: payload.clipItemId.trim(),
-    ...(payload.workflowId?.trim()
-      ? { workflowId: payload.workflowId.trim() }
-      : {}),
-    ...(payload.storyboard ? { storyboard: payload.storyboard } : {}),
-    operationId: isValidUuid(payload.operationId)
-      ? payload.operationId
-      : crypto.randomUUID(),
-  };
-  return request<DramaUnpackClipResponse>(paths.unpackClip, {
     ...json("POST", body),
     signal,
   });

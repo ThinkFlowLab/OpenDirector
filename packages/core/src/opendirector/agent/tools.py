@@ -8,7 +8,6 @@ import json
 import errno
 from hashlib import sha256
 import os
-import re
 import shutil
 import stat
 from pathlib import Path
@@ -398,32 +397,31 @@ def tools() -> list[dict]:
     result.append(tool_schema('timeline_package_export', 'Export an exact saved timeline revision to a new .timeline.zip file in the active execution directory. No editing session or open editor UI is required.', TimelinePackageExportFile.model_json_schema()))
     result.append(tool_schema('timeline_package_import', 'Import a .timeline.zip file from this execution directory. Reuse operationId and archiveFingerprint on retry. Omit replacement fields to create a new editable timeline.', TimelinePackageImportFile.model_json_schema()))
 
-    from opendirector.domain.creation.storyboard import DramaStyleSpec, Storyboard, StoryboardRevision
+    from opendirector.application.creation.creation_storyboard import StoryboardDraftRequest, StoryboardRebreakSegmentRequest
+    from opendirector.domain.creation.storyboard import Storyboard, StoryboardMode, StoryboardRevision
     storyboard_schema = Storyboard.model_json_schema()
     storyboard_defs = storyboard_schema.pop('$defs', {})
+    storyboard_value = {
+        'type': 'object',
+        'description': 'Use the full storyboard object from storyboard_draft or storyboard_rebreak_segment. See storyboard_preview for its fields.',
+    }
+    placement_mode = {**TypeAdapter(StoryboardMode).json_schema(), 'default': 'text_only'}
     revision_schema = StoryboardRevision.model_json_schema()
     revision_defs = revision_schema.pop('$defs', {})
-    style_schema = DramaStyleSpec.model_json_schema()
-    style_defs = style_schema.pop('$defs', {})
 
     result.append(tool_schema(
         'storyboard_draft',
         'Extract a structured short-drama storyboard draft (characters, scenes, props, shots, sources, and dialogue timing warnings) from a registered script asset (TXT/MD/DOCX/XLSX/CSV) or pasted script text.',
-        {
-            'type': 'object',
-            'properties': {
-                'assetId': {'type': 'string', 'format': 'uuid', 'description': 'Registered script or shot-list asset ID.'},
-                'assetIds': {'type': 'array', 'items': {'type': 'string', 'format': 'uuid'}, 'maxItems': 16, 'description': 'Ordered script/shot-list/sound asset IDs.'},
-                'text': {'type': 'string', 'maxLength': 1048576, 'description': 'Raw script text when no asset is registered yet.'},
-                'title': {'type': 'string', 'maxLength': 100, 'description': 'Optional drama title override.'},
-                'style': style_schema,
-                'parseMode': {'type': 'string', 'enum': ['auto', 'llm', 'rule'], 'default': 'auto', 'description': 'Breakdown engine mode: auto prefers a configured language model, llm requires LLM breakdown, rule runs deterministic parsing. Before plan confirmation, use explicit rule mode with registered assets.'},
-                'llmModelConfigId': {'type': 'string', 'format': 'uuid', 'description': 'Optional configured chat/text model UUID for LLM director breakdown.'},
-                'operationId': {'type': 'string', 'format': 'uuid', 'description': 'Optional idempotent operation ID when registering raw text.'},
-            },
-            '$defs': style_defs,
-            'additionalProperties': False,
-        },
+        StoryboardDraftRequest.model_json_schema(),
+    ))
+    rebreak_schema = StoryboardRebreakSegmentRequest.model_json_schema()
+    rebreak_schema.pop('$defs')
+    rebreak_schema['properties']['storyboard'] = storyboard_value
+    rebreak_schema['properties']['parseMode']['default'] = 'rule'
+    result.append(tool_schema(
+        'storyboard_rebreak_segment',
+        'Revise only the selected segment of a storyboard draft. Use rule mode unless a language model call is authorized. No canvas edits or media jobs.',
+        rebreak_schema,
     ))
     result.append(tool_schema(
         'storyboard_preview',
@@ -434,7 +432,7 @@ def tools() -> list[dict]:
                 'storyboard': storyboard_schema,
                 'includeDraft': {'type': 'boolean', 'default': False, 'description': 'Return the complete placement draft with a full preview.'},
                 'shot': {'type': 'integer', 'minimum': 1, 'description': 'Optional 1-based shot index across all scenes to inspect.'},
-                'mode': {'type': 'string', 'enum': ['text_only', 'workbench_workflow', 'progressive_workflow'], 'default': 'text_only', 'description': 'text_only previews text cards; workbench_workflow previews character subjects, first-frame image drafts, and video drafts. progressive_workflow stages anchors and first frames.'},
+                'mode': {**placement_mode, 'description': 'text_only previews text cards; workbench_workflow previews character subjects, first-frame image drafts, and video drafts. progressive_workflow stages anchors and first frames or direct-reference videos.'},
             },
             '$defs': storyboard_defs,
             'required': ['storyboard'],
@@ -443,16 +441,15 @@ def tools() -> list[dict]:
     ))
     result.append(tool_schema(
         'storyboard_place',
-        'Place an explicitly confirmed storyboard version onto the canvas. text_only places grouped editable text cards; workbench_workflow also places character Subject cards and unsubmitted first-frame/video/audio generation drafts with follow_current references. progressive_workflow stages anchors and first frames. No media jobs are submitted.',
+        'Place an explicitly confirmed storyboard version onto the canvas. text_only places grouped editable text cards; workbench_workflow also places character Subject cards and unsubmitted first-frame/video/audio generation drafts with follow_current references. progressive_workflow stages anchors and first frames or direct-reference videos. No media jobs are submitted.',
         {
             'type': 'object',
             'properties': {
                 'confirmedVersion': {'type': 'string', 'format': 'uuid', 'description': 'Exact version UUID returned by storyboard_preview and approved by the user.'},
-                'storyboard': storyboard_schema,
-                'mode': {'type': 'string', 'enum': ['text_only', 'workbench_workflow', 'progressive_workflow'], 'default': 'text_only', 'description': 'Placement mode matching the approved preview.'},
+                'storyboard': storyboard_value,
+                'mode': {**placement_mode, 'description': 'Placement mode matching the approved preview.'},
                 'operationId': {'type': 'string', 'format': 'uuid', 'description': 'Optional stable operation ID for idempotent retries.'},
             },
-            '$defs': storyboard_defs,
             'required': ['confirmedVersion'],
             'additionalProperties': False,
         },
@@ -465,28 +462,11 @@ def tools() -> list[dict]:
             'properties': {
                 'version': {'type': 'string', 'format': 'uuid', 'description': 'Confirmed version UUID of the placed storyboard.'},
                 'changes': revision_schema['properties']['changes'],
-                'storyboard': storyboard_schema,
-                'mode': {'type': 'string', 'enum': ['text_only', 'workbench_workflow', 'progressive_workflow'], 'default': 'text_only', 'description': 'Mode used when the storyboard was placed.'},
+                'storyboard': storyboard_value,
+                'mode': {**placement_mode, 'description': 'Mode used when the storyboard was placed.'},
             },
-            '$defs': {**storyboard_defs, **revision_defs},
+            '$defs': revision_defs,
             'required': ['version', 'changes'],
-            'additionalProperties': False,
-        },
-    ))
-    result.append(tool_schema(
-        'storyboard_sync_timeline',
-        'Create or incrementally update an editable rough-cut TimelineCanvasItem (9:16 -> 1080x1920, 16:9 -> 1920x1080, 24fps) from placed drama storyboard shots, preferring adopted shot videos, falling back to first-frame static images (animatic), placing dialogue audio, and adding bundled-font dialogue subtitle overlays.',
-        {
-            'type': 'object',
-            'properties': {
-                'timelineItemId': {'type': 'string', 'format': 'uuid', 'description': 'Optional existing rough-cut timeline canvas item ID.'},
-                'workflowId': {'type': 'string', 'maxLength': 100, 'description': 'Optional placed drama workflow ID tag.'},
-                'aspectRatio': {'type': 'string', 'enum': ['9:16', '16:9', '1:1', '4:3', '3:4'], 'description': 'Optional output aspect ratio override.'},
-                'title': {'type': 'string', 'maxLength': 255, 'description': 'Optional rough-cut timeline node title.'},
-                'storyboard': storyboard_schema,
-                'operationId': {'type': 'string', 'format': 'uuid', 'description': 'Optional stable operation ID for idempotent retries.'},
-            },
-            '$defs': storyboard_defs,
             'additionalProperties': False,
         },
     ))
@@ -630,7 +610,7 @@ class AgentTools:
         self.availability = getattr(generation, 'availability', None) or ModelAvailability(configs)
         self.assets = CreationAssets(projects) if projects is not None else None
         from opendirector.application.creation.creation_storyboard import CreationStoryboardService
-        self.storyboard = CreationStoryboardService(projects, configs=configs) if projects is not None else None
+        self.storyboard = CreationStoryboardService(projects, configs=configs, availability=self.availability) if projects is not None else None
         self.voices = getattr(generation, 'voices', None) or VoiceLibrary(configs)
         self.decisions = DecisionStore(projects)
         self._write_locks: dict[UUID, asyncio.Lock] = {}
@@ -915,15 +895,17 @@ class AgentTools:
             except PromptOptimizationInputError as err:
                 err._invalid_tool_input = True
                 raise
-        if name in {'storyboard_draft', 'storyboard_preview', 'storyboard_diff', 'storyboard_place', 'storyboard_sync_timeline'}:
-            from opendirector.domain.creation.storyboard import DramaStyleSpec, Storyboard, StoryboardRevision, storyboard_error
+        if name == 'storyboard_rebreak_segment':
+            from opendirector.application.creation.creation_storyboard import StoryboardRebreakSegmentRequest
+            request = _tool_input(StoryboardRebreakSegmentRequest, {'parseMode': 'rule', **arguments})
+            return await asyncio.to_thread(self.storyboard.rebreak_segment, project_id, request)
+        if name in {'storyboard_draft', 'storyboard_preview', 'storyboard_diff', 'storyboard_place'}:
+            from opendirector.domain.creation.storyboard import Storyboard, StoryboardMode, StoryboardRevision, storyboard_error
             if name == 'storyboard_preview':
                 try:
                     plan = Storyboard.model_validate(arguments['storyboard'])
                     shot = TypeAdapter(int | None).validate_python(arguments.get('shot'))
-                    mode = arguments.get('mode', 'text_only')
-                    if mode not in {'text_only', 'workbench_workflow', 'progressive_workflow'}:
-                        raise ValueError('Invalid storyboard mode')
+                    mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
                     include_draft = TypeAdapter(bool).validate_python(arguments.get('includeDraft', False), strict=True)
                 except (KeyError, ValueError, ValidationError) as err:
                     err._invalid_tool_input = True
@@ -942,9 +924,7 @@ class AgentTools:
                     ver = TOOL_UUID.validate_python(arguments['version'])
                     rev = StoryboardRevision.model_validate({'changes': arguments['changes']})
                     plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
-                    mode = arguments.get('mode', 'text_only')
-                    if mode not in {'text_only', 'workbench_workflow', 'progressive_workflow'}:
-                        raise ValueError('Invalid storyboard mode')
+                    mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
                 except (KeyError, ValueError, ValidationError) as err:
                     err._invalid_tool_input = True
                     raise
@@ -952,81 +932,40 @@ class AgentTools:
                     self.storyboard.diff_storyboard, project_id, version=ver, revision=rev, storyboard=plan, mode=mode,
                 )
             if name == 'storyboard_draft':
-                try:
-                    aid = TOOL_UUID.validate_python(arguments['assetId']) if arguments.get('assetId') else None
-                    aids = tuple(TOOL_UUID.validate_python(x) for x in arguments.get('assetIds', ()))
-                    raw_txt = TypeAdapter(str | None).validate_python(arguments.get('text'))
-                    title_val = TypeAdapter(str | None).validate_python(arguments.get('title'))
-                    style_val = DramaStyleSpec.model_validate(arguments['style']) if arguments.get('style') else None
-                    parse_mode_val = arguments.get('parseMode', 'auto')
-                    if parse_mode_val not in {'auto', 'llm', 'rule'}:
-                        raise ValueError('Invalid parseMode')
-                    llm_cfg_id = TOOL_UUID.validate_python(arguments['llmModelConfigId']) if arguments.get('llmModelConfigId') else None
-                    op_id = TOOL_UUID.validate_python(arguments['operationId']) if arguments.get('operationId') else None
-                except (ValueError, ValidationError) as err:
-                    err._invalid_tool_input = True
-                    raise
-                if aid is None and not aids:
-                    cleaned_txt = (raw_txt or '').strip()
-                    if not cleaned_txt:
+                from opendirector.application.creation.creation_storyboard import StoryboardDraftRequest
+                request = _tool_input(StoryboardDraftRequest, arguments)
+                if request.assetId is None and not request.assetIds:
+                    if not (request.text or '').strip():
                         err = storyboard_error('storyboard_script_empty')
                         err._invalid_tool_input = True
                         raise err
                     from opendirector.application.creation.drama_llm_harness import resolve_drama_llm_config
                     resolve_drama_llm_config(
                         self.storyboard.configs,
-                        llm_model_config_id=llm_cfg_id,
-                        parse_mode=parse_mode_val,
+                        llm_model_config_id=request.llmModelConfigId,
+                        parse_mode=request.parseMode,
                         has_custom_completer=self.storyboard._llm_complete is not None,
                     )
-                    from opendirector.domain.creation.storyboard import infer_drama_locale
-                    inferred_loc = infer_drama_locale(title_val, cleaned_txt[:1000])
-                    default_doc_name = 'Short Drama Script' if inferred_loc == 'en-US' else '短剧剧本'
-                    doc_title = (title_val or default_doc_name).strip()[:80] or default_doc_name
-                    safe_filename = re.sub(r'[/\\\x00-\x1f]+', '_', doc_title).strip('. ') or 'script'
-                    if not safe_filename.lower().endswith(('.md', '.txt')):
-                        safe_filename += '.md'
-                    cmd_id = op_id or await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
-                    write_cmd = parse_command({
-                        'commandId': cmd_id,
-                        'projectId': project_id,
-                        'type': 'asset.writeText',
-                        'payload': {'name': safe_filename, 'text': cleaned_txt},
-                    })
-                    write_receipt = await self._journal_project_write(
-                        project_id, turn_id, session, call_id, write_cmd,
+                    cmd_id = request.operationId or await asyncio.to_thread(
+                        self.decisions.command_id_for_write, project_id, turn_id, call_id,
+                    )
+                    command = self.storyboard.script_command(project_id, cmd_id, request.text, request.title)
+                    receipt = await self._journal_project_write(
+                        project_id, turn_id, session, call_id, command,
                         config=config, native_runtime=native_runtime, execution_directory=execution_directory,
                         preferred_image_model=preferred_image_model, runtime_model=runtime_model,
                     )
-                    if isinstance(write_receipt, dict) and write_receipt.get('status') == 'rejected':
-                        issue = (write_receipt.get('issues') or [{}])[0]
-                        raise ProjectError(issue.get('message', 'Script registration rejected'), 409, code=issue.get('code'))
-                    changed_items = write_receipt.get('changed', []) if isinstance(write_receipt, dict) else []
-                    created_id_str = next((c['id'] for c in changed_items if c.get('objectType') == 'asset'), None)
-                    if created_id_str is not None:
-                        created_aid = UUID(str(created_id_str))
-                    else:
-                        snap_now = await asyncio.to_thread(self.projects.snapshot, project_id)
-                        created_aid = snap_now.assets[-1].id
-                    return await asyncio.to_thread(
-                        self.storyboard.draft_from_script,
-                        project_id, asset_id=created_aid, title=title_val, style=style_val,
-                        llm_model_config_id=llm_cfg_id, parse_mode=parse_mode_val,
-                        session=session, source='agent',
-                    )
+                    asset_id = self.storyboard.registered_script_id(CommandReceipt.model_validate(receipt))
+                    request = request.model_copy(update={'assetId': asset_id, 'text': None})
                 return await asyncio.to_thread(
-                    self.storyboard.draft_from_script,
-                    project_id, asset_id=aid, asset_ids=aids, title=title_val, style=style_val,
-                    llm_model_config_id=llm_cfg_id, parse_mode=parse_mode_val,
+                    self.storyboard.draft_from_script, project_id, **request.draft_arguments(),
                     session=session, source='agent',
                 )
             if name == 'storyboard_place':
                 try:
                     confirmed_ver = TOOL_UUID.validate_python(arguments['confirmedVersion'])
                     plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
-                    mode = arguments.get('mode', 'text_only')
-                    if mode not in {'text_only', 'workbench_workflow', 'progressive_workflow'}:
-                        raise ValueError('Invalid storyboard mode')
+                    mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
                     op_id = TOOL_UUID.validate_python(arguments['operationId']) if arguments.get('operationId') else None
                 except (KeyError, ValueError, ValidationError) as err:
                     err._invalid_tool_input = True
@@ -1046,59 +985,6 @@ class AgentTools:
                     meta, confirmed_ver, mode, plan,
                 )
                 return {**receipt_dict, **extra}
-            if name == 'storyboard_sync_timeline':
-                try:
-                    tl_item_id = TOOL_UUID.validate_python(arguments['timelineItemId']) if arguments.get('timelineItemId') else None
-                    wf_id = TypeAdapter(str | None).validate_python(arguments.get('workflowId'))
-                    ratio = arguments.get('aspectRatio')
-                    if ratio is not None and ratio not in {'9:16', '16:9', '1:1', '4:3', '3:4'}:
-                        raise ValueError('Invalid aspectRatio')
-                    tl_title = TypeAdapter(str | None).validate_python(arguments.get('title'))
-                    plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
-                    op_id = TOOL_UUID.validate_python(arguments['operationId']) if arguments.get('operationId') else None
-                except (ValueError, ValidationError) as err:
-                    err._invalid_tool_input = True
-                    raise
-                cmd_id = op_id or await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
-                command_meta = {
-                    'commandId': str(cmd_id),
-                    'type': 'storyboard_sync_timeline',
-                    'payload': {k: v for k, v in arguments.items() if k != 'operationId'},
-                }
-                fingerprint = hashlib.sha256(json.dumps(command_meta, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-                replayed = await asyncio.to_thread(
-                    self.decisions.record_pending_write, project_id, turn_id, call_id, command_meta, fingerprint, session=session,
-                )
-                if replayed is not None:
-                    return replayed.get('result', replayed)
-                async with self._dispatch_write(project_id, turn_id, str(cmd_id), session):
-                    try:
-                        sync_res = await asyncio.to_thread(
-                            self.storyboard.sync_drama_timeline,
-                            project_id,
-                            timeline_item_id=tl_item_id,
-                            workflow_id=wf_id,
-                            aspect_ratio=ratio,
-                            title=tl_title,
-                            storyboard=plan,
-                            session=session,
-                            source='agent',
-                            operation_id=cmd_id,
-                        )
-                    except (ProjectError, ValueError, KeyError, OSError) as failure:
-                        code = failure.code if isinstance(failure, ProjectError) else None
-                        failure._retryable_pre_write = await asyncio.to_thread(
-                            self.decisions.record_pre_write_failure,
-                            project_id, turn_id, call_id, command_meta, fingerprint, str(failure), code,
-                            invalid_input=getattr(failure, '_invalid_tool_input', False),
-                        )
-                        raise
-                    await asyncio.to_thread(
-                        self.decisions.record_accepted_receipt,
-                        project_id, turn_id, call_id, command_meta, fingerprint,
-                        {'status': sync_res.get('status', 'applied'), 'result': sync_res},
-                    )
-                    return sync_res
 
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
                 execution_directory, motion_inspect_session, stop_event, preferred_image_model)

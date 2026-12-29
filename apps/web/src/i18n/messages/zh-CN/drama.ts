@@ -1,36 +1,14 @@
 export const drama = {
   "drama.entry.button": "短剧工作室",
   "drama.entry.rail": "短剧",
-  "drama.entry.badge": "AI 拆镜",
-  "drama.entry.tooltip": "从剧本导入、AI 导演拆镜到落入画布粗剪的极简工作台",
 
   "drama.modal.title": "短剧工作室",
-  "drama.modal.subtitle":
-    "四步完成剧本导入、画幅风格定调、角色场景道具核对与分镜确认，落入画布后可随时微调",
-  "drama.step.1.title": "导入剧本",
-  "drama.step.1.short": "导入剧本",
-  "drama.step.2.title": "风格与画幅",
-  "drama.step.2.short": "风格画幅",
-  "drama.step.3.title": "所需素材清单",
-  "drama.step.3.short": "素材清单",
-  "drama.step.4.title": "自动拆镜与确认",
-  "drama.step.4.short": "拆镜确认",
   "drama.step.aria": "短剧工作室步骤导航",
 
   "drama.nav.back": "上一步",
   "drama.nav.next": "下一步",
-  "drama.nav.extractAssetsNext": "提取素材并继续",
-  "drama.nav.analyzeShotsNext": "生成拆镜预览",
-  "drama.nav.analyzing": "正在拆解剧本…",
-  "drama.status.backendSynced": "已连接后端短剧拆镜服务",
-  "drama.status.localFallback": "本地规则拆镜引擎就绪",
 
-  "drama.import.heading": "导入或粘贴本集剧本",
-  "drama.import.dropTitle": "拖放剧本或分镜表文件到此处，或点击选择本地文件",
-  "drama.import.chooseFile": "选择剧本文件",
   "drama.import.formatsBadge": "支持 .txt / .md / .docx / .xlsx / .csv / .tsv",
-  "drama.import.formatsDetail":
-    "支持纯文本与 Markdown 分场剧本（.txt / .md）、Word 文档（.docx）以及分镜表格（.xlsx / .csv）。旧版二进制 .doc / .xls 格式请先在 Word / Excel / WPS 中另存为 .docx / .xlsx。",
   "drama.import.legacyDocError":
     "暂不支持旧版二进制 Word 文件（{name}）。请先在 Word 或 WPS 中将其「另存为 .docx」后重新导入，或直接复制剧本正文粘贴到下方文本框。",
   "drama.import.legacyXlsError":
@@ -41,17 +19,11 @@ export const drama = {
     "未能从文件（{name}）提取到有效剧本文字，请检查文件内容或直接粘贴正文。",
   "drama.import.uploading": "正在读取并登记剧本文件…",
   "drama.import.attachedFiles": "已关联剧本源文件",
-  "drama.import.localOnlyTag": "本地解析",
   "drama.import.removeFile": "移除源文件 {name}",
   "drama.import.titleLabel": "剧集 / 分镜标题",
-  "drama.import.titlePlaceholder": "例如：第 1 集 · 雨夜候车厅",
-  "drama.import.overviewLabel": "本集剧情梗概（选填）",
-  "drama.import.overviewPlaceholder": "一句话概括本集核心冲突、人物关系或情绪基调…",
   "drama.import.scriptLabel": "剧本正文",
   "drama.import.scriptPlaceholder":
     "粘贴分场剧本、小说段落或台词文本，例如：\n## 场1 夜 内 车站候车厅\n出场：林夏、陈舟\n道具：旧车票\n△ 林夏把最后一张车票推过桌面。\n陈舟（轻声）：那你呢？\n林夏：等下一班天亮的列车。",
-  "drama.import.fillSample": "填入示例剧本",
-  "drama.import.clearScript": "清空正文",
   "drama.import.sampleTitle": "第 1 集 · 末班列车",
   "drama.import.sampleOverview":
     "暴雨夜的旧车站候车厅里，林夏将最后一张车票推给陈舟，揭开三年前失约背后的隐情。",
@@ -62,9 +34,6 @@ export const drama = {
   "drama.import.requiredHint": "请先导入剧本文件或输入剧本正文后再继续。",
 
   "drama.style.ratioHeading": "目标画幅比例",
-  "drama.style.ratioHint":
-    "竖屏短剧默认采用 9:16；画幅将统一写入本集分镜与画面生成草稿。",
-  "drama.style.defaultBadge": "默认",
   "drama.style.ratio.9:16": "9:16 竖屏短剧",
   "drama.style.ratio.9:16.desc": "抖音 / 快手 / Reels 标准手机竖屏",
   "drama.style.ratio.16:9": "16:9 横屏影院",
@@ -76,7 +45,6 @@ export const drama = {
   "drama.style.ratio.4:3": "4:3 复古银幕",
   "drama.style.ratio.4:3.desc": "年代怀旧与经典胶片画幅",
 
-  "drama.style.presetHeading": "视觉风格定调",
   "drama.style.preset.urban-realistic.name": "都市写实",
   "drama.style.preset.urban-realistic.desc":
     "现代都市实拍质感、自然肤质与电影级浅景深",
@@ -107,32 +75,16 @@ export const drama = {
     "自由编写专属视觉圣经、镜头语言与色彩规范",
   "drama.style.preset.custom.prompt": "",
 
-  "drama.style.promptLabel": "全局风格提示词（可微调）",
-  "drama.style.promptPlaceholder":
-    "可在此微调镜头焦段、主色调、年代材质或画面质感要求…",
-  "drama.style.resetPrompt": "恢复预设默认词",
-
-  "drama.style.modelsHeading": "核对生图 / 生视频 / 配音模型",
-  "drama.style.modelsHint":
-    "落入画布的素材卡与分镜草稿将绑定所选服务模型配置；留空时跟随工程当前默认模型。",
   "drama.style.imageModel": "图像生成模型",
   "drama.style.videoModel": "视频生成模型",
   "drama.style.speechModel": "语音配音模型",
   "drama.style.modelAuto": "跟随工程默认模型",
   "drama.style.modelUnconfigured": "尚未配置可用模型",
-  "drama.style.configureModel": "配置模型",
 
-  "drama.assets.heading": "所需素材清单（角色 / 场景 / 道具）",
-  "drama.assets.hint":
-    "核对本集出场的角色、场景与关键道具。可关联画布已有主体（Subject）、上传参考图、指定定妆预设，并为角色绑定默认配音音色。",
-  "drama.assets.reextract": "从剧本补充提取",
   "drama.assets.tab.all": "全部 ({count})",
   "drama.assets.tab.character": "角色 ({count})",
   "drama.assets.tab.scene": "场景 ({count})",
   "drama.assets.tab.prop": "道具 ({count})",
-  "drama.assets.add.character": "新增角色",
-  "drama.assets.add.scene": "新增场景",
-  "drama.assets.add.prop": "新增道具",
   "drama.assets.empty":
     "当前分类下还没有素材条目，可点击右上角新增或从剧本提取。",
   "drama.assets.kind.character": "角色",
@@ -154,10 +106,8 @@ export const drama = {
   "drama.assets.preset.four-view": "四视图定妆（含正脸特写）",
   "drama.assets.preset.none": "单张标准参考图",
   "drama.assets.refImageLabel": "参考图",
-  "drama.assets.uploadRef": "上传参考图",
   "drama.assets.uploadingRef": "正在上传…",
   "drama.assets.clearRef": "移除",
-  "drama.assets.refAttached": "已关联参考图",
   "drama.assets.projectImages": "或选工程已有图片",
   "drama.assets.voiceLabel": "角色默认配音音色",
   "drama.assets.voiceNone": "未指定（跟随配音模型默认）",
@@ -169,27 +119,14 @@ export const drama = {
   "drama.assets.voiceGroupOpenAI": "通用标准音色",
   "drama.assets.remove": "删除素材 {name}",
 
-  "drama.shots.heading": "自动拆镜预览与确认闸门",
-  "drama.shots.summary": "共 {scenes} 场 · {shots} 镜 · 预计总时长 {seconds} 秒",
-  "drama.shots.reanalyze": "重新按剧本拆镜",
-  "drama.shots.addScene": "新增场次",
   "drama.shots.addShot": "添加镜头",
   "drama.shots.deleteShot": "删除镜头 {number}",
   "drama.shots.deleteScene": "删除场次",
   "drama.shots.sceneTitlePlaceholder": "场次标题，如：场1 夜 内 车站候车厅",
   "drama.shots.sceneDefaultTitle": "第 {index} 场",
-  "drama.shots.conflictBanner":
-    "发现 {count} 个镜头的台词预计朗读时长超过当前镜长（按 3.5 中文字/秒、2.5 英文词/秒估算）",
-  "drama.shots.extendAllButton": "一键顺延至建议镜长",
   "drama.shots.extendOneButton": "顺延至 {seconds}s",
-  "drama.shots.noConflictBadge": "全部镜头台词时长与镜长匹配",
-  "drama.shots.conflictTag":
-    "台词超时：预计 {estimated}s > 当前 {current}s（建议 {suggested}s）",
-  "drama.shots.speechEstimateTag": "预计朗读 {estimated}s",
   "drama.shots.col.number": "镜号 / 镜长",
-  "drama.shots.col.prompts": "画面与运镜提示词",
   "drama.shots.col.dialogue": "说话人 / 台词 / 音效",
-  "drama.shots.col.assets": "关联角色 / 场景 / 道具",
   "drama.shots.durationUnit": "秒",
   "drama.shots.visualLabel": "画面",
   "drama.shots.motionLabel": "运镜",
@@ -203,75 +140,13 @@ export const drama = {
     "当前暂无分镜条目。可点击上方「重新按剧本拆镜」或手动新增场次与镜头。",
 
   "drama.gate.modeLabel": "落画布模式",
-  "drama.gate.mode.progressive_workflow": "精简渐进落图（推荐 · 按需生长视频节点）",
-  "drama.gate.mode.progressive_workflow.desc":
-    "仅放置已登记 L2 锚点与每镜 1 张首帧草稿卡（携带 @ID@vN 与编译提示词），在导演栏生成视频时按需生长下游节点，杜绝满屏节点爆炸",
+  "drama.gate.mode.progressive_workflow": "精简草稿",
   "drama.gate.mode.workbench_workflow": "短剧工作台完整连线草稿",
-  "drama.gate.mode.workbench_workflow.desc":
-    "创建角色/场景/道具卡片、分镜生成草稿与参考连线，方便核对后按需发起生成",
   "drama.gate.mode.text_only": "仅文字分镜节点",
-  "drama.gate.mode.text_only.desc":
-    "仅在画布放置结构化文字分镜卡，适合先审阅剧本或交由助手继续细化",
-  "drama.gate.syncTimeline": "同步创建粗剪时间线草稿",
-  "drama.gate.plannedSummary":
-    "落画布预览：将创建 {subjects} 个角色主体、{images} 张设定/首帧草稿、{videos} 个视频草稿、{audios} 个配音草稿 · 自动提交计费任务 {jobs}",
-  "drama.gate.plannedTextOnly":
-    "落画布预览：将放置 {scenes} 个场次分组、{shots} 张文字分镜卡 · 自动提交计费任务 0",
   "drama.gate.previewExpiredNotice":
-    "画布状态在预览后发生了变化，已自动刷新最新落画布预览版本，请确认后再次点击「确认落入画布」。",
-  "drama.gate.noBillingNotice":
-    "确认落入画布仅创建可编辑的节点与参考连线草稿，不会自动提交任何生图、生视频或配音计费任务。",
-  "drama.gate.confirmPlace": "确认落入画布",
+    "画布状态在预览后发生了变化，已自动刷新最新落画布预览版本，请确认后再次点击「仅放入草稿」。",
   "drama.gate.placing": "正在落入画布…",
   "drama.gate.placedToast": "已将《{title}》（共 {shots} 镜）落入画布草稿",
-
-  "drama.director.aria": "短剧粗剪导演栏",
-  "drama.director.title": "短剧粗剪导演栏",
-  "drama.director.collapse": "收起导演栏",
-  "drama.director.expand": "展开短剧导演栏",
-  "drama.director.workflowSelect": "切换短剧工作流",
-  "drama.director.summary": "{shots} 镜 · {ratio}",
-  "drama.director.gateHint": "四阶段显式确认：仅在点击按钮时运行，未改节点自动复用缓存",
-
-  "drama.director.stage1.title": "1 · 角色/场景定妆锚点",
-  "drama.director.stage1.stats": "已就绪 {ready}/{total} · 待生成 {pending}",
-  "drama.director.stage1.focus": "聚焦锚点 ({count})",
-  "drama.director.stage1.run": "生成待出锚点 ({count})",
-  "drama.director.stage1.allReady": "锚点已就绪",
-
-  "drama.director.stage2.title": "2 · 首帧故事板与预演",
-  "drama.director.stage2.stats": "首帧就绪 {ready}/{total} · 待生成 {pending}",
-  "drama.director.stage2.runFrames": "生成待出首帧 ({count})",
-  "drama.director.stage2.syncAnimatic": "合成静态故事板",
-  "drama.director.stage2.syncing": "正在合成…",
-
-  "drama.director.stage3.title": "3 · 分镜视频与角色配音",
-  "drama.director.stage3.stats":
-    "视频 {videoReady}/{videoTotal} · 配音 {audioReady}/{audioTotal}",
-  "drama.director.stage3.runSelected": "仅生成选中镜头 ({count})",
-  "drama.director.stage3.runAll": "生成全部待出视频/配音 ({count})",
-  "drama.director.stage3.pipelineRunning":
-    "流水线运行中：{done}/{total}（缓存复用 {cached}）",
-  "drama.director.stage3.pipelinePaused": "流水线已暂停：{done}/{total}",
-  "drama.director.stage3.pipelineFailed":
-    "流水线有 {failed} 项失败（已完成 {done}/{total}）",
-  "drama.director.stage3.pause": "暂停",
-  "drama.director.stage3.resume": "继续",
-  "drama.director.stage3.retry": "重试失败项",
-  "drama.director.stage3.cancel": "取消",
-  "drama.director.stage3.details": "查看详情",
-
-  "drama.director.stage4.title": "4 · 单镜局部重跑与粗剪样片",
-  "drama.director.stage4.stats":
-    "待局部更新 {modified} 项 · 当前选中 {selected} 镜",
-  "drama.director.stage4.rerunPartial": "局部重跑待更新节点 ({count})",
-  "drama.director.stage4.refreshTimeline": "刷新粗剪时间线",
-  "drama.director.stage4.openTimeline": "打开粗剪时间线",
-  "drama.director.syncToast":
-    "粗剪时间线已更新：{visual} 段画面（视频 {video} / 静态首帧 {animatic}）、{audio} 段配音、{subtitles} 条字幕（共 {seconds}s）",
-  "drama.director.syncNoopToast": "粗剪时间线已是最新状态（共 {seconds}s）",
-  "drama.director.saveFailedNotice":
-    "画布未保存更改提交失败，已中止运行并保留当前输入，请先解决保存冲突。",
 
   "drama.import.partialFailure":
     "部分文件未能导入：{details}（其余有效文件已保留）",
@@ -283,24 +158,8 @@ export const drama = {
   "drama.assets.voiceOverrideBadge":
     "当前工作流独立配音覆盖（不修改原共享角色默认音色）",
 
-  "drama.shots.keepOverflowConsent":
-    "我已知晓部分镜头台词预计朗读时长超过当前镜长，仍保留当前镜长继续落画布",
-
-  "drama.gate.previewLoading": "正在校验最新分镜预览版本…",
-  "drama.gate.previewRequired": "请等待最新分镜预览校验完成后再确认落画布",
-  "drama.gate.resolvedSummary":
-    "生图：{image}（有效画幅 {imageRatio}） · 视频：{video} · 配音：{speech}",
-  "drama.gate.modelStatus.unconfigured": "未配置（仅落草稿）",
-  "drama.gate.modelStatus.disabled": "不生成配音",
-  "drama.gate.modelStatus.missing": "配置缺失",
-  "drama.gate.truncatedRefsNotice":
-    "当前生图模型单镜参考上限为 {max} 张，共有 {shots} 个镜头已按角色优先顺序自动裁剪多余参考。",
   "drama.gate.placeUncertainNotice":
-    "前一次落画布响应中断，已保留原操作 ID。点击「确认落入画布」将自动核对回执并安全重放，不会重复创建节点。",
-  "drama.gate.placeSyncFailedToast":
-    "分镜已落入画布，但初始粗剪时间线同步未完成（{error}），可稍后在粗剪导演栏点击同步。",
-  "drama.gate.offlineConfirmLabel":
-    "后端拆镜服务当前离线，确认改用本地离线草稿模式落入画布",
+    "前一次落画布响应中断，已保留原操作 ID。点击「仅放入草稿」将自动核对回执并安全重放，不会重复创建节点。",
 
   "drama.template.defaultDramaTitle": "短剧分镜",
   "drama.template.defaultSceneTitle": "第 {index} 场",
@@ -312,7 +171,6 @@ export const drama = {
   "drama.template.sceneConsistency": "{name}，环境空间布局、色调与光影连戏一致。",
   "drama.template.propConsistency": "{name}，外观材质与细节跨镜头一致。",
   "drama.template.visualPrefix": "画面：{value}",
-  "drama.template.motionPrefix": "运镜：{value}",
   "drama.template.dialoguePrefix": "对白：{value}",
   "drama.template.soundPrefix": "音效：{value}",
   "drama.template.speakerSep": "：",
@@ -321,25 +179,13 @@ export const drama = {
   "drama.llm.modeAi": "AI 导演智能拆镜",
   "drama.llm.modeRule": "规则快速拆镜",
   "drama.llm.modelSelectAria": "选择拆镜语言模型",
-  "drama.llm.modelAuto": "自动选择可用语言模型",
-  "drama.llm.noModelHint":
-    "当前尚未配置可用的语言模型，已自动切换为规则快速拆镜；配置对话模型后可启用 AI 导演级切镜与连戏校验。",
   "drama.llm.configureBtn": "配置语言模型",
-  "drama.llm.harnessDesc":
-    "三段式导演解析：原文定位锚定 → 景别调度与首帧/动态分离 → 连戏闭合与对白时长校验",
-  "drama.llm.ruleDesc":
-    "按场次标题、对白行与分镜表列头做本地确定性快速拆解（零模型调用）",
-  "drama.llm.analyzingProgress":
-    "AI 导演（{model}）正在锚定原文段落、编排景别调度并执行 5 项连戏与溯源校验…",
-  "drama.llm.analyzingRuleProgress": "正在按剧本结构执行确定性快速拆镜…",
-  "drama.llm.cancelBreakdown": "取消拆镜",
   "drama.llm.badgeVerified":
     "AI 导演精拆 · {model} · 连戏与溯源校验通过",
   "drama.llm.badgeRepaired":
     "AI 导演精拆 · {model} · 自修复 {count} 轮并校验通过",
   "drama.llm.badgeRuleFallback": "已回退规则拆镜（{model} 不可用）",
   "drama.llm.badgeRule": "规则快速拆镜",
-  "drama.assets.voicePromptHint": "导演建议声线：{profile}",
 
   "drama.step3.1": "导入剧本",
   "drama.step3.2": "角色与场景",
@@ -353,19 +199,12 @@ export const drama = {
   "drama.step1.ratioShort.1:1": "1:1",
   "drama.step1.ratioShort.3:4": "3:4",
   "drama.step1.ratioShort.4:3": "4:3",
-  "drama.step1.styleLabel": "画风",
   "drama.step1.advancedToggle": "高级设置",
-  "drama.step1.startAiCta": "开始 AI 拆镜",
-  "drama.step1.startRuleCta": "开始快速拆镜",
-  "drama.step1.engineReadyAi": "AI 导演精拆 · {model}",
+  "drama.step1.breakdown": "开始拆镜",
+  "drama.step1.engineReadyAi": "文本模型 · {model} · 可能产生费用",
   "drama.step1.engineReadyRule": "规则快速拆镜",
 
-  "drama.vfx.recTag": "AI 导演实时流式拆镜",
   "drama.vfx.doneTag": "拆镜校验完成",
-  "drama.vfx.hudMeta": "画幅 {ratio} · 实时流式解析 · 连戏溯源校验",
-  "drama.vfx.reelTitle": "分镜胶片实时生成流",
-  "drama.vfx.reelCount": "已生成 {count} 镜",
-  "drama.vfx.frameSlot": "镜 {num}",
   "drama.vfx.stage1": "锁定场次与台词锚点",
   "drama.vfx.stage2": "提炼角色场景连戏设定",
   "drama.vfx.stage3": "编排景别机位与首帧/运镜",
@@ -379,73 +218,26 @@ export const drama = {
     "连戏与溯源校验中：已闭合 {assets} 项设定 · 映射 {locators} 处原文定位符",
   "drama.vfx.repairingStatus":
     "检测到 {count} 处引用或台词覆盖偏差，正在执行单轮自动修复…",
-  "drama.vfx.extractedAssetsLabel": "已识别设定",
-  "drama.vfx.reelWaitingCast":
-    "正在从剧本流中提炼出场角色、场景与道具锚点，随后逐镜生成分镜卡…",
-  "drama.vfx.reelStreamingNext": "正在从大模型流接收下一镜构图与台词…",
-  "drama.vfx.scriptPaneTitle": "原文段落推进游标",
-  "drama.vfx.scriptSegmentProgress": "第 {covered} / {total} 段",
 
   "drama.card.settingsToggle": "设置",
   "drama.card.voiceShort": "声线：{profile}",
 
   "drama.shotlist.editBtn": "编辑",
   "drama.shotlist.doneBtn": "收起",
-  "drama.shotlist.fixAllOverflow": "一键修正超时 ({count})",
-  "drama.shotlist.visualTag": "画面",
-  "drama.shotlist.motionInline": "运镜：{motion}",
-  "drama.shotlist.dialogueTag": "台词",
   "drama.shotlist.emptyVisual": "点击右侧「编辑」补充画面与运镜描述",
   "drama.shotlist.footerStats":
     "{scenes} 场 {shots} 镜 · 约 {seconds}s · 仅建画布草稿（不自动扣费）",
   "drama.shotlist.optionsToggle": "选项",
-  "drama.shotlist.placeCta": "放入画布",
   "drama.shotlist.placeDraftOnlyCta": "仅放入草稿",
-  "drama.shotlist.placeAndGenerateCta": "放入画布并生成定妆",
-  "drama.shotlist.placeAndGenerateNeedModelHint":
-    "请先在模型设置中配置生图模型后即可一键生成定妆",
-
-  "drama.bar.step1": "① 定妆 {ready}/{total}",
-  "drama.bar.step2": "② 首帧 {ready}/{total}",
-  "drama.bar.step2Video": "② 视频 {ready}/{total}",
-  "drama.bar.step3": "③ 视频 {ready}/{total}",
-  "drama.bar.runStep1": "① 定妆 {ready}/{total}",
-  "drama.bar.runStep2": "② 首帧 {ready}/{total}",
-  "drama.bar.runStep2Video": "② 视频 {ready}/{total}",
-  "drama.bar.runStep3": "③ 视频 {ready}/{total}",
-  "drama.bar.doneStep1": "✓ 定妆 {ready}/{total}",
-  "drama.bar.doneStep2": "✓ 首帧 {ready}/{total}",
-  "drama.bar.doneStep3": "✓ 视频 {ready}/{total}",
-  "drama.bar.runningStage": "生成中 {done}/{total}…",
-  "drama.bar.startingStage": "提交生成中…",
-  "drama.bar.missingImageModelNotice":
-    "当前尚未配置可用的生图模型，请先在模型设置中配置生图模型后再开始生成。",
-  "drama.bar.missingVideoModelNotice":
-    "当前尚未配置可用的视频模型，请先在模型设置中配置视频模型后再开始生成。",
-  "drama.bar.selectedPill": "仅选中镜 ({count})",
-  "drama.bar.rerunPill": "重跑修改 ({count})",
-  "drama.bar.openRoughCut": "打开粗剪",
-  "drama.bar.buildRoughCut": "合成粗剪",
-  "drama.bar.moreAria": "更多短剧操作",
-  "drama.bar.stalePill": "设定更新 · 波及 {count} 镜",
-  "drama.bar.expandingShots": "正在按需生成下游视频草稿…",
 
   "drama.l1.title": "L1 项目宪法（≤300 字）",
   "drama.l1.charCount": "{count} / 300 字",
   "drama.l1.toggle": "L1 项目宪法",
 
-  "drama.l2.anchorLabel": "永久外观锚点（Anchor）",
   "drama.l2.baseOutfitLabel": "常态造型（Base Outfit）",
   "drama.l2.spatialLabel": "固定空间拓扑（门 / 窗 / 动线方位）",
-  "drama.l2.forbiddenLabel": "防串戏禁区",
-  "drama.l2.statesBadge": "状态查表 ({count})",
   "drama.l2.revBadge": "v{rev}",
 
-  "drama.table.episodeBar":
-    "预计时长 {timecode} · 镜头数 {shots} · {scenes} 场 · 修改镜长后，后续时码和全集时长将自动更新",
-  "drama.table.frozenBadge": "编号已冻结（新增使用 a/b 补丁号）",
-  "drama.table.tenColBadge": "10 列导演分镜表无损直通",
-  "drama.table.allScenesTab": "全部场次 ({count})",
   "drama.table.col.shot": "镜号",
   "drama.table.col.start": "起始时码",
   "drama.table.col.dur": "镜长(秒)",
@@ -463,8 +255,6 @@ export const drama = {
   "drama.table.delivery.off_screen": "画外音",
   "drama.table.delivery.voiceover": "旁白",
   "drama.table.continuationTag": "续",
-  "drama.table.continuityLabel": "上镜衔接",
-  "drama.table.lightingLabel": "独立光线",
   "drama.table.overlayPlaceholder": "画面花字或时空标版（选填）…",
   "drama.table.continueOverlayToggle": "延续上镜字幕",
 
@@ -475,29 +265,18 @@ export const drama = {
   "drama.l3.rebreakConfirm": "执行局部重拆",
   "drama.l3.rebreakToast": "已局部重拆片段 {segmentId}（其余片段零重算，后续时码已自动级联）",
 
-  "drama.l5.titlePass": "L5 三链校验通过（0 阻断 · {warnings} 项提醒）",
-  "drama.l5.titleBlock":
-    "L5 三链卡口拦截：{blockers} 项阻断需确认 · {warnings} 项导演提醒",
   "drama.l5.chain.chain1_narrative": "链 1 · 剧情→分镜",
   "drama.l5.chain.chain2_asset": "链 2 · 资产引用",
   "drama.l5.chain.chain3_timing": "链 3 · 时长节拍",
-  "drama.l5.fastCutSummary":
-    "{fastCuts} 个 <4s 快切镜（含 {twoSec} 个 2s 镜）将按 ≥4s 模型合法档位生成并在粗剪精准裁切",
   "drama.l5.registerAssetBtn": "补建 L2 角色卡「{name}」并绑定 ({count} 镜)",
   "drama.l5.registeredToast": "已在 L2 登记「{name}」并绑定至 {count} 个镜头",
   "drama.l5.applyDurationBtn": "采用建议 {seconds}s",
-  "drama.l5.blockerGateHint": "请先在上方 L5 卡口清单处理未建卡阻断项后再落入画布",
+  "drama.l5.blockerGateHint": "请先处理质检清单中的阻断项，再将草稿放入画布。",
 
   "drama.blast.banner":
     "@ID@vN 版本波及提示：{assets} 设定已升级，共 {count} 个镜头引用旧版快照（不自动提交扣费重跑）",
 
   "drama.vfx.l3Progress": "L4 按段精拆 {done} / {total} 段",
-  "drama.vfx.tokRate": "{rate} tok/s",
-  "drama.vfx.tokStandby": "光学待命",
-  "drama.vfx.developingBadge": "暗房显影中",
-  "drama.vfx.developingAssetBadge": "L2 设定铸卡中",
-  "drama.vfx.developingL3Badge": "L3 节拍切分中",
-  "drama.vfx.l3StripLabel": "L3 情绪节拍轨道",
   "drama.vfx.refFallback.character": "角色 {num}",
   "drama.vfx.refFallback.scene": "场景 {num}",
   "drama.vfx.refFallback.prop": "道具 {num}",
@@ -578,61 +357,21 @@ export const drama = {
   "drama.verify.adoptTrimBtn": "采纳此精简建议",
   "drama.verify.adoptedTrimToast":
     "已按确认采纳精简建议（涉及镜 {shots}，预计缩减 {seconds}s）",
-  "drama.verify.adjustTargetLabel": "调整单集目标时长",
   "drama.verify.adjustedTargetToast": "已将单集目标时长更新为 {seconds}s",
   "drama.verify.boundaryTitle": "人机核验边界 · 我检文字层，你检画面层",
   "drama.verify.boundaryBody":
     "系统负责核验文字、结构、资产引用、邻镜衔接与时长节拍；生成画面的视觉质量（如人物脸崩、手指畸变、动作穿模）无法由文字层检测，需创作者在出图/出片后审看。发现画面问题后，可直接点击定位到对应片段/单镜，在画布局部重跑而不波及其他镜头。",
-  "drama.bar.boundaryPill": "文字层已核 · 出图后请审画面",
   "drama.bar.readbackFailToast":
     "持久化回读核验发现 {count} 处差异：{summary}",
   "drama.verify.localDraftReadbackPass":
     "本地草稿回读核验通过：共 {scenes} 场、{shots} 镜、{assets} 项设定。",
-  "drama.verify.localPlaceEmpty":
-    "落图回读核验：预期至少创建 {expected} 个画布节点，实际回读为 0。",
-  "drama.verify.localPlaceDanglingEdge":
-    "落图回读核验：引用连线 {edgeId} 指向了不存在的画布节点。",
-  "drama.verify.localPlacePass":
-    "画布落图回读核验通过：已确认 {nodes} 个节点与 {edges} 条引用连线一致。",
-  "drama.verify.localPlaceFail":
-    "画布落图回读核验发现 {count} 处不一致。",
 
-  "drama.step1.directFilmCta": "直出成片",
-  "drama.step1.directFilmRunning": "正在落图并启动出片…",
-  "drama.step1.directFilmMissingModelsNotice":
-    "分镜节点图已放入画布；请先在设置中配置可用的生图与视频模型，再点击顶部「直出成片」开始自动生成。",
-  "drama.timing.autoOptimizedToast":
-    "已按台词自然语速自动优化各镜时长（共 {timecode}）",
-  "drama.shotlist.placeAndDirectFilmCta": "放入画布并直出成片",
-  "drama.bar.directFilmCta": "▶ 直出成片",
-  "drama.bar.autopilotRunningStatus": "画布自动生成中 · {done}/{total} 节点",
-  "drama.bar.renderingCutStatus": "正在合成成片 MP4…",
-  "drama.bar.pauseCta": "暂停",
-  "drama.bar.pausedStatus": "已暂停",
-  "drama.bar.pausedQuotaStatus": "已暂停 · 额度不足",
-  "drama.bar.circuitBreakerPausedNotice": "检测到不可恢复异常（{reason}），已自动熔断暂停后续排队任务。",
-  "drama.bar.resumeBreakpointCta": "▶ 断点续跑",
   "drama.defaultTitle": "短剧分镜",
-  "drama.bar.focusBatchTitle": "聚焦《{title}》分镜节点群",
-  "drama.bar.wave3Idle": "③ 成片",
-  "drama.bar.wave3Pending": "③ 合成成片",
-  "drama.bar.wave3Rendering": "③ 合成中…",
-  "drama.bar.wave4Idle": "④ 成片",
-  "drama.bar.wave4Pending": "④ 合成成片",
-  "drama.bar.wave4Rendering": "④ 合成中…",
-  "drama.bar.wave4Ready": "✓ 更新成片",
-  "drama.bar.updateFinalCut": "更新成片",
-  "drama.bar.locateFinalCut": "定位成片",
-  "drama.bar.finalCutReadyToast": "成片已合成并放入画布（{seconds}s）",
-  "drama.bar.packedClipPill": "含 {count} 子镜",
-  "drama.bar.unpackClipCta": "拆分为单镜",
-  "drama.bar.unpackingClipStatus": "拆分中…",
-  "drama.bar.unpackedClipToast": "已将多镜片段拆分为 {count} 个独立单镜节点",
   "drama.step3.clipPlanBadge": "打包为 {clips} 段视频（{shots} 个子镜）",
   "drama.step3.clipReferences": "本段参考图 · {names}",
   "drama.step3.droppedReferences": "超出参考图上限 · {names}",
   "drama.step3.missingAnchorsNotice":
-    "定妆对账提醒：{count} 项被引用资产尚未绑定参考图（{names}），将在波次 ① 自动生成定妆卡",
+    "定妆对账提醒：{count} 项被引用资产尚未绑定参考图（{names}）",
   "drama.l5.pass.pass1_information": "第1轮·信息准确",
   "drama.l5.pass.pass2_rhythm": "第2轮·节奏张力",
   "drama.l5.pass.pass3_immersion": "第3轮·代入感",

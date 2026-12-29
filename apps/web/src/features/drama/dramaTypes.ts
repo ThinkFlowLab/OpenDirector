@@ -256,6 +256,7 @@ export interface DramaShot {
   characterKeys?: string[];
   sceneKey?: string | null;
   propKeys?: string[];
+  excludedPropKeys?: string[];
   visualPrompt?: string | null;
   motionPrompt?: string | null;
   speakerKey?: string | null;
@@ -364,7 +365,8 @@ export interface DramaUserChangedModelFields {
 export interface DramaLocalWorkingDraft {
   storyboard: DramaStoryboard;
   scriptText?: string;
-  manualScriptText?: string;
+  scriptEditedSinceUpload?: boolean;
+  analyzedScriptSig?: string | null;
   attachments?: DramaScriptAttachment[];
   sourceAssetIds?: string[];
   breakdownMeta?: DramaBreakdownMeta | null;
@@ -383,28 +385,6 @@ export interface DramaPendingPlaceOperation {
   mode: DramaPlaceMode;
   storyboardKey: string;
   status: "submitting" | "uncertain";
-}
-
-export interface DramaPipelinePlanStep {
-  itemId: string;
-  kind: "generation" | "assembly";
-  upstreamItemIds: string[];
-  cached: boolean;
-}
-
-export interface DramaPipelinePlanIssue {
-  code: string;
-  message: string;
-  itemId?: string | null;
-}
-
-export interface DramaPipelinePlanResult {
-  projectId: string;
-  cachePolicy: string;
-  steps: DramaPipelinePlanStep[];
-  topologicalOrder: string[];
-  issues: DramaPipelinePlanIssue[];
-  plannedNewJobs: number;
 }
 
 export interface DramaStoryboardDraftRequest {
@@ -748,78 +728,6 @@ export interface DramaStoryboardPlaceResponse {
   readbackVerification?: DramaArtifactReadbackReport | null;
 }
 
-export interface DramaShotChange {
-  itemId: string;
-  text: string;
-  resolvedRevision?: number | null;
-}
-
-export interface DramaStoryboardDiffRequest {
-  version: string;
-  changes: DramaShotChange[];
-  draft?: unknown;
-  storyboard?: DramaStoryboard | null;
-  mode?: DramaPlaceMode;
-}
-
-export interface DramaStoryboardDiffResponse {
-  projectId: string;
-  eventCursor: number;
-  changes: Array<{
-    itemId: string;
-    title: string;
-    base: string;
-    proposed: string;
-    current?: string;
-    status: "review" | "conflict" | "locked" | "unavailable";
-    currentRevision?: number;
-    expectedVersion?: string;
-  }>;
-}
-
-export interface DramaStoryboardSyncTimelineRequest {
-  timelineItemId?: string | null;
-  workflowId?: string | null;
-  aspectRatio?: DramaAspectRatio | null;
-  title?: string | null;
-  storyboard?: DramaStoryboard | null;
-  operationId?: string | null;
-}
-
-export interface DramaTimelineSyncedShot {
-  shotKey: string;
-  shotNumber: string;
-  visualSource: "video" | "image" | "missing";
-  visualClipId: string | null;
-  audioClipId: string | null;
-  overlayId: string | null;
-  startSeconds: number;
-  durationSeconds: number;
-}
-
-export interface DramaStoryboardSyncTimelineResponse {
-  status: "applied" | "accepted" | "noop";
-  projectId: string;
-  eventCursor: number;
-  timelineItemId: string;
-  timelineEditorId: string;
-  timelineRevision: number;
-  aspectRatio: DramaAspectRatio;
-  width: number;
-  height: number;
-  fps: number;
-  durationSeconds: number;
-  visualClipCount: number;
-  videoClipCount: number;
-  animaticImageClipCount: number;
-  audioClipCount: number;
-  subtitleOverlayCount: number;
-  screenOverlayCount?: number;
-  shots: DramaTimelineSyncedShot[];
-  readbackVerification?: DramaArtifactReadbackReport | null;
-  receipt?: unknown;
-}
-
 export interface DramaRebreakSegmentRequest {
   storyboard: DramaStoryboard;
   segmentId: string;
@@ -840,97 +748,4 @@ export interface DramaRebreakSegmentResponse {
   readbackVerification?: DramaArtifactReadbackReport | null;
   blastRadius: DramaStoryboardBlastRadius;
   breakdownMeta: DramaBreakdownMeta;
-}
-
-export interface DramaExpandShotsRequest {
-  workflowId?: string | null;
-  shotKeys?: string[];
-  segmentId?: string | null;
-  storyboard?: DramaStoryboard | null;
-  prepareOutputNodes?: boolean;
-  operationId?: string | null;
-}
-
-export interface DramaExpandShotsResponse {
-  status: "applied" | "accepted" | "noop";
-  projectId: string;
-  workflowId: string;
-  eventCursor: number;
-  createdVideoCount?: number;
-  createdAudioCount?: number;
-  createdVideoItemIds: string[];
-  createdAudioItemIds: string[];
-  targetItemIds: string[];
-  allGenerationItemIds?: string[];
-  timelineItemId?: string | null;
-  finalCutItemId?: string | null;
-}
-
-export interface DramaBindModelsRequest {
-  workflowId?: string | null;
-  itemIds?: string[];
-  operationId?: string | null;
-}
-
-export interface DramaBindModelsResponse {
-  status: "applied" | "accepted" | "noop";
-  projectId: string;
-  workflowId: string;
-  eventCursor: number;
-  updatedSpecCount: number;
-  updatedSpecIds: string[];
-  missingModelKinds: Array<"image" | "video">;
-  receipt?: unknown;
-}
-
-export interface DramaRenderFinalCutRequest {
-  timelineItemId?: string | null;
-  workflowId?: string | null;
-  aspectRatio?: DramaAspectRatio | null;
-  title?: string | null;
-  storyboard?: DramaStoryboard | null;
-  operationId?: string | null;
-}
-
-export interface DramaRenderFinalCutResponse {
-  status: "applied" | "accepted" | "noop";
-  projectId: string;
-  workflowId?: string | null;
-  eventCursor: number;
-  timelineItemId: string;
-  timelineEditorId: string;
-  finalCutItemId: string;
-  finalCutAssetId: string;
-  title: string;
-  aspectRatio: DramaAspectRatio;
-  width: number;
-  height: number;
-  fps: number;
-  durationSeconds: number;
-  visualClipCount: number;
-  videoClipCount: number;
-  animaticImageClipCount: number;
-  audioClipCount: number;
-  subtitleBurnedCount: number;
-  readbackVerification?: DramaArtifactReadbackReport | null;
-  receipt?: unknown;
-}
-
-export interface DramaUnpackClipRequest {
-  clipItemId: string;
-  workflowId?: string | null;
-  storyboard?: DramaStoryboard | null;
-  operationId?: string | null;
-}
-
-export interface DramaUnpackClipResponse {
-  status: "applied" | "accepted" | "noop";
-  projectId: string;
-  workflowId: string;
-  sourceClipItemId: string;
-  eventCursor: number;
-  unpackedCount: number;
-  createdItemIds: string[];
-  createdShotKeys: string[];
-  receipt?: unknown;
 }

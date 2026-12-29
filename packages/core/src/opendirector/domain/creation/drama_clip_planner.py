@@ -31,7 +31,6 @@ from .drama_script import (
     collect_shot_referenced_asset_keys,
     dominant_subject_key,
     effective_shot_key,
-    fit_silent_reaction,
     framing_scale_rank,
     infer_shot_tension_intensity,
     is_reaction_lead_in,
@@ -380,6 +379,7 @@ def plan_capability_clips(
     segments_by_id: dict[str, L3Segment] = {seg.id: seg for seg in plan.l3Segments}
     anchor_pool = set(available_anchor_keys) if available_anchor_keys is not None else set(assets_by_key.keys())
     unpacked_norm = {k.strip() for k in unpacked_shot_keys if k and k.strip()}
+    number_counts = Counter(sh.number for scene in plan.scenes for sh in scene.shots)
 
     effective_max_subshots = (
         1 if capabilities.maxDurationMs <= SINGLE_SHOT_MAX_MS else max(1, min(5, max_subshots_per_clip))
@@ -478,14 +478,11 @@ def plan_capability_clips(
         group_sizes = Counter(sh.beatGroupId for sh in scene.shots if sh.beatGroupId)
         current_group: list[tuple[str, Shot]] = []
 
-        for index, raw_shot in enumerate(scene.shots):
+        for index, shot in enumerate(scene.shots):
             following = scene.shots[index + 1] if index + 1 < len(scene.shots) else None
-            shot = fit_silent_reaction(
-                raw_shot, following if effective_max_subshots > 1 else None, max_clip_ms=hard_pack_cap_ms,
-            )
             global_shot_idx += 1
             s_key = effective_shot_key(shot, global_shot_idx)
-            is_unpacked = (s_key in unpacked_norm) or (shot.number in unpacked_norm)
+            is_unpacked = (s_key in unpacked_norm) or (number_counts[shot.number] == 1 and shot.number in unpacked_norm)
 
             if not current_group:
                 current_group.append((s_key, shot))

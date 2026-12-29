@@ -5,12 +5,11 @@ onto OpenDirector Canvas batch operations with:
 - Direct target `aspectRatio` inheritance on ALL character/scene/prop anchors
   (eliminating `16:9` character turnaround vs `9:16` video mismatch)
 - Capability-driven Multi-Shot Clip packing in `progressive_workflow` (with automatic
-  1-shot degradation on short-clip models and per-shot honoring of `unpacked_shot_keys`)
+  1-shot degradation on short-clip models)
 - Reference edges wired strictly ONLY to entities participating in each clip
 """
 from __future__ import annotations
 
-from collections.abc import Set as AbstractSet
 import math
 import re
 from typing import Literal
@@ -40,13 +39,12 @@ from .drama_clip_planner import (
     plan_capability_clips,
 )
 from .drama_diagnostics import run_l5_gate_checklist
-from .drama_prompt_compiler import compile_clip_prompts, compile_shot_prompts
+from .drama_prompt_compiler import compile_clip_prompts, render_video_prompt
 from .drama_registry import (
     DRAMA_CREATION_COPY,
     DramaAssetSpec,
     DramaStyleSpec,
     StoryboardMode,
-    compute_compile_clip_duration_ms,
     compute_storyboard_blast_radius,
     format_mm_ss,
     infer_drama_locale,
@@ -57,7 +55,6 @@ from .drama_registry import (
     select_core_canvas_anchor_keys,
 )
 from .drama_script import (
-    Citation,
     Shot,
     ShotChange,
     Storyboard,
@@ -105,10 +102,6 @@ def _compose_prompt(*parts: str | None, locale: str) -> str:
     return re.sub(r'(?<=[。！？.!?；;])\s*[；;]\s*', ' ' if locale == 'en-US' else '', text)
 
 
-def _adapt_image_aspect_ratio(target_ratio: str, image_rules: dict | None) -> str | None:
-    return resolve_anchor_aspect_ratio(target_ratio, image_rules)
-
-
 def _max_image_references(image_rules: dict | None) -> int | None:
     if image_rules is None:
         return None
@@ -116,14 +109,6 @@ def _max_image_references(image_rules: dict | None) -> int | None:
     if 'image' not in allowed:
         return 0
     return max(0, int(image_rules.get('maxImages', 0)))
-
-
-def is_direct_reference_video_model(
-    video_rules: dict | None,
-    video_model_config: dict | None = None,
-) -> bool:
-    _ = video_model_config
-    return is_direct_reference_video_rules(video_rules)
 
 
 def resolve_video_shot_frame_binding(
@@ -386,139 +371,17 @@ def _format_placed_shot_text(
     return '\n'.join(non_dialogue_lines).strip() or (row.visualPrompt or row.number)
 
 
-def extract_placement_metadata(payload: BatchPayload) -> dict:
-    """Deterministically reconstruct mode, workflowId, assetPlacements, and shotPlacements from a committed BatchPayload."""
-    ops = payload.operations
-    if all(op.type == 'canvas.show' for op in ops):
-        return {'mode': 'text_only'}
-
-    workflow_id: str | None = None
-    items_by_id: dict[UUID, object] = {}
-    specs_by_id: dict[UUID, object] = {}
-
-    for op in ops:
+def storyboard_placement_mode(payload: BatchPayload) -> StoryboardMode:
+    if all(op.type == 'canvas.show' for op in payload.operations):
+        return 'text_only'
+    for op in payload.operations:
         if op.type == 'canvas.show':
-            items_by_id[op.payload.item.id] = op.payload.item
-        elif op.type == 'canvas.createGeneration':
-            items_by_id[op.payload.item.id] = op.payload.item
-            specs_by_id[op.payload.spec.id] = op.payload.spec
-
-    def _tag_map(tags: tuple[str, ...]) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for t in tags:
-            if ':' in t:
-                k, _, v = t.partition(':')
-                out[k] = v
-        return out
-
-    assets_by_key: dict[str, dict] = {}
-    shots_by_order: dict[int, dict] = {}
-    group_index_by_id: dict[UUID, int] = {}
-    detected_mode = 'workbench_workflow'
-
-    for item in items_by_id.values():
-        tmap = _tag_map(getattr(item, 'tags', ()))
-        if not workflow_id and tmap.get('drama'):
-            workflow_id = tmap['drama']
-        if tmap.get('drama-mode') in {'workbench_workflow', 'progressive_workflow'}:
-            detected_mode = tmap['drama-mode']
-        role = tmap.get('drama-role')
-        if role == 'scene-group':
-            sc_raw = tmap.get('drama-scene', '01')
-            group_index_by_id[item.id] = int(sc_raw) if sc_raw.isdigit() else len(group_index_by_id) + 1
-        elif role in {'subject', 'character-anchor', 'scene', 'prop'}:
-            akey = tmap.get('drama-asset')
-            if not akey:
-                continue
-            rec = assets_by_key.setdefault(
-                akey,
-                {
-                    'key': akey,
-                    'kind': 'character' if role in {'subject', 'character-anchor'} else role,
-                    'name': item.title.split(' · ')[0].strip(),
-                    'subjectItemId': None,
-                    'referenceItemId': None,
-                    'anchorImageItemId': None,
-                    'preset': 'none',
-                },
-            )
-            if role == 'subject':
-                rec['name'] = item.title
-                rec['subjectItemId'] = str(item.id)
-                if rec['referenceItemId'] is None:
-                    rec['referenceItemId'] = str(item.id)
-            else:
-                if role != 'character-anchor':
-                    rec['name'] = item.title
-                rec['referenceItemId'] = str(item.id)
-                rec['anchorImageItemId'] = str(item.id)
-                if getattr(item.binding, 'role', None) == 'generation':
-                    sp = specs_by_id.get(item.binding.objectRef.id)
-                    if sp is not None and hasattr(sp.parameters, 'preset'):
-                        rec['preset'] = sp.parameters.preset
-        elif role in {'shot-text', 'shot-image', 'shot-video', 'shot-audio'}:
-            ord_raw = tmap.get('drama-order', '0')
-            idx = int(ord_raw) if ord_raw.isdigit() else len(shots_by_order) + 1
-            skey = tmap.get('drama-shot', f'shot_{idx:03d}')
-            dur_raw = tmap.get('drama-duration-ms', '4000')
-            dur_ms = int(dur_raw) if dur_raw.isdigit() else 4000
-            sub_keys = [s for s in tmap.get('drama-subshots', '').split(',') if s] or [skey]
-            sub_nums = [s for s in tmap.get('drama-subshot-nums', '').split(',') if s]
-            srec = shots_by_order.setdefault(
-                idx,
-                {
-                    'shotIndex': idx,
-                    'sceneIndex': group_index_by_id.get(item.parentId, 1),
-                    'sceneGroupId': str(item.parentId) if item.parentId else None,
-                    'shotNumber': item.title.split(' · ')[0].strip(),
-                    'shotKey': skey,
-                    'subShotKeys': sub_keys,
-                    'subShotNumbers': sub_nums,
-                    'isPackedMultiShot': len(sub_keys) > 1,
-                    'durationMs': dur_ms,
-                    'dialogue': None,
-                    'textItemId': None,
-                    'imageItemId': None,
-                    'videoItemId': None,
-                    'audioItemId': None,
-                    'position': item.position.model_dump(),
-                },
-            )
-            if role == 'shot-text':
-                srec['shotNumber'] = item.title.split(' · ')[0].strip()
-                srec['textItemId'] = str(item.id)
-                srec['position'] = item.position.model_dump()
-                if tmap.get('drama-dialogue') != 'empty' and getattr(item.binding, 'manualText', None):
-                    raw_lines = [
-                        ln for ln in item.binding.manualText.splitlines() if not re.match(r'^\[\d+\]\s+\S+', ln.strip())
-                    ]
-                    if raw_lines:
-                        synth = Shot(
-                            number='01',
-                            durationMs=1000,
-                            text='\n'.join(raw_lines),
-                            sources=(Citation(assetId=UUID(int=1), locator='L1'),),
-                        )
-                        srec['dialogue'] = extract_shot_dialogue(synth) or None
-            elif role == 'shot-image':
-                srec['imageItemId'] = str(item.id)
-                if srec['textItemId'] is None:
-                    srec['position'] = item.position.model_dump()
-            elif role == 'shot-video':
-                srec['videoItemId'] = str(item.id)
-            elif role == 'shot-audio':
-                srec['audioItemId'] = str(item.id)
-                if getattr(item.binding, 'role', None) == 'generation':
-                    sp = specs_by_id.get(item.binding.objectRef.id)
-                    if sp is not None and sp.prompt:
-                        srec['dialogue'] = sp.prompt
-
-    return {
-        'mode': detected_mode,
-        'workflowId': workflow_id,
-        'assetPlacements': list(assets_by_key.values()),
-        'shotPlacements': [shots_by_order[k] for k in sorted(shots_by_order)],
-    }
+            for tag in op.payload.item.tags:
+                if tag == 'drama-mode:workbench_workflow':
+                    return 'workbench_workflow'
+                if tag == 'drama-mode:progressive_workflow':
+                    return 'progressive_workflow'
+    raise storyboard_error('storyboard_draft')
 
 
 def _build_pinned_rev_tags(pinned_map: dict[str, int]) -> list[str]:
@@ -552,7 +415,6 @@ def _prepare_workbench_storyboard(
     image_model_config: dict | None = None,
     video_model_config: dict | None = None,
     speech_model_config: dict | None = None,
-    unpacked_shot_keys: AbstractSet[str] = frozenset(),
     locale: str | None = None,
 ):
     image_rules = (
@@ -669,7 +531,7 @@ def _prepare_workbench_storyboard(
 
     seed = uuid5(
         pid,
-        f'storyboard-workbench:{mode}:{project.eventCursor}:{digest(plan)}:{sorted(unpacked_shot_keys)}',
+        f'storyboard-workbench:{mode}:{project.eventCursor}:{digest(plan)}',
     )
     workflow_id = seed.hex[:12]
     workflow_tag = f'drama:{workflow_id}'
@@ -761,10 +623,11 @@ def _prepare_workbench_storyboard(
         if is_progressive and not direct_video_progressive
         else set(manifest_by_key)
     )
-    force_single_shot_keys: set[str] = set(unpacked_shot_keys)
-    if not is_progressive or shot is not None:
-        force_single_shot_keys.update(effective_shot_key(s, idx) for idx, s in enumerate(shots, 1))
-        force_single_shot_keys.update(s.number for s in shots)
+    force_single_shot_keys = {
+        effective_shot_key(row, idx)
+        for idx, row in enumerate(shots, 1)
+        if (is_progressive and shot is not None) or (not is_progressive and not row.beatGroupId)
+    }
 
     all_clip_plans = plan_capability_clips(
         plan,
@@ -1108,20 +971,12 @@ def _prepare_workbench_storyboard(
 
     scenes_summary: list[dict] = []
     shot_placements: list[dict] = []
-    has_l1_l5_structure = bool(
-        plan.l1Constitution is not None
-        or plan.l3Segments
-        or any(
-            sh.firstFrame is not None or sh.actionAndLanding is not None or sh.shotSizeAndAngle is not None
-            for sc in plan.scenes
-            for sh in sc.shots
-        )
-    )
 
     for scene_idx, scene in enumerate(plan.scenes, 1):
         scene_duration_ms = sum(row.durationMs for row in scene.shots)
         scene_clips = clips_by_scene_idx.get(scene_idx, [])
-        num_cols = max(1, len(scene_clips))
+        scene_start = len(shot_placements)
+        num_cols = len(scene_clips) if is_progressive else len(scene.shots)
         group_id = next_id(f'scene-group:{scene_idx}')
         has_any_audio = any(
             bool(extract_shot_dialogue(s)) and style.speechModelConfigId is not None
@@ -1192,40 +1047,17 @@ def _prepare_workbench_storyboard(
                 col_x = padding + grid_col * (card_w + gap)
                 img_y = header_h + grid_row * (card_h + row_gap)
             else:
-                col_x = padding + col_idx * (card_w + gap)
+                first_col = len(shot_placements) - scene_start
+                col_x = padding + (first_col + (len(clip.shots) - 1) / 2) * (card_w + gap)
                 img_y = header_h + card_h + row_gap
 
-            compiled_prompts = (
-                compile_clip_prompts(
-                    plan,
-                    clip,
-                    locale=content_locale,
-                    prop_locks=prop_locks,
-                )
-                if (has_l1_l5_structure or is_progressive)
-                else compile_shot_prompts(
-                    plan,
-                    row,
-                    attached_reference_keys=set(clip.attachedReferenceKeys),
-                    scene_id=clip.sceneId,
-                    scene_title=scene.title,
-                    locale=content_locale,
-                )
-            )
-            clip_dur_ms = (
-                compiled_prompts.compileClipDurationMs
-                if compiled_prompts is not None
-                else compute_compile_clip_duration_ms(
-                    clip.durationMs,
-                    min_clip_ms=l1_min_ms,
-                    max_clip_ms=l1_max_ms,
-                )
-            )
+            compiled_prompts = compile_clip_prompts(plan, clip, locale=content_locale, prop_locks=prop_locks)
+            clip_dur_ms = compiled_prompts.compileClipDurationMs
             pinned_map: dict[str, int] = {}
             for sub_sh in clip.shots:
                 for pk, pv in (sub_sh.pinnedAssetRevisions or {}).items():
                     pinned_map[pk] = pv
-            if not pinned_map and compiled_prompts is not None:
+            if not pinned_map:
                 pinned_map = dict(compiled_prompts.referencedAssetRevisions)
             if not pinned_map:
                 pinned_map = {k: live_revs.get(k, 1) for k in clip.participatingEntityKeys if k in manifest_by_key}
@@ -1233,7 +1065,7 @@ def _prepare_workbench_storyboard(
             pinned_tags = _build_pinned_rev_tags(pinned_map)
             seg_tag = f'drama-segment:{str(row.segmentId)[:76]}' if row.segmentId else None
             clip_dur_tag = f'drama-clip-duration-ms:{clip_dur_ms}'
-            order_tag = f'drama-order:{global_clip_idx:04d}'
+            order_tag = f'drama-order:{len(shot_placements) + 1:04d}'
             shot_tag = f'drama-shot:{str(s_key)[:80]}'
             dur_tag = f'drama-duration-ms:{clip.durationMs}'
             multi_tags = (
@@ -1250,39 +1082,7 @@ def _prepare_workbench_storyboard(
                 t for t in (clip_dur_tag, seg_tag, *multi_tags, *pinned_tags) if t is not None
             )
 
-            notes = [f'[{labels[ref.assetId]}] {ref.locator}' for sub_s in clip.shots for ref in sub_s.sources]
             clip_dialogues = [d for sub_s in clip.shots if (d := extract_shot_dialogue(sub_s))]
-            dialogue_text = ' / '.join(clip_dialogues).strip()
-            placed_text_body = _format_placed_shot_text(row, manifest_by_key, copy)
-            extra_text_tags = ('drama-dialogue:empty',) if (row.dialogue is not None and not dialogue_text) else ()
-            text_item_id: UUID | None = None
-            text_pos_dump: dict | None = None
-            if not is_progressive:
-                text_item_id = next_id(f'shot-text:{global_clip_idx}')
-                text_item = TextCanvasItem(
-                    id=text_item_id,
-                    projectId=pid,
-                    kind='text',
-                    title=timed(row.number, clip.durationMs),
-                    parentId=group_id,
-                    position=Point(x=col_x, y=header_h),
-                    width=card_w,
-                    height=card_h,
-                    tags=(
-                        workflow_tag,
-                        aspect_tag,
-                        order_tag,
-                        shot_tag,
-                        dur_tag,
-                        *common_extra_tags,
-                        *extra_text_tags,
-                        'drama-role:shot-text',
-                    ),
-                    binding=dict(role='empty', manualText='\n\n'.join([placed_text_body, *notes])),
-                )
-                text_pos_dump = text_item.position.model_dump()
-                operations.append(dict(type='canvas.show', payload=dict(item=text_item, positionSpace='parent')))
-
             retained_pairs = [(rk, ref_item_by_key[rk]) for rk in clip.attachedReferenceKeys]
             retained_ref_keys = [pair[0] for pair in retained_pairs]
             dropped_ref_keys = list(clip.droppedReferenceKeys)
@@ -1291,7 +1091,7 @@ def _prepare_workbench_storyboard(
             prog_shot_tags = (
                 (
                     'drama-progressive:1',
-                    *(('drama-has-dialogue:1',) if dialogue_text else ()),
+                    *(('drama-has-dialogue:1',) if clip_dialogues else ()),
                     *((f'drama-speaker:{primary_speaker}',) if primary_speaker else ()),
                 )
                 if is_progressive
@@ -1311,13 +1111,10 @@ def _prepare_workbench_storyboard(
             )
             img_item_id: UUID | None = None
             vid_item_id: UUID | None = None
-            audio_item_id: UUID | None = None
             primary_shot_pos_dump: dict
 
-            vid_prompt = sanitize_clean_room_prompt(
-                f'{style.stylePrompt.strip()}\n{compiled_prompts.videoPrompt}'
-                if style.stylePrompt.strip() and style.stylePrompt.strip() not in compiled_prompts.videoPrompt
-                else compiled_prompts.videoPrompt
+            vid_prompt = render_video_prompt(
+                compiled_prompts.l2Block, compiled_prompts.l4VideoBlock, compiled_prompts.l5RulesBlock, style.stylePrompt,
             )
             img_prompt = sanitize_clean_room_prompt(
                 f'{style.stylePrompt.strip()}\n{compiled_prompts.imagePrompt}'
@@ -1356,7 +1153,7 @@ def _prepare_workbench_storyboard(
                     kind='video',
                     purpose='generation',
                     modelConfigId=eff_video_model_id,
-                    prompt=vid_prompt[:20000],
+                    prompt=vid_prompt,
                     parameters=VideoParameters(
                         videoMode='reference',
                         aspectRatio=vid_eff_ratio,
@@ -1490,7 +1287,7 @@ def _prepare_workbench_storyboard(
                     kind='video',
                     purpose='generation',
                     modelConfigId=eff_video_model_id,
-                    prompt=vid_prompt[:20000],
+                    prompt=vid_prompt,
                     parameters=VideoParameters(
                         videoMode=vid_mode,
                         aspectRatio=vid_eff_ratio,
@@ -1527,10 +1324,39 @@ def _prepare_workbench_storyboard(
                 )
                 video_draft_count += 1
 
-                if dialogue_text and style.speechModelConfigId is not None:
-                    aud_spec_id = next_id(f'shot-aud-spec:{global_clip_idx}')
-                    audio_item_id = next_id(f'shot-aud-item:{global_clip_idx}')
-                    active_char_key = row.speakerKey or (row.characterKeys[0] if len(row.characterKeys) == 1 else None)
+            for sub_idx, sub in enumerate(clip.shots[:1] if is_progressive else clip.shots):
+                shot_index = len(shot_placements) + 1
+                shot_key = clip.subShotKeys[sub_idx]
+                text_item_id = audio_item_id = None
+                text_pos_dump = primary_shot_pos_dump
+                if is_progressive:
+                    dialogue_text = ' / '.join(clip_dialogues)
+                else:
+                    dialogue_text = extract_shot_dialogue(sub)
+                    shot_x = padding + (shot_index - scene_start - 1) * (card_w + gap)
+                    shot_tags = (
+                        workflow_tag, aspect_tag, f'drama-order:{shot_index:04d}',
+                        f'drama-shot:{shot_key[:80]}', f'drama-duration-ms:{sub.durationMs}', clip_dur_tag,
+                        *((f'drama-segment:{sub.segmentId[:76]}',) if sub.segmentId else ()),
+                        *_build_pinned_rev_tags(sub.pinnedAssetRevisions or pinned_map),
+                    )
+                    notes = [f'[{labels[ref.assetId]}] {ref.locator}' for ref in sub.sources]
+                    body = _format_placed_shot_text(sub, manifest_by_key, copy)
+                    extra_text_tags = ('drama-dialogue:empty',) if sub.dialogue is not None and not dialogue_text else ()
+                    text_item_id = next_id(f'shot-text:{shot_index}')
+                    text_item = TextCanvasItem(
+                        id=text_item_id, projectId=pid, kind='text', title=timed(sub.number, sub.durationMs),
+                        parentId=group_id, position=Point(x=shot_x, y=header_h), width=card_w, height=card_h,
+                        tags=(*shot_tags, *extra_text_tags, 'drama-role:shot-text'),
+                        binding=dict(role='empty', manualText='\n\n'.join([body, *notes])),
+                    )
+                    text_pos_dump = text_item.position.model_dump()
+                    operations.append(dict(type='canvas.show', payload=dict(item=text_item, positionSpace='parent')))
+
+                if not is_progressive and dialogue_text and style.speechModelConfigId is not None:
+                    aud_spec_id = next_id(f'shot-aud-spec:{shot_index}')
+                    audio_item_id = next_id(f'shot-aud-item:{shot_index}')
+                    active_char_key = sub.speakerKey or (sub.characterKeys[0] if len(sub.characterKeys) == 1 else None)
                     speaker_subj_id = subject_item_by_key.get(active_char_key) if active_char_key else None
                     override_vname, override_vsel = per_char_voice_override.get(active_char_key or '', (None, None))
                     if not override_vname and speech_rules and speech_rules.get('voiceRequired') and speaker_subj_id is None:
@@ -1557,20 +1383,12 @@ def _prepare_workbench_storyboard(
                         id=audio_item_id,
                         projectId=pid,
                         kind='audio',
-                        title=copy['audio_title'].format(number=clip.clipLabel),
+                        title=copy['audio_title'].format(number=sub.number),
                         parentId=group_id,
-                        position=Point(x=col_x, y=header_h + (card_h + row_gap) * 3),
+                        position=Point(x=shot_x, y=header_h + (card_h + row_gap) * 3),
                         width=card_w,
                         height=audio_h,
-                        tags=(
-                            workflow_tag,
-                            aspect_tag,
-                            order_tag,
-                            shot_tag,
-                            dur_tag,
-                            *common_extra_tags,
-                            'drama-role:shot-audio',
-                        ),
+                        tags=(*shot_tags, 'drama-role:shot-audio'),
                         binding=GenerationBinding(role='generation', objectRef=GenerationSpecRef(id=aud_spec_id)),
                     )
                     operations.append(
@@ -1581,33 +1399,33 @@ def _prepare_workbench_storyboard(
                     )
                     audio_draft_count += 1
 
-            shot_placements.append(
-                dict(
-                    shotIndex=global_clip_idx,
-                    sceneIndex=scene_idx,
-                    sceneGroupId=str(group_id),
-                    shotNumber=clip.clipLabel,
-                    shotKey=s_key,
-                    subShotKeys=list(clip.subShotKeys),
-                    subShotNumbers=list(clip.subShotNumbers),
-                    isPackedMultiShot=clip.isPackedMultiShot,
-                    segmentId=row.segmentId,
-                    durationMs=clip.durationMs,
-                    compileClipDurationMs=clip_dur_ms,
-                    effectiveVideoDurationSeconds=vid_duration_s,
-                    dialogue=dialogue_text or None,
-                    overlayText=row.overlayText,
-                    overlayContinueFromPrev=row.overlayContinueFromPrev,
-                    pinnedAssetRevisions=pinned_map,
-                    textItemId=str(text_item_id) if text_item_id else None,
-                    imageItemId=str(img_item_id) if img_item_id else None,
-                    videoItemId=str(vid_item_id) if vid_item_id else None,
-                    audioItemId=str(audio_item_id) if audio_item_id else None,
-                    retainedReferenceKeys=retained_ref_keys,
-                    droppedReferenceKeys=dropped_ref_keys,
-                    position=text_pos_dump if text_pos_dump is not None else primary_shot_pos_dump,
+                shot_placements.append(
+                    dict(
+                        shotIndex=shot_index,
+                        sceneIndex=scene_idx,
+                        sceneGroupId=str(group_id),
+                        shotNumber=clip.clipLabel if is_progressive else sub.number,
+                        shotKey=shot_key,
+                        subShotKeys=list(clip.subShotKeys),
+                        subShotNumbers=list(clip.subShotNumbers),
+                        isPackedMultiShot=clip.isPackedMultiShot,
+                        segmentId=sub.segmentId,
+                        durationMs=clip.durationMs if is_progressive else sub.durationMs,
+                        compileClipDurationMs=clip_dur_ms,
+                        effectiveVideoDurationSeconds=vid_duration_s,
+                        dialogue=dialogue_text or None,
+                        overlayText=sub.overlayText,
+                        overlayContinueFromPrev=sub.overlayContinueFromPrev,
+                        pinnedAssetRevisions=pinned_map if is_progressive else sub.pinnedAssetRevisions or pinned_map,
+                        textItemId=str(text_item_id) if text_item_id else None,
+                        imageItemId=str(img_item_id) if img_item_id else None,
+                        videoItemId=str(vid_item_id) if vid_item_id else None,
+                        audioItemId=str(audio_item_id) if audio_item_id else None,
+                        retainedReferenceKeys=retained_ref_keys,
+                        droppedReferenceKeys=dropped_ref_keys,
+                        position=text_pos_dump,
+                    )
                 )
-            )
 
         scenes_y += group_h + swimlane_gap
 
@@ -1745,7 +1563,6 @@ def prepare_storyboard(
     image_model_config: dict | None = None,
     video_model_config: dict | None = None,
     speech_model_config: dict | None = None,
-    unpacked_shot_keys: AbstractSet[str] = frozenset(),
     locale: str | None = None,
 ):
     if mode in {'workbench_workflow', 'progressive_workflow'}:
@@ -1757,7 +1574,6 @@ def prepare_storyboard(
             image_model_config=image_model_config,
             video_model_config=video_model_config,
             speech_model_config=speech_model_config,
-            unpacked_shot_keys=unpacked_shot_keys,
             locale=locale,
         )
 
@@ -1853,4 +1669,5 @@ def prepare_storyboard(
         durationMs=total,
         scenes=scenes,
         timingWarnings=check_storyboard_dialogue_timing(plan),
+        l5Checklist=run_l5_gate_checklist(plan, snapshot=project, locale=locale).model_dump(mode='json'),
     )

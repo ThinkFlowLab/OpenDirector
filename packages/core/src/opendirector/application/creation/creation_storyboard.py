@@ -10,7 +10,9 @@ import re
 from threading import Lock
 from uuid import UUID, uuid4, uuid5
 
-from opendirector.application.creation.creation_canvas import CreationCanvas, visible_item_ids
+from pydantic import Field
+
+from opendirector.application.creation.creation_canvas import visible_item_ids
 from opendirector.application.creation.drama_llm_harness import (
     AnchoredScriptPlan,
     extract_anchored_segments,
@@ -28,25 +30,15 @@ from opendirector.application.creation.drama_rule_draft_parser import (
     split_entity_names,
     try_build_ten_column_storyboard,
 )
-from opendirector.application.creation.drama_timeline_projection import (
-    render_drama_final_cut,
-    sync_drama_timeline,
-)
-from opendirector.application.creation.drama_workflow_ops import (
-    bind_workflow_models,
-    expand_workflow_shots,
-    parse_tag_map,
-    unpack_workflow_clip,
-)
 from opendirector.application.library.creation_assets import CreationAssets
-from opendirector.domain.creation.base import digest
+from opendirector.domain.creation.base import Contract, digest
 from opendirector.domain.creation.commands import BatchPayload, CommandReceipt, parse_command
 from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.creation.drama_canvas_projector import (
     confirmed_storyboard,
-    extract_placement_metadata,
     prepare_storyboard,
     storyboard_diff,
+    storyboard_placement_mode,
 )
 from opendirector.domain.creation.drama_clip_planner import extract_video_capability_profile
 from opendirector.domain.creation.drama_diagnostics import (
@@ -55,7 +47,6 @@ from opendirector.domain.creation.drama_diagnostics import (
     verify_place_artifact_readback,
 )
 from opendirector.domain.creation.drama_registry import (
-    DramaAspectRatio,
     DramaStyleSpec,
     StoryboardMode,
     StoryboardParseMode,
@@ -79,8 +70,46 @@ from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
 
 
+class StoryboardDraftRequest(Contract):
+    assetId: UUID | None = Field(default=None, description='Registered script or shot-list asset ID.')
+    assetIds: tuple[UUID, ...] = Field(default=(), description='Ordered script or shot-list asset IDs.')
+    text: str | None = Field(default=None, max_length=1024 * 1024, description='Raw script if no asset is registered.')
+    title: str | None = Field(default=None, max_length=100, description='Optional title override.')
+    style: DramaStyleSpec | None = Field(default=None, description='Style and model selection for the draft.')
+    llmModelConfigId: UUID | None = Field(default=None, description='Selected text model configuration.')
+    parseMode: StoryboardParseMode = Field(
+        default='auto', description='Auto prefers a configured language model. Before confirmation use rule with registered assets.',
+    )
+    autoOptimizeTiming: bool = Field(default=False, description='Fit shot durations and split long dialogue.')
+    adaptTargetToNaturalFloor: bool = Field(default=False, description='Allow extra time to preserve natural speech.')
+    operationId: UUID | None = Field(default=None, description='Stable operation ID for registering raw text.')
+
+    def draft_arguments(self) -> dict:
+        return dict(
+            asset_id=self.assetId,
+            asset_ids=self.assetIds,
+            text=self.text,
+            title=self.title,
+            style=self.style,
+            llm_model_config_id=self.llmModelConfigId,
+            parse_mode=self.parseMode,
+            auto_optimize_timing=self.autoOptimizeTiming,
+            adapt_target_to_natural_floor=self.adaptTargetToNaturalFloor,
+            operation_id=self.operationId,
+        )
+
+
+class StoryboardRebreakSegmentRequest(Contract):
+    storyboard: Storyboard = Field(description='Existing storyboard with registered segments.')
+    segmentId: str = Field(min_length=1, max_length=100, description='Segment to revise in isolation.')
+    directorNote: str | None = Field(default=None, max_length=2000, description='Direction for the selected segment.')
+    instruction: str | None = Field(default=None, max_length=2000, description='Alternative to directorNote.')
+    parseMode: StoryboardParseMode = Field(default='auto', description='Use rule to avoid a language model call.')
+    llmModelConfigId: UUID | None = Field(default=None, description='Selected text model configuration.')
+
+
 class CreationStoryboardService:
-    """Thin facade orchestrating Stage 1 (Registry), Stage 2 (Shot Script), Stage 3 (Clip Planner), and Stage 4 (Compiler & Canvas/Timeline Projection)."""
+    """Thin facade orchestrating Stage 1 (Registry), Stage 2 (Shot Script), Stage 3 (Clip Planner), and Stage 4 (Compiler & Canvas Projection)."""
 
     def __init__(self, projects, configs=None, *, availability=None, llm_complete=None, llm_stream=None):
         self.projects = projects
@@ -92,23 +121,15 @@ class CreationStoryboardService:
         self._llm_complete = llm_complete
         self._llm_stream = llm_stream
         self.assets = CreationAssets(projects)
-        self.canvas = CreationCanvas(projects)
         self._preview_cache: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self._place_receipt_cache: dict[tuple[str, str], dict] = {}
-        self._sync_receipt_cache: dict[tuple[str, str], dict] = {}
-        self._rough_cut_ledger_cache: dict[tuple[str, str], dict] = {}
         self._cache_lock = Lock()
-        self._sync_locks: dict[str, Lock] = {}
         state_root = getattr(projects, 'state_dir', None)
         if state_root is not None:
             self._state_dir = gateway().directory(gateway().child(state_root, 'storyboard-state'))
             self._state_dir.mkdir(parents=True, exist_ok=True)
         else:
             self._state_dir = None
-
-    @staticmethod
-    def _parse_tag_map(tags: tuple[str, ...]) -> dict[str, str]:
-        return parse_tag_map(tags)
 
     def _resolve_model_config(self, config_id: UUID | str | None, kind: str) -> dict | None:
         if self.configs is None or config_id is None:
@@ -173,11 +194,6 @@ class CreationStoryboardService:
         if eff_st == 'available':
             return 0
         return 1
-
-    @staticmethod
-    def _extract_model_clip_bounds_sec(cand: dict) -> tuple[int, int]:
-        profile = extract_video_capability_profile(input_rules(cand))
-        return profile.minDurationMs // 1000, profile.maxDurationMs // 1000
 
     def _resolve_default_model_config(
         self,
@@ -270,7 +286,6 @@ class CreationStoryboardService:
             self._resolve_model_config(style.speechModelConfigId, 'audio') if style else None,
         )
 
-
     def _read_state_json(self, name: str) -> dict | None:
         if self._state_dir is None:
             return None
@@ -297,7 +312,7 @@ class CreationStoryboardService:
         *,
         plan: Storyboard,
         mode: StoryboardMode,
-        placement_extra: dict | None = None,
+        result: dict,
     ) -> None:
         key = (str(project_id), str(version))
         record = {
@@ -305,7 +320,8 @@ class CreationStoryboardService:
             'planDigest': digest(plan),
             'storyboard': plan.model_dump(mode='json') if mode != 'text_only' else None,
             'mode': mode,
-            'placementExtra': placement_extra,
+            'placementExtra': self._placement_metadata(mode, result),
+            'l5Blockers': self._placement_blockers(result),
         }
         with self._cache_lock:
             self._preview_cache[key] = record
@@ -324,19 +340,6 @@ class CreationStoryboardService:
                 with self._cache_lock:
                     self._preview_cache[key] = record
         return record
-
-    def _lookup_preview_record(
-        self, project_id: UUID, version: UUID
-    ) -> tuple[BatchPreview, str | None, str | None, dict | None] | None:
-        record = self._preview_data(project_id, version)
-        if record is None:
-            return None
-        batch = BatchPreview.model_validate(record['batch'])
-        return batch, record.get('planDigest'), record.get('mode'), record.get('placementExtra')
-
-    def _lookup_preview(self, project_id: UUID, version: UUID) -> BatchPreview | None:
-        found = self._lookup_preview_record(project_id, version)
-        return found[0] if found is not None else None
 
     def _remember_place_receipt(self, project_id: UUID, cmd_id: UUID, req_fp: str, receipt: CommandReceipt, extra: dict) -> None:
         key = (str(project_id), str(cmd_id))
@@ -361,49 +364,9 @@ class CreationStoryboardService:
                 self._place_receipt_cache[key] = rec
         return rec
 
-    def _remember_sync_receipt(self, project_id: UUID, cmd_id: UUID, req_fp: str, response: dict) -> None:
-        key = (str(project_id), str(cmd_id))
-        record = {'requestFingerprint': req_fp, 'response': response}
-        with self._cache_lock:
-            self._sync_receipt_cache[key] = record
-        self._write_state_json(f'sync-{project_id}-{cmd_id}.json', record)
-
-    def _lookup_sync_receipt(self, project_id: UUID, cmd_id: UUID) -> dict | None:
-        key = (str(project_id), str(cmd_id))
-        with self._cache_lock:
-            rec = self._sync_receipt_cache.get(key)
-        if rec is not None:
-            return rec
-        rec = self._read_state_json(f'sync-{project_id}-{cmd_id}.json')
-        if rec is not None:
-            with self._cache_lock:
-                self._sync_receipt_cache[key] = rec
-        return rec
-
-    def _load_rough_cut_ledger(self, project_id: UUID, tl_doc_id: UUID) -> dict:
-        key = (str(project_id), str(tl_doc_id))
-        with self._cache_lock:
-            rec = self._rough_cut_ledger_cache.get(key)
-        if rec is None:
-            rec = self._read_state_json(f'roughcut-{project_id}-{tl_doc_id}.json')
-            if rec is not None:
-                with self._cache_lock:
-                    self._rough_cut_ledger_cache[key] = rec
-        return rec or {'visualClips': {}, 'audioClips': {}, 'overlays': {}, 'screenOverlays': {}}
-
-    def _save_rough_cut_ledger(self, project_id: UUID, tl_doc_id: UUID, ledger: dict) -> None:
-        key = (str(project_id), str(tl_doc_id))
-        with self._cache_lock:
-            self._rough_cut_ledger_cache[key] = ledger
-        self._write_state_json(f'roughcut-{project_id}-{tl_doc_id}.json', ledger)
-
     def _save_workflow_plan(self, project_id: UUID, workflow_id: str, plan: Storyboard) -> None:
         state_name = f'wfplan-{project_id}-{workflow_id}.json'
-        prior = self._read_state_json(state_name) or {}
-        unpacked_keys = list(prior.get('unpackedShotKeys') or ())
         payload: dict = {'workflowId': workflow_id, 'storyboard': plan.model_dump(mode='json')}
-        if unpacked_keys:
-            payload['unpackedShotKeys'] = unpacked_keys
         self._write_state_json(state_name, payload)
 
     def _load_workflow_plan(self, project_id: UUID, workflow_id: str | None) -> Storyboard | None:
@@ -416,27 +379,6 @@ class CreationStoryboardService:
             return Storyboard.model_validate(rec['storyboard'])
         except Exception:
             return None
-
-    def _load_unpacked_shot_keys(self, project_id: UUID, snapshot: ProjectSnapshot) -> set[str]:
-        vis_ids = visible_item_ids(snapshot)
-        out: set[str] = set()
-        wfs: list[str] = []
-        for it in snapshot.canvasItems:
-            if it.id not in vis_ids:
-                continue
-            tm = parse_tag_map(it.tags)
-            wf = tm.get('drama')
-            if wf and wf not in wfs:
-                wfs.append(wf)
-            if tm.get('drama-packed') == '0' and tm.get('drama-shot'):
-                pass
-        for wf in wfs:
-            rec = self._read_state_json(f'wfplan-{project_id}-{wf}.json')
-            if isinstance(rec, dict):
-                for sk in rec.get('unpackedShotKeys') or ():
-                    if isinstance(sk, str) and sk.strip():
-                        out.add(sk.strip())
-        return out
 
     def _save_draft_plan(self, project_id: UUID, source_ids: list[UUID], plan: Storyboard) -> None:
         self._write_state_json(
@@ -457,14 +399,35 @@ class CreationStoryboardService:
         except Exception:
             return None
 
-    def _project_sync_mem_lock(self, project_id: UUID) -> Lock:
-        key = str(project_id)
-        with self._cache_lock:
-            lock = self._sync_locks.get(key)
-            if lock is None:
-                lock = self._sync_locks[key] = Lock()
-            return lock
+    @staticmethod
+    def script_command(project_id: UUID, operation_id: UUID | None, text: str | None, title: str | None, locale=None):
+        cleaned_text = (text or '').strip()
+        if not cleaned_text:
+            raise storyboard_error('storyboard_script_empty', locale)
+        inferred_loc = infer_drama_locale(title, cleaned_text[:1000], fallback=locale)
+        default_doc_name = 'Short Drama Script' if inferred_loc == 'en-US' else '短剧剧本'
+        doc_title = (title or default_doc_name).strip()[:80] or default_doc_name
+        safe_filename = re.sub(r'[/\\\x00-\x1f]+', '_', doc_title).strip('. ') or 'script'
+        if not safe_filename.lower().endswith(('.md', '.txt')):
+            safe_filename += '.md'
+        return parse_command(
+            dict(
+                commandId=operation_id or uuid4(),
+                projectId=project_id,
+                type='asset.writeText',
+                payload=dict(name=safe_filename, text=cleaned_text),
+            )
+        )
 
+    @staticmethod
+    def registered_script_id(receipt: CommandReceipt) -> UUID:
+        if receipt.status == 'rejected':
+            issue = receipt.issues[0]
+            raise ProjectError(issue.message, 409, code=issue.code)
+        for changed in receipt.changed:
+            if changed.objectType == 'asset':
+                return changed.id
+        raise storyboard_error('storyboard_source')
 
     def prepare_draft_context(
         self,
@@ -501,32 +464,9 @@ class CreationStoryboardService:
 
         wrote_text_asset = False
         if not ordered_ids:
-            cleaned_text = (text or '').strip()
-            if not cleaned_text:
-                raise storyboard_error('storyboard_script_empty', locale)
-            inferred_loc = infer_drama_locale(title, cleaned_text[:1000], fallback=locale)
-            default_doc_name = 'Short Drama Script' if inferred_loc == 'en-US' else '短剧剧本'
-            doc_title = (title or default_doc_name).strip()[:80] or default_doc_name
-            safe_filename = re.sub(r'[/\\\x00-\x1f]+', '_', doc_title).strip('. ') or 'script'
-            if not safe_filename.lower().endswith(('.md', '.txt')):
-                safe_filename += '.md'
-            write_cmd = parse_command(
-                dict(
-                    commandId=operation_id or uuid4(),
-                    projectId=project_id,
-                    type='asset.writeText',
-                    payload=dict(name=safe_filename, text=cleaned_text),
-                )
-            )
-            receipt = self.assets.write_text(write_cmd, session=session, source=source)
-            if receipt.status == 'rejected':
-                issue = receipt.issues[0]
-                raise ProjectError(issue.message, 409, code=issue.code)
-            created_asset = next((v.id for v in receipt.changed if v.objectType == 'asset'), None)
-            if created_asset is None:
-                snapshot_now = self.projects.snapshot(project_id)
-                created_asset = snapshot_now.assets[-1].id
-            ordered_ids.append(created_asset)
+            command = self.script_command(project_id, operation_id, text, title, locale)
+            receipt = self.assets.write_text(command, session=session, source=source)
+            ordered_ids.append(self.registered_script_id(receipt))
             wrote_text_asset = True
 
         snapshot = self.projects.snapshot(project_id)
@@ -928,27 +868,23 @@ class CreationStoryboardService:
     def rebreak_segment(
         self,
         project_id: UUID,
+        request: StoryboardRebreakSegmentRequest,
         *,
-        storyboard: Storyboard,
-        segment_id: str,
-        llm_model_config_id: UUID | None = None,
-        parse_mode: StoryboardParseMode = 'auto',
-        director_note: str | None = None,
         locale: str | None = None,
     ) -> dict:
         resolved_llm = resolve_drama_llm_config(
             self.configs,
-            llm_model_config_id=llm_model_config_id,
-            parse_mode=parse_mode,
+            llm_model_config_id=request.llmModelConfigId,
+            parse_mode=request.parseMode,
             locale=locale,
             has_custom_completer=(self._llm_complete is not None),
         )
         updated_sb, meta = rebreak_l3_segment(
-            storyboard,
-            segment_id,
+            request.storyboard,
+            request.segmentId,
             config=resolved_llm,
-            parse_mode=parse_mode,
-            director_note=director_note,
+            parse_mode=request.parseMode,
+            director_note=request.directorNote if request.directorNote is not None else request.instruction,
             locale=locale,
             llm_complete=self._llm_complete,
         )
@@ -968,7 +904,7 @@ class CreationStoryboardService:
         total_ms = sum(sh.durationMs for sc in updated_sb.scenes for sh in sc.shots)
         return dict(
             projectId=str(project_id),
-            segmentId=segment_id,
+            segmentId=request.segmentId,
             storyboard=updated_sb.model_dump(mode='json'),
             totalDurationMs=total_ms,
             formattedDuration=format_mm_ss(total_ms),
@@ -979,6 +915,30 @@ class CreationStoryboardService:
             breakdownMeta=meta.model_dump(mode='json'),
         )
 
+    def _prepare(
+        self, snapshot: ProjectSnapshot, plan: Storyboard, mode: StoryboardMode,
+        locale: str | None, shot: int | None = None,
+    ) -> tuple[BatchPreview, dict]:
+        if mode == 'text_only':
+            return prepare_storyboard(snapshot, plan, shot, mode=mode, locale=locale)
+        image, video, speech = self._resolve_style_models(plan, snapshot=snapshot)
+        return prepare_storyboard(
+            snapshot, plan, shot, mode=mode, locale=locale,
+            image_model_config=image, video_model_config=video, speech_model_config=speech,
+        )
+
+    @staticmethod
+    def _placement_metadata(mode: StoryboardMode, result: dict) -> dict:
+        if mode == 'text_only':
+            return {'mode': mode}
+        return {
+            'mode': mode,
+            'workflowId': result['workflowId'],
+            'assetPlacements': result['assets'],
+            'shotPlacements': result['shots'],
+            'clipPlans': result['clipPlans'],
+            'anchorReconciliation': result.get('anchorReconciliation'),
+        }
 
     def preview_storyboard(
         self,
@@ -990,43 +950,11 @@ class CreationStoryboardService:
         include_draft: bool = False,
         locale: str | None = None,
     ) -> tuple[BatchPreview, dict]:
-        snapshot = self.projects.snapshot(project_id)
-        img_cfg, vid_cfg, aud_cfg = self._resolve_style_models(plan, snapshot=snapshot)
-        unpacked_keys = self._load_unpacked_shot_keys(project_id, snapshot)
-        batch, result = prepare_storyboard(
-            snapshot,
-            plan,
-            shot,
-            mode=mode,
-            image_model_config=img_cfg,
-            video_model_config=vid_cfg,
-            speech_model_config=aud_cfg,
-            unpacked_shot_keys=unpacked_keys,
-            locale=locale,
-        )
+        batch, result = self._prepare(self.projects.snapshot(project_id), plan, mode, locale, shot)
         if shot is None:
-            placement_extra = (
-                {
-                    'mode': mode,
-                    'workflowId': result.get('workflowId'),
-                    'assetPlacements': result.get('assets', []),
-                    'shotPlacements': result.get('shots', []),
-                    'clipPlans': result.get('clipPlans', []),
-                    'anchorReconciliation': result.get('anchorReconciliation'),
-                }
-                if mode in {'workbench_workflow', 'progressive_workflow'}
-                else {'mode': 'text_only'}
-            )
-            self._remember_preview(
-                project_id,
-                result['version'],
-                batch,
-                plan=plan,
-                mode=mode,
-                placement_extra=placement_extra,
-            )
-        if include_draft and shot is None:
-            result = {**result, 'draft': batch.model_dump(mode='json')}
+            self._remember_preview(project_id, result['version'], batch, plan=plan, mode=mode, result=result)
+            if include_draft:
+                result = {**result, 'draft': batch.model_dump(mode='json')}
         return batch, result
 
     @staticmethod
@@ -1054,6 +982,16 @@ class CreationStoryboardService:
         }
         return sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
 
+    @staticmethod
+    def _placement_blockers(preview: dict) -> list[str]:
+        return [item['code'] for item in preview['l5Checklist']['items'] if item['severity'] == 'blocker']
+
+    @staticmethod
+    def _check_placement(blockers: list[str], locale: str | None) -> None:
+        if blockers:
+            code = 'storyboard_asset_reference' if 'l2_unregistered_asset_ref' in blockers else 'storyboard_l5_blocked'
+            raise storyboard_error(code, locale)
+
     def resolve_confirmed_batch(
         self,
         project_id: UUID,
@@ -1064,91 +1002,35 @@ class CreationStoryboardService:
         draft: BatchPreview | dict | str | None = None,
         locale: str | None = None,
     ) -> tuple[BatchPayload, str, dict]:
+        supplied = None
         if draft is not None:
-            raw = (
-                draft
-                if isinstance(draft, str)
-                else draft.model_dump_json()
-                if isinstance(draft, BatchPreview)
-                else json.dumps(draft, ensure_ascii=False)
-            )
-            batch_obj = BatchPreview.model_validate_json(raw)
-            payload, fingerprint = confirmed_storyboard(raw, confirmed_version)
-            det_meta = extract_placement_metadata(payload)
-            if det_meta.get('mode') != mode:
+            supplied = BatchPreview.model_validate_json(draft) if isinstance(draft, str) else BatchPreview.model_validate(draft)
+            payload, _ = confirmed_storyboard(supplied.model_dump_json(), confirmed_version)
+            if supplied.projectId != project_id or storyboard_placement_mode(payload) != mode:
                 raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
-            if storyboard is not None:
-                snap_at_draft = self.projects.snapshot(project_id).model_copy(
-                    update={'eventCursor': batch_obj.eventCursor}
-                )
-                img_cfg, vid_cfg, aud_cfg = self._resolve_style_models(storyboard, snapshot=snap_at_draft)
-                unpacked_keys = self._load_unpacked_shot_keys(project_id, snap_at_draft)
-                recomputed, recomputed_preview = prepare_storyboard(
-                    snap_at_draft,
-                    storyboard,
-                    mode=mode,
-                    image_model_config=img_cfg,
-                    video_model_config=vid_cfg,
-                    speech_model_config=aud_cfg,
-                    unpacked_shot_keys=unpacked_keys,
-                    locale=locale,
-                )
-                if uuid5(recomputed.projectId, digest(recomputed)) != confirmed_version:
-                    raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
-                if mode in {'workbench_workflow', 'progressive_workflow'}:
-                    det_meta = {
-                        'mode': mode,
-                        'workflowId': recomputed_preview.get('workflowId'),
-                        'assetPlacements': recomputed_preview.get('assets', []),
-                        'shotPlacements': recomputed_preview.get('shots', []),
-                        'clipPlans': recomputed_preview.get('clipPlans', []),
-                        'anchorReconciliation': recomputed_preview.get('anchorReconciliation'),
-                    }
-            return payload, fingerprint, det_meta
 
-        cached_record = self._lookup_preview_record(project_id, confirmed_version)
-        if cached_record is not None:
-            cached_batch, cached_plan_digest, cached_mode, cached_extra = cached_record
-            if cached_mode is not None and cached_mode != mode:
+        cached = self._preview_data(project_id, confirmed_version)
+        if cached is not None and (supplied is None or storyboard is None):
+            if cached['mode'] != mode or (storyboard is not None and digest(storyboard) != cached['planDigest']):
                 raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
-            if storyboard is not None and cached_plan_digest is not None and digest(storyboard) != cached_plan_digest:
-                raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
-            payload, fingerprint = confirmed_storyboard(cached_batch.model_dump_json(), confirmed_version)
-            return payload, fingerprint, (dict(cached_extra) if cached_extra else extract_placement_metadata(payload))
+            if 'l5Blockers' not in cached:
+                raise storyboard_error('storyboard_draft', locale)
+            self._check_placement(cached['l5Blockers'], locale)
+            batch = BatchPreview.model_validate(cached['batch'])
+            payload, fingerprint = confirmed_storyboard(batch.model_dump_json(), confirmed_version)
+            return payload, fingerprint, dict(cached['placementExtra'])
 
         if storyboard is None:
-            raise storyboard_error('storyboard_draft')
-
+            raise storyboard_error('storyboard_draft', locale)
         snapshot = self.projects.snapshot(project_id)
-        img_cfg, vid_cfg, aud_cfg = self._resolve_style_models(storyboard, snapshot=snapshot)
-        unpacked_keys = self._load_unpacked_shot_keys(project_id, snapshot)
-        batch, recomputed_preview = prepare_storyboard(
-            snapshot,
-            storyboard,
-            mode=mode,
-            image_model_config=img_cfg,
-            video_model_config=vid_cfg,
-            speech_model_config=aud_cfg,
-            unpacked_shot_keys=unpacked_keys,
-            locale=locale,
-        )
-        fingerprint = digest(batch)
-        if uuid5(batch.projectId, fingerprint) != confirmed_version:
+        if supplied is not None:
+            snapshot = snapshot.model_copy(update={'eventCursor': supplied.eventCursor})
+        batch, result = self._prepare(snapshot, storyboard, mode, locale)
+        if uuid5(batch.projectId, digest(batch)) != confirmed_version:
             raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
         payload, fingerprint = confirmed_storyboard(batch.model_dump_json(), confirmed_version)
-        recomputed_extra = (
-            {
-                'mode': mode,
-                'workflowId': recomputed_preview.get('workflowId'),
-                'assetPlacements': recomputed_preview.get('assets', []),
-                'shotPlacements': recomputed_preview.get('shots', []),
-                'clipPlans': recomputed_preview.get('clipPlans', []),
-                'anchorReconciliation': recomputed_preview.get('anchorReconciliation'),
-            }
-            if mode in {'workbench_workflow', 'progressive_workflow'}
-            else {'mode': 'text_only'}
-        )
-        return payload, fingerprint, recomputed_extra
+        self._check_placement(self._placement_blockers(result), locale)
+        return payload, fingerprint, self._placement_metadata(mode, result)
 
     def _confirmed_plan(self, project_id, version, mode, storyboard):
         if storyboard is not None or mode == 'text_only':
@@ -1173,11 +1055,6 @@ class CreationStoryboardService:
         locale: str | None = None,
     ):
         cmd_id = operation_id or confirmed_version
-        verified_plan = self._confirmed_plan(project_id, confirmed_version, mode, storyboard)
-        if mode != 'text_only' and verified_plan is not None:
-            l5_precheck = run_l5_gate_checklist(verified_plan, locale=locale or 'zh-CN')
-            if any(it.code == 'l2_unregistered_asset_ref' for it in l5_precheck.items):
-                raise storyboard_error('storyboard_asset_reference', locale)
         req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft)
         stored = self._lookup_place_receipt(project_id, cmd_id)
         if stored is not None and stored.get('requestFingerprint') != req_fp:
@@ -1326,86 +1203,6 @@ class CreationStoryboardService:
             self._remember_place_receipt(project_id, cmd_id, req_fp, receipt, extra)
         return receipt, extra
 
-    def expand_workflow_shots(
-        self,
-        project_id: UUID,
-        *,
-        workflow_id: str | None = None,
-        shot_keys: tuple[str, ...] = (),
-        segment_id: str | None = None,
-        storyboard: Storyboard | None = None,
-        prepare_output_nodes: bool = False,
-        session: str | None = None,
-        source: str = 'ui',
-        operation_id: UUID | None = None,
-        locale: str | None = None,
-    ) -> dict:
-        return expand_workflow_shots(
-            self,
-            project_id,
-            workflow_id=workflow_id,
-            shot_keys=shot_keys,
-            segment_id=segment_id,
-            storyboard=storyboard,
-            prepare_output_nodes=prepare_output_nodes,
-            session=session,
-            source=source,
-            operation_id=operation_id,
-            locale=locale,
-        )
-
-    def bind_workflow_models(
-        self,
-        project_id: UUID,
-        *,
-        workflow_id: str | None = None,
-        item_ids: tuple[UUID, ...] = (),
-        image_model_config_id: UUID | None = None,
-        video_model_config_id: UUID | None = None,
-        session: str | None = None,
-        source: str = 'ui',
-        operation_id: UUID | None = None,
-        locale: str | None = None,
-    ) -> dict:
-        return bind_workflow_models(
-            self,
-            project_id,
-            workflow_id=workflow_id,
-            item_ids=item_ids,
-            image_model_config_id=image_model_config_id,
-            video_model_config_id=video_model_config_id,
-            session=session,
-            source=source,
-            operation_id=operation_id,
-            locale=locale,
-        )
-
-    def unpack_workflow_clip(
-        self,
-        project_id: UUID,
-        *,
-        workflow_id: str | None = None,
-        clip_item_id: UUID | None = None,
-        shot_key: str | None = None,
-        storyboard: Storyboard | None = None,
-        session: str | None = None,
-        source: str = 'ui',
-        operation_id: UUID | None = None,
-        locale: str | None = None,
-    ) -> dict:
-        return unpack_workflow_clip(
-            self,
-            project_id,
-            workflow_id=workflow_id,
-            clip_item_id=clip_item_id,
-            shot_key=shot_key,
-            storyboard=storyboard,
-            session=session,
-            source=source,
-            operation_id=operation_id,
-            locale=locale,
-        )
-
     def diff_storyboard(
         self,
         project_id: UUID,
@@ -1428,22 +1225,11 @@ class CreationStoryboardService:
             )
             payload, _ = confirmed_storyboard(raw, version)
         else:
-            cached = self._lookup_preview(project_id, version)
+            cached = self._preview_data(project_id, version)
             if cached is not None:
-                payload, _ = confirmed_storyboard(cached.model_dump_json(), version)
+                payload, _ = confirmed_storyboard(json.dumps(cached['batch']), version)
             elif storyboard is not None:
-                img_cfg, vid_cfg, aud_cfg = self._resolve_style_models(storyboard, snapshot=snapshot)
-                unpacked_keys = self._load_unpacked_shot_keys(project_id, snapshot)
-                batch, _ = prepare_storyboard(
-                    snapshot,
-                    storyboard,
-                    mode=mode,
-                    image_model_config=img_cfg,
-                    video_model_config=vid_cfg,
-                    speech_model_config=aud_cfg,
-                    unpacked_shot_keys=unpacked_keys,
-                    locale=locale,
-                )
+                batch, _ = self._prepare(snapshot, storyboard, mode, locale)
                 payload, _ = confirmed_storyboard(batch.model_dump_json(), version)
             else:
                 raise storyboard_error('storyboard_draft')
@@ -1456,59 +1242,3 @@ class CreationStoryboardService:
                 return None
 
         return storyboard_diff(snapshot, payload, revision, read_text)
-
-    def sync_drama_timeline(
-        self,
-        project_id: UUID,
-        *,
-        timeline_item_id: UUID | None = None,
-        workflow_id: str | None = None,
-        aspect_ratio: DramaAspectRatio | None = None,
-        title: str | None = None,
-        storyboard: Storyboard | None = None,
-        session: str | None = None,
-        source: str = 'ui',
-        operation_id: UUID | None = None,
-        locale: str | None = None,
-    ) -> dict:
-        return sync_drama_timeline(
-            self,
-            project_id,
-            timeline_item_id=timeline_item_id,
-            workflow_id=workflow_id,
-            aspect_ratio=aspect_ratio,
-            title=title,
-            storyboard=storyboard,
-            session=session,
-            source=source,
-            operation_id=operation_id,
-            locale=locale,
-        )
-
-    def render_drama_final_cut(
-        self,
-        project_id: UUID,
-        *,
-        timeline_item_id: UUID | None = None,
-        workflow_id: str | None = None,
-        aspect_ratio: DramaAspectRatio | None = None,
-        title: str | None = None,
-        storyboard: Storyboard | None = None,
-        session: str | None = None,
-        source: str = 'ui',
-        operation_id: UUID | None = None,
-        locale: str | None = None,
-    ) -> dict:
-        return render_drama_final_cut(
-            self,
-            project_id,
-            timeline_item_id=timeline_item_id,
-            workflow_id=workflow_id,
-            aspect_ratio=aspect_ratio,
-            title=title,
-            storyboard=storyboard,
-            session=session,
-            source=source,
-            operation_id=operation_id,
-            locale=locale,
-        )

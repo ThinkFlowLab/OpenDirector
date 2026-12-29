@@ -6,6 +6,7 @@ import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { buildConsistentShotText } from "./dramaApi.ts";
 import { DramaInlineAssetText } from "./DramaBreakdownStage.tsx";
 import {
+  boundPropKeys,
   DRAMA_TARGET_DURATION_OPTIONS,
   isShotDurationConflict,
   MIN_SHOT_DURATION_MS,
@@ -1001,10 +1002,36 @@ export function DramaDirectorScriptStep({
                           const clip = clipReferences.get(
                             `${sceneIndex + 1}:${shot.number}`,
                           );
+                          const renderAssetButtons = (
+                            assets: readonly DramaAssetSpec[],
+                            field: "characterKeys" | "propKeys",
+                          ) => {
+                            const current = field === "propKeys" ? boundPropKeys(shot) : shot.characterKeys ?? [];
+                            return assets.map(({ key, name }) => {
+                              const linked = current.includes(key);
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  disabled={readOnly}
+                                  aria-pressed={linked}
+                                  className={`cw-drama-asset-pill${linked ? " is-linked" : ""}`}
+                                  onClick={() => {
+                                    const next = linked
+                                      ? current.filter((k) => k !== key)
+                                      : [...current, key];
+                                    onUpdateShot(sceneIndex, shotIndex, { [field]: next });
+                                  }}
+                                >
+                                  {name || key}
+                                </button>
+                              );
+                            });
+                          };
                           const linkedTagNames = clip?.names ?? [
                             ...(shot.sceneKey ? [shot.sceneKey] : []),
                             ...(shot.characterKeys ?? []),
-                            ...(shot.propKeys ?? []),
+                            ...boundPropKeys(shot),
                           ].map((key) => assetByKey.get(key)?.name || key);
 
                           return (
@@ -1547,70 +1574,8 @@ export function DramaDirectorScriptStep({
                                     {(characterAssets.length > 0 ||
                                       propAssets.length > 0) && (
                                       <div className="cw-drama-chip-selector">
-                                        {characterAssets.map((ch) => {
-                                          const linked = (
-                                            shot.characterKeys ?? []
-                                          ).includes(ch.key);
-                                          return (
-                                            <button
-                                              key={ch.key}
-                                              type="button"
-                                              disabled={readOnly}
-                                              aria-pressed={linked}
-                                              className={`cw-drama-asset-pill${linked ? " is-linked" : ""}`}
-                                              onClick={() => {
-                                                const current =
-                                                  shot.characterKeys ?? [];
-                                                const next = linked
-                                                  ? current.filter(
-                                                      (k) => k !== ch.key,
-                                                    )
-                                                  : [...current, ch.key];
-                                                onUpdateShot(
-                                                  sceneIndex,
-                                                  shotIndex,
-                                                  {
-                                                    characterKeys: next,
-                                                  },
-                                                );
-                                              }}
-                                            >
-                                              {ch.name || ch.key}
-                                            </button>
-                                          );
-                                        })}
-                                        {propAssets.map((pr) => {
-                                          const linked = (
-                                            shot.propKeys ?? []
-                                          ).includes(pr.key);
-                                          return (
-                                            <button
-                                              key={pr.key}
-                                              type="button"
-                                              disabled={readOnly}
-                                              aria-pressed={linked}
-                                              className={`cw-drama-asset-pill${linked ? " is-linked" : ""}`}
-                                              onClick={() => {
-                                                const current =
-                                                  shot.propKeys ?? [];
-                                                const next = linked
-                                                  ? current.filter(
-                                                      (k) => k !== pr.key,
-                                                    )
-                                                  : [...current, pr.key];
-                                                onUpdateShot(
-                                                  sceneIndex,
-                                                  shotIndex,
-                                                  {
-                                                    propKeys: next,
-                                                  },
-                                                );
-                                              }}
-                                            >
-                                              {pr.name || pr.key}
-                                            </button>
-                                          );
-                                        })}
+                                        {renderAssetButtons(characterAssets, "characterKeys")}
+                                        {renderAssetButtons(propAssets, "propKeys")}
                                       </div>
                                     )}
                                   </div>

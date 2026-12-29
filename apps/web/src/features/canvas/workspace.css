@@ -2147,38 +2147,3 @@ html[data-desktop-chrome] .cw-rail {
 .cw-project-search input::-webkit-search-cancel-button { display: none; }
 .cw-project-search button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: var(--settings-muted); cursor: pointer; }
 .cw-project-search input::placeholder { color: var(--settings-muted); }
-
-.cw-topbar-drama-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--cw-border, #ffffff14);
-  border-radius: 8px;
-  background: var(--cw-surface, #202022);
-  color: #d4d4d8;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
-}
-.cw-topbar-drama-btn:hover:not(:disabled) {
-  background: #2b2c30;
-  border-color: #ffffff24;
-  color: #ffffff;
-}
-:root[data-theme="light"] .cw-topbar-drama-btn {
-  background: #ffffff;
-  border-color: #dfe2e7;
-  color: #30343c;
-  box-shadow: 0 4px 20px #30374414;
-}
-:root[data-theme="light"] .cw-topbar-drama-btn:hover:not(:disabled) {
-  background: #edf0f5;
-  border-color: #cfd4dc;
-  color: #14171d;
-}

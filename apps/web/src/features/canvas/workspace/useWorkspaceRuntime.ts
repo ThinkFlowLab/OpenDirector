@@ -21,10 +21,7 @@ import { lockedNodeIds } from "../hierarchy";
 import { modelFrameCapabilities } from "../frameReferences";
 import { validateNodeActionSource, type ResultSource } from "../linkedResults";
 
-import {
-  inferProjectBoundModelId,
-  newNodeGenerationSettings,
-} from "../../providers/modelResolution.ts";
+import { newNodeGenerationSettings } from "../../providers/modelResolution.ts";
 import { preferredMediaModel } from "../../assistant/agentPreferences.ts";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
 import { resolveTextSource } from "../textGeneration.ts";
@@ -310,21 +307,10 @@ export function useWorkspaceRuntime(enterCanvas: boolean, fromIdea: boolean): Wo
         : {};
     }
     if (kind !== "image" && kind !== "video" && kind !== "audio") return {};
-    const preferred =
-      assistantModels[kind] ??
-      inferProjectBoundModelId(
-        kind,
-        doc.nodes,
-        backendCatalog.generationModels,
-      ) ??
-      preferredMediaModel(
-        doc.id,
-        undefined,
-        kind,
-        backendCatalog.generationModels.filter(
-          (model) => model.kind === kind && isGenerationModel(model),
-        ),
-      );
+    const preferred = assistantModels[kind] ?? preferredMediaModel(
+      doc.id, undefined, kind,
+      backendCatalog.generationModels.filter((model) => model.kind === kind && isGenerationModel(model)),
+    );
     return {
       settings: newNodeGenerationSettings(
         kind,

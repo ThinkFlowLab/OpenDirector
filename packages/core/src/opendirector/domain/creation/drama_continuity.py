@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import count
 from typing import Any, Literal
 
 from pydantic import Field
@@ -127,6 +128,8 @@ def prop_continuity(plan: Any, *, locale: str = 'zh-CN') -> tuple[PropOpenings, 
 
 
 def _trace_positions(plan, locale):
+    from .drama_script import effective_shot_key
+
     assets = {a.key: a for a in plan.assets}
     if not any(a.kind == 'prop' for a in assets.values()) and not any(
         shot.propTransitions for scene in plan.scenes for shot in scene.shots
@@ -137,8 +140,11 @@ def _trace_positions(plan, locale):
     states: dict[str, PropTransition] = {}
     early_landings: set[str] = set()
     en = locale == 'en-US'
+    index = 0
     for scene in plan.scenes:
         for shot in scene.shots:
+            index += 1
+            shot_key = effective_shot_key(shot, index)
             num = shot.number
             opening = '\n'.join(filter(None, (
                 shot.clipSceneBlocking, shot.firstFrame or shot.visualPrompt, shot.blockingPosition,
@@ -153,20 +159,20 @@ def _trace_positions(plan, locale):
                     or (transition.location == 'held') != bool(holder)
                     or (holder and (holder not in assets or assets[holder].kind != 'character'))
                 ):
-                    conflicts[num, key] = (
+                    conflicts[shot_key, key] = (
                         f'Shot {num} needs a registered object and a valid holder for a held item.'
                         if en else f'镜头{num}需引用已登记的物件，持有态须指向已登记的持有者。'
                     )
                     continue
                 if key in declared:
-                    conflicts[num, key] = (
+                    conflicts[shot_key, key] = (
                         f'Shot {num} must specify one final position per object.'
                         if en else f'镜头{num}的每件道具只能登记一个最终落点。'
                     )
                 declared[key] = transition.model_copy(update={'assetKey': key, 'holderRef': holder})
 
             if states:
-                openings[num] = states.copy()
+                openings[shot_key] = states.copy()
             action = list(_evidence(shot.shotProse or motion or (shot.text if not opening else ''), assets))
             if shot.shotProse and motion and motion != shot.shotProse:
                 covered = {s.assetKey for s, _ in action}
@@ -179,30 +185,30 @@ def _trace_positions(plan, locale):
                 previous = states.get(key)
                 if previous and _conflict(previous, claim):
                     expected = _description(previous, assets, locale)
-                    conflicts[num, key] = (
+                    conflicts[shot_key, key] = (
                         f'Shot {num} contradicts the preceding position without a move. Expected {expected}.'
                         if en else f'镜头{num}未交代移动或转手却改变了物件位置，应为{expected}。'
                     )
                     landing = declared.get(key) or moves.get(key)
                     if landing and not _conflict(landing, claim):
-                        early_landings.add(num)
+                        early_landings.add(shot_key)
             for key, observed in moves.items():
                 if key in declared:
                     if _conflict(declared[key], observed):
                         expected = _description(declared[key], assets, locale)
-                        conflicts[num, key] = (
+                        conflicts[shot_key, key] = (
                             f'Shot {num} contradicts its recorded result. Expected {expected}.'
                             if en else f'镜头{num}的动作与登记的落点不符，应为{expected}。'
                         )
                 elif not (shot.beatKind or shot.dominantSubjectKey or shot.propTransitions):
                     states[key] = observed
                 elif key not in states or _conflict(states[key], observed):
-                    conflicts[num, key] = (
+                    conflicts[shot_key, key] = (
                         f'Shot {num} changes {assets[key].name} without recording a propTransition.'
                         if en else f'镜头{num}改变了{assets[key].name}的位置，请在 propTransitions 登记最终落点。'
                     )
             states.update(declared)
-    return openings, [(num, key, msg) for (num, key), msg in conflicts.items()], early_landings
+    return openings, [(shot_key, key, msg) for (shot_key, key), msg in conflicts.items()], early_landings
 
 
 def scope_directed_openings(plan: Any) -> Any:
@@ -211,8 +217,13 @@ def scope_directed_openings(plan: Any) -> Any:
     if not early_landings:
         return plan
 
+    from .drama_script import effective_shot_key
+
+    indices = count(1)
+
     def scoped(shot):
-        if shot.clipSceneBlocking and shot.firstFrame and shot.number in early_landings:
+        key = effective_shot_key(shot, next(indices))
+        if shot.clipSceneBlocking and shot.firstFrame and key in early_landings:
             return shot.model_copy(update={'clipSceneBlocking': None})
         return shot
 

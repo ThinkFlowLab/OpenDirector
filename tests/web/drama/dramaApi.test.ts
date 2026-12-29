@@ -9,10 +9,8 @@ import {
   clearPendingPlaceOperation,
   computeCompileClipDurationMs,
   computeQuickDramaScriptStats,
-  diffStoryboard,
   draftStoryboardFromScript,
   dramaStoryboardPaths,
-  expandStoryboardShots,
   extractScriptFileText,
   formatDramaTimecodeMmSs,
   isOfflineFallbackError,
@@ -27,14 +25,12 @@ import {
   sanitizeStoryboardForBackend,
   ScriptFileFormatError,
   streamStoryboardFromScript,
-  syncStoryboardTimeline,
   withDerivedDramaTimecodes,
   writePendingPlaceOperation,
 } from "../../../apps/web/src/features/drama/dramaApi.ts";
 import type { DramaDraftStreamEvent } from "../../../apps/web/src/features/drama/dramaTypes.ts";
 import {
-  autoOptimizeStoryboardTiming,
-  computeShotTightenFloorMs,
+  editDramaShots,
   countConflictingShots,
   resolveMaxVideoClipDurationMs,
 } from "../../../apps/web/src/features/drama/dramaPresets.ts";
@@ -46,17 +42,11 @@ test("dramaStoryboardPaths builds canonical /creation/projects/{id}/storyboard/*
     draftStream: "/creation/projects/proj_123/storyboard/draft/stream",
     preview: "/creation/projects/proj_123/storyboard/preview",
     place: "/creation/projects/proj_123/storyboard/place",
-    diff: "/creation/projects/proj_123/storyboard/diff",
-    syncTimeline: "/creation/projects/proj_123/storyboard/sync-timeline",
     rebreakSegment: "/creation/projects/proj_123/storyboard/rebreak-segment",
-    expandShots: "/creation/projects/proj_123/storyboard/expand-shots",
-    unpackClip: "/creation/projects/proj_123/storyboard/unpack-clip",
-    bindModels: "/creation/projects/proj_123/storyboard/bind-models",
-    renderCut: "/creation/projects/proj_123/storyboard/render-cut",
   });
 });
 
-test("autoOptimizeStoryboardTiming lengthens short spoken shots, splits long monologues at punctuation, tightens empty slack, and adapts natural target duration", () => {
+test("video timing honors model limits and falls back when capabilities are missing", () => {
   assert.equal(
     resolveMaxVideoClipDurationMs({
       modelName: "long-clip-video",
@@ -68,289 +58,6 @@ test("autoOptimizeStoryboardTiming lengthens short spoken shots, splits long mon
     resolveMaxVideoClipDurationMs({ modelName: "generic-video" }),
     15000,
   );
-
-  const longMonologue =
-    "今天在这间灯火通明的大厅里，我终于看清了你们所有人藏在笑脸背后的算计与谎言。" +
-    "从这一刻起，属于我母亲的那份观测站契约和每一张设计原稿，我都会亲手一件一件全部拿回来！" +
-    "谁也别想再用廉价的借口阻拦我离开这里。";
-
-  const rawSb = {
-    episodeId: "1",
-    title: "测试短剧",
-    overview: "测试概览",
-    style: {
-      aspectRatio: "9:16" as const,
-      stylePreset: "none",
-      stylePrompt: "",
-      targetEpisodeDurationSec: 18,
-    },
-    assets: [],
-    l3Segments: [
-      {
-        id: "1-1-seg1",
-        sceneId: "1-1",
-        sceneTitle: "大厅",
-        function: "conflict",
-        event: "主角当众摊牌",
-        emotionCurve: "压抑->爆发",
-        budgetSec: 20,
-        shotIds: ["1-1-01", "1-1-02", "1-1-03"],
-      },
-    ],
-    scenes: [
-      {
-        sceneId: "1-1",
-        title: "大厅",
-        shots: [
-          {
-            number: "1-1-01",
-            durationMs: 2000,
-            text: "短镜长台词",
-            dialogue: "这封契约明明写着我的名字，你们凭什么私自销毁？",
-            dialogueSpec: {
-              speakerRef: "@char_01",
-              deliveryMode: "on_screen" as const,
-              line: "这封契约明明写着我的名字，你们凭什么私自销毁？",
-            },
-            sources: [{ assetId: "a1", locator: "L1" }],
-          },
-          {
-            number: "1-1-02",
-            durationMs: 4000,
-            text: "超长独白镜",
-            dialogue: longMonologue,
-            dialogueSpec: {
-              speakerRef: "@char_01",
-              deliveryMode: "on_screen" as const,
-              line: longMonologue,
-            },
-            sources: [{ assetId: "a1", locator: "L2" }],
-          },
-          {
-            number: "1-1-03",
-            durationMs: 8500,
-            text: "纯空镜",
-            dialogue: null,
-            sources: [{ assetId: "a1", locator: "L3" }],
-          },
-        ],
-      },
-    ],
-  };
-
-  const res = autoOptimizeStoryboardTiming(rawSb, {
-    maxClipDurationMs: 15000,
-    adaptTargetToNaturalFloor: true,
-  });
-  const outShots = res.storyboard.scenes[0]!.shots;
-  assert.equal(res.lengthenedCount >= 1, true);
-  assert.equal(res.splitShotCount, 1);
-  assert.equal(res.tightenedCount, 1);
-  assert.equal(res.adaptedToNaturalDuration, true);
-  assert.equal(res.storyboard.style?.targetEpisodeDurationSec, 0);
-
-  assert.equal(outShots[0]!.number, "1-1-01");
-  assert.equal(outShots[0]!.durationMs >= 6500, true);
-
-  assert.equal(outShots[1]!.number, "1-1-02");
-  const monologue = outShots.slice(1, -1);
-  assert.equal(
-    monologue.map((sh) => sh.dialogueSpec?.line).join(""),
-    longMonologue,
-  );
-  assert.ok(monologue.every((sh) => sh.durationMs <= 15000));
-  assert.deepEqual(
-    res.storyboard.l3Segments![0]!.shotIds,
-    outShots.map((sh) => sh.number),
-  );
-
-  const lastShot = outShots[outShots.length - 1]!;
-  assert.equal(lastShot.number, "1-1-03");
-  assert.equal(lastShot.durationMs, 2500);
-});
-
-test("silent reaction caps survive clip boundaries, timecode derivation and backend serialization", () => {
-  for (const [action, speech, audio] of [
-    ["瞥向一侧。", "留下吧。", "闭唇无声，仅保留环境声。"],
-    ["A glance to one side.", "Stay.", "Lips closed, ambience only."],
-  ]) {
-    const reaction = {
-      durationMs: 4000,
-      sources: [],
-      text: action,
-      beatKind: "reaction" as const,
-      dominantSubjectKey: "char_01",
-      beatGroupId: "a",
-    };
-    const transition = {
-      assetKey: "@prop_01",
-      location: "held" as const,
-      holderRef: "@char_01",
-      detail: "left",
-    };
-    const optimized = autoOptimizeStoryboardTiming({
-      title: "A",
-      overview: "A",
-      style: {
-        aspectRatio: "16:9",
-        stylePreset: "animation",
-        stylePrompt: "",
-        minClipDurationMs: 4000,
-      },
-      assets: [
-        { key: "char_01", kind: "character", name: "A", description: "" },
-        { key: "prop_01", kind: "prop", name: "B", description: "" },
-      ],
-      scenes: [
-        {
-          title: "A",
-          shots: [
-            {
-              ...reaction,
-              number: "01",
-              durationMs: 900,
-              clipAudioDirection: audio,
-            },
-            { ...reaction, number: "02", durationMs: 1600 },
-            { ...reaction, number: "03" },
-            {
-              ...reaction,
-              number: "04",
-              beatGroupId: "b",
-              dialogueSpec: { line: speech, speakerRef: "@char_01" },
-            },
-            {
-              ...reaction,
-              number: "05",
-              beatGroupId: "b",
-              beatKind: "action",
-              propTransitions: [transition],
-            },
-            { ...reaction, number: "06", beatGroupId: "c", beatKind: "hold" },
-            {
-              ...reaction,
-              number: "07",
-              beatGroupId: "c",
-              propTransitions: [transition],
-            },
-          ],
-        },
-      ],
-    });
-    const sent = sanitizeStoryboardForBackend(
-      withDerivedDramaTimecodes(optimized.storyboard),
-      {
-        fallbackSourceAssetId: "11111111-1111-4111-8111-111111111111",
-      },
-    );
-    const shots = sent.scenes[0]!.shots;
-    assert.deepEqual(
-      shots.map((s) => s.durationMs),
-      [1200, 1600, 2000, 4000, 4000, 4000, 4000],
-    );
-    assert.equal(optimized.lengthenedCount, 1);
-    assert.equal(optimized.tightenedCount, 1);
-    assert.equal(optimized.savedSlackSec, 2);
-    assert.equal(shots[0]!.compileClipDurationMs, 4000);
-    assert.equal(shots[0]!.clipAudioDirection, audio);
-    assert.equal(shots[2]!.beatKind, "reaction");
-    assert.equal(shots[2]!.dominantSubjectKey, shots[3]!.dominantSubjectKey);
-    assert.equal(shots[2]!.dominantSubjectKey, "char_01");
-    assert.equal(shots[2]!.beatGroupId, "a");
-    assert.equal(shots[3]!.beatGroupId, "b");
-    assert.deepEqual(shots[4]!.propTransitions, [transition]);
-  }
-});
-
-test("5s continuations preserve pauses, source state selectors and untouched clip directions through serialization", () => {
-  const opening = {
-    number: "1-1-01",
-    durationMs: 3000,
-    text: "Opening",
-    sources: [],
-    beatGroupId: "clip-a",
-    clipSceneBlocking: "Original blocking",
-    clipAudioDirection: "Original audio",
-  };
-  const stateEffectiveShots = { later: "1-1-03", nextScene: "1-2" };
-  for (const dialogue of [
-    "  We watched the stars for hours...  Then the first one disappeared into the morning. ",
-    "  如果这一次我们看见那颗星星……  就把它永远珍藏在这里吧！ ",
-  ]) {
-    const optimized = autoOptimizeStoryboardTiming({
-      title: "Night",
-      overview: "Night",
-      idsFrozen: true,
-      style: {
-        aspectRatio: "9:16",
-        stylePreset: "animation",
-        stylePrompt: "",
-        maxClipDurationMs: 5000,
-      },
-      assets: [
-        {
-          kind: "scene",
-          name: "Sky",
-          key: "sky",
-          description: "",
-          stateEffectiveShots,
-        },
-        { kind: "character", name: "Ann", key: "char_01", description: "" },
-        { kind: "prop", name: "Cover", key: "prop_01", description: "" },
-      ],
-      scenes: [
-        {
-          title: "Sky",
-          shots: [
-            opening,
-            {
-              number: "1-1-02",
-              durationMs: 5000,
-              text: dialogue,
-              dialogue,
-              dialogueSpec: { speakerRef: "@char_01", line: dialogue },
-              beatGroupId: "clip-a",
-              firstFrame: "Still sky",
-              beatKind: "action",
-              propTransitions: [{ assetKey: "@prop_01", location: "removed" }],
-              shotProse: "Obsolete full action",
-              sources: [],
-            },
-            { ...opening, number: "1-1-03", beatGroupId: "clip-b" },
-          ],
-        },
-      ],
-    });
-    const sent = sanitizeStoryboardForBackend(optimized.storyboard, {
-      fallbackSourceAssetId: "11111111-1111-4111-8111-111111111111",
-    });
-    const shots = sent.scenes[0]!.shots;
-    assert.deepEqual(
-      shots.map((s) => s.number),
-      ["1-1-01", "1-1-02", "1-1-02a", "1-1-03"],
-    );
-    assert.deepEqual(sent.assets![0]?.stateEffectiveShots, stateEffectiveShots);
-    assert.equal(shots[0]?.clipSceneBlocking, undefined);
-    assert.equal(shots[0]?.clipAudioDirection, undefined);
-    assert.equal(shots[3]?.clipSceneBlocking, opening.clipSceneBlocking);
-    assert.equal(shots[3]?.clipAudioDirection, opening.clipAudioDirection);
-    const parts = shots.slice(1, 3);
-    assert.equal(parts.map((s) => s.dialogueSpec?.line).join(""), dialogue);
-    assert.equal(parts.map((s) => s.dialogue).join(""), dialogue);
-    assert.match(parts[0]!.dialogue!, /(?:\.\.\.|……)  $/u);
-    assert.equal(parts[1]!.dialogueSpec?.isContinuation, true);
-    assert.equal(parts[0]!.propTransitions?.[0]?.location, "removed");
-    assert.equal(parts[1]!.propTransitions, undefined);
-    assert.equal(parts[1]!.beatKind, undefined);
-    for (const shot of parts) {
-      assert.equal(shot.dialogueSpec?.speakerRef, "@char_01");
-      assert.equal(shot.shotProse, undefined);
-      assert.ok(
-        shot.durationMs <= 5000 &&
-          shot.durationMs >= computeShotTightenFloorMs(shot),
-      );
-    }
-  }
 });
 
 test("classifyScriptFileName and extractScriptFileText reject legacy .doc/.xls with clear error codes", async () => {
@@ -388,57 +95,49 @@ test("classifyScriptFileName and extractScriptFileText reject legacy .doc/.xls w
   );
 });
 
-test("extractScriptFileText extracts text from .txt, .md, .csv, .docx, and .xlsx files", async () => {
-  const mdFile = new File(["## 场1 夜 内 候车厅\n林夏：你来了。"], "ep1.md", {
-    type: "text/markdown",
-  });
-  const mdRes = await extractScriptFileText(mdFile);
-  assert.equal(mdRes.format, "md");
-  assert.match(mdRes.text, /候车厅/);
+test("plain script imports preserve bytes and oversized documents never reach extraction", async () => {
+  for (const ext of ["txt", "md", "csv", "tsv", "docx", "xlsx"]) {
+    const office = ext === "docx" || ext === "xlsx";
+    const file = new File(["  One,二\n"], "story." + ext);
+    if (!office) assert.equal((await extractScriptFileText(file)).text, "  One,二\n");
+    Object.defineProperty(file, "size", { value: (office ? 8 * 1024 : 64) * 1024 + 1 });
+    let read = false;
+    file.text = async () => { read = true; return "unreachable"; };
+    await assert.rejects(extractScriptFileText(file, {
+      projectId: "p", register: async () => { read = true; return undefined; },
+    }));
+    assert.equal(read, false);
+  }
+});
 
-  const encoder = new TextEncoder();
-  const docxXml = `<?xml version="1.0" encoding="UTF-8"?>
-    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-      <w:body>
-        <w:p><w:r><w:t>## 场1 夜 内 咖啡馆</w:t></w:r></w:p>
-        <w:p><w:r><w:t>出场：苏晴、陆远</w:t></w:r></w:p>
-        <w:p><w:r><w:t>苏晴：好久不见 &amp; 别来无恙。</w:t></w:r></w:p>
-      </w:body>
-    </w:document>`;
-  const docxBlob = await createZip([
-    {
-      path: "word/document.xml",
-      data: encoder.encode(docxXml),
-      compress: true,
-    },
-  ]);
-  const docxFile = new File([docxBlob], "episode.docx", {
-    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+test("Office scripts use bounded registered document reads, never renderer ZIP inflation", async (ctx) => {
+  const assetId = crypto.randomUUID();
+  const options = { projectId: "p", register: async () => assetId };
+  const path = "/api/creation/projects/p/assets/" + assetId + "/text";
+  const responses = [
+    [path, Response.json({ text: "#1\nAda: Yes!", skippedTables: 0 })],
+    [path + "?canvas=true", Response.json("| Ada | Yes! |")],
+    [path, Response.json({ detail: "document too large" }, { status: 413 })],
+  ] as const;
+  let calls = 0;
+  ctx.mock.method(globalThis, "fetch", async (url: string) => {
+    const [expected, result] = responses[calls++]!;
+    assert.equal(url, expected);
+    return result;
   });
-  const docxRes = await extractScriptFileText(docxFile);
-  assert.equal(docxRes.format, "docx");
-  assert.equal(
-    docxRes.text,
-    "## 场1 夜 内 咖啡馆\n出场：苏晴、陆远\n苏晴：好久不见 & 别来无恙。",
-  );
-
-  const sharedXml = `<?xml version="1.0" encoding="UTF-8"?>
-    <sst><si><t>镜号</t></si><si><t>角色</t></si><si><t>台词</t></si><si><t>1-1</t></si><si><t>林夏</t></si><si><t>快上车！</t></si></sst>`;
-  const sheetXml = `<?xml version="1.0" encoding="UTF-8"?>
-    <worksheet><sheetData>
-      <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>
-      <row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>4</v></c><c r="C2" t="s"><v>5</v></c></row>
-    </sheetData></worksheet>`;
-  const xlsxBlob = await createZip([
-    { path: "xl/sharedStrings.xml", data: encoder.encode(sharedXml) },
-    { path: "xl/worksheets/sheet1.xml", data: encoder.encode(sheetXml) },
+  const doc = new File(["doc"], "story.docx");
+  const sheet = new File(["sheet"], "story.xlsx");
+  assert.equal((await extractScriptFileText(doc, options)).text, "#1\nAda: Yes!");
+  assert.equal((await extractScriptFileText(sheet, options)).text, "| Ada | Yes! |");
+  const zip = await createZip([
+    { path: "word/document.xml", data: new Uint8Array(9 * 1024 * 1024), compress: true },
   ]);
-  const xlsxFile = new File([xlsxBlob], "shots.xlsx", {
-    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  });
-  const xlsxRes = await extractScriptFileText(xlsxFile);
-  assert.equal(xlsxRes.format, "xlsx");
-  assert.equal(xlsxRes.text, "镜号,角色,台词\n1-1,林夏,快上车！");
+  const packed = new File([zip], "large.docx");
+  assert.ok(packed.size < 64 * 1024);
+  const read = ctx.mock.method(packed, "arrayBuffer");
+  await assert.rejects(extractScriptFileText(packed, options), ApiError);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(calls, 3);
 });
 
 test("local drafts preserve source, dialogue overrides, voice and locale on serialization", () => {
@@ -631,7 +330,6 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
   const projectId = "33333333-3333-4333-8333-333333333333";
   const sourceAssetId = "44444444-4444-4444-8444-444444444444";
   const previewVersion = "55555555-5555-4555-8555-555555555555";
-  const timelineItemId = "66666666-6666-4666-8666-666666666666";
   const fixedOpId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
   for (const [status, code, offline] of [
@@ -788,32 +486,7 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
         shotPlacements: [],
       });
     }
-    if (url.endsWith("/storyboard/diff")) {
-      return Response.json({
-        projectId,
-        eventCursor: 11,
-        changes: [],
-      });
-    }
-    return Response.json({
-      status: "applied",
-      projectId,
-      eventCursor: 12,
-      timelineItemId,
-      timelineEditorId: "88888888-8888-4888-8888-888888888888",
-      timelineRevision: 1,
-      aspectRatio: "9:16",
-      width: 1080,
-      height: 1920,
-      fps: 24,
-      durationSeconds: 4.0,
-      visualClipCount: 1,
-      videoClipCount: 0,
-      animaticImageClipCount: 1,
-      audioClipCount: 0,
-      subtitleOverlayCount: 1,
-      shots: [],
-    });
+    throw new Error(url);
   }) as typeof fetch;
 
   const receiptCheck = await queryCommandReceipt(projectId, fixedOpId);
@@ -842,26 +515,6 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
   });
   assert.equal(placed.commandId, fixedOpId);
   assert.equal(placed.workflowId, "wf_abc123def456");
-
-  const diff = await diffStoryboard(projectId, {
-    version: preview.version,
-    changes: [
-      {
-        itemId: "77777777-7777-4777-8777-777777777777",
-        text: "Updated shot text",
-      },
-    ],
-  });
-  assert.equal(diff.eventCursor, 11);
-
-  const synced = await syncStoryboardTimeline(projectId, {
-    workflowId: placed.workflowId,
-    aspectRatio: "9:16",
-    timelineItemId,
-  });
-  assert.equal(synced.status, "applied");
-  assert.equal(synced.width, 1080);
-  assert.equal(synced.height, 1920);
 });
 
 test("streamStoryboardFromScript reads multi-chunk NDJSON streams and cancels ReadableStream on abort", async (t) => {
@@ -1170,7 +823,6 @@ test("L1-L5 helpers: cascading MM:SS timecodes, dual-track clip clamping, frozen
   assert.equal(sanitized.scenes[0]!.shots[1]!.overlayContinueFromPrev, true);
 
   assert.equal(typeof rebreakStoryboardSegment, "function");
-  assert.equal(typeof expandStoryboardShots, "function");
 });
 
 test("speaker counts ignore annotations and repeated cast names across scenes", () => {
@@ -1211,4 +863,28 @@ test("speaker counts ignore annotations and repeated cast names across scenes", 
     charNames.some((n) => n.includes("气象员") || n.includes("字幕")),
     false,
   );
+});
+
+test("detaching an exact prop survives serialization, a text edit and reattachment", () => {
+  const keys = ["prop_1", "prop_10"];
+  const shot = {
+    number: "01", text: "A", durationMs: 3000, sources: [],
+    beatKind: "action" as const, dominantSubjectKey: "prop_10",
+    propKeys: keys, propStateRefs: keys.map((k) => ({ assetKey: "@" + k + "@v3" })),
+    propTransitions: keys.map((k) => ({ assetKey: "@" + k, location: "ground" as const })),
+  };
+  const edited = editDramaShots([shot], 0, { propKeys: ["prop_10"] });
+  const updated = editDramaShots(edited, 0, { actionAndLanding: "A small correction." });
+  const sent = sanitizeStoryboardForBackend({
+    title: "A", overview: "A", scenes: [{ title: "A", shots: updated }],
+    assets: keys.map((key) => ({ key, name: key, kind: "prop", description: "" })),
+  }, { fallbackSourceAssetId: "11111111-1111-4111-8111-111111111111" });
+  const saved = sent.scenes[0]!.shots[0]!;
+  assert.deepEqual(saved.propKeys, ["prop_10"]);
+  assert.deepEqual(saved.propStateRefs, shot.propStateRefs.slice(1));
+  assert.deepEqual(saved.propTransitions, shot.propTransitions.slice(1));
+  assert.equal(saved.beatKind, shot.beatKind);
+  assert.equal(saved.dominantSubjectKey, shot.dominantSubjectKey);
+  assert.deepEqual(saved.excludedPropKeys, ["prop_1"]);
+  assert.equal(editDramaShots([saved], 0, { propKeys: keys })[0]!.excludedPropKeys, undefined);
 });

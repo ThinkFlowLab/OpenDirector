@@ -186,7 +186,6 @@ _LEASE_MUTATION_TOOLS = frozenset({
     'motion_edit',
     'timeline_package_import',
     'storyboard_place',
-    'storyboard_sync_timeline',
     'audio_transcribe',
     'video_compress',
     'video_matting',
@@ -199,7 +198,10 @@ _LEASE_MUTATION_TOOLS = frozenset({
 
 def _requires_edit_lease(name: str, arguments: object) -> bool:
     if name == 'storyboard_draft':
-        return isinstance(arguments, dict) and not arguments.get('assetId') and not arguments.get('assetIds') and bool((arguments.get('text') or '').strip())
+        return (
+            isinstance(arguments, dict) and not arguments.get('assetId') and not arguments.get('assetIds')
+            and isinstance(arguments.get('text'), str) and bool(arguments['text'].strip())
+        )
     if name == 'linked_media':
         return isinstance(arguments, dict) and arguments.get('action') not in {'status', 'operation'}
     if name == 'workshop':
@@ -498,8 +500,8 @@ class ToolGateway:
                     **({'conversation_id': self.run.conversation_id,
                         'config_fingerprint': self.run.config_fingerprint}
                        if name == 'observation_record' else {}))
-                if name in {'execute_command', 'timeline_package_import', 'motion_edit', 'storyboard_place', 'storyboard_sync_timeline'} and isinstance(value, dict):
-                    receipt = value.get('receipt') if name in {'timeline_package_import', 'storyboard_sync_timeline'} else value
+                if name in {'execute_command', 'timeline_package_import', 'motion_edit', 'storyboard_place'} and isinstance(value, dict):
+                    receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
                         for changed in receipt.get('changed', ()):
                             if changed['objectType'] == 'editor_document':

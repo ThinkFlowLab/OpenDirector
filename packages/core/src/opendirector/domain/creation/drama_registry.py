@@ -67,7 +67,6 @@ DRAMA_CREATION_COPY: dict[DramaLocale, dict[str, str]] = {
         'sound_prefix': '声音：{value}',
         'default_performer': '人物',
         'fallback_visual': '{actor}在{scene}中的表演画面',
-        'rough_cut_title': '短剧粗剪时间线',
         'visual_track_title': '画面轨',
         'dialogue_track_title': '配音轨',
         'overflow_dialogue_track_title': '配音补充轨',
@@ -106,7 +105,6 @@ DRAMA_CREATION_COPY: dict[DramaLocale, dict[str, str]] = {
         'sound_prefix': 'Sound: {value}',
         'default_performer': 'Performer',
         'fallback_visual': '{actor} performing in {scene}',
-        'rough_cut_title': 'Short-Drama Rough Cut',
         'visual_track_title': 'Visual Track',
         'dialogue_track_title': 'Dialogue Track',
         'overflow_dialogue_track_title': 'Dialogue Overflow Track',
@@ -474,7 +472,7 @@ def parse_entity_token(
 
     Returns `(canonical_asset_key, state_key, revision)`.
     """
-    if not raw_token:
+    if not isinstance(raw_token, str):
         return '', None, None
     cleaned = raw_token.strip()
     while cleaned.startswith('@'):
@@ -484,7 +482,7 @@ def parse_entity_token(
     if cleaned.startswith('unregistered:'):
         return cleaned, None, None
 
-    known_set = {k.strip() for k in known_keys if k and k.strip()}
+    known_set = {k.strip() for k in known_keys if isinstance(k, str) and k.strip()}
     m_compound = _COMPOUND_DUP_ENTITY_KEY_RE.match(cleaned)
     if m_compound:
         inner_key = m_compound.group('inner')
@@ -1070,7 +1068,7 @@ def build_l1_constitution(
 class DramaStyleSpec(Contract):
     aspectRatio: DramaAspectRatio = Field(
         default='9:16',
-        description='Global output aspect ratio for anchors, first frames, videos, and rough-cut timeline.',
+        description='Global output aspect ratio for anchors, first frames, and videos.',
     )
     stylePreset: Identifier = Field(
         default='cinematic-realistic',
@@ -1635,7 +1633,7 @@ def visible_asset_mentions(text: str, assets: Mapping[str, Any]):
 def visible_shot_assets(shot: Any, assets: Mapping[str, Any]) -> set[str]:
     text = '\n'.join(filter(None, (shot.clipSceneBlocking, shot.firstFrame or shot.visualPrompt,
                                   shot.shotProse, shot.actionAndLanding or shot.motionPrompt, shot.blockingPosition)))
-    return {key for key, _ in visible_asset_mentions(text, assets)}
+    return {key for key, _ in visible_asset_mentions(text, assets)}.difference(getattr(shot, 'excludedPropKeys', ()))
 
 
 _PROP_PROSE_FIELDS = (
