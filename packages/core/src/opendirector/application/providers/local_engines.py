@@ -404,7 +404,11 @@ class ComfyEngine:
         self.failure: str | None = None
         self.lock = asyncio.Lock()
         self._transition: dict[str, object] | None = None
+        restored = self._revision_path().exists()
         self._attempt, self._status_revision, self.catalog_revision = self._load_revision()
+        if restored:
+            self._status_revision += 1
+            self._persist_revision()
         self._observed_signature: str | None = None
 
     def _revision_path(self):

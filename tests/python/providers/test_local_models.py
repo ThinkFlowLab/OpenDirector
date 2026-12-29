@@ -768,6 +768,26 @@ def test_failed_moss_remove_advances_top_level_revision_and_survives_restart(tmp
         assert not reopened['deployments']
 
 
+def test_failed_moss_deployment_restart_advances_revision_and_clears_stale_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        engine.failure = 'local_model_download'
+        before = client.get('/api/local-models?library=true').json()
+        failed = next(item for item in before['deployments'] if item['recipeId'] == recipe.id)
+        assert failed['state'] == 'failed' and failed['errorCode'] == 'local_model_download'
+        revision_before = before['revision']
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        reopened = client.get('/api/local-models?library=true').json()
+        assert reopened['deployments'] == []
+        assert reopened['revision'] > revision_before
+
+
 def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
     backend = FakeBackend(tmp_path)
     backend.hold_download.clear()

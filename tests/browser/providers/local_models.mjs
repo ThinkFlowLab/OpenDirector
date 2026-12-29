@@ -420,11 +420,13 @@ async function checkGenerationReplacement(page, locale, zh) {
   const recipeId = "moss-image-sft-comfyui";
   const snapshotUrl = "**/api/local-models?library=true";
   const actionUrl = `**/api/local-models/recipes/${recipeId}/actions`;
-  const current = await fetch(base + "/api/local-models?library=true", {
-    headers,
-    cache: "no-store",
-  }).then((result) => result.json());
-  let version = Math.max(current.revision, current.catalogRevision) + 100;
+  const bumpRevision = async () => {
+    const response = await fetch(base + "/api/local-model-test/bump-revision", {
+      method: "POST",
+      headers,
+    });
+    assert.ok(response.ok);
+  };
   const genA = {
     id: crypto.randomUUID(), recipeId, configId: null, state: "stopped",
     errorCode: null, installed: true, revision: null, attempt: 3, statusRevision: 12,
@@ -450,8 +452,6 @@ async function checkGenerationReplacement(page, locale, zh) {
     json.deployments = json.deployments.filter((item) => item.recipeId !== recipeId);
     if (snapshotMode === "a") json.deployments.push(genA);
     else if (snapshotMode === "b") json.deployments.push(genB);
-    json.revision = version;
-    json.catalogRevision = version;
     served++;
     return json;
   });
@@ -467,6 +467,7 @@ async function checkGenerationReplacement(page, locale, zh) {
   const reload = page.locator(".cw-library-reload");
   const card = page.locator(".cw-local-card").filter({ hasText: "MOSS-Image-SFT" });
   const tabs = page.locator(".cw-library-tabs").getByRole("button");
+  await bumpRevision();
   let seen = served;
   await tabs.first().click();
   await reload.click();
@@ -479,8 +480,8 @@ async function checkGenerationReplacement(page, locale, zh) {
   await card.getByRole("status").filter({ hasText: submittingText }).waitFor();
   assert.equal(actionPosts, 1);
   assert.ok(await start.isDisabled());
+  await bumpRevision();
   snapshotMode = "b";
-  version++;
   seen = served;
   await tabs.first().click();
   await reload.click();
@@ -495,8 +496,8 @@ async function checkGenerationReplacement(page, locale, zh) {
   await card.getByText(zh ? /正在下载依赖包/ : /Downloading a package/).first().waitFor();
   assert.equal(await card.getByRole("status").filter({ hasText: submittingText }).count(), 0);
   assert.equal(await card.getByText(zh ? "正在启动模型进程" : "Starting the model process", { exact: true }).count(), 0);
+  await bumpRevision();
   snapshotMode = "empty";
-  version++;
   seen = served;
   await tabs.first().click();
   await reload.click();
@@ -505,6 +506,7 @@ async function checkGenerationReplacement(page, locale, zh) {
   assert.equal(await card.getByText(zh ? /正在下载依赖包/ : /Downloading a package/).count(), 0);
   await unrouteSnapshot();
   await unrouteAction();
+  await bumpRevision();
   await reload.click();
   await page.locator(".cw-local-card").filter({ hasText: "MOSS-Image-SFT" })
     .getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).waitFor();
@@ -752,7 +754,7 @@ try {
     await page.getByText(zh ? "此主机暂无可用的本地配置，仍可使用接口服务。" :
       "No local configuration supports this host. API services remain available.").waitFor();
     assert.equal(await page.locator(".cw-local-card").count(), 8);
-    assert.equal(await page.locator(".cw-local-actions button:enabled:not(.cw-settings-button-quiet)").count(), 0);
+    assert.equal(await page.locator(".cw-local-actions button:enabled").count(), 0);
     if (evidence) await page.screenshot({ path: evidence + "/linux-" + locale + ".png" });
     await checkCudaSetup(page, dialog, locale, zh);
     await fetch(base + "/api/local-model-test/moss-runtime?state=missing", { method: "POST", headers });
