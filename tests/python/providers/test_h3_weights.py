@@ -403,7 +403,7 @@ def test_only_the_fields_a_request_carries_change_the_weights_identity():
     from opendirector.domain.providers.h3_weights import frozen_video_weights, video_weights_id
     assert video_weights_id(None) is None
     assert video_weights_id({'partition': 'ref2va'}) is None and video_weights_id({'partition': 'fl2va', 'tasks': ['t2va']}) is None
-    assert frozen_video_weights({'videoWeights': {'partition': 'ref2va'}}) is None
+    assert frozen_video_weights({'videoWeights': {'partition': 'ref2va'}}) == {'partition': 'ref2va'}
     undeclared = {key: value for key, value in PIKA_WEIGHTS.items() if key != 'partition'}
     assert video_weights_id(PIKA_WEIGHTS) == video_weights_id(undeclared) == video_weights_id({**PIKA_WEIGHTS, 'tasks': ['ref2va']})
     for change in ({'numInferenceSteps': 6}, {'flowShift': 6.0}, {'audioFlowShift': 2.0}, {'sampler': 'euler'},
@@ -865,6 +865,60 @@ def test_h3_numeric_fields_reject_boolean_values(project, invalid):
         configs.save('video', H3['url'], H3['modelId'], 'token', video_weights=invalid, **SELF_HOSTED)
     assert failure.value.code == 'h3_weights_invalid'
     assert not configs.list()
+
+
+@pytest.mark.parametrize('weights', [
+    {'partition': 'fl2va'}, {'tasks': ['t2va']}, {'partition': 'fl2va', 'tasks': ['t2va']},
+], ids=['partition', 'tasks', 'both'])
+def test_accepted_admission_rules_survive_reload_without_changing_identity(project, tmp_path, weights):
+    from opendirector.domain.providers.h3_weights import with_accepted_weights
+    from opendirector.domain.providers.model_connection import accepted_identity, configured_identity
+    _, pid, _, configs = project
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', video_weights=weights, **SELF_HOSTED)
+    _, task = submit(project, config, prompt='A lighthouse at dusk')
+    configs.save('video', H3['url'], H3['modelId'], 'token', config['id'], video_weights={'partition': 'ref2va'}, **SELF_HOSTED)
+    current = configs.resolve(config['id'], 'video')
+    job = CreationProjects(LocalProjects(tmp_path)).snapshot(pid).jobs[-1]
+    assert job.adapterParameters['h3Weights'] == weights
+    assert accepted_identity(job) == configured_identity(current) == configured_identity({**current, 'videoWeights': None})
+    assert with_accepted_weights(current, job.adapterParameters)['videoWeights'] == weights
+    assert with_accepted_weights(current, {})['videoWeights'] is None
+    assert current['videoWeights'] == {'partition': 'ref2va'}
+    assert task['parameters'] == job.adapterParameters
+
+
+@pytest.mark.parametrize('weights,mode,task_name', [
+    ({'partition': 'fl2va'}, 'reference', 'ref2va'),
+    ({'tasks': ['t2va']}, 'first_frame', 'fl2va'),
+    ({'partition': 'fl2va', 'tasks': ['t2va']}, 'first_frame', 'fl2va'),
+], ids=['partition', 'tasks', 'both'])
+def test_dispatch_preserves_admission_only_limits_when_inputs_change(project, weights, mode, task_name):
+    from opendirector.domain.providers.h3_weights import with_accepted_weights
+    from opendirector.integrations.vllm_omni import generation_fields
+    _, pid, _, configs = project
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', video_weights=weights, **SELF_HOSTED)
+    manager, task = submit(project, config, prompt='A lighthouse at dusk')
+    job = manager.get_job(pid, task['id'])
+    configs.save('video', H3['url'], H3['modelId'], 'token', config['id'], video_weights=None, weights_supplied=True, **SELF_HOSTED)
+    accepted = with_accepted_weights(configs.resolve(config['id'], 'video'), job.adapterParameters)
+    server = FakeOmni(b'mp4')
+    providers = GenerationProviders(manager.store, httpx.MockTransport(server), poll_interval=0)
+
+    async def submitted(_):
+        pass
+
+    changed = {**task, 'videoMode': mode, 'referenceIds': [picture(project)]}
+    with pytest.raises(ProjectError):
+        asyncio.run(providers.generate(accepted, changed, submitted))
+    assert server.posts == []
+    with pytest.raises(ProjectError) as failure:
+        generation_fields(job.adapterParameters, mode, has_images=True)
+    assert failure.value.code == 'h3_weights_task_unsupported'
+    assert task_name in str(failure.value)
+    assert asyncio.run(providers.generate(accepted, task, submitted)) == ('mp4', b'mp4')
+    [(fields, files)] = server.posts
+    assert not files and set(fields) == {'model', 'prompt', 'fps', 'num_frames', 'extra_params'}
+    assert json.loads(fields['extra_params']) == {'task': 't2va', 'aspect_ratio': '16:9'}
 
 
 def test_h3_dispatch_checks_the_task_after_preparing_references(project):

@@ -17,7 +17,7 @@ import httpx
 from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.providers.h3_weights import check_weight_rules
+from opendirector.domain.providers.h3_weights import check_weight_rules, h3_task
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
@@ -37,23 +37,17 @@ def video_frame_parameters(seconds: float, fps: int = FPS, num_frames: int | Non
     return {'fps': fps, 'num_frames': num_frames if num_frames is not None else round(seconds * fps)}
 
 
-def generation_fields(parameters, mode, *, has_images=False, has_audio=False, continue_size=None):
+def generation_fields(parameters, mode, *, has_images=False, has_audio=False, has_videos=False, continue_size=None):
     """Prepare the same non-media fields for admission and multipart execution."""
     fields = video_frame_parameters(parameters.get('duration', 5), parameters.get('fps', FPS), parameters.get('num_frames'))
     if parameters.get('resolution') and parameters.get('size'):
         fields['size'] = parameters['size']
-    extra = {}
+    extra = {'task': h3_task(mode, has_images=has_images, has_audio=has_audio, has_videos=has_videos)}
     if mode == 'continuation':
-        extra['task'] = 'ref2va' if has_images or has_audio else 't2va'
         width, height = continue_size or (None, None)
         if width and height:
             fields['size'] = f'{width}x{height}'
-    elif mode == 'reference':
-        extra['task'] = 'ref2va'
-    elif has_images:
-        extra['task'] = 'fl2va'
-    else:
-        extra['task'] = 't2va'
+    elif extra['task'] == 't2va':
         # H3 requires aspect_ratio for t2va without continue_from, even with an explicit size.
         ratio = parameters.get('ratio')
         extra['aspect_ratio'] = ratio if ratio in RATIOS else '16:9'
@@ -168,7 +162,8 @@ class VllmOmniGeneration:
             values, extra = fasth3_generation_fields(task['parameters'])
         else:
             values, extra = generation_fields(task['parameters'], mode, has_images=bool(prepared['images']),
-                                             has_audio=bool(prepared['audios']), continue_size=prepared['continueSize'])
+                                             has_audio=bool(prepared['audios']), has_videos=bool(prepared.get('videos')),
+                                             continue_size=prepared['continueSize'])
         fields = {'model': config['modelId'], 'prompt': prepared['prompt'],
                   **{key: str(value) for key, value in values.items()}}
         files = []

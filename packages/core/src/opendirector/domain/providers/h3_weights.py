@@ -118,18 +118,20 @@ def task_error(task):
 REQUEST_FIELDS = ('delivery', 'lora', 'numInferenceSteps', 'flowShift', 'audioFlowShift', 'sampler')
 
 
+def _weights_snapshot(weights):
+    snapshot = VideoWeights.model_validate(weights or {}).model_dump(mode='json')
+    sent = {key: snapshot[key] for key in REQUEST_FIELDS if key in snapshot}
+    if sent:
+        snapshot['id'] = 'sha256:' + hashlib.sha256(json.dumps(sent, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return snapshot
+
+
 def video_weights_id(weights):
-    sent = {key: value for key, value in VideoWeights.model_validate(weights or {}).model_dump(mode='json').items()
-            if key in REQUEST_FIELDS}
-    if not sent:
-        return None
-    return 'sha256:' + hashlib.sha256(json.dumps(sent, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return _weights_snapshot(weights).get('id')
 
 
 def frozen_video_weights(config):
-    weights = config.get('videoWeights')
-    identity = video_weights_id(weights)
-    return {'id': identity, **weights} if identity else None
+    return _weights_snapshot(config.get('videoWeights')) or None
 
 
 def frozen_weights_id(parameters):

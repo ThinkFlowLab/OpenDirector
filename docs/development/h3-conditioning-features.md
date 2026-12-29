@@ -86,9 +86,9 @@ vLLM-Omni 已经让每一种 H3 权重都能使用这四项能力（vllm-project
 
 ### 4.5 采样约定与 LoRA
 
-Pika、LightX2V Turbo、PAI Acc 都要求每个请求带 `lora` 字段，并使用各自固定的步数和流偏移。
+按请求选择 Pika Flex Turbo、LightX2V Turbo 或 PAI Acc 时，每个请求都带 `lora` 字段和对应的采样参数。固定加载 Pika H3 Flex 六步权重的服务使用启动时的适配器。请求填写 6 步、视频流偏移 12 和音频流偏移 3，省略 `lora` 和 `sampler`。
 
-- 模型配置上的可选声明 `videoWeights`：分区、可用任务、`lora`（名称、服务端路径、强度）、步数、流偏移、音频流偏移和采样器。原版 H3 按声明发送；FastH3 只发送普通 LoRA，固定的 8 步不变。字段和服务端前提见 [H3 LoRA 指南](../guides/h3-lora.zh-CN.md)。
+- 模型配置上的可选声明 `videoWeights`：分区、可用任务、`lora`（名称、服务端路径、强度）、步数、流偏移、音频流偏移和采样器。原版 H3 根据声明和加载方式发送适用的字段。FastH3 仅支持普通 LoRA，多素材参考使用 8 步，首尾帧模式默认使用 20 步。字段和服务端前提见 [H3 LoRA 指南](../guides/h3-lora.zh-CN.md)。
 - 更好的来源是服务自己声明。OpenDirector 已经会查询 `/v1/omni/capabilities`，vLLM-Omni 在提供能力发现（vllm-project/vllm-omni#10102）之前对它返回 404；提供该接口的服务会声明各任务档案是否支持，包括 `--task-type` 排除的任务，但不列出已加载的 LoRA 及其采样约定。因此 LoRA 和采样字段仍需手工声明；分区由服务声明和手工声明共同把关，服务未发布分区时手工声明作为兜底。
 
 ## 5. 互斥规则
@@ -103,7 +103,7 @@ Pika、LightX2V Turbo、PAI Acc 都要求每个请求带 `lora` 字段，并使�
 
 已实现：
 
-- **采样约定与 LoRA（4.5）**：连接声明 `videoWeights` 后，原版 H3 请求发送 `lora`、`num_inference_steps`、`flow_shift`、`audio_flow_shift` 和 `sampler`，FastH3 只发送 `lora`。任务受理时固定这份声明，恢复和自动采用都核对它；未声明时请求不变。
+- **采样约定与 LoRA（4.5）**：连接声明 `videoWeights` 后，原版 H3 根据声明和加载方式发送适用的 `lora`、`num_inference_steps`、`flow_shift`、`audio_flow_shift` 和 `sampler` 字段。FastH3 只支持普通 LoRA。任务受理时固定声明，派发时检查任务限制，恢复和自动采用时核对权重标识。
 - **潜空间接续（4.1）**：`fasth3-omni` 档案声明 `continuation`；请求发送 `continue_from` 并沿用来源画幅，不上传源视频；服务端已无缓存时给出专门的说明。
 - **局部重绘（4.2）**：`FastH3VideoEdit` 适配器为 `fasth3-omni` 提供 `video.edit`，按 Ref2VA 发请求。框选重绘跑两遍，第二遍以第一遍结果的最后一帧作参考图，让修改尽量从片头就出现（多数情况有效，并不可靠，见 4.2）。请求附带的参考图已计入三个编辑工具的准入检查。
 - **指定帧（4.4）**：引用新增角色 `keyframe` 和字段 `frameTimeMs`，输入规则新增 `maxKeyframes`（两个 H3 档案均为 8）；画布设置为 `pinnedFrames`；两条 H3 请求路径都发送 `timeline_guides`。目前只在素材参考模式下提供；规格没有时长时拒绝关键帧，因为时间点无从比较。

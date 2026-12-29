@@ -98,6 +98,23 @@ def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode
     assert fields['num_frames'] == str(frozen_frames if frozen_frames is not None else 120)
 
 
+def test_h3_continuation_counts_uploaded_video_but_not_the_latent_source(service):
+    from opendirector.integrations.vllm_omni import VllmOmniGeneration
+    configs, saved, _, _ = service
+    config = video_config(configs, saved)
+    parameters = {'duration': 5, 'h3Weights': {'tasks': ['t2va', 'ref2va']}}
+    source = reference('video', 'continuation', 'latent')
+    for video, task in [(False, 't2va'), (True, 'ref2va')]:
+        refs = [source, reference('video')] if video else [source]
+        request = generation_request(config, spec('continuation'), refs, parameters=parameters)
+        prepared = {'prompt': 'test', 'images': [], 'audios': [], 'continueFrom': 'accepted-job',
+                    'continueSize': (1344, 768), 'videos': ['data:video/mp4;base64,YQ=='] if video else []}
+        fields, files = VllmOmniGeneration(None).form(config, {'videoMode': 'continuation', 'parameters': parameters}, prepared)
+        assert check_generation_projection(request, fields)['task'] == task
+        assert json.loads(fields['extra_params']) == {'task': task, 'continue_from': 'accepted-job'}
+        assert [name for name, _ in files] == (['input_references'] if video else [])
+
+
 def test_tool_parameters_are_shared_with_actual_uploads():
     for editing in [False, True]:
         for weights in [None, {'lora': [{'name': 'turbo', 'path': '/models/turbo.safetensors', 'scale': 1.0}],

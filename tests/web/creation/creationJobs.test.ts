@@ -261,13 +261,23 @@ test("generation projection refreshes on live revision changes at the same curso
       lora: [{ name: "pika_turbo_ref2va", path: "/models/pika_h3_flex_turbo_4step_ref2va.safetensors", scale: 1 }] };
     const turbo = { ...active, inputSnapshot: { ...active.inputSnapshot, model }, adapterParameters: { h3Weights } };
     const base = { ...turbo, id: "base", adapterParameters: {} };
+    const limited = { ...base, adapterParameters: { h3Weights: { tasks: ["ref2va"] } } };
+    const partitioned = { ...base, adapterParameters: { h3Weights: { partition: "ref2va" } } };
     const locale = getActiveLocale();
     try {
       setActiveLocale("en-US");
       const rows = creationJobs({ ...snapshot, jobs: [base, turbo] });
       assert.equal(rows[0]!.generationSource!.label, "minimax-h3-ref2va · pika_turbo_ref2va · 4 steps");
       assert.equal(rows[1]!.generationSource!.label, "minimax-h3-ref2va");
+      for (const job of [limited, partitioned]) {
+        assert.equal(creationJobs({ ...snapshot, jobs: [job] })[0]!.generationSource!.label,
+          "minimax-h3-ref2va · Server weights");
+      }
       setActiveLocale("zh-CN");
+      for (const job of [limited, partitioned]) {
+        assert.equal(creationJobs({ ...snapshot, jobs: [job] })[0]!.generationSource!.label,
+          "minimax-h3-ref2va · 服务端权重");
+      }
       assert.equal(creationJobs({ ...snapshot, jobs: [turbo] })[0]!.generationSource!.label,
         "minimax-h3-ref2va · pika_turbo_ref2va · 4 步");
     } finally {
