@@ -2281,7 +2281,17 @@ def verify_draft_artifact_readback(
             summary=msg,
         )
 
-    plan_meta_fields = ('title', 'overview', 'episodeId', 'idsFrozen', 'style', 'l1Constitution', 'visualMotifPolarity')
+    plan_meta_fields = (
+        'title',
+        'overview',
+        'episodeId',
+        'idsFrozen',
+        'style',
+        'l1Constitution',
+        'visualMotifPolarity',
+        'expectedBeatSources',
+        'expectedSpokenLines',
+    )
     changed_plan_meta = [
         key for key in plan_meta_fields if getattr(expected_plan, key, None) != getattr(persisted_plan, key, None)
     ]
@@ -2346,8 +2356,26 @@ def verify_draft_artifact_readback(
             )
         )
 
-    exp_shots = [sh for sc in (getattr(expected_plan, 'scenes', ()) or ()) for sh in sc.shots]
-    per_shots = [sh for sc in (getattr(persisted_plan, 'scenes', ()) or ()) for sh in sc.shots]
+    exp_scenes = tuple(getattr(expected_plan, 'scenes', ()) or ())
+    per_scenes = tuple(getattr(persisted_plan, 'scenes', ()) or ())
+    exp_scene_headers = [(getattr(sc, 'sceneId', None), sc.title, len(sc.shots)) for sc in exp_scenes]
+    per_scene_headers = [(getattr(sc, 'sceneId', None), sc.title, len(sc.shots)) for sc in per_scenes]
+    if exp_scene_headers != per_scene_headers:
+        discrepancies.append(
+            ReadbackDiscrepancy(
+                code='draft_scenes_mismatch',
+                expected=str(len(exp_scene_headers)),
+                actual=str(len(per_scene_headers)),
+                message=(
+                    'Persisted scene boundaries or titles differ from expected.'
+                    if is_en
+                    else '回读的场次边界、标题或每场分镜数量与保存前不一致。'
+                ),
+            )
+        )
+
+    exp_shots = [sh for sc in exp_scenes for sh in sc.shots]
+    per_shots = [sh for sc in per_scenes for sh in sc.shots]
     exp_shot_nums = [sh.number for sh in exp_shots]
     per_shot_nums = [sh.number for sh in per_shots]
     if exp_shot_nums != per_shot_nums:
