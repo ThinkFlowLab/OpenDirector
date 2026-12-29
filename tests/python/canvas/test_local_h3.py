@@ -628,7 +628,9 @@ def test_uninstall_disables_capabilities_and_keeps_shared_files(tmp_path, monkey
     assert status.weights_bytes == 0 and not any(status.capabilities.values())
 
 
-def test_uninstall_framework_removes_runtime(tmp_path):
+def test_uninstall_framework_removes_runtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     installer = H3LiteInstaller(tmp_path)
     installer.layout.ensure()
     runtime = installer.layout.root / 'runtime'
@@ -849,6 +851,7 @@ def test_supervisor_detaches_and_bounds_startup(tmp_path, monkeypatch, qwen, rea
     manager = QwenImageManager(tmp_path) if qwen else H3LiteManager(tmp_path)
     installer = manager.installer
     installer.layout.ensure()
+    installer.layout.runtime.mkdir(parents=True, exist_ok=True)
     running = manager.supervisor
     if qwen:
         monkeypatch.setattr(installer, 'check_device', lambda: SimpleNamespace(uuid='GPU-0'))
@@ -890,7 +893,7 @@ def test_supervisor_detaches_and_bounds_startup(tmp_path, monkeypatch, qwen, rea
     monkeypatch.setattr(module, 'time', SimpleNamespace(time=lambda: 1, monotonic=lambda: clock.seconds, sleep=advance))
     monkeypatch.setattr(installer.cancel, 'wait', advance)
     monkeypatch.setattr(running, 'healthy', lambda port: clock.seconds >= ready_after)
-    monkeypatch.setattr(running, '_ours', lambda port: False)
+    monkeypatch.setattr(running, '_ours', lambda port: bool(captured) and clock.seconds >= ready_after)
     monkeypatch.setattr(running, '_watch_exit', lambda process: None)
     stopped = []
     monkeypatch.setattr(module, '_terminate', stopped.append)
@@ -913,8 +916,9 @@ def test_supervisor_detaches_and_bounds_startup(tmp_path, monkeypatch, qwen, rea
         with monkeypatch.context() as reuse:
             reuse.setattr(running, 'running', lambda: started)
             assert manager.start() is started
+    expected_tmp = str(installer.layout.temp if installer.layout.shared else tmp_path / 'runtime' / 'tmp')
     for key in ('TMPDIR', 'TEMP', 'TMP'):
-        assert captured['env'][key] == str(tmp_path / 'runtime' / 'tmp')
+        assert captured['env'][key] == expected_tmp
     assert captured['stdin'] is subprocess.DEVNULL
     args = captured['args']
     assert ('--disable-dynamic-vram' in args) is not qwen
@@ -934,7 +938,7 @@ def test_installer_child_processes_detach_stdin(tmp_path, monkeypatch):
     python = installer.layout.python
     python.parent.mkdir(parents=True, exist_ok=True)
     python.touch()
-    for name in module.MSVC_LIBRARIES:
+    for name in installer.msvc_libraries:
         python.with_name(name).touch()
     import sys
     calls = []
@@ -953,9 +957,8 @@ def test_installer_child_processes_detach_stdin(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def isolated_h3_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
-    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))
+def isolated_h3_cache(tmp_path, isolate_host_runtime_env):
+    isolate_host_runtime_env(tmp_path, models_root=tmp_path / 'models-root')
 
 
 def test_space_plan_deduplicates_shared_weights_and_reports_runtime(tmp_path, monkeypatch):
@@ -965,7 +968,7 @@ def test_space_plan_deduplicates_shared_weights_and_reports_runtime(tmp_path, mo
     monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
         stat=lambda: SimpleNamespace(st_dev=1)))
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 200 << 30)
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     frame = h3_lite.artifacts_for(['t2v'])
     all_files = h3_lite.artifacts_for(h3_lite.CAPABILITY_IDS)
     frame_plan = space_plan(root, models, ['t2v'], runtime_ready=False)
@@ -1042,11 +1045,11 @@ def test_space_plan_runtime_partial_cache_and_ready_state(tmp_path, monkeypatch)
     chunk = 1024 * 1024
     monkeypatch.setattr(modelscope, 'CHUNK_BYTES', chunk)
     portable_payload = b'p' * (3 * chunk)
-    portable = catalog.Artifact(catalog.PORTABLE.filename, len(portable_payload),
+    portable = catalog.Artifact(catalog.portable_artifact(local_hardware.host().arch).filename, len(portable_payload),
                                 hashlib.sha256(portable_payload).hexdigest())
     extractor = catalog.Artifact('7zr.exe', chunk, hashlib.sha256(b'e' * chunk).hexdigest())
     msvc = catalog.Artifact('msvc.whl', chunk, hashlib.sha256(b'm' * chunk).hexdigest())
-    monkeypatch.setattr(catalog, 'RUNTIME_ARTIFACTS', (portable, extractor, msvc))
+    monkeypatch.setattr(catalog, 'runtime_artifacts', lambda arch=None: (portable, extractor, msvc))
     monkeypatch.setattr(catalog, 'EXTRA_BYTES', 4 * chunk)
     root, models = tmp_path / 'root', tmp_path / 'models'
     monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
@@ -1062,7 +1065,7 @@ def test_space_plan_runtime_partial_cache_and_ready_state(tmp_path, monkeypatch)
         'done': [[0, 0, chunk - 1]]}), encoding='utf-8')
     weights = catalog.artifact_bytes(h3_lite.artifacts_for(['t2v']))
     partial = space_plan(root, models, ['t2v'], runtime_ready=False)
-    remaining_runtime = sum(item.size for item in catalog.RUNTIME_ARTIFACTS) - chunk
+    remaining_runtime = sum(item.size for item in catalog.runtime_artifacts()) - chunk
     assert partial['runtime']['state'] == 'partial'
     assert partial['runtime']['cachedBytes'] == chunk
     assert partial['runtime']['remainingDownloadBytes'] == remaining_runtime
@@ -1101,9 +1104,9 @@ def test_h3_corrupt_runtime_archive_is_not_reusable_cache(tmp_path, monkeypatch)
     from opendirector.local_comfyui.hardware import installation_space, require_space
 
     payload = b'good' * 16
-    portable = catalog.Artifact(catalog.PORTABLE.filename, len(payload),
+    portable = catalog.Artifact(catalog.portable_artifact(local_hardware.host().arch).filename, len(payload),
                                 hashlib.sha256(payload).hexdigest())
-    monkeypatch.setattr(catalog, 'RUNTIME_ARTIFACTS', (portable,))
+    monkeypatch.setattr(catalog, 'runtime_artifacts', lambda arch=None: (portable,))
     monkeypatch.setattr(catalog, 'EXTRA_BYTES', 1024)
     root, models = tmp_path / 'root', tmp_path / 'models'
     installer = H3LiteInstaller(root)
@@ -1277,7 +1280,7 @@ def test_h3_checks_oserror_fallback_keeps_plan_shape_and_ready_long_term(tmp_pat
     assert fallback['totals']['cachedBytes'] == 256
     assert fallback['ok'] is False
 
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     missing = checks(['t2v'], root, models, runtime_ready=False)['space']
     assert missing['verifiedArtifacts'] == []
     assert missing['runtime']['state'] == 'missing'
@@ -1382,7 +1385,7 @@ def test_h3_corrupt_same_size_weight_excluded_from_plan_and_install(tmp_path, mo
     free = fresh_needed - 1
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: free)
     plan = space_plan(root, models, ['t2v'], runtime_ready=False)
-    runtime_download = sum(artifact.size for artifact in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(artifact.size for artifact in catalog.runtime_artifacts(local_hardware.host().arch))
     assert plan['verifiedArtifacts'] == []
     assert plan['totals']['cachedBytes'] == 0
     assert plan['totals']['newDownloadBytes'] == item.size + runtime_download
@@ -1625,7 +1628,7 @@ def test_space_plan_splits_volumes_and_reports_deficit(tmp_path, monkeypatch):
     assert len(plan['volumes']) == 2
     runtime_row, weights_row = plan['volumes']
     weights = catalog.artifact_bytes(h3_lite.artifacts_for(['t2v', 'r2v']))
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     for row in plan['volumes']:
         assert set(row) >= {'volume', 'freeBytes', 'newDownloadBytes', 'longTermBytes',
                             'installPeakBytes', 'cachedBytes', 'deficitBytes'}
@@ -1689,7 +1692,6 @@ def test_local_h3_api_hardware_space_plan_and_empty_selection(h3_client):
     assert set(catalog_body['artifactBytes']) == {
         item.path for item in h3_lite.artifacts_for(h3_lite.CAPABILITY_IDS)}
 
-
 @pytest.mark.parametrize('fault', ['copy', 'save', None])
 def test_h3_cross_device_move_keeps_source_until_commit(tmp_path, monkeypatch, fault):
     import errno
@@ -1748,6 +1750,8 @@ def test_h3_relocation_and_generation_share_admission(h3_client, tmp_path, monke
     from opendirector.infrastructure.model_configs import ModelConfigs
     from opendirector.local_comfyui.installer import MSVC_LIBRARIES
 
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     monkeypatch.delenv('OPENDIRECTOR_LOCAL_H3_ROOT')
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
     engines = h3_client.app.state.local_engines
@@ -1884,3 +1888,74 @@ def test_cancelled_h3_start_keeps_relocation_blocked_until_worker_exits(h3_clien
 
     asyncio.run(run())
     assert h3_client.put(f'{H3_RECIPE}/root', json={'path': str(target)}).status_code == 200
+
+
+def test_artifact_space_plan_attributes_linked_legacy_models_to_target_volume(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    from opendirector.local_comfyui import hardware
+
+    legacy_root = tmp_path / 'drive-c' / 'legacy-h3'
+    models_dir = tmp_path / 'drive-d' / 'hub'
+    shared_dir = tmp_path / 'drive-d' / 'engines' / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{catalog.PORTABLE_ARM64.sha256[:12]}'
+    target_models = tmp_path / 'drive-e' / 'linked-models'
+    legacy_root.mkdir(parents=True)
+    models_dir.mkdir(parents=True)
+    shared_dir.mkdir(parents=True)
+    target_models.mkdir(parents=True)
+
+    weight_data = b'linked-legacy-weight'
+    item = catalog.Artifact('diffusion_models/linked.safetensors', len(weight_data), hashlib.sha256(weight_data).hexdigest())
+    target_weight = target_models / item.path
+    target_weight.parent.mkdir(parents=True)
+    target_weight.write_bytes(weight_data)
+
+    link_path = legacy_root / 'models'
+    if os.name == 'nt':
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link_path), str(target_models)],
+                       check=True, capture_output=True)
+    else:
+        os.symlink(target_models, link_path, target_is_directory=True)
+
+    def dev_for(path):
+        text = str(path)
+        if 'drive-e' in text:
+            return 3
+        if 'drive-c' in text:
+            return 1
+        return 2
+
+    def label_for(path):
+        text = str(path)
+        if 'drive-e' in text:
+            return 'E:\\'
+        if 'drive-c' in text:
+            return 'C:\\'
+        return 'D:\\'
+
+    def free_for(path):
+        text = str(path)
+        if 'drive-e' in text:
+            return 90 << 30
+        if 'drive-c' in text:
+            return 50 << 30
+        return 80 << 30
+
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='ARM64', memory_bytes=64 << 30))
+    monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
+        stat=lambda path=path: SimpleNamespace(st_dev=dev_for(path))))
+    monkeypatch.setattr(hardware, 'volume_label', label_for)
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', free_for)
+
+    plan = hardware.artifact_space_plan(
+        legacy_root, models_dir, [item], retained=[item],
+        runtime_ready=False, verify=True, capabilities=['t2v'], runtime_dir=shared_dir,
+    )
+    by_vol = {row['volume']: row for row in plan['volumes']}
+    assert set(by_vol) == {'D:\\', 'E:\\'}
+    assert by_vol['E:\\']['cachedBytes'] == item.size
+    assert by_vol['E:\\']['longTermBytes'] == item.size
+    assert by_vol['E:\\']['freeBytes'] == 90 << 30
+    assert by_vol['D:\\']['cachedBytes'] == 0
+    assert by_vol['D:\\']['longTermBytes'] == catalog.EXTRA_BYTES

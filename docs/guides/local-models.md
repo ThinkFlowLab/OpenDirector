@@ -34,7 +34,7 @@ While packages download, the runtime is extracted and checked, weights download 
 
 **Download source** identifies the selected mirror or official index. If pip reports a different host for the file link, **File host** shows it separately.
 
-On Windows x64, open **MiniMax H3 Lite** to select video modes, review the hardware check and per-volume space plan in GiB, and accept the license before downloading. The plan deduplicates shared weights, deducts cached files, and separates new download, long-term usage, install peak and any deficit. Install peak is the additional space still needed on the target volume without double-counting cached files, so it can be lower than long-term usage. The service can run before a workflow loads the weights. See [Local H3](../development/local-h3-runtime.md).
+On Windows (x64 or ARM64), open **MiniMax H3 Lite** to select video modes, review the hardware check and per-volume space plan in GiB, and accept the license before downloading. The plan deduplicates shared weights, deducts cached files, and separates new download, long-term usage, install peak and any deficit. Install peak is the additional space still needed on the target volume without double-counting cached files, so it can be lower than long-term usage. The service can run before a workflow loads the weights. See [Local H3](../development/local-h3-runtime.md).
 
 ## Deployment and service logs
 
@@ -312,7 +312,7 @@ Frozen sync tries the offline cache first. It probes the missing locked file
 if known, otherwise a universal wheel. uv checks the locked hashes.
 Hub snapshot probes check revision metadata and sample a file.
 A CDN redirect can still reach an upstream host. Windows downloads check size and
-SHA-256. For ComfyUI, setup probes a byte range of the official NVIDIA archive through the proxy and uses GitHub directly if the probe fails in auto mode. It verifies both 7zr and the archive before extraction. Setup also verifies a 2 MB C++ runtime from PyPI or its selected mirror and installs it inside the portable directory without changing Windows. These settings do not change
+SHA-256. For ComfyUI, setup probes a byte range of the official NVIDIA archive through the proxy and uses GitHub directly if the probe fails in auto mode. It verifies both 7zr and the archive before extraction. Setup also verifies a C++ runtime (~2 MB on x64 or ~3.6 MB on ARM64) from PyPI or its selected mirror and installs it inside the portable directory without changing Windows. These settings do not change
 desktop update links or remote generation services.
 
 ## Development and configuration
@@ -410,9 +410,9 @@ they do not download models or establish GPU compatibility.
 
 ## Generate images with MOSS-Image-SFT on Windows
 
-Before downloading, the setup screen verifies cached weights and shows a per-volume space plan in GiB like H3: actual new download, long-term usage, install peak, available space and any deficit. Weight size is not the first-run traffic: on a cold install the new download also includes the remaining ComfyUI runtime archive bytes (about 1.92 GiB), while the 12 GiB environment reserve is not traffic and counts only toward long-term usage and install peak. Install peak counts only additional space still needed and can be lower than long-term usage when files are cached. When the runtime archives are fully or partially cached, or the environment is ready, the plan reports cached bytes, remaining runtime download and actual ready-environment occupancy separately. When both folders share a drive, the two requirements are added together. Changing Turbo LoRA recalculates the estimate. Free the indicated space and select **Recheck space** to continue.
+Before downloading, the setup screen verifies cached weights and shows a per-volume space plan in GiB like H3: actual new download, long-term usage, install peak, available space and any deficit. Weight size is not the first-run traffic: on a cold install the new download also includes the remaining ComfyUI runtime archive bytes (about 1.92 GiB on x64 or 1.77 GiB on ARM64), while the 12 GiB environment reserve is not traffic and counts only toward long-term usage and install peak. Install peak counts only additional space still needed and can be lower than long-term usage when files are cached. When the runtime archives are fully or partially cached, or the environment is ready, the plan reports cached bytes, remaining runtime download and actual ready-environment occupancy separately. When both folders share a drive, the two requirements are added together. Changing Turbo LoRA recalculates the estimate. Free the indicated space and select **Recheck space** to continue.
 
-On Windows x64, choose **MOSS-Image-SFT** with **ComfyUI · CUDA** in the local model library.
+On Windows (x64 or ARM64), choose **MOSS-Image-SFT** with **ComfyUI · CUDA** in the local model library.
 OpenDirector checks the NVIDIA GPU and driver before setup and checks PyTorch CUDA access at startup.
 Setup selects the diffusion model by GPU memory. A 16 GB or larger card uses BF16.
 A 12 GB card uses INT8. On 6 GB and 8 GB cards, ComfyUI also offloads weights to system memory.
@@ -458,7 +458,7 @@ Choose the local model in an image node or the assistant. Use a prompt alone to 
 
 ## Qwen-Image-2.1-Turbo on Windows
 
-On Windows x64 with an NVIDIA CUDA GPU, go to **Settings → Model connections → Local models**. Choose **Qwen-Image-2.1-Turbo** and click **Set up model**. Review the [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE). It allows non-commercial research and evaluation only. Commercial use requires a separate license.
+On Windows (x64 or ARM64) with an NVIDIA CUDA GPU, go to **Settings → Model connections → Local models**. Choose **Qwen-Image-2.1-Turbo** and click **Set up model**. Review the [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE). It allows non-commercial research and evaluation only. Commercial use requires a separate license.
 
 Check the space needed on each drive, accept the license if you agree, then click **Download and start**. The [Comfy-Org weights](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) total about 16.1 GiB. Setup reuses a compatible ComfyUI environment or downloads and extracts the portable runtime. The first request loads the weights.
 

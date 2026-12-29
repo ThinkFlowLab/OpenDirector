@@ -47,6 +47,7 @@ from opendirector.domain.memory import (
     MemoryObservationEntry,
     MemoryRecord,
     MemoryScope,
+    MemoryState,
     ObservationRecordInput,
     config_fingerprint,
     content_hash,
@@ -86,7 +87,7 @@ def record(seq, kind='fact', status='active', text='note', subject=None, updated
             source='remember',
         ),),
         confidence=0.5,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt=updated,
     )
@@ -203,12 +204,12 @@ def check_memory_version_matches_canonical_json_hash():
             source='remember',
         ),),
         confidence=0.5,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt='2026-01-01T00:00:00Z',
     )
     payload = {
-        'renderer': 'opendirector:memory-render:v2',
+        'renderer': 'opendirector:memory-render:v3',
         'records': [{
             'id': '00000000-0000-0000-0000-000000000001',
             'seq': 2,
@@ -532,7 +533,8 @@ def check_prepare_memory_context_renders_media_cards_from_snapshot_and_fallback(
         asset_ref=AssetRef(assetId=asset_id, revision=2, fingerprint=fingerprint, kind='image'),
     ).model_copy(update={'summary': 'subject on left'}))
     versions, _ = store.read_versions()
-    baseline = prepare_memory_context(store, 'auto', references=[ref], assets=assets)
+    baseline = prepare_memory_context(
+        store, 'auto', references=[ref], assets=assets, config_fingerprint=FINGERPRINT)
     assert '- [card]' in baseline.prefix
     assert 'image/png 640x480 123B' in baseline.prefix
     assert '"status":"current"' in baseline.prefix
@@ -541,14 +543,18 @@ def check_prepare_memory_context_renders_media_cards_from_snapshot_and_fallback(
     assert not store.context_index_path.exists()
 
     index = fold(versions)
-    assert store.write_context_index(agent_memory.build_context_snapshot(index)) is True
+    snapshot = agent_memory.build_context_snapshot(
+        index, config_fingerprint=FINGERPRINT, assets=assets,
+        require_config=True, require_assets=True)
+    assert store.write_context_index(snapshot) is True
     assert store.read_context_index()['media']['complete'] is True
 
     def forbidden(self):
         raise AssertionError('snapshot path must not parse records')
 
     monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
-    cached = prepare_memory_context(MemoryStore(root), 'auto', references=[ref], assets=assets)
+    cached = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[ref], assets=assets, config_fingerprint=FINGERPRINT)
     assert cached.prefix == baseline.prefix
     monkeypatch.undo()
 
@@ -557,7 +563,8 @@ def check_prepare_memory_context_renders_media_cards_from_snapshot_and_fallback(
     old['checksum'] = store._context_checksum(old)
     store.context_index_path.write_text(json.dumps(old), encoding='utf-8')
     old_raw = store.context_index_path.read_bytes()
-    fallback = prepare_memory_context(store, 'auto', references=[ref], assets=assets)
+    fallback = prepare_memory_context(
+        store, 'auto', references=[ref], assets=assets, config_fingerprint=FINGERPRINT)
     assert fallback.prefix == baseline.prefix
     assert store.context_index_path.read_bytes() == old_raw
 
@@ -575,9 +582,11 @@ def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monk
     root.mkdir()
     store = MemoryStore(root)
     records = []
+    assets = {}
     for index in range(257):
         asset_id = uuid4()
         fingerprint = 'sha256:' + f'{index:064x}'
+        assets[str(asset_id)] = _asset(asset_id, fingerprint)
         records.append(_asset_evidence(
             index + 1, text=f'observation {index}',
             asset_ref=AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image'),
@@ -585,12 +594,18 @@ def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monk
     store.replace_records(records)
     versions, _ = store.read_versions()
     index = fold(versions)
-    snapshot = agent_memory.build_context_snapshot(index)
+    snapshot = agent_memory.build_context_snapshot(
+        index, config_fingerprint=FINGERPRINT, assets=assets,
+        require_config=True, require_assets=True)
     assert snapshot['media']['complete'] is False
     assert store.write_context_index(snapshot) is True
 
-    expected = render_envelope(versions, [], max_bytes=ENVELOPE_HARD_BYTES - 2)
-    baseline = prepare_memory_context(MemoryStore(root), 'auto')
+    expected = render_envelope(
+        versions, [], max_bytes=ENVELOPE_HARD_BYTES - 2,
+        assets=assets, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)
+    baseline = prepare_memory_context(
+        MemoryStore(root), 'auto', assets=assets, config_fingerprint=FINGERPRINT)
     assert baseline.prefix == expected.text
     assert baseline.snapshot_source == 'context-index'
     assert len(agent_memory._media_projection(index)['observations']) > 256
@@ -599,7 +614,8 @@ def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monk
         raise AssertionError('text-only snapshot path must not parse records')
 
     monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
-    cached = prepare_memory_context(MemoryStore(root), 'auto')
+    cached = prepare_memory_context(
+        MemoryStore(root), 'auto', assets=assets, config_fingerprint=FINGERPRINT)
     assert cached.prefix == expected.text
     assert cached.stats == baseline.stats
     assert cached.snapshot_source == 'context-index'
@@ -607,12 +623,51 @@ def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monk
 
     latest = records[-1].evidence[0].assetRef
     reference = _reference('Latest', latest.assetId, latest.fingerprint)
-    assets = {str(latest.assetId): _asset(latest.assetId, latest.fingerprint)}
     fallback = prepare_memory_context(
-        MemoryStore(root), 'auto', references=[reference], assets=assets)
+        MemoryStore(root), 'auto', references=[reference], assets=assets,
+        config_fingerprint=FINGERPRINT)
     assert '- [card]' in fallback.prefix
     assert '"status":"current"' in fallback.prefix
     assert fallback.snapshot_source == 'full-render'
+
+
+def test_prepare_memory_context_falls_back_when_asset_basis_changes(tmp_path):
+    from opendirector.domain.creation.assets import AssetRef
+
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + 'a' * 64
+    assets = {str(asset_id): _asset(asset_id, fingerprint)}
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.append_record(record(1, kind='preference', text='keep framing'))
+    store.append_record(_asset_evidence(
+        2, text='observation with old asset',
+        asset_ref=AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image'),
+    ).model_copy(update={'summary': 'observation with old asset'}))
+    versions, _ = store.read_versions()
+    index = fold(versions)
+    snapshot = agent_memory.build_context_snapshot(
+        index, config_fingerprint=FINGERPRINT, assets=assets,
+        require_config=True, require_assets=True)
+    assert store.write_context_index(snapshot) is True
+    cached = prepare_memory_context(
+        store, 'auto', assets=assets, config_fingerprint=FINGERPRINT)
+    assert cached.snapshot_source == 'context-index'
+    assert 'keep framing' in cached.prefix
+    assert 'observation with old asset' in cached.prefix
+
+    changed = {str(asset_id): _asset(asset_id, 'sha256:' + 'b' * 64, revision=2)}
+    expected = render_envelope(
+        versions, [], max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
+        assets=changed, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)
+    fallback = prepare_memory_context(
+        store, 'auto', assets=changed, config_fingerprint=FINGERPRINT)
+    assert fallback.snapshot_source == 'full-render'
+    assert fallback.prefix == expected.text
+    assert 'keep framing' in fallback.prefix
+    assert 'observation with old asset' not in fallback.prefix
 
 
 def test_media_snapshot_serialized_byte_cap_marks_incomplete(tmp_path):
@@ -684,12 +739,14 @@ def test_prepare_memory_context_reports_activation_counts_from_snapshot(tmp_path
         record(4, kind='observation', status='candidate', text='candidate observation'),
     ])
     versions, _ = store.read_versions()
-    snapshot = agent_memory.build_context_snapshot(fold(versions))
-    assert CONTEXT_INDEX_VERSION == 3
+    snapshot = agent_memory.build_context_snapshot(
+        fold(versions), config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)
+    assert CONTEXT_INDEX_VERSION == 4
     assert snapshot['active'] == 3
     assert snapshot['sections']['observations']['total'] == 3
     assert snapshot['activeObservations'] == 1
-    full = prepare_memory_context(store, 'auto')
+    full = prepare_memory_context(store, 'auto', config_fingerprint=FINGERPRINT)
     assert full.snapshot_source == 'full-render'
     assert full.active_observations == 1
     assert store.write_context_index(snapshot) is True
@@ -698,7 +755,7 @@ def test_prepare_memory_context_reports_activation_counts_from_snapshot(tmp_path
         raise AssertionError('snapshot path must not parse records')
 
     monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
-    cached = prepare_memory_context(MemoryStore(root), 'auto')
+    cached = prepare_memory_context(MemoryStore(root), 'auto', config_fingerprint=FINGERPRINT)
     assert cached.snapshot_source == 'context-index'
     assert cached.active_observations == full.active_observations == 1
     assert cached.prefix == full.prefix
@@ -713,6 +770,7 @@ def check_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path)
         store, 'shadow', references=[{'id': 'a1', 'name': 'shot.png'}],
         conversation_id='22222222-2222-2222-2222-222222222222',
         turn_id='33333333-3333-3333-3333-333333333333',
+        config_fingerprint=FINGERPRINT,
     )
     assert context.prefix == ''
     assert context.reserve == 0
@@ -742,6 +800,7 @@ def check_prepare_memory_context_auto_returns_bounded_prefix_and_reserve(tmp_pat
     context = prepare_memory_context(
         store, 'auto', references=[],
         conversation_id='22222222-2222-2222-2222-222222222222', turn_id=uuid4(),
+        config_fingerprint=FINGERPRINT,
     )
     assert context.prefix.startswith('<memory version="sha256:')
     assert context.prefix.endswith('</memory>')
@@ -766,6 +825,36 @@ def test_prepare_memory_context_does_not_wait_for_the_store_lock(tmp_path_factor
     check_prepare_memory_context_is_read_only_for_missing_off_or_corrupt_store(tmp_path)
     tmp_path = tmp_path_factory.mktemp('case')
     check_prepare_memory_context_respects_reference_lines_and_drops_to_fit(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_prepare_memory_context_fails_closed_when_current_config_is_missing(tmp_path)
+
+
+def check_prepare_memory_context_fails_closed_when_current_config_is_missing(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    item = record(1, kind='preference', text='must not leak without current config')
+    store.append_record(item)
+    store.write_state(MemoryState(
+        seq=1,
+        version=agent_memory.memory_version([item]),
+        configFingerprint=FINGERPRINT,
+    ))
+    snapshot = agent_memory.build_context_snapshot(
+        fold([item]),
+        config_fingerprint=FINGERPRINT,
+        assets={},
+        project_id=PROJECT,
+        require_config=True,
+        require_assets=True,
+    )
+    assert store.write_context_index(snapshot)
+    before = store.context_index_path.read_bytes()
+    context = prepare_memory_context(store, 'auto', assets={}, project_id=PROJECT)
+    assert context.prefix == ''
+    assert context.version is None
+    assert context.stats.get('records') == 0
+    assert store.context_index_path.read_bytes() == before
 
 
 def check_prepare_memory_context_does_not_wait_for_the_store_lock(tmp_path):
@@ -778,6 +867,7 @@ def check_prepare_memory_context_does_not_wait_for_the_store_lock(tmp_path):
         context = prepare_memory_context(
             store, 'auto', references=[],
             conversation_id='22222222-2222-2222-2222-222222222222', turn_id=uuid4(),
+            config_fingerprint=FINGERPRINT,
         )
     finally:
         store.lock.release()
@@ -800,7 +890,7 @@ def check_prepare_memory_context_is_read_only_for_missing_off_or_corrupt_store(t
     corrupt = prepare_memory_context(store, 'auto')
     assert corrupt.prefix == '' and corrupt.reserve == 0 and corrupt.stats == {}
     store.records_path.write_bytes(original)
-    restored = prepare_memory_context(store, 'auto')
+    restored = prepare_memory_context(store, 'auto', config_fingerprint=FINGERPRINT)
     assert restored.prefix.startswith('<memory version=')
     assert store.records_path.read_bytes() == original
 
@@ -811,7 +901,8 @@ def check_prepare_memory_context_respects_reference_lines_and_drops_to_fit(tmp_p
     store = MemoryStore(root)
     for index in range(1, 25):
         store.append_record(record(index, kind='constraint', text=f'rule {index} ' + 'x' * 120))
-    context = prepare_memory_context(store, 'auto', references=[])
+    context = prepare_memory_context(
+        store, 'auto', references=[], config_fingerprint=FINGERPRINT)
     assert context.prefix
     assert context.reserve == len(json.dumps(
         context.prefix + MEMORY_SEPARATOR, ensure_ascii=False,
@@ -825,7 +916,8 @@ def check_prepare_memory_context_auto_reserve_covers_serialized_json_delta(tmp_p
     store.append_record(record(
         1, kind='preference', text='use "wide" shots\\take\nline', subject='model.image',
     ))
-    context = prepare_memory_context(store, 'auto', references=[])
+    context = prepare_memory_context(
+        store, 'auto', references=[], config_fingerprint=FINGERPRINT)
     messages = [{'role': 'user', 'content': 'keep the raw text "quoted"\\path\nnext'}]
     base = estimate_context(messages).bytes
     budget = base + context.reserve
@@ -906,7 +998,10 @@ def check_context_snapshot_rendering_matches_full_render():
         },
     }
     folded = fold(records)
-    snapshot = json.loads(json.dumps(agent_memory.build_context_snapshot(folded), ensure_ascii=False))
+    snapshot = json.loads(json.dumps(agent_memory.build_context_snapshot(
+        folded, config_fingerprint=FINGERPRINT, assets=assets,
+        require_config=True, require_assets=True,
+    ), ensure_ascii=False))
     references = [
         [],
         [{'asset': {'id': 'a1', 'name': 'shot.png'}, 'role': 'output', 'note': None}],
@@ -920,23 +1015,35 @@ def check_context_snapshot_rendering_matches_full_render():
         for max_bytes in (0, 100, 1000, 2048, 4094, 4096):
             expected = render_envelope(
                 records, refs, max_bytes=max_bytes, index=fold(records), assets=assets,
+                config_fingerprint=FINGERPRINT, require_config=True, require_assets=True,
             )
             actual = agent_memory.render_context_snapshot(
                 snapshot, refs, max_bytes=max_bytes, assets=assets,
+                config_fingerprint=FINGERPRINT, require_config=True, require_assets=True,
             )
             assert actual == expected
     truncated = json.loads(json.dumps(snapshot, ensure_ascii=False))
     lines = truncated['sections']['rules']['lines']
     truncated['sections']['rules']['lines'] = lines[:1]
-    assert agent_memory.render_context_snapshot(truncated, [], max_bytes=4096) is None
+    assert agent_memory.render_context_snapshot(
+        truncated, [], max_bytes=4096, assets=assets, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True) is None
     old_renderer = json.loads(json.dumps(snapshot, ensure_ascii=False))
     old_renderer['renderer'] = 'opendirector:memory-render:v1'
-    assert agent_memory.render_context_snapshot(old_renderer, [], max_bytes=4096) is None
+    assert agent_memory.render_context_snapshot(
+        old_renderer, [], max_bytes=4096, assets=assets, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True) is None
     incomplete = json.loads(json.dumps(snapshot, ensure_ascii=False))
     incomplete['media']['complete'] = False
-    text_only = agent_memory.render_context_snapshot(incomplete, [], max_bytes=4096)
-    assert text_only == agent_memory.render_context_snapshot(snapshot, [], max_bytes=4096)
-    assert agent_memory.render_context_snapshot(incomplete, references[2], max_bytes=4096) is None
+    text_only = agent_memory.render_context_snapshot(
+        incomplete, [], max_bytes=4096, assets=assets, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)
+    assert text_only == agent_memory.render_context_snapshot(
+        snapshot, [], max_bytes=4096, assets=assets, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)
+    assert agent_memory.render_context_snapshot(
+        incomplete, references[2], max_bytes=4096, assets=assets,
+        config_fingerprint=FINGERPRINT, require_config=True, require_assets=True) is None
 
 
 def check_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, monkeypatch):
@@ -946,18 +1053,24 @@ def check_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, m
     store.append_record(record(1, kind='preference', text='first rule'))
     store.append_record(record(2, kind='fact', text='first fact'))
     versions, _ = store.read_versions()
-    expected = render_envelope(versions, [{'id': 'a1'}], max_bytes=ENVELOPE_HARD_BYTES - 2)
-    baseline = prepare_memory_context(store, 'auto', references=[{'id': 'a1'}])
+    expected = render_envelope(
+        versions, [{'id': 'a1'}], max_bytes=ENVELOPE_HARD_BYTES - 2,
+        config_fingerprint=FINGERPRINT, require_config=True, require_assets=True)
+    baseline = prepare_memory_context(
+        store, 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert baseline.prefix == expected.text
     assert not store.context_index_path.exists()
     index = fold(versions)
-    assert store.write_context_index(agent_memory.build_context_snapshot(index)) is True
+    snapshot = agent_memory.build_context_snapshot(
+        index, config_fingerprint=FINGERPRINT, require_config=True, require_assets=True)
+    assert store.write_context_index(snapshot) is True
 
     def forbidden(self):
         raise AssertionError('snapshot path must not parse records')
 
     monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
-    cached = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    cached = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert cached.prefix == expected.text
     assert cached.stats['records'] == 2
     assert cached.stats['version'] == memory_version(index)
@@ -967,7 +1080,8 @@ def check_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, m
     tampered = json.loads(raw_cache)
     tampered['sections']['rules']['lines'] = ['- [preference] tampered']
     store.context_index_path.write_text(json.dumps(tampered), encoding='utf-8')
-    fallback = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    fallback = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert fallback.prefix == expected.text
     assert 'tampered' not in fallback.prefix
 
@@ -976,31 +1090,41 @@ def check_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, m
         stream.write(json.dumps(record(3, kind='constraint', text='direct append').model_dump(mode='json'),
                               ensure_ascii=False) + '\n')
     updated_versions, _ = store.read_versions()
-    updated_expected = render_envelope(updated_versions, [{'id': 'a1'}], max_bytes=ENVELOPE_HARD_BYTES - 2)
-    stale = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    updated_expected = render_envelope(
+        updated_versions, [{'id': 'a1'}], max_bytes=ENVELOPE_HARD_BYTES - 2,
+        config_fingerprint=FINGERPRINT, require_config=True, require_assets=True)
+    stale = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert stale.prefix == updated_expected.text
     assert 'direct append' in stale.prefix
     assert store.context_index_path.read_bytes() == raw_cache
 
     store.context_index_path.unlink()
     store.context_index_path.write_text('{broken', encoding='utf-8')
-    broken = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    broken = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert broken.prefix == updated_expected.text
     store.context_index_path.unlink()
 
     outside = root / 'outside.json'
     outside.write_text('{"keep":true}', encoding='utf-8')
     store.context_index_path.symlink_to(outside)
-    symlinked = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    symlinked = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert symlinked.prefix == updated_expected.text
-    assert store.write_context_index(agent_memory.build_context_snapshot(fold(updated_versions))) is False
+    assert store.write_context_index(agent_memory.build_context_snapshot(
+        fold(updated_versions), config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)) is False
     assert outside.read_text(encoding='utf-8') == '{"keep":true}'
     store.context_index_path.unlink()
 
     store.context_index_path.mkdir()
-    nonregular = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    nonregular = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[{'id': 'a1'}], config_fingerprint=FINGERPRINT)
     assert nonregular.prefix == updated_expected.text
-    assert store.write_context_index(agent_memory.build_context_snapshot(fold(updated_versions))) is False
+    assert store.write_context_index(agent_memory.build_context_snapshot(
+        fold(updated_versions), config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)) is False
     store.context_index_path.rmdir()
 
 
@@ -1031,12 +1155,12 @@ def check_memory_version_matches_json_dumps_for_escaped_and_multi_evidence_recor
             ),
         ),
         confidence=0.5,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt='2026-01-01T00:00:00Z',
     )
     payload = {
-        'renderer': 'opendirector:memory-render:v2',
+        'renderer': 'opendirector:memory-render:v3',
         'records': [{
             'id': '00000000-0000-0000-0000-000000000002',
             'seq': 7,
@@ -1184,6 +1308,68 @@ def test_benchmark_cross_side_digest_mismatch_fails_despite_passing_local_checks
     mismatches = bench.compare_output_digests(mismatched, baseline)
     assert mismatches == ['render_cold_100']
     assert bench.result_errors(mismatched, baseline, mismatches) > 0
+    other_version = 'sha256:' + '2' * 64
+    version_only = SimpleNamespace(
+        text=first.text.replace(first.version, other_version),
+        version=other_version,
+        bytes=first.bytes,
+        sections=first.sections,
+        dropped=first.dropped,
+    )
+    assert bench._render_digest(version_only) == first_digest
+    card_a = SimpleNamespace(
+        text=f'<memory version="{first.version}">\n[references]\n- [card] {{"name":"a"}}\n</memory>',
+        version=first.version,
+        bytes=0,
+        sections=('references',),
+        dropped=0,
+    )
+    card_b = SimpleNamespace(
+        text=f'<memory version="{other_version}">\n[references]\n- [card] {{"name":"b"}}\n</memory>',
+        version=other_version,
+        bytes=0,
+        sections=('references',),
+        dropped=0,
+    )
+    assert bench._render_digest(card_a) != bench._render_digest(card_b)
+    reordered = SimpleNamespace(
+        text=first.text,
+        version=first.version,
+        bytes=first.bytes,
+        sections=('rules', *first.sections),
+        dropped=first.dropped,
+    )
+    assert bench._render_digest(reordered) != first_digest
+    def context(version, prefix, records):
+        return SimpleNamespace(
+            prefix=prefix,
+            reserve=12,
+            version=version,
+            stats={'bytes': len(prefix.encode('utf-8')), 'sections': ['rules'], 'dropped': 0,
+                   'records': records, 'version': version},
+            event={'type': 'auto_envelope', 'mode': 'auto', 'conversationId': None, 'turnId': None,
+                   'bytes': len(prefix.encode('utf-8')), 'sections': ['rules'], 'dropped': 0,
+                   'records': records, 'version': version, 'injected': True},
+        )
+    context_version_only = context(
+        other_version,
+        first.text.replace(first.version, other_version),
+        1,
+    )
+    context_original = context(first.version, first.text, 1)
+    assert bench._context_digest(context_version_only) == bench._context_digest(context_original)
+    assert bench._context_digest(context(first.version, first.text.replace('alpha', 'beta'), 1)) != (
+        bench._context_digest(context_original))
+    assert bench._context_digest(context(first.version, first.text, 2)) != bench._context_digest(context_original)
+    skewed = bench.merge_results([{**side(first_digest), 'rendererVersion': 'v3'}])
+    legacy = bench.merge_results([{**side(first_digest), 'rendererVersion': 'v2'}])
+    assert bench.renderer_version_skew(skewed, legacy) is True
+    assert bench.result_errors(skewed, legacy, []) == 0
+    changed = bench.merge_results([{**side(second_digest), 'rendererVersion': 'v3'}])
+    assert bench.result_errors(changed, legacy, ['render_cold_100']) > 0
+    assert bench.result_errors(
+        changed, legacy, ['render_cold_100'], expected_mismatches=('render_cold_100',),
+    ) == 0
     mixed = bench.merge_results([side(first_digest), side(second_digest)])
     assert mixed['digestErrors']
     assert bench.result_errors(mixed, baseline, []) > 0
@@ -2088,6 +2274,7 @@ def test_single_turn_observation_with_current_reference_promotes_and_injects_nex
     assert len(store.read_versions()[0]) == 1
     context = prepare_memory_context(
         MemoryStore(root), 'auto', references=[reference, reference], assets=assets.assets,
+        config_fingerprint=FINGERPRINT, project_id=PROJECT,
     )
     cards = _card_payloads(context.prefix)
     assert len(cards) == 1
@@ -2475,6 +2662,7 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     assert len(store.read_versions()[0]) == 1
     context = prepare_memory_context(
         MemoryStore(root), 'auto', references=[reference], assets=assets.assets,
+        config_fingerprint=FINGERPRINT, project_id=PROJECT,
     )
     cards = _card_payloads(context.prefix)
     assert len(cards) == 1
@@ -3993,3 +4181,111 @@ def test_attribute_derivation_ignores_stale_config_and_is_idempotent(tmp_path, m
         versions_after, corrupt_after = store.read_versions()
         assert not corrupt_after and len(versions_after) == version_count
         assert fold(versions_after).records[str(attribute.id)].status == 'candidate'
+
+
+def test_record_validity_validates_every_evidence_asset_ref():
+    from opendirector.domain.creation.assets import AssetRef
+
+    current_id, stale_id = uuid4(), uuid4()
+    current_fp = 'sha256:' + '1' * 64
+    stale_fp = 'sha256:' + '2' * 64
+    assets = {
+        str(current_id): _asset(current_id, current_fp),
+        str(stale_id): _asset(stale_id, 'sha256:' + '3' * 64),
+    }
+    item = record(1, kind='observation', text='multi-asset observation')
+    evidence = (
+        MemoryEvidence(
+            turnId=uuid4(), conversationId=uuid4(), configFingerprint=FINGERPRINT,
+            source='remember',
+            assetRef=AssetRef(assetId=stale_id, revision=1, fingerprint=stale_fp, kind='image'),
+        ),
+        MemoryEvidence(
+            turnId=uuid4(), conversationId=uuid4(), configFingerprint=FINGERPRINT,
+            source='remember',
+            assetRef=AssetRef(assetId=current_id, revision=1, fingerprint=current_fp, kind='image'),
+        ),
+    )
+    multi = item.model_copy(update={'evidence': evidence})
+    assert record_validity(multi, assets) == 'stale'
+    assert record_validity(
+        multi.model_copy(update={
+            'evidence': (evidence[0], evidence[1].model_copy(update={
+                'assetRef': AssetRef(
+                    assetId=uuid4(), revision=1, fingerprint=current_fp, kind='image',
+                ),
+            })),
+        }),
+        assets,
+    ) == 'missing'
+
+
+def test_media_projection_tombstones_require_trusted_same_project_records():
+    from opendirector.domain.creation.assets import AssetRef
+
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + '4' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    trusted = _asset_evidence(
+        1, kind='fact', status='tombstone', text='deleted', asset_ref=ref,
+    )
+    foreign = trusted.model_copy(update={
+        'seq': 2, 'id': uuid4(), 'projectId': uuid4(),
+    })
+    untrusted = trusted.model_copy(update={
+        'seq': 3, 'id': uuid4(), 'source': 'assistant-tool-output',
+    })
+    references = [_reference('Deleted', asset_id, fingerprint)]
+    trusted_cards = _card_payloads(render_envelope(
+        [trusted], references, assets={}, project_id=PROJECT,
+    ).text)
+    assert trusted_cards[0]['status'] == 'tombstone'
+    for item in (foreign, untrusted):
+        cards = _card_payloads(render_envelope(
+            [item], references, assets={}, project_id=PROJECT,
+        ).text)
+        assert cards[0]['status'] == 'missing'
+
+
+def test_record_turn_and_transition_keep_asset_basis_snapshot_hits(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    first_snapshot = snapshot(asset(asset_id, revision=1, fingerprint='sha256:' + '5' * 64))
+    record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=TURN,
+        message={'id': str(TURN), 'role': 'user', 'text': '记住：keep'},
+        reply={'status': 'complete', 'text': 'done'},
+        snapshot=first_snapshot, config_fingerprint=FINGERPRINT,
+    )
+    entry = next(item for item in store.read_versions()[0] if item.kind == 'fact')
+    transition_record(
+        store, PROJECT, entry.id, 'tombstone', snapshot=first_snapshot,
+    )
+    context = prepare_memory_context(
+        store, 'auto',
+        assets=agent_memory.asset_entries(first_snapshot),
+        config_fingerprint=FINGERPRINT,
+        project_id=PROJECT,
+    )
+    assert context.snapshot_source == 'context-index'
+    assert context.stats['records'] == 0
+
+    changed_snapshot = snapshot(
+        asset(asset_id, revision=2, fingerprint='sha256:' + '5' * 64),
+        asset(uuid4(), revision=1, fingerprint='sha256:' + '6' * 64, name='second.png'),
+    )
+    record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=uuid4(),
+        message={'id': str(uuid4()), 'role': 'user', 'text': 'no changes'},
+        reply={'status': 'complete', 'text': 'done'},
+        snapshot=changed_snapshot, config_fingerprint=FINGERPRINT,
+    )
+    refreshed = prepare_memory_context(
+        store, 'auto',
+        assets=agent_memory.asset_entries(changed_snapshot),
+        config_fingerprint=FINGERPRINT,
+        project_id=PROJECT,
+    )
+    assert refreshed.snapshot_source == 'context-index'

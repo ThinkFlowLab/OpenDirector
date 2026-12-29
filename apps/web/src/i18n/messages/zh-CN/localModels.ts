@@ -1,5 +1,5 @@
 export const localModels = {
-  "localModels.error.cuda": "请检查 Windows x64 上的 NVIDIA 驱动和 CUDA 是否可用。",
+  "localModels.error.cuda": "请检查 Windows（x64 / ARM64）上的 NVIDIA 驱动和 CUDA 是否可用。",
   "localModels.error.qwenLicense": "下载前请阅读并接受 Qwen 研究许可协议。",
   "localModels.turbo": "Turbo LoRA",
   "localModels.autoProfile": "按显存自动选择",
@@ -10,7 +10,7 @@ export const localModels = {
   "localModels.qwenImageWindows": "已在 Windows 11、RTX 3090（24 GiB 显存）、32 GiB 内存、NVIDIA 驱动 581.80 上验证。部署时复用兼容的 ComfyUI 环境。编辑时将待修改的图片放在第一位，还可添加最多 9 张参考图。若显存或内存不足，请关闭其他占用显卡的应用，只用 1 张参考图，以 1024 × 1024 重试。",
   "localModels.qwenLicense": "Qwen 研究许可协议",
   "localModels.acceptQwenLicense": "我接受该许可协议，仅将模型用于非商业研究和评估。",
-  "localModels.mossWindows": "仅支持 Windows x64 上的 NVIDIA CUDA 文生图。部署时从 Hugging Face 下载权重，首次开启加速时下载 LoRA。",
+  "localModels.mossWindows": "支持 Windows（x64 / ARM64）上的 NVIDIA CUDA 文生图。部署时从 Hugging Face 下载权重，首次开启加速时下载 LoRA。",
   "localModels.filterLora": "支持加速 LoRA",
   "localModels.lora": "加速 LoRA",
   "localModels.fourSteps": "4 步",

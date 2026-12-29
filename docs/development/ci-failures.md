@@ -54,6 +54,22 @@ The OpenCode hang tracked as #162 is unrelated and was not verified here.
 
 以上用例已于 2026-11-07 登记 watchlist，由 nightly 观测波动率；修复后从 watchlist 与本表移除。
 
+## Canvas backup during reload / 刷新时的画布备份
+
+[Session handoff](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52091624926/job/161071971571) counted one POST before a recovery choice. The hosted log lacks the request body. Locally, delaying navigation and triggering `visibilitychange` reproduced that count when the outgoing document retried the latest failed rename. Keep the simulated 503 for that exact page ID and body. Count every POST from the new document and verify the saved title and backup across two reloads.
+
+线上交接测试在用户选择前计到一次 POST，日志未记录请求正文。本地延迟导航并触发 `visibilitychange` 后，旧页面重试最新一次失败的改名，复现了相同计数。仅当页面 ID 和请求正文都与该失败请求一致时，重试才继续返回模拟的 503。新页面的每次 POST 都要计数，并在两次刷新后核对服务端标题和本地备份。
+
+## Canvas reload stuck on Suspense fallback (Issue #1417) / 画布 reload 停在 Suspense 加载页
+
+**Hosted observation:** [Release checks run 51964514401 attempt 1 job 160665297534](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/51964514401/job/160665297534) (`checks / browser (isolated, 6/6)`, head `d8cf9413bcccbc34f176f3cf607e2755668e4b44`) failed `tests/browser/canvas/welcome_draft_preview.mjs:64` in zh-CN after 30 seconds waiting for `[data-edit-mode="edit"]` following `owner.reload()`; en-US passed and 7/8 shard workflows passed. The page remained on `App.tsx`'s `canvas-loading-screen` (`Opening canvas…`) while `open-canvas` returned HTTP 200 with `editing.mode === "edit"`. The hosted log proves the symptom, not which module request was pending.
+
+**Verified local mechanism:** Reproduced on supported Node v24.22.1 (3 failures within the first 10 reload loops before stopping at the failure cap) and container Node v22.24.0 (3/20), using Playwright 1.58.2 headless shell (`chromium_headless_shell-1208`, Google Chrome for Testing 145.0.7632.6); system Chromium 156.0.8078.149 did not reproduce. With `owner.route("**/open-canvas", ..., { times: 1 })` delaying 300 ms during `owner.reload()`, CDP `Network.requestWillBeSent` showed individual Vite module requests (for example `NodeInfoButton.tsx` and `ProjectSelector.tsx`) left pending with no response when the one-shot route was removed; Playwright `page.on("request")` did not report them, Vite logged no transform error, and all fetched modules returned 200. Removing interception passed 25/25 loops, keeping the route without `times: 1` passed 15/15, and delaying `/open-canvas` through an `addInitScript` fetch wrapper passed 25/25 and then 4 consecutive full en-US/zh-CN runs. This establishes a demonstrated test-harness failure mechanism; it does not prove every historical hosted timeout had the same pending requests.
+
+**Diagnostics and repeatable checks:** `welcome_draft_preview.mjs` now guards owner initial load, owner reload (including missing response, response body, assertions and edit-mode wait), and preview load/takeover/reload with bounded diagnostics. `attachPageDiagnostics` bounds CDP session creation, `Network.enable`, and `detach` (500 ms default), falling back to Playwright events when CDP setup stalls; `pageDiagnostics.describe` captures Node/CDP pending state before a bounded `page.evaluate` (1000 ms default), and `withFailureDiagnostics` preserves the original failure. Reproducible checked-in coverage: `node --test tests/web/ci/pageDiagnostics.test.ts` exercises CDP attachment, pending modules with missing responses, injected HTTP 500/console/page errors, never-resolving CDP setup/teardown and `evaluate`, throwing `evaluate`, Playwright-event fallback, disposal and original-error preservation. Full browser check from a fresh checkout: start the isolated fixture API and Vite server as in `.github/workflows/release-checks.yml` (with `CREATION_WEB_URL=http://127.0.0.1:5179`, `CREATION_API_URL=http://127.0.0.1:8019`, and the CI-provided Playwright module/browser environment), then run the repository entry point `npm run test:browser -- --shard 6/6` (includes `welcome_draft_preview.mjs`; 4 consecutive runs passed both locales).
+
+Issue #1417 的线上日志确认了等待 `owner.reload()` 进入画布时超时并停在 `App.tsx` 加载页的现象，但不能证明具体 pending 模块。本地在受支持 Node v24.22.1（前 10 轮达到 3 次失败上限）与容器 Node v22.24.0（3/20）上，使用 Playwright 1.58.2 自带 Chromium 145.0.7632.6 headless shell 复现（系统 Chromium 156.0.8078.149 未复现）：一次性 `owner.route(..., { times: 1 })` 在 reload 期间被移除时，个别 Vite 模块请求会停留在 CDP pending 状态且不被 Playwright request 事件报告；移除拦截或改用 `addInitScript` 延迟 `fetch("/open-canvas")` 后连续多轮通过。该机制说明测试环境的失败类型，不等同于证明所有历史线上超时均由同一批 pending 请求导致。
+
 ## Workspace keyboard upload / 工作区键盘上传
 
 [Nightly #34](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47300922130/job/144931968554)
@@ -128,6 +144,12 @@ The toolbar top-bar test timed out on both main and PR #689 at 50% zoom. The cen
 ## Python shard inventory after adding a test module
 
 The core shard failed on both main and PR #698 because the Ark availability test was missing from the shard manifest. Register each new test module in one shard and run the existing inventory test. [Main run](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47460479983/job/145484772476) · [PR run](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47484854000/job/145564214390)
+
+## Markdown resize after history replay / Markdown 尺寸历史回放
+
+[Issue #776](https://github.com/ThinkFlowLab/OpenDirector/issues/776) tracks intermittent rollback-size assertions in Nightly and Release checks. A controlled delay of the browser's snapshot refresh after redo reproduced the outside-release timeout while the server already had the resized dimensions. Before taking a new grip position, wait for the persisted size, the rendered node size and the history control to become available. Retain the cancellation no-write assertions and the single-write outside-release assertion. The controlled reproduction does not establish a production rollback defect or explain every earlier cancellation failure.
+
+[Issue #776](https://github.com/ThinkFlowLab/OpenDirector/issues/776) 记录了 Nightly 与 Release checks 中偶发的尺寸回退断言。受控延迟重做后的浏览器快照刷新，在服务端已保存新尺寸时复现了拖出手柄后释放的等待超时。重新获取手柄位置前，同时确认持久化尺寸、画布渲染尺寸及历史操作控件可用。保留取消不写入和拖出手柄释放仅写入一次的断言。这一复现不能证明产品存在尺寸回退缺陷，也不能解释此前所有取消失败。
 
 ## Running generation and assistant drafts
 

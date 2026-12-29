@@ -794,7 +794,7 @@ test("assistant_sessions", async () => {
               await previewCard.getByText(choices, { exact: true }).waitFor();
             }
             assert.equal(await previewPanel.locator("[data-question-answer-panel], [data-confirm-plan-button], [data-adjust-plan-button], .cw-question-continue-button, .is-reopenable").count(), 0);
-            assert.equal(await previewPanel.locator(".cw-assistant-composer").evaluate((element) => element.inert), true);
+            assert.equal(await previewPanel.locator(".cw-assistant-composer").evaluate((element) => element.inert), false);
             assert.equal(await previewPanel.locator("[data-assistant-mode-toggle]").isDisabled(), true);
             assert.equal(await previewPanel.locator(".cw-agent-picker > .chat-picker-trigger").isDisabled(), true);
             assert.equal(await previewPanel.locator(".cw-skill-trigger").isDisabled(), true);
@@ -970,11 +970,11 @@ test("assistant_sessions", async () => {
     await answeringSession.click();
     await confirmPlan.waitFor();
     assert.equal(await mode.getAttribute("data-mode"), "ask");
-    await panel.locator(".cw-plan-confirmation-steps").getByText("工程变更", { exact: true }).waitFor();
+    await panel.locator(".cw-plan-confirmation-steps").getByText("修改", { exact: true }).waitFor();
     await switchLanguage("en-US");
-    await page.locator("#canvas-assistant").getByRole("button", { name: "Confirm and execute", exact: true }).waitFor();
+    await page.locator("#canvas-assistant").getByRole("button", { name: "Confirm and run", exact: true }).waitFor();
     await page.locator("#canvas-assistant .cw-plan-confirmation-steps")
-      .getByText("Project change", { exact: true }).waitFor();
+      .getByText("Change", { exact: true }).waitFor();
     await switchLanguage("zh-CN");
     assert.equal(await mode.getAttribute("data-mode"), "ask");
 
@@ -1461,7 +1461,7 @@ test("assistant_sessions", async () => {
       await page.route("**" + path, showJob);
       await page.route(pollPath(snapshot), showJob);
       await reloadChat();
-      await statuses.filter({ hasText: "执行中" }).waitFor();
+      await statuses.filter({ hasText: "进行中" }).waitFor();
       await page.unroute("**" + path, showJob);
       const stopped = retained.stage === "status_unknown";
       if (stopped) {
@@ -2532,7 +2532,7 @@ test("assistant_revision", async () => {
       await previewPanel.getByText("已停止回复", { exact: true }).waitFor();
       assert.equal(await previewPanel.locator(".cw-assistant-message-edit").count(), 0,
         "read-only previews cannot edit and resend stopped messages");
-      assert.equal(await previewPanel.locator(".cw-assistant-composer").evaluate(element => element.inert), true);
+      assert.equal(await previewPanel.locator(".cw-assistant-composer").evaluate(element => element.inert), false);
     });
 
     await editButton.click();
