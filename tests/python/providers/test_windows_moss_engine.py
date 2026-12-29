@@ -1514,6 +1514,54 @@ def test_moss_failure_state_write_preserves_unreadable_metadata(tmp_path, monkey
     assert 'Unable to update local model failure state; original file kept' in caplog.text
 
 
+@pytest.mark.parametrize('payload', [
+    b'{"enabledCapabilities": "t2v"}',
+    b'{"enabledCapabilities": ["t2v", 1]}',
+])
+@pytest.mark.parametrize('action', ['start', 'deploy'])
+def test_moss_failure_preserves_invalid_capability_state(tmp_path, monkeypatch, caplog, action, payload):
+    engine = engine_for(tmp_path)
+    layout = engine.manager.layout
+    layout.ensure()
+    layout.state.write_bytes(payload)
+    recipe = engine.recipes()[0]
+    if action == 'start':
+        monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+        def fail_start(self, accelerated=None):
+            raise local_error('local_model_state')
+
+        monkeypatch.setattr(MossManager, 'start', fail_start)
+        expected = 'local_model_state'
+    else:
+        monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+
+        def fail_install(self, **kwargs):
+            raise local_h3_failure('local_h3_download')
+
+        monkeypatch.setattr(ComfyUIInstaller, 'install', fail_install)
+        expected = 'local_model_download'
+    with caplog.at_level(logging.WARNING, logger='opendirector.application.providers.local_engines'):
+        if action == 'start':
+            with pytest.raises(ProjectError) as caught:
+                asyncio.run(engine.execute(recipe,
+                                           LocalAction(action='start', deployment_id=moss.RECIPE_ID)))
+            assert caught.value.code == 'local_model_state'
+        else:
+            asyncio.run(engine.execute(recipe, LocalAction(action='deploy')))
+            engine.worker.join(5)
+    assert engine.failure == expected
+    assert layout.state.read_bytes() == payload
+    assert 'Unable to update local model failure state; original file kept (invalid enabledCapabilities)' in caplog.text
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == expected
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    reopened = engine_for(tmp_path)
+    assert reopened.failure is None and reopened._stored_failure() is None
+    assert layout.state.read_bytes() == payload
+
+
 def test_moss_failure_state_write_skips_after_transient_read_failure(tmp_path, monkeypatch, caplog):
     engine = engine_for(tmp_path)
     layout = engine.manager.layout
@@ -1585,7 +1633,9 @@ def test_moss_failure_state_create_merge_and_clear(tmp_path):
     assert reopened.failure is None and reopened._stored_failure() is None
 
 
-@pytest.mark.parametrize('payload', [b'{not json', b'["t2i"]', b'"state"', b'\xff\xfe\x00'])
+@pytest.mark.parametrize('payload', [b'{not json', b'["t2i"]', b'"state"', b'\xff\xfe\x00',
+                                      b'{"enabledCapabilities": "t2i"}',
+                                      b'{"enabledCapabilities": ["t2i", 1]}'])
 def test_comfy_state_writers_preserve_invalid_state(tmp_path, monkeypatch, caplog, payload):
     engine = engine_for(tmp_path)
     installer = engine.manager.installer

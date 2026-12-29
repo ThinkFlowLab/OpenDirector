@@ -27,6 +27,7 @@ from opendirector.domain.providers.local_models import local_error
 from opendirector.local_download_sources import ORIGINS, SourceRoute, config_root, hub_offline
 from opendirector.local_comfyui import catalog, modelscope
 from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.state_file import load_state_for_write, write_state_atomic
 from opendirector.local_model_paths import huggingface_paths
 from opendirector.local_comfyui.hardware import (
     installation_space, remember_verified_weight,
@@ -139,46 +140,14 @@ def _read_json(path: Path) -> dict:
 
 
 def _state_for_write(path: Path) -> tuple[dict, bool]:
-    try:
-        raw = path.read_text(encoding='utf-8-sig')
-    except FileNotFoundError:
-        return {}, True
-    except OSError as error:
-        logger.warning('Unable to update local model installation state; original file kept (%s)',
-                       type(error).__name__)
-        return {}, False
-    except ValueError:
-        logger.warning('Unable to update local model installation state; original file kept (invalid text encoding)')
-        return {}, False
-    try:
-        value = json.loads(raw)
-    except ValueError:
-        logger.warning('Unable to update local model installation state; original file kept (invalid JSON)')
-        return {}, False
-    if not isinstance(value, dict):
-        logger.warning('Unable to update local model installation state; original file kept (not a JSON object)')
-        return {}, False
-    enabled = value.get('enabledCapabilities')
-    if enabled is not None and not (isinstance(enabled, list)
-                                    and all(isinstance(item, str) for item in enabled)):
-        logger.warning('Unable to update local model installation state; original file kept '
-                       '(invalid enabledCapabilities)')
-        return {}, False
-    return value, True
+    state, writable, problem = load_state_for_write(path)
+    if not writable:
+        logger.warning('Unable to update local model installation state; original file kept (%s)', problem)
+    return state, writable
 
 
 def _write_state(path: Path, state: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent,
-                                         prefix=f'.{path.name}.', suffix='.tmp', delete=False) as handle:
-            temporary = Path(handle.name)
-            json.dump(state, handle, ensure_ascii=False)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    write_state_atomic(path, state)
 
 
 def managed_runtime_root(name: str) -> Path:

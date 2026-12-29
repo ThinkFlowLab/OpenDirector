@@ -26,6 +26,7 @@ from opendirector.local_comfyui.errors import ComfyUIError, LOCAL_MODEL_ERROR_CO
 from opendirector.local_comfyui.installer import managed_runtime_root, runtime_lock_path
 from opendirector.local_comfyui.manager import ComfyUIManager
 from opendirector.local_comfyui.image_base import ComfyImageManager
+from opendirector.local_comfyui.state_file import load_state_for_write, write_state_atomic
 from opendirector.workspace_directories import is_reparse_or_link
 
 
@@ -412,21 +413,7 @@ class ComfyEngine:
     FAILURE_KEY = 'failureCode'
 
     def _load_state(self) -> tuple[dict[str, object], bool, str | None]:
-        try:
-            raw = self.manager.layout.state.read_text(encoding='utf-8-sig')
-        except FileNotFoundError:
-            return {}, True, None
-        except OSError as error:
-            return {}, False, f'unreadable ({type(error).__name__})'
-        except ValueError:
-            return {}, False, 'invalid text encoding'
-        try:
-            value = json.loads(raw)
-        except ValueError:
-            return {}, False, 'invalid JSON'
-        if not isinstance(value, dict):
-            return {}, False, 'not a JSON object'
-        return value, True, None
+        return load_state_for_write(self.manager.layout.state)
 
     def _state(self) -> dict[str, object]:
         state, readable, problem = self._load_state()
@@ -451,10 +438,7 @@ class ComfyEngine:
         else:
             state[self.FAILURE_KEY] = code
         try:
-            layout.root.mkdir(parents=True, exist_ok=True)
-            temporary = layout.state.with_suffix('.tmp')
-            temporary.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
-            temporary.replace(layout.state)
+            write_state_atomic(layout.state, state)
         except OSError:
             logger.warning('Unable to update local model failure state', exc_info=True)
 

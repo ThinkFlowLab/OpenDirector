@@ -1,6 +1,5 @@
 """Common CUDA checks, installation and start-up for Windows image models."""
 import errno
-import json
 from pathlib import Path
 
 import httpx
@@ -11,6 +10,7 @@ from opendirector.local_comfyui.client import ComfyUIClient
 from opendirector.local_comfyui.errors import ComfyUIError, LOCAL_MODEL_ERROR_CODES
 from opendirector.local_comfyui import catalog, hardware
 from opendirector.local_comfyui.installer import ComfyUIInstaller, _read_json, _state_for_write, managed_runtime_root
+from opendirector.local_comfyui.state_file import write_state_atomic
 from opendirector.local_comfyui.manager import ComfyUIManager
 from opendirector.local_comfyui.supervisor import DEFAULT_START_TIMEOUT, Running, Supervisor
 
@@ -133,9 +133,7 @@ class ComfyImageManager(ComfyUIManager):
         try:
             state['accelerated'] = mode
             state['memoryProfile'] = self.memory_profile
-            temporary = self.layout.state.with_suffix('.tmp')
-            temporary.write_text(json.dumps(state), encoding='utf-8')
-            temporary.replace(self.layout.state)
+            write_state_atomic(self.layout.state, state)
         except OSError:
             self.stop()
             raise local_error('local_model_state') from None
