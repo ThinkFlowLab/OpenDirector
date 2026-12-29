@@ -509,6 +509,21 @@ class Supervisor:
             self._require_open(generation)
             raise ComfyUIError('local_model_busy') from None
 
+    def _abort_start(self, generation: int, process: subprocess.Popen) -> None:
+        try:
+            self._generation = max(self._generation, generation + 1)
+            if process.poll() is None:
+                _terminate(process.pid)
+                self._terminated_pids.add(process.pid)
+                try:
+                    process.wait(timeout=_remaining(30))
+                except (OSError, subprocess.TimeoutExpired):
+                    logger.warning('Unable to wait for aborted ComfyUI process', exc_info=True)
+            if self._process is process:
+                self._forget()
+        except Exception:
+            logger.exception('Unable to clean up aborted ComfyUI start')
+
     def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs, generation: int) -> Running:
         if not self.installer.status().installed:
             raise ComfyUIError('local_h3_not_installed')
@@ -572,7 +587,11 @@ class Supervisor:
             self._process = process
             self._job = _guard_child(process)
             self._watch_exit(process)
-            self.installer.record_phase('waiting_service', milestone='process_launched')
+            try:
+                self.installer.record_phase('waiting_service', milestone='process_launched')
+            except Exception:
+                self._abort_start(generation, process)
+                raise
         started = int(time.time())
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -584,9 +603,13 @@ class Supervisor:
                 if process.poll() is not None:
                     raise ComfyUIError('local_h3_start', detail=self.log_tail())
                 if ready:
-                    self.installer.record_phase('checking_service', milestone='service_ready')
-                    running = Running(process.pid, port, started, token, reused=False)
-                    self._write_state(running)
+                    try:
+                        self.installer.record_phase('checking_service', milestone='service_ready')
+                        running = Running(process.pid, port, started, token)
+                        self._write_state(running)
+                    except Exception:
+                        self._abort_start(generation, process)
+                        raise
                     return running
             self.installer.cancel.wait(min(1.0, deadline - time.monotonic()))
         with self.while_open(generation):

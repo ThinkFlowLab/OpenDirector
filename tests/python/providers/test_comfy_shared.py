@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -549,6 +550,62 @@ def managed_comfy(tmp_path, monkeypatch):
     monkeypatch.setattr(manager.installer, 'status', lambda: SimpleNamespace(installed=True))
     monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [])
     return manager
+
+
+@pytest.mark.parametrize('failed_phase', ['waiting_service', 'checking_service'])
+def test_supervisor_phase_write_failure_stops_spawned_process(managed_comfy, monkeypatch, failed_phase):
+    from opendirector.local_comfyui import supervisor as supervisor_module
+
+    runtime = managed_comfy.supervisor
+    installer = managed_comfy.installer
+    killed, waits = [], []
+
+    class FakeProcess:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return 0
+
+    process = FakeProcess()
+    ready = {'value': False}
+    monkeypatch.setattr(supervisor_module, '_port_available', lambda port: True)
+    monkeypatch.setattr(supervisor_module, '_pid_on_port', lambda port: process.pid)
+    monkeypatch.setattr(supervisor_module, '_guard_child', lambda _proc: None)
+    monkeypatch.setattr(supervisor_module, '_terminate', lambda pid: killed.append(pid))
+
+    def launch(*args, **kwargs):
+        ready['value'] = True
+        return process
+
+    monkeypatch.setattr(supervisor_module.subprocess, 'Popen', launch)
+    monkeypatch.setattr(runtime, '_watch_exit', lambda _proc: None)
+    monkeypatch.setattr(runtime, 'healthy', lambda port, timeout=2: ready['value'])
+    monkeypatch.setattr(runtime, '_ours', lambda port: ready['value'])
+    original_phase = installer.record_phase
+    phases = []
+
+    def guarded_phase(phase, *args, **kwargs):
+        phases.append(phase)
+        if phase == failed_phase:
+            raise OSError(errno.ENOSPC, 'disk full')
+        return original_phase(phase, *args, **kwargs)
+
+    monkeypatch.setattr(installer, 'record_phase', guarded_phase)
+    with pytest.raises(OSError) as raised:
+        runtime.start(timeout=5)
+    assert raised.value.errno == errno.ENOSPC
+    assert phases[:2] == (['waiting_service'] if failed_phase == 'waiting_service'
+                          else ['waiting_service', 'checking_service'])
+    assert killed == [process.pid]
+    assert waits
+    assert runtime._process is None
+    assert runtime._owned_record is None
+    assert not runtime._owned_state_path().exists()
+    assert not runtime.layout.runtime_state.exists()
 
 
 @pytest.mark.parametrize('action', ['stop', 'shutdown'])

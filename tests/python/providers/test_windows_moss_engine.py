@@ -704,13 +704,14 @@ def test_moss_install_phases_persist_timestamps_and_milestones(tmp_path, monkeyp
     monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
     monkeypatch.setattr(module, 'installation_space', lambda *args, **kwargs: ())
     monkeypatch.setattr(module, 'require_space', lambda *args, **kwargs: None)
+    portable_artifact, _, msvc_artifact = installer.runtime_artifacts()
     monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://example.test/'))
     snapshots = []
 
     def download(client, url, target, *, size, sha256, progress, cancel=None):
         progress(0, size)
         progress(size, size)
-        if target.name == module.MSVC.filename:
+        if target.name == msvc_artifact.filename:
             with zipfile.ZipFile(target, 'w') as archive:
                 for name in module.MSVC_LIBRARIES:
                     archive.writestr('msvc_runtime-14.51.36231.data/data/' + name, b'library')
@@ -745,14 +746,14 @@ def test_moss_install_phases_persist_timestamps_and_milestones(tmp_path, monkeyp
                       progress=lambda event: snapshots.append(dict(event)))
     download_snapshot = next(snapshot for snapshot in snapshots
                              if snapshot.get('phase') == 'downloading_package'
-                             and snapshot.get('artifact') == module.PORTABLE.filename)
+                             and snapshot.get('artifact') == portable_artifact.filename)
     assert isinstance(download_snapshot['phaseStartedAt'], int)
     assert isinstance(download_snapshot['lastProgressAt'], int)
     assert download_snapshot['milestone'] == 'downloading_package'
     extracted = next(snapshot for snapshot in snapshots
                      if snapshot.get('phase') == 'extracting_environment')
     assert extracted['milestone'] == 'package_downloaded'
-    assert extracted['artifact'] == module.PORTABLE.filename
+    assert extracted['artifact'] == portable_artifact.filename
     assert 'percent' not in extracted
     assert isinstance(extracted['phaseStartedAt'], int)
     assert any(snapshot.get('milestone') == 'environment_extracted' for snapshot in snapshots)
@@ -1521,6 +1522,7 @@ def test_runtime_package_download_and_extraction_failures_keep_their_cause(
         engine = H3LiteEngine(H3LiteManager(tmp_path / 'h3'), engine_host(tmp_path))
         recipe_id = engine.recipes()[0].id
     installer = engine.manager.installer
+    _, extractor_artifact, _ = installer.runtime_artifacts()
     monkeypatch.setattr(type(installer), 'platform_ok', True)
     monkeypatch.setattr(installer_module, 'installation_space', lambda *args, **kwargs: ())
     monkeypatch.setattr(installer_module, 'require_space', lambda *args, **kwargs: None)
@@ -1530,7 +1532,7 @@ def test_runtime_package_download_and_extraction_failures_keep_their_cause(
         if scenario == 'download':
             raise httpx.ConnectError('offline', request=httpx.Request('GET', url))
         target.parent.mkdir(parents=True, exist_ok=True)
-        if scenario == 'extraction-child-disk' and target.name == installer_module.EXTRACTOR.filename:
+        if scenario == 'extraction-child-disk' and target.name == extractor_artifact.filename:
             if sys.platform == 'win32':
                 pytest.skip('POSIX executable fixture script')
             target.write_text('#!/bin/sh\necho "ERROR: No space left on device" >&2\nexit 1\n',
