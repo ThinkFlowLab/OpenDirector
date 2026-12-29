@@ -102,6 +102,10 @@ test("Local deployment status unifies preparation phases and failures", () => {
     localDeploymentErrorKey("unknown_failure"),
     "localModels.error.generic",
   );
+  assert.equal(
+    localDeploymentErrorKey("local_model_unstable"),
+    "localModels.error.unstable",
+  );
   assert.equal(localDeploymentErrorKey(null), null);
 });
 

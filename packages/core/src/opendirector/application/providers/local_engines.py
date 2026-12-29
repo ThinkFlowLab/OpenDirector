@@ -534,7 +534,7 @@ class ComfyEngine:
             record['attempt'] = self._attempt
             record['statusRevision'] = self._status_revision
             return record
-        return None
+        raise local_error('local_model_unstable', 503)
 
     async def capture(self, recipes: list[Recipe]) -> tuple[list[dict[str, object]], int, int]:
         deployments = []

@@ -19,6 +19,7 @@ const errorKeys: Record<string, MessageKey> = {
   local_cuda_probe: "localModels.cuda.probe",
   local_cuda_weights: "localModels.cuda.weights",
   local_model_start: "localModels.error.start",
+  local_model_unstable: "localModels.error.unstable",
 };
 
 const phaseKeys: Record<string, MessageKey> = {

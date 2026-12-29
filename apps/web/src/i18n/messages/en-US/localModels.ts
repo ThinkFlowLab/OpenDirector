@@ -198,6 +198,7 @@ export const localModels = {
     "The download did not finish. Retry to resume it.",
   "localModels.error.start":
     "The service did not become ready. Check the model log and this device's compatibility.",
+  "localModels.error.unstable": "The local model state kept changing, so a consistent status could not be read. Try again in a moment.",
   "localModels.error.generic": "Setup did not finish. Check the log and retry.",
   "localLogs.installDetails": "Installation details",
   "localLogs.technicalDetails": "Technical details",

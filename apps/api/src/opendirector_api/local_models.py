@@ -234,7 +234,13 @@ def local_model_routes(service: LocalModels, engines: LocalEngines, *images: Com
 
     @router.get('/recipes/{recipe_id}')
     async def deployment(recipe_id: str) -> dict[str, object]:
-        return {'deployment': await engines.deployment(recipe_id)}
+        for _ in range(4):
+            try:
+                return {'deployment': await engines.deployment(recipe_id)}
+            except ProjectError as error:
+                if error.code != 'local_model_unstable':
+                    raise
+        raise local_error('local_model_unstable', 503)
 
     @router.post('/recipes/{recipe_id}/actions')
     async def execute(recipe_id: str, value: ActionInput) -> dict[str, object]:
@@ -244,16 +250,27 @@ def local_model_routes(service: LocalModels, engines: LocalEngines, *images: Com
 
     @router.get('')
     async def status(library: bool = False) -> dict[str, object]:
+        detail = None
+        base = None
         for _ in range(4):
-            if library:
-                detail, revision, catalog_revision = await engines.capture()
-            else:
-                detail = {}
-                revision = engines.revision
-                catalog_revision = engines.catalog_revision
+            try:
+                if library:
+                    detail, revision, catalog_revision = await engines.capture()
+                else:
+                    detail = {}
+                    revision = engines.revision
+                    catalog_revision = engines.catalog_revision
+            except ProjectError as error:
+                if error.code != 'local_model_unstable':
+                    raise
+                detail = None
+                continue
             base = service.status()
             if (engines.revision, engines.catalog_revision) == (revision, catalog_revision):
                 break
+        if detail is None:
+            raise local_error('local_model_unstable', 503)
+        assert base is not None
         status = {**base, 'revision': revision, 'catalogRevision': catalog_revision}
         if detail:
             status.update(detail)

@@ -912,6 +912,105 @@ def test_library_snapshot_is_bounded_while_progress_keeps_advancing(tmp_path):
         assert 1 < engine.calls <= 4
 
 
+@pytest.mark.parametrize('route', ['snapshot', 'deployment'])
+def test_local_model_routes_preserve_existing_comfy_deployment_after_lifecycle_conflict(tmp_path, monkeypatch, route):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        status = {
+            'installed': True, 'env_ready': True, 'weights_bytes': 12,
+            'capabilities': {'t2i': True}, 'running': True,
+        }
+        entered = [threading.Event() for _ in range(4)]
+        release = [threading.Event() for _ in range(4)]
+        calls = []
+        gate = {'on': False}
+
+        def status_value():
+            value = dict(status)
+            if gate['on']:
+                index = len(calls)
+                calls.append(index)
+                if index < 4:
+                    entered[index].set()
+                    assert release[index].wait(5)
+            return value
+
+        monkeypatch.setattr(engine.manager, 'status', status_value)
+        snapshot_url = '/api/local-models?library=true'
+        deployment_url = f'/api/local-models/recipes/{recipe.id}'
+        before_snapshot = client.get(snapshot_url).json()
+        existing = next(item for item in before_snapshot['deployments'] if item['recipeId'] == recipe.id)
+        assert existing['state'] == 'ready'
+        target = snapshot_url if route == 'snapshot' else deployment_url
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            gate['on'] = True
+            calls.clear()
+            pending = pool.submit(client.get, target)
+            try:
+                for index in range(4):
+                    assert entered[index].wait(5)
+                    engine._mark_lifecycle()
+                    if index == 0:
+                        engine._advance_catalog_revision()
+                    release[index].set()
+                response = pending.result(timeout=10)
+            finally:
+                gate['on'] = False
+                for item in release:
+                    item.set()
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        if route == 'snapshot':
+            record = next(item for item in payload['deployments'] if item['recipeId'] == recipe.id)
+            assert record['id'] == existing['id'] and record['state'] == 'ready'
+            assert record['statusRevision'] == existing['statusRevision']
+        else:
+            record = payload['deployment']
+            assert record is not None
+            assert record['id'] == existing['id'] and record['state'] == 'ready'
+            assert record['statusRevision'] == existing['statusRevision']
+        after = client.get(snapshot_url).json()
+        assert any(item['id'] == existing['id'] and item['state'] == 'ready' for item in after['deployments'])
+
+
+@pytest.mark.parametrize('route', ['snapshot', 'deployment'])
+def test_local_model_routes_return_retryable_conflict_when_lifecycle_never_settles(tmp_path, monkeypatch, route):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        status = {
+            'installed': True, 'env_ready': True, 'weights_bytes': 12,
+            'capabilities': {'t2i': True}, 'running': True,
+        }
+        calls = []
+
+        def status_value():
+            calls.append(1)
+            engine._mark_lifecycle()
+            return dict(status)
+
+        monkeypatch.setattr(engine.manager, 'status', status_value)
+        snapshot_url = '/api/local-models?library=true'
+        target = snapshot_url if route == 'snapshot' else f'/api/local-models/recipes/{recipe.id}'
+        for language, expected in [('en-US', 'kept changing'), ('zh-CN', '状态持续变化')]:
+            before = len(calls)
+            response = client.get(target, headers={'Accept-Language': language})
+            assert response.status_code == 503, response.text
+            payload = response.json()
+            assert payload['code'] == 'local_model_unstable'
+            assert expected in payload['detail']
+            assert 1 < len(calls) - before <= 16
+
+
 def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
     backend = FakeBackend(tmp_path)
     backend.hold_download.clear()

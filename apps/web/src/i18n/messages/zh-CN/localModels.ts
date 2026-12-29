@@ -187,6 +187,7 @@ export const localModels = {
   "localModels.error.download": "下载未完成，重试会继续已有下载。",
   "localModels.error.start":
     "服务未能就绪，请检查模型日志并确认此设备的兼容性。",
+  "localModels.error.unstable": "本地模型状态持续变化，暂时无法读取一致状态，请稍后重试。",
   "localModels.error.generic": "部署未完成，请查看日志后重试。",
   "localLogs.installDetails": "安装详情",
   "localLogs.technicalDetails": "技术详情",

@@ -894,6 +894,67 @@ def test_moss_deployment_discards_stale_scan_after_concurrent_restart(tmp_path, 
     asyncio.run(scenario())
 
 
+def test_moss_deployment_reports_retryable_conflict_when_lifecycle_keeps_changing(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    manager = engine.manager
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2i': True}, 'running': True,
+    }
+    entered = [threading.Event() for _ in range(4)]
+    release = [threading.Event() for _ in range(4)]
+    calls = []
+    gate = {'on': False}
+
+    def status_value():
+        value = dict(status)
+        if gate['on']:
+            index = len(calls)
+            calls.append(index)
+            if index < 4:
+                entered[index].set()
+                assert release[index].wait(5)
+        return value
+
+    monkeypatch.setattr(manager, 'status', status_value)
+    engine._begin_attempt()
+    before = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert before['state'] == 'ready' and before['attempt'] == 1
+
+    async def scenario():
+        gate['on'] = True
+        calls.clear()
+        scan = asyncio.create_task(LocalEngines(engine).capture())
+        try:
+            for index in range(4):
+                assert await asyncio.to_thread(entered[index].wait, 5)
+                engine._mark_lifecycle()
+                if index == 0:
+                    engine._advance_catalog_revision()
+                release[index].set()
+            with pytest.raises(ProjectError) as failure:
+                await asyncio.wait_for(scan, 5)
+            assert failure.value.status == 503
+            assert failure.value.code == 'local_model_unstable'
+        finally:
+            gate['on'] = False
+            for item in release:
+                item.set()
+        after = await engine.deployment(moss.RECIPE_ID)
+        assert after is not None
+        assert after['id'] == before['id']
+        assert after['state'] == 'ready'
+        assert after['attempt'] == before['attempt']
+        detail, revision, catalog = await LocalEngines(engine).capture()
+        record = next(item for item in detail['deployments'] if item['recipeId'] == moss.RECIPE_ID)
+        assert record['id'] == before['id']
+        assert record['statusRevision'] == revision
+        assert catalog == engine.catalog_revision
+
+    asyncio.run(scenario())
+
+
 def test_moss_busy_start_check_does_not_expose_starting_state_or_rewind_counters(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
     recipe, = engine.recipes()
