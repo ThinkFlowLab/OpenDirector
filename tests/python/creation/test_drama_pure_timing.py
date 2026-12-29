@@ -6,9 +6,9 @@ import pytest
 from opendirector.domain.creation.drama_clip_planner import (
     VideoCapabilityProfile,
     cross_clip_cut_defect,
+    extract_video_capability_profile,
     plan_capability_clips,
 )
-from opendirector.domain.creation.drama_diagnostics import run_l5_gate_checklist
 from opendirector.domain.creation.drama_script import (
     Citation,
     DramaAssetSpec,
@@ -95,7 +95,10 @@ def test_move_orphan_to_turn_before_fitting_the_remaining_clip_budget(limits_onl
     assert not check_storyboard_dialogue_timing(fitted)
     clips = plan_capability_clips(fitted, VideoCapabilityProfile())
     assert any(gesture.number in c.subShotNumbers and main.number in c.subShotNumbers for c in clips)
-    assert not any(i.code.startswith('l5_cross_clip_') for i in run_l5_gate_checklist(fitted).items)
+    assert all(
+        cross_clip_cut_defect(left.shots[-1], right.shots[0]) is None
+        for left, right in zip(clips, clips[1:])
+    )
 
 
 @pytest.mark.parametrize(('title', 'framing', 'opening', 'angle', 'subject'), [
@@ -163,12 +166,14 @@ def test_clip_planner_flags_oversized_or_tier_incompatible_single_shots_explicit
     assert all(c.feasible is True and c.durationMs <= 15000 and not c.exceedsMaxDuration for c in split_clips)
     assert sum(len(c.shots) for c in split_clips) >= 2
 
-    impossible_tier_caps = VideoCapabilityProfile(
-        minDurationMs=6000,
-        maxDurationMs=8000,
-        targetPackWindowMs=8000,
-        supportedDurationsSec=(5.0, 10.0),
+    impossible_tier_caps = extract_video_capability_profile(
+        {'durations': [5.0, 10.0]},
+        style_min_ms=6000,
+        style_max_ms=8000,
     )
+    assert impossible_tier_caps.minDurationMs == 6000
+    assert impossible_tier_caps.maxDurationMs == 8000
+    assert impossible_tier_caps.supportedDurationsSec == (5.0, 10.0)
     tier_clip, = plan_capability_clips(_board(_shot(1, 7000)), impossible_tier_caps)
     assert tier_clip.feasible is False
     assert tier_clip.infeasibleReason == 'no_supported_duration_tier'
