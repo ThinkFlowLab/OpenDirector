@@ -1211,8 +1211,6 @@ def test_videotoolbox_unavailable_inside_a_sandbox_falls_back_inside_ffmpeg(tmp_
     assert all(np.array_equal(a, b) for a, b in zip(pixels(fallback), pixels(software), strict=True))
 
 
-# Linux NVIDIA NVDEC (#798)
-
 CUDA_CONFIRMED = '[h264 @ 0x1] Reinit context to 64x48, pix_fmt: cuda\n' + graph('nv12')
 CUDA_FELL_BACK = '[h264 @ 0x1] Failed setup for format cuda: hwaccel initialisation returned error.\n' + graph('yuv420p')
 
@@ -1272,6 +1270,54 @@ def test_nvdec_internal_fallback_and_unknown_outcome(tmp_path_factory):
     assert media._hardware_outcome('cuda', graph('nv12') + stats()) == 'unknown'
     assert media._hardware_outcome('cuda', CUDA_CONFIRMED + stats()) == 'cuda'
     assert media._hardware_outcome('cuda', CUDA_FELL_BACK + stats()) == 'software'
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize('entries, readable, expected', [
+    (['nvidiactl', 'nvidia0'], {'nvidiactl', 'nvidia0'}, True),
+    (['nvidiactl', 'nvidia-caps/nvidia-cap1'], {'nvidiactl', 'nvidia-caps/nvidia-cap1'}, True),
+    (['nvidia0'], {'nvidia0'}, False),
+    (['nvidiactl', 'nvidia0'], {'nvidia0'}, False),
+    (['nvidiactl', 'nvidia0'], {'nvidiactl'}, False),
+    (['nvidiactl', 'nvidia-caps/nvidia-cap1'], {'nvidiactl'}, False),
+    (['nvidiactl', 'nvidia-uvm'], {'nvidiactl', 'nvidia-uvm'}, False),
+])
+def test_linux_nvidia_device_probe(tmp_path, monkeypatch, entries, readable, expected):
+    fake_dev = tmp_path / 'dev'
+    fake_dev.mkdir()
+    allowed = set()
+    for entry in entries:
+        target = fake_dev / entry
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b'')
+        if entry in readable:
+            allowed.add(str(target))
+    real_path = media.Path
+    monkeypatch.setattr(media, 'Path', lambda value: fake_dev if value == '/dev' else real_path(value))
+    monkeypatch.setattr(media.os, 'access', lambda path, mode: str(path) in allowed)
+    assert media._linux_nvidia_device() is expected
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize('available, expected', [
+    ({'libnvcuvid.so.1'}, True),
+    ({'libnvcuvid.so'}, True),
+    (set(), False),
+])
+def test_linux_nvidia_cuvid_probe(monkeypatch, available, expected):
+    calls = []
+
+    def fake_cdll(name):
+        calls.append(name)
+        if name not in available:
+            raise OSError(f'missing {name}')
+        return object()
+
+    monkeypatch.setattr(media.ctypes, 'CDLL', fake_cdll)
+    assert media._linux_nvidia_cuvid() is expected
+    assert calls[0] == 'libnvcuvid.so.1'
+    if 'libnvcuvid.so.1' not in available:
+        assert calls == ['libnvcuvid.so.1', 'libnvcuvid.so']
 
 
 @pytest.mark.cpu

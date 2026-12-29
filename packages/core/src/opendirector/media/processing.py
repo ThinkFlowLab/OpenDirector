@@ -180,7 +180,6 @@ def _linux_platform() -> bool:
 
 
 def _linux_nvidia_device() -> bool:
-    """True when an NVIDIA control node and at least one GPU or MIG cap node are accessible."""
     dev = Path('/dev')
     if not (dev / 'nvidiactl').exists() or not os.access(dev / 'nvidiactl', os.R_OK):
         return False
@@ -196,7 +195,6 @@ def _linux_nvidia_device() -> bool:
 
 
 def _linux_nvidia_cuvid() -> bool:
-    """True when libnvcuvid can be loaded (missing when containers omit the video driver capability)."""
     for name in ('libnvcuvid.so.1', 'libnvcuvid.so'):
         try:
             ctypes.CDLL(name)
