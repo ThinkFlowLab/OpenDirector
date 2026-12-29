@@ -18,6 +18,7 @@ from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.tools import AgentTools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.validation import ContractError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -2282,7 +2283,8 @@ async def check_native_retry_uses_new_workspace_after_pre_dispatch_failure(proto
 
 
 @pytest.mark.anyio
-async def test_pre_write_validation_failure_retries_only_original_input(draft_plan, monkeypatch):
+@pytest.mark.parametrize('failure_kind', ['validation', 'contract'])
+async def test_pre_write_validation_failure_retries_only_original_input(draft_plan, monkeypatch, failure_kind):
     from pydantic import TypeAdapter
 
     projects, tools, pid, task_id, session = draft_plan()
@@ -2298,10 +2300,14 @@ async def test_pre_write_validation_failure_retries_only_original_input(draft_pl
     try:
         with monkeypatch.context() as failure:
             def reject_before_write(*args, **kwargs):
+                if failure_kind == 'contract':
+                    raise ContractError('revision_conflict', 'temporarily unavailable')
                 TypeAdapter(int).validate_python('unavailable preflight input', strict=True)
             failure.setattr(projects, 'execute', reject_before_write)
             result = await gateway.call(call, 'execute_command', arguments)
         assert result.error and result.retryable and not result.release_id
+        if failure_kind == 'contract':
+            assert result.value['code'] == 'revision_conflict'
         assert not projects.snapshot(pid).generationSpecs
         conflict = await gateway.call(call, 'execute_command', {
             **arguments, 'payload': {'spec': {**arguments['payload']['spec'], 'prompt': 'changed'}},

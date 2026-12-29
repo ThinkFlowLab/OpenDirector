@@ -526,8 +526,6 @@ class ToolGateway:
                 return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error,
                     retryable=retryable,
                     release_id=not retryable and bool(getattr(failure, '_invalid_tool_input', False)))
-            except ContractError as failure:
-                return ToolResult(value={'error': str(failure), 'code': failure.issue.code}, error=str(failure))
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
                 if (name == 'execute_command' and call_id.startswith('cli:')
                         and isinstance(failure, ProjectError) and failure.code == 'command_conflict'
@@ -536,6 +534,8 @@ class ToolGateway:
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
                     details['code'] = failure.code
+                elif isinstance(failure, ContractError):
+                    details['code'] = failure.issue.code
                 retryable = bool(getattr(failure, '_retryable_pre_write', False))
                 return ToolResult(
                     value=details,

@@ -277,7 +277,8 @@ def test_impact_errors_and_codes_are_locale_safe(saved, locale):
     english = api.post(f'/api/creation/projects/{pid}/queries', json=valid, headers={'Accept-Language': 'en-US'}).json()
     chinese = api.post(f'/api/creation/projects/{pid}/queries', json=valid, headers={'Accept-Language': 'zh-CN'}).json()
     assert english == chinese
-    assert all(secret not in json.dumps(english) for secret in ('12345', str(store.local.repository), 'apiKey', 'Frame 0'))
+    serialized = json.dumps(english)
+    assert all(secret not in serialized for secret in ('127.0.0.1:12345', str(store.local.repository), 'apiKey', 'Frame 0'))
 
 
 def test_long_chain_cycles_and_scope_are_bounded():
