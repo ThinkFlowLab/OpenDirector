@@ -46,8 +46,10 @@ from .drama_registry import (
     DramaStyleSpec,
     StoryboardMode,
     compute_storyboard_blast_radius,
+    drama_plan_tag,
     format_mm_ss,
     infer_drama_locale,
+    normalize_drama_locale,
     reconcile_clip_anchors,
     resolve_anchor_aspect_ratio,
     resolve_live_l2_revisions,
@@ -507,6 +509,7 @@ def _prepare_workbench_storyboard(
         eff_video_model_id = style.videoModelConfigId
 
     pid = project.project.id
+    plan_tag = drama_plan_tag(plan)
     blast_radius = compute_storyboard_blast_radius(plan, snapshot=project)
     live_revs = resolve_live_l2_revisions(plan, project)
 
@@ -515,6 +518,7 @@ def _prepare_workbench_storyboard(
     vid_caps = extract_video_capability_profile(
         video_rules,
         image_rules,
+        use_first_frame=not is_progressive,
         style_min_ms=l1_min_ms if plan.l1Constitution or 'minClipDurationMs' in style.model_fields_set else None,
         style_max_ms=l1_max_ms if plan.l1Constitution or 'maxClipDurationMs' in style.model_fields_set else None,
         style_max_refs=style.maxReferenceImages if style.maxReferenceImages is not None else getattr(plan.l1Constitution, 'maxReferenceImages', None),
@@ -626,7 +630,7 @@ def _prepare_workbench_storyboard(
     force_single_shot_keys = {
         effective_shot_key(row, idx)
         for idx, row in enumerate(shots, 1)
-        if (is_progressive and shot is not None) or (not is_progressive and not row.beatGroupId)
+        if not is_progressive and not row.beatGroupId
     }
 
     all_clip_plans = plan_capability_clips(
@@ -655,7 +659,7 @@ def _prepare_workbench_storyboard(
     anchor_ratio = resolve_anchor_aspect_ratio(style.aspectRatio, image_rules)
 
     for entry in plan.assets:
-        asset_tag = f'drama-asset:{entry.key}'
+        asset_tags = (workflow_tag, aspect_tag, plan_tag, f'drama-asset:{entry.key}')
         if entry.existingAsset is not None:
             existing_media = all_assets.get(entry.existingAsset.assetId)
             if (
@@ -733,7 +737,7 @@ def _prepare_workbench_storyboard(
                         position=next_palette_point(),
                         width=card_w,
                         height=card_h,
-                        tags=(workflow_tag, aspect_tag, asset_tag, 'drama-role:character-anchor'),
+                        tags=(*asset_tags, 'drama-role:character-anchor'),
                         binding=GenerationBinding(role='generation', objectRef=GenerationSpecRef(id=anchor_spec_id)),
                     )
                     operations.append(
@@ -798,9 +802,7 @@ def _prepare_workbench_storyboard(
                         width=card_w,
                         height=card_h,
                         tags=(
-                            workflow_tag,
-                            aspect_tag,
-                            asset_tag,
+                            *asset_tags,
                             f'drama-subject-doc:{subj_doc_id}',
                             'drama-role:character-anchor',
                         ),
@@ -825,7 +827,7 @@ def _prepare_workbench_storyboard(
                         position=subj_pos,
                         width=card_w,
                         height=card_h,
-                        tags=(workflow_tag, aspect_tag, asset_tag, 'drama-role:subject'),
+                        tags=(*asset_tags, 'drama-role:subject'),
                         binding=EditorBinding(role='editor', objectRef=EditorRef(id=subj_doc_id, kind='subject')),
                     )
                     operations.append(dict(type='canvas.show', payload=dict(item=subj_item, positionSpace='canvas')))
@@ -855,7 +857,7 @@ def _prepare_workbench_storyboard(
                             position=Point(x=left_x + card_w + gap, y=subj_pos.y),
                             width=card_w,
                             height=card_h,
-                            tags=(workflow_tag, aspect_tag, asset_tag, 'drama-role:character-anchor'),
+                            tags=(*asset_tags, 'drama-role:character-anchor'),
                             binding=GenerationBinding(role='generation', objectRef=GenerationSpecRef(id=anchor_spec_id)),
                         )
                         operations.append(
@@ -894,7 +896,7 @@ def _prepare_workbench_storyboard(
                     position=next_palette_point(),
                     width=card_w,
                     height=card_h,
-                    tags=(workflow_tag, aspect_tag, asset_tag, f'drama-role:{entry.kind}'),
+                    tags=(*asset_tags, f'drama-role:{entry.kind}'),
                     binding=MaterialBinding(role='material', objectRef=entry.existingAsset),
                 )
                 operations.append(dict(type='canvas.show', payload=dict(item=mat_item, positionSpace='canvas')))
@@ -934,7 +936,7 @@ def _prepare_workbench_storyboard(
                     position=next_palette_point(),
                     width=card_w,
                     height=card_h,
-                    tags=(workflow_tag, aspect_tag, asset_tag, f'drama-role:{entry.kind}'),
+                    tags=(*asset_tags, f'drama-role:{entry.kind}'),
                     binding=GenerationBinding(role='generation', objectRef=GenerationSpecRef(id=asset_spec_id)),
                 )
                 operations.append(
@@ -959,7 +961,8 @@ def _prepare_workbench_storyboard(
             )
 
     l5_gate = run_l5_gate_checklist(
-        plan, snapshot=project, locale=content_locale, capabilities=vid_caps, planned_clips=all_clip_plans,
+        plan, snapshot=project, locale=normalize_drama_locale(locale) or content_locale,
+        capabilities=vid_caps, planned_clips=all_clip_plans,
     )
     clips_by_scene_idx: dict[int, list[ClipPlan]] = {}
     for cp in all_clip_plans:
@@ -1071,15 +1074,15 @@ def _prepare_workbench_storyboard(
             multi_tags = (
                 (
                     'drama-packed:1',
-                    f"drama-subshots:{','.join(clip.subShotKeys)[:220]}",
-                    f"drama-subshot-nums:{','.join(clip.subShotNumbers)[:220]}",
-                    f"drama-subshot-durs:{','.join(str(s.durationMs) for s in clip.shots)[:180]}",
+                    f"drama-subshots:{','.join(clip.subShotKeys)}",
+                    f"drama-subshot-nums:{','.join(clip.subShotNumbers)}",
+                    f"drama-subshot-durs:{','.join(str(s.durationMs) for s in clip.shots)}",
                 )
                 if clip.isPackedMultiShot
                 else ()
             )
             common_extra_tags = tuple(
-                t for t in (clip_dur_tag, seg_tag, *multi_tags, *pinned_tags) if t is not None
+                t for t in (clip_dur_tag, seg_tag, *multi_tags, *pinned_tags) if t and len(t) <= 100
             )
 
             clip_dialogues = [d for sub_s in clip.shots if (d := extract_shot_dialogue(sub_s))]
@@ -1446,7 +1449,11 @@ def _prepare_workbench_storyboard(
         workflowId=workflow_id,
     )
     if shot is not None:
-        selected_placement = shot_placements[shot - 1]
+        if is_progressive:
+            selected_key = effective_shot_key(shots[shot - 1], shot)
+            selected_placement = next(item for item in shot_placements if selected_key in item['subShotKeys'])
+        else:
+            selected_placement = shot_placements[shot - 1]
         return batch, dict(
             base_result,
             index=shot,
@@ -1669,5 +1676,7 @@ def prepare_storyboard(
         durationMs=total,
         scenes=scenes,
         timingWarnings=check_storyboard_dialogue_timing(plan),
-        l5Checklist=run_l5_gate_checklist(plan, snapshot=project, locale=locale).model_dump(mode='json'),
+        l5Checklist=run_l5_gate_checklist(
+            plan, snapshot=project, locale=normalize_drama_locale(locale) or infer_drama_locale(plan.title, plan.overview),
+        ).model_dump(mode='json'),
     )

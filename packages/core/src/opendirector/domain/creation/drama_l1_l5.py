@@ -31,7 +31,6 @@ from .drama_diagnostics import (
     run_l5_gate_checklist,
     verify_draft_artifact_readback,
     verify_place_artifact_readback,
-    verify_timeline_artifact_readback,
 )
 from .drama_prompt_compiler import (
     CompiledShotPrompts,
@@ -210,5 +209,4 @@ __all__ = [
     'strip_non_diegetic_audio_and_subtitle_clauses',
     'verify_draft_artifact_readback',
     'verify_place_artifact_readback',
-    'verify_timeline_artifact_readback',
 ]

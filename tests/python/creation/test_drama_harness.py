@@ -11,6 +11,8 @@ from drama_fixtures import (
     llm_segment,
     llm_shot,
     local_model,
+    make_asset,
+    make_shot,
     png_bytes,
     save_mock_configs,
     sheet_bytes,
@@ -380,11 +382,46 @@ def test_ndjson_streaming_storyboard_draft_and_incremental_scanner(station_scrip
     assert err_events[-1]['code'] == 'storyboard_llm_failed'
 
 
+@pytest.mark.parametrize('bound', [True, False])
+def test_rebreak_targets_only_the_requested_segment_with_repeated_shot_numbers(bound):
+    from opendirector.application.creation.drama_llm_harness import rebreak_l3_segment
+    from opendirector.domain.creation.drama_script import L3Segment, Scene
+
+    def shot(key):
+        return make_shot('01', 4000, key, uuid4(), key, shotKey=key, firstFrame=key,
+                         actionAndLanding=key, segmentId=key if bound or key != 'B' else None)
+
+    plan = Storyboard(
+        title='Journey', overview='Journey', assets=(make_asset('char_01', 'character', 'Lin'),),
+        scenes=(Scene(sceneId='1-1', title='East', shots=(shot('A'),)),
+                Scene(sceneId='1-2', title='West', shots=(shot('B'), shot('C')))),
+        l3Segments=tuple(L3Segment(id=k, sceneId=sc, sceneTitle=sc, event=k, shotIds=('01',))
+                         for k, sc in [('A', '1-1'), ('B', '1-2'), ('C', '1-2')]),
+    )
+    line = 'We followed the river past the bridge and crossed the mountains. ' * 4
+
+    def complete(_, request):
+        payload = json.loads(request.messages[1]['content'])
+        assert [row['firstFrame'] for row in payload['previousShotsInThisSegment']] == ['B']
+        assert payload['precedingBoundaryShot']['actionAndLanding'] == 'A'
+        assert payload['followingBoundaryShot']['firstFrame'] == 'C'
+        return json.dumps({'shots': [{'number': '01', 'firstFrame': 'West bank', 'actionAndLanding': 'Lin speaks.',
+                                      'dialogueSpec': {'speakerRef': '@char_01', 'line': line}}]})
+
+    config = {'modelId': 'test', 'url': 'https://mock.invalid'}
+    result, _ = rebreak_l3_segment(plan, 'B', config=config, parse_mode='llm', llm_complete=complete)
+    rebuilt = result.scenes[1].shots[:-1]
+    assert len(rebuilt) > 1 and all(sh.sources == plan.scenes[1].shots[0].sources for sh in rebuilt)
+    assert [sh.shotKey for sc in result.scenes for sh in sc.shots if sh.segmentId != 'B'] == ['A', 'C']
+    assert [seg.shotIds for seg in result.l3Segments] == [('01',), tuple(sh.number for sh in rebuilt), ('01',)]
+
+
 def test_l1_l5_frozen_patch_ids_blast_radius_and_isolated_rebreak_segment(tmp_path):
     from opendirector.domain.creation.drama_l1_l5 import (
         next_patch_segment_id,
         next_patch_shot_id,
     )
+    from opendirector.domain.creation.drama_registry import resolve_live_l2_revisions
 
     assert next_patch_shot_id(['1-1-06'], '1-1-06', '1-1') == '1-1-06a'
     assert next_patch_shot_id(['1-1-06', '1-1-06a'], '1-1-06', '1-1') == '1-1-06b'
@@ -478,6 +515,35 @@ def test_l1_l5_frozen_patch_ids_blast_radius_and_isolated_rebreak_segment(tmp_pa
 
     _, prev_after_bump = svc.preview_storyboard(pid, sb_rebroken, mode='progressive_workflow', locale='zh-CN')
     assert prev_after_bump['blastRadius']['staleShotCount'] >= 1
+    snap = store.snapshot(pid)
+    unrelated = sb_rebroken.model_copy(update={'title': 'Other draft'})
+    key = next(a.key for a in unrelated.assets if a.kind == 'character')
+    assert resolve_live_l2_revisions(sb_rebroken, snap)[key] == 2
+    assert resolve_live_l2_revisions(unrelated, snap)[key] == 1
+
+
+def test_reused_scene_key_does_not_inherit_ready_media_from_another_placement(tmp_path):
+    from drama_fixtures import one_scene
+    from opendirector.domain.creation.storyboard import VideoCapabilityProfile, plan_capability_clips, reconcile_clip_anchors
+
+    store, pid, session = make_project_case(tmp_path)
+    svc = CreationStoryboardService(store, ModelConfigs(store.local.repository))
+    source = import_project_file(store, pid, session, 'scene.txt', b'Morning')
+    image = import_project_file(store, pid, session, 'room.png', png_bytes(), expected_kind='image')
+    scene = make_asset('scene_01', 'scene', 'Room')
+    plan = one_scene('Day', 'Room', overview='Morning', assets=(scene,),
+                     shots=(make_shot('01', 4000, 'Morning', source.id, '1', sceneKey=scene.key),))
+    ready = plan.model_copy(update={'assets': (scene.model_copy(update={'existingAsset': asset_ref(image)}),)})
+    _, preview = svc.preview_storyboard(pid, ready, mode='workbench_workflow')
+    svc.place_storyboard(pid, confirmed_version=UUID(preview['version']), mode='workbench_workflow',
+                         storyboard=ready, session=session)
+    snap = store.snapshot(pid)
+    clips = plan_capability_clips(plan, VideoCapabilityProfile())
+    assert reconcile_clip_anchors(ready, clips, snapshot=snap).readyAnchorKeys == (scene.key,)
+    assert not reconcile_clip_anchors(plan, clips, snapshot=snap).ready
+    assert not reconcile_clip_anchors(ready, clips, snapshot=snap.model_copy(update={'assets': (source,)})).ready
+    _, other = svc.preview_storyboard(pid, plan, mode='workbench_workflow')
+    assert not other['anchorReconciliation']['readyAnchorKeys']
 
 
 def test_streaming_clamps_and_retries_excessive_output_tokens():

@@ -52,6 +52,7 @@ from opendirector.domain.creation.drama_registry import (
     StoryboardParseMode,
     compute_storyboard_blast_radius,
     infer_drama_locale,
+    normalize_drama_locale,
 )
 from opendirector.domain.creation.drama_script import (
     Storyboard,
@@ -68,6 +69,10 @@ from opendirector.domain.creation.validation import BatchPreview, ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
+
+
+def _diagnostic_locale(plan: Storyboard | None, locale: str | None) -> str:
+    return normalize_drama_locale(locale) or (infer_drama_locale(plan.title, plan.overview) if plan else 'zh-CN')
 
 
 class StoryboardDraftRequest(Contract):
@@ -548,7 +553,7 @@ class CreationStoryboardService:
                 adapt_target_to_natural_floor=adapt_target_to_natural_floor,
             )
         storyboard = with_derived_timecodes(storyboard)
-        ui_loc_final = infer_drama_locale(storyboard.title, storyboard.overview, fallback=locale)
+        ui_loc_final = _diagnostic_locale(storyboard, locale)
         self._save_draft_plan(project_id, ordered_ids, storyboard)
         persisted_draft = self._load_draft_plan(project_id)
         snap_now = self.projects.snapshot(project_id)
@@ -642,7 +647,7 @@ class CreationStoryboardService:
 
         if ten_col_sb is not None:
             storyboard = ten_col_sb
-            ui_loc = infer_drama_locale(storyboard.title, storyboard.overview, fallback=locale)
+            ui_loc = _diagnostic_locale(storyboard, locale)
             yield {
                 'type': 'l2_assets_ready',
                 'attempt': 1,
@@ -711,7 +716,7 @@ class CreationStoryboardService:
                     yield ev
         else:
             storyboard = await asyncio.to_thread(build_rule_plan)
-            ui_loc = infer_drama_locale(storyboard.title, storyboard.overview, fallback=locale)
+            ui_loc = _diagnostic_locale(storyboard, locale)
             rule_notes: tuple[str, ...] = ()
             if parse_mode == 'auto':
                 rule_notes = (
@@ -812,7 +817,7 @@ class CreationStoryboardService:
 
         if ten_col_sb is not None:
             storyboard = ten_col_sb
-            ui_loc = infer_drama_locale(storyboard.title, storyboard.overview, fallback=locale)
+            ui_loc = _diagnostic_locale(storyboard, locale)
             breakdown_meta = StoryboardBreakdownMeta(
                 engine='rule',
                 modelName=None,
@@ -837,7 +842,7 @@ class CreationStoryboardService:
             )
         else:
             storyboard = build_rule_plan()
-            ui_loc = infer_drama_locale(storyboard.title, storyboard.overview, fallback=locale)
+            ui_loc = _diagnostic_locale(storyboard, locale)
             rule_notes: tuple[str, ...] = ()
             if parse_mode == 'auto':
                 rule_notes = (
@@ -888,7 +893,7 @@ class CreationStoryboardService:
             locale=locale,
             llm_complete=self._llm_complete,
         )
-        ui_loc = infer_drama_locale(updated_sb.title, updated_sb.overview, fallback=locale)
+        ui_loc = _diagnostic_locale(updated_sb, locale)
         self._save_draft_plan(project_id, [], updated_sb)
         persisted_rebroken = self._load_draft_plan(project_id)
         snap = self.projects.snapshot(project_id)
@@ -1175,11 +1180,6 @@ class CreationStoryboardService:
             if mode in {'workbench_workflow', 'progressive_workflow'}:
                 extra['idsFrozen'] = True
             persisted_snap = self.projects.snapshot(project_id)
-            place_loc = (
-                infer_drama_locale(storyboard.title, storyboard.overview, fallback=locale)
-                if storyboard is not None
-                else ('en-US' if (locale or '').lower().startswith('en') else 'zh-CN')
-            )
             created_canvas_ids = [
                 str(op.payload.item.id)
                 for op in command.payload.operations
@@ -1191,7 +1191,7 @@ class CreationStoryboardService:
                 expected_meta=extra,
                 mode=mode,
                 expected_item_ids=created_canvas_ids,
-                locale=place_loc,
+                locale=_diagnostic_locale(storyboard, locale),
             )
             extra['readbackVerification'] = place_readback.model_dump(mode='json')
             if storyboard is not None and extra.get('workflowId'):

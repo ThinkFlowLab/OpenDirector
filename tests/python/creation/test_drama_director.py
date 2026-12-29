@@ -22,6 +22,8 @@ from opendirector.application.creation.drama_llm_harness import (
     _compile_llm_storyboard_with_diagnostics,
     _plan_l4_batches,
 )
+from opendirector.application.creation.drama_rule_draft_parser import try_build_ten_column_storyboard
+from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.creation.drama_l1_l5 import (
     ShotDialogueSpec,
     VideoCapabilityProfile,
@@ -38,6 +40,7 @@ from opendirector.domain.creation.storyboard import (
     ExpectedSpokenLineSpec,
     auto_optimize_storyboard_timing,
 )
+from opendirector.domain.projects import ProjectError
 
 pytestmark = pytest.mark.cpu
 
@@ -53,6 +56,38 @@ def _anchored_plan(title, scene, segments, *characters, locale='zh-CN'):
         ),
         character_hints=dict.fromkeys(characters, ''), prop_hints={},
     )
+
+
+def test_director_table_requires_a_single_source_without_discarding_other_inputs():
+    rows = [
+        ['Shot', 'Start', 'Duration', 'Framing', 'Movement', 'First frame', 'Action', 'Dialogue', 'SFX', 'Super'],
+        ['1-1-01', '0:00', '4', 'Wide', 'Static', 'Empty road', 'A bus arrives', '', 'Wind', ''],
+    ]
+    cells = {f'{col}{i}': val for i, row in enumerate(rows, 1) for col, val in zip('ABCDEFGHIJ', row)}
+    sheet = {'name': 'Shots', 'cells': cells}
+    aid = uuid4()
+    document = (aid, 'shots.xlsx', {'sheets': [sheet]})
+    script = (uuid4(), 'next.txt', 'Scene 2\nThe bus leaves.')
+
+    def parse(*documents):
+        return try_build_ten_column_storyboard(list(documents), explicit_title=None, style=DramaStyleSpec(), locale=None)
+
+    board = parse((aid, 'shots.xlsx', {'sheets': [sheet, {'name': 'Blank', 'cells': {}}, dict(sheet, hidden=True)]}))
+    source = board.scenes[0].shots[0].sources[0]
+    assert (source.assetId, source.locator) == (aid, 'Shots!R2')
+    assert parse(script, (uuid4(), 'intro.txt', 'Scene 1')) is None
+    for inputs in (
+        (document, script),
+        (script, document),
+        ((aid, 'shots.xlsx', {'sheets': [sheet, {'name': 'Next', 'cells': {'A1': 'The bus leaves.'}}]}),),
+        ((aid, 'shots.docx', {'text': script[2], 'tables': [{'rows': rows}]}),),
+    ):
+        with pytest.raises(ProjectError) as exc:
+            parse(*inputs)
+        error = exc.value
+        assert (error.status, error.code) == (422, 'storyboard_table_mixed_sources')
+        assert '10-column' in contract_message(error.code, 'en-US', str(error))
+        assert '分镜表' in contract_message(error.code, 'zh-CN', str(error))
 
 
 def test_entity_tokens_separate_versions_and_states():

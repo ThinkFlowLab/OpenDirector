@@ -55,7 +55,7 @@ from .project import ProjectSnapshot
 L5ChainId = Literal['chain1_narrative', 'chain2_asset', 'chain3_timing']
 L5AuditPassId = Literal['pass1_information', 'pass2_rhythm', 'pass3_immersion']
 L5Severity = Literal['blocker', 'warning']
-ReadbackStage = Literal['draft', 'place', 'timeline_sync']
+ReadbackStage = Literal['draft', 'place']
 
 
 class L5GateIssue(Contract):
@@ -117,7 +117,7 @@ class ReadbackDiscrepancy(Contract):
 
 
 class ArtifactReadbackReport(Contract):
-    """Layer 1 honest readback verification report after writing draft, canvas placement, or timeline."""
+    """Layer 1 honest readback verification report after writing a draft or placing it on the canvas."""
 
     stage: ReadbackStage = Field(description='Persistence boundary verified by readback.')
     passed: bool = Field(default=True, description='True only when every persisted item, order, duration, and reference matches.')
@@ -162,7 +162,7 @@ class L5GateChecklist(Contract):
     blockerCount: int = Field(default=0, ge=0, description='Total blocking L5 issues.')
     warningCount: int = Field(default=0, ge=0, description='Total warning L5 issues.')
     fastCutTrimShotCount: int = Field(
-        default=0, ge=0, description='Count of < minClipDurationSec shots using model clip clamping + timeline trim.'
+        default=0, ge=0, description='Number of shots shorter than the minimum model clip duration.'
     )
     twoSecondFastCutCount: int = Field(
         default=0, ge=0, description='Count of <= 2.0s fast-cut shots.'
@@ -2637,174 +2637,6 @@ def verify_place_artifact_readback(
     )
     return ArtifactReadbackReport(
         stage='place',
-        passed=passed,
-        checkedCounts=counts,
-        discrepancies=tuple(discrepancies),
-        summary=summary,
-    )
-
-
-def verify_timeline_artifact_readback(
-    persisted_snapshot: Any,
-    *,
-    timeline_doc_id: Any,
-    timeline_item_id: Any,
-    expected_visual_clips: Sequence[Any],
-    expected_overlays: Sequence[Any],
-    expected_duration_sec: float,
-    locale: str = 'zh-CN',
-) -> ArtifactReadbackReport:
-    """Layer 1 readback check after `sync_drama_timeline`."""
-    _ = expected_overlays
-    is_en = locale == 'en-US'
-    discrepancies: list[ReadbackDiscrepancy] = []
-
-    persisted_docs = {str(d.id): d for d in (getattr(persisted_snapshot, 'editorDocuments', ()) or ())}
-    persisted_items = {str(it.id): it for it in (getattr(persisted_snapshot, 'canvasItems', ()) or ()) if getattr(it, 'visible', True)}
-    persisted_assets = {str(a.id): a for a in (getattr(persisted_snapshot, 'assets', ()) or ())}
-
-    tl_doc = persisted_docs.get(str(timeline_doc_id))
-    tl_item = persisted_items.get(str(timeline_item_id))
-    if tl_doc is None or getattr(tl_doc, 'kind', None) != 'timeline':
-        msg = (
-            f"Readback check: TimelineDocument {timeline_doc_id} is missing from persisted project storage."
-            if is_en
-            else f"时间线回读核验：持久化仓储中未找到粗剪时间线文档 {timeline_doc_id}。"
-        )
-        return ArtifactReadbackReport(
-            stage='timeline_sync',
-            passed=False,
-            checkedCounts={'visualClips': 0, 'subtitleOverlays': 0, 'durationMs': 0},
-            discrepancies=(ReadbackDiscrepancy(code='timeline_doc_missing', targetId=str(timeline_doc_id), message=msg),),
-            summary=msg,
-        )
-    if tl_item is None:
-        discrepancies.append(
-            ReadbackDiscrepancy(
-                code='timeline_canvas_item_missing',
-                targetId=str(timeline_item_id),
-                expected=str(timeline_item_id),
-                actual='missing',
-                message=(
-                    f"Readback check: TimelineCanvasItem {timeline_item_id} is missing on canvas."
-                    if is_en
-                    else f"时间线回读核验：画布上未找到粗剪时间线节点 {timeline_item_id}。"
-                ),
-            )
-        )
-
-    visual_track = next((tr for tr in tl_doc.data.tracks if tr.kind == 'visual'), None)
-    per_v_clips = list(visual_track.clips) if visual_track is not None else []
-    if len(per_v_clips) != len(expected_visual_clips):
-        discrepancies.append(
-            ReadbackDiscrepancy(
-                code='timeline_clip_count_mismatch',
-                expected=str(len(expected_visual_clips)),
-                actual=str(len(per_v_clips)),
-                message=(
-                    f"Readback check: persisted visual clip count ({len(per_v_clips)}) differs from expected ({len(expected_visual_clips)})."
-                    if is_en
-                    else f"时间线回读核验：持久化视觉片段数量（{len(per_v_clips)}）与预期（{len(expected_visual_clips)}）不一致。"
-                ),
-            )
-        )
-
-    prev_start = -1.0
-    running_time = 0.0
-    sum_dur_sec = 0.0
-    for idx_c, cl in enumerate(per_v_clips):
-        span_sec = (cl.outPoint - cl.inPoint) / max(0.01, float(getattr(cl, 'speed', 1.0) or 1.0))
-        eff_start = float(cl.start) if getattr(cl, 'start', None) is not None else running_time
-        if eff_start < prev_start - 1e-4:
-            discrepancies.append(
-                ReadbackDiscrepancy(
-                    code='timeline_clip_order_corrupted',
-                    targetId=cl.id,
-                    expected=f'>= {prev_start:.3f}s',
-                    actual=f'{eff_start:.3f}s',
-                    message=(
-                        f"Readback check: clip {cl.id} start {eff_start:.3f}s is out of chronological order."
-                        if is_en
-                        else f"时间线回读核验：片段 {cl.id} 起始时间 {eff_start:.3f}s 顺序异常。"
-                    ),
-                )
-            )
-        prev_start = eff_start
-        running_time = eff_start + span_sec
-        sum_dur_sec += span_sec
-        if idx_c < len(expected_visual_clips):
-            exp_cl = expected_visual_clips[idx_c]
-            exp_span = (exp_cl.outPoint - exp_cl.inPoint) / max(0.01, float(getattr(exp_cl, 'speed', 1.0) or 1.0))
-            if abs(span_sec - exp_span) > 0.02 or cl.id != exp_cl.id:
-                discrepancies.append(
-                    ReadbackDiscrepancy(
-                        code='timeline_clip_trim_mismatch',
-                        targetId=cl.id,
-                        expected=f'{exp_cl.id}:{exp_span:.3f}s',
-                        actual=f'{cl.id}:{span_sec:.3f}s',
-                        message=(
-                            f"Readback check: clip {cl.id} trimmed span {span_sec:.3f}s differs from expected {exp_span:.3f}s."
-                            if is_en
-                            else f"时间线回读核验：片段 {cl.id} 持久化裁剪时长 {span_sec:.3f}s 与预期 {exp_span:.3f}s 不一致。"
-                        ),
-                    )
-                )
-
-    for tr in tl_doc.data.tracks:
-        for cl in tr.clips:
-            aid = str(cl.resource.asset.assetId)
-            if aid not in persisted_assets:
-                discrepancies.append(
-                    ReadbackDiscrepancy(
-                        code='timeline_asset_missing',
-                        targetId=cl.id,
-                        expected=aid,
-                        actual='missing asset',
-                        message=(
-                            f"Readback check: timeline clip {cl.id} references missing asset {aid}."
-                            if is_en
-                            else f"时间线回读核验：时间线片段 {cl.id} 引用的媒体资产 {aid} 不存在。"
-                        ),
-                    )
-                )
-
-    if abs(sum_dur_sec - expected_duration_sec) > 0.05 and len(per_v_clips) == len(expected_visual_clips):
-        discrepancies.append(
-            ReadbackDiscrepancy(
-                code='timeline_duration_mismatch',
-                expected=f'{expected_duration_sec:.3f}s',
-                actual=f'{sum_dur_sec:.3f}s',
-                message=(
-                    f"Readback check: persisted visual track duration {sum_dur_sec:.2f}s differs from expected {expected_duration_sec:.2f}s."
-                    if is_en
-                    else f"时间线回读核验：回读视觉轨总时长 {sum_dur_sec:.2f}s 与预期 {expected_duration_sec:.2f}s 不一致。"
-                ),
-            )
-        )
-
-    per_overlays = list(tl_doc.data.overlays)
-    passed = len(discrepancies) == 0
-    dur_ms = int(round(sum_dur_sec * 1000))
-    counts = {
-        'visualClips': len(per_v_clips),
-        'subtitleOverlays': len(per_overlays),
-        'durationMs': dur_ms,
-    }
-    summary = (
-        (
-            f"Layer 1 timeline readback verified: {counts['visualClips']} clip(s), {counts['subtitleOverlays']} overlay(s), total {format_mm_ss(dur_ms)} match persisted TimelineDocument."
-            if is_en
-            else f"第 1 层时间线回读通过：已回读核对 {counts['visualClips']} 段片段、{counts['subtitleOverlays']} 条字幕/花字，总长 {format_mm_ss(dur_ms)} 与持久化时间线一致。"
-        )
-        if passed
-        else (
-            f"Layer 1 timeline readback detected {len(discrepancies)} persistence discrepancy(ies)."
-            if is_en
-            else f"第 1 层时间线回读检出 {len(discrepancies)} 项片段时长或资产引用差异。"
-        )
-    )
-    return ArtifactReadbackReport(
-        stage='timeline_sync',
         passed=passed,
         checkedCounts=counts,
         discrepancies=tuple(discrepancies),

@@ -59,6 +59,10 @@ CONTRACT_MESSAGES = {
         '分镜引用的角色、场景或道具键未在素材清单中定义，或关联的工程素材无效。',
         'A character, scene, or prop key referenced by a shot is missing from the asset manifest, or its linked project asset is invalid.',
     ),
+    'storyboard_table_mixed_sources': (
+        '每次只能导入一张 10 列导演分镜表。请将其他剧本文本、表格或工作表分开导入。',
+        'Import one 10-column director storyboard table at a time. Submit other script text, tables or worksheets separately.',
+    ),
     'storyboard_script_empty': (
         '请提供已上传的剧本文档素材 ID 或非空的剧本文本。',
         'Supply an uploaded script asset ID or nonblank script text.',

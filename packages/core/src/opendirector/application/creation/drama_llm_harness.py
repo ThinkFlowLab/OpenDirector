@@ -4020,9 +4020,10 @@ def rebreak_l3_segment(
     llm_complete: Callable[[dict, ChatRequest], Any] | None = None,
 ) -> tuple[Storyboard, StoryboardBreakdownMeta]:
     """Re-break ONLY the L4 shots belonging to `segment_id` while keeping all other segments 100% untouched (Step 4.1)."""
-    target_seg = next((seg for seg in storyboard.l3Segments if seg.id == segment_id), None)
-    if target_seg is None:
+    targets = [seg for seg in storyboard.l3Segments if seg.id == segment_id]
+    if len(targets) != 1:
         raise ProjectError(f"Unknown L3 segment '{segment_id}'.", 422, code='storyboard_segment_missing')
+    target_seg = targets[0]
 
     content_loc = infer_drama_locale(storyboard.title, target_seg.event, fallback=locale)
     copy = DRAMA_CREATION_COPY[content_loc]
@@ -4044,28 +4045,25 @@ def rebreak_l3_segment(
         next((a.key for a in storyboard.assets if a.kind == 'scene'), None),
     )
 
-    target_sc_idx: int | None = None
-    old_seg_shots: list[Shot] = []
-    seg_shot_id_set = set(target_seg.shotIds)
-
-    for sc_idx, sc in enumerate(storyboard.scenes):
-        matched = [
-            sh for sh in sc.shots
-            if sh.segmentId == segment_id or sh.number in seg_shot_id_set
-        ]
-        if matched or sc.sceneId == target_seg.sceneId:
-            if matched:
-                target_sc_idx = sc_idx
-                old_seg_shots = matched
-                break
-            if target_sc_idx is None:
-                target_sc_idx = sc_idx
-
-    if target_sc_idx is None:
-        target_sc_idx = 0
-
+    scene_indices = [
+        i for i, scene in enumerate(storyboard.scenes)
+        if any(shot.segmentId == segment_id for shot in scene.shots)
+    ] or [
+        i for i, scene in enumerate(storyboard.scenes)
+        if (scene.sceneId or f'{storyboard.episodeId}-{i + 1}') == target_seg.sceneId
+    ]
+    if len(scene_indices) != 1:
+        raise ProjectError(f"Unknown L3 segment '{segment_id}'.", 422, code='storyboard_segment_missing')
+    target_sc_idx = scene_indices[0]
     target_scene = storyboard.scenes[target_sc_idx]
-    all_existing_ids = [sh.number for sc in storyboard.scenes for sh in sc.shots]
+    positions = [i for i, shot in enumerate(target_scene.shots) if shot.segmentId == segment_id]
+    if not positions:
+        labels = set(target_seg.shotIds)
+        positions = [i for i, shot in enumerate(target_scene.shots) if not shot.segmentId and shot.number in labels]
+    if target_scene.sceneId not in (None, target_seg.sceneId) or (target_seg.shotIds and not positions):
+        raise ProjectError(f"Unknown L3 segment '{segment_id}'.", 422, code='storyboard_segment_missing')
+
+    old_seg_shots = [target_scene.shots[i] for i in positions]
     fallback_citations: tuple[Citation, ...] = (
         tuple(dict.fromkeys(cit for shot in old_seg_shots for cit in shot.sources))
         if old_seg_shots
@@ -4074,15 +4072,12 @@ def rebreak_l3_segment(
 
     prev_boundary_shot: Shot | None = None
     next_boundary_shot: Shot | None = None
-    if old_seg_shots:
-        first_old_num = old_seg_shots[0].number
-        last_old_num = old_seg_shots[-1].number
+    if positions:
         flat_shots = [sh for sc in storyboard.scenes for sh in sc.shots]
-        for idx_f, sh_f in enumerate(flat_shots):
-            if sh_f.number == first_old_num and idx_f > 0:
-                prev_boundary_shot = flat_shots[idx_f - 1]
-            if sh_f.number == last_old_num and idx_f + 1 < len(flat_shots):
-                next_boundary_shot = flat_shots[idx_f + 1]
+        offset = sum(len(sc.shots) for sc in storyboard.scenes[:target_sc_idx])
+        first, last = offset + positions[0], offset + positions[-1]
+        prev_boundary_shot = flat_shots[first - 1] if first else None
+        next_boundary_shot = flat_shots[last + 1] if last + 1 < len(flat_shots) else None
 
     raw_new_shots: list[dict[str, Any]] | None = None
     engine_used: Literal['llm', 'rule_fallback', 'rule'] = 'rule'
@@ -4185,7 +4180,7 @@ def rebreak_l3_segment(
             engine_used = 'rule_fallback'
             notes_out.append(str(exc)[:180])
 
-    sc_id_str = target_seg.sceneId or target_scene.sceneId or f'{storyboard.episodeId}-{target_sc_idx + 1}'
+    sc_id_str = target_seg.sceneId
     rebuilt_seg_shots: list[Shot] = []
     if raw_new_shots is None:
         scales = (
@@ -4198,7 +4193,7 @@ def rebreak_l3_segment(
             opening = static_opening_frame(shot.firstFrame or shot.visualPrompt, shot.shotProse) or target_scene.title
             rebuilt_seg_shots.append(shot.model_copy(update={
                 'shotSizeAndAngle': framing, 'shotSize': size.strip(), 'cameraAngle': angle.strip(),
-                'firstFrame': opening, 'visualPrompt': opening,
+                'firstFrame': opening, 'visualPrompt': opening, 'segmentId': segment_id,
             }))
         raw_new_shots = [] if rebuilt_seg_shots else [{
             'firstFrame': target_scene.title, 'actionAndLanding': target_seg.event, 'shotSizeAndAngle': scales[0],
@@ -4242,10 +4237,10 @@ def rebreak_l3_segment(
     def _ref_list(raw: Any) -> list[Any]:
         return raw if isinstance(raw, list) else []
 
-    used_ids = set(all_existing_ids)
+    used_ids = {shot.number for shot in target_scene.shots}
     old_by_number = {shot.number: shot for shot in old_seg_shots}
     retained = {str(raw.get('number') or '') for raw in raw_new_shots} & old_by_number.keys()
-    last_assigned_id = prev_boundary_shot.number if prev_boundary_shot and prev_boundary_shot in target_scene.shots else None
+    last_assigned_id = target_scene.shots[positions[0] - 1].number if positions and positions[0] else None
     for idx_new, rsh in enumerate(raw_new_shots):
         prior = old_by_number.pop(str(rsh.get('number') or ''), None)
         if not retained and idx_new < len(old_seg_shots):
@@ -4278,6 +4273,8 @@ def rebreak_l3_segment(
         cast = [ref.assetKey for ref in s_refs] + list(c_refs)
         c_keys = list(dict.fromkeys(strip_at_prefix(key) for key in cast))
         env_ref = _state_ref(rsh.get('environmentRef') or rsh.get('sceneKey'), 'scene')
+        if not env_ref and prior and prior.sceneKey in assets_by_key:
+            env_ref = prior.environmentRef or ShotAssetStateRef(assetKey=f'@{prior.sceneKey}')
         if not env_ref and default_scene_key:
             env_ref = ShotAssetStateRef(assetKey=f'@{default_scene_key}')
         eff_sc_key = strip_at_prefix(env_ref.assetKey) if env_ref else None
@@ -4361,18 +4358,10 @@ def rebreak_l3_segment(
             )
         )
 
-    old_nums = {s.number for s in old_seg_shots}
-    new_scene_shots: list[Shot] = []
-    inserted = False
-    for sh in target_scene.shots:
-        if sh.number in old_nums or sh.segmentId == segment_id:
-            if not inserted:
-                new_scene_shots.extend(rebuilt_seg_shots)
-                inserted = True
-        else:
-            new_scene_shots.append(sh)
-    if not inserted:
-        new_scene_shots.extend(rebuilt_seg_shots)
+    replaced = set(positions)
+    new_scene_shots = [shot for i, shot in enumerate(target_scene.shots) if i not in replaced]
+    insert_at = positions[0] if positions else len(new_scene_shots)
+    new_scene_shots[insert_at:insert_at] = rebuilt_seg_shots
 
     new_scenes = tuple(
         sc.model_copy(update={'shots': tuple(new_scene_shots)}) if idx_s == target_sc_idx else sc

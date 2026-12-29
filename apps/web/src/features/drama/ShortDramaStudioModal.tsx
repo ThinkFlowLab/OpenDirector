@@ -42,7 +42,6 @@ import {
   nextPatchShotNumber,
   placeStoryboard,
   previewStoryboard,
-  queryCommandReceipt,
   readLocalWorkingDraft,
   readPendingPlaceOperation,
   rebreakStoryboardSegment,
@@ -399,6 +398,7 @@ export function ShortDramaStudioModal({
   const draftPlaced = useRef(false);
 
   useEffect(() => {
+    if (loadedProject === projectId) return;
     const cached = readLocalWorkingDraft(projectId);
     if (cached?.storyboard) {
       const hasCachedScenes = (cached.storyboard.scenes?.length ?? 0) > 0;
@@ -423,17 +423,9 @@ export function ShortDramaStudioModal({
           serviceModels,
         });
       userChangedModelFieldsRef.current = restoredUserChangedFields;
-      const cachedTitle = (cached.storyboard.title ?? "").trim();
-      const cleanedCachedTitle =
-        hasCachedScenes &&
-        cachedTitle &&
-        (cachedTitle !== (projectTitle || "").trim() ||
-          (cached.scriptText ?? "").includes(cachedTitle))
-          ? cachedTitle
-          : "";
+      userEditedTitleRef.current = cached.userEditedTitle ?? false;
       setStoryboard((prev) => ({
         ...cached.storyboard,
-        title: cleanedCachedTitle,
         style: cleanedCachedStyle ?? prev.style ?? initialStyle,
         assets: cached.storyboard.assets ?? prev.assets ?? [],
       }));
@@ -481,7 +473,7 @@ export function ShortDramaStudioModal({
     setPendingPlaceState(readPendingPlaceOperation(projectId));
     draftPlaced.current = false;
     setLoadedProject(projectId);
-  }, [projectId, initialStyle]);
+  }, [projectId, initialStyle, loadedProject, serviceModels]);
 
   useEffect(() => {
     if (loadedProject !== projectId || readOnly) return;
@@ -502,6 +494,7 @@ export function ShortDramaStudioModal({
         blastRadius: draftBlastRadius,
         parseMode,
         llmModelConfigId: llmModelConfigId || null,
+        userEditedTitle: userEditedTitleRef.current,
         userChangedModelFields: { ...userChangedModelFieldsRef.current },
         updatedAt: new Date().toISOString(),
       });
@@ -1831,8 +1824,9 @@ export function ShortDramaStudioModal({
     );
   };
 
+  const busy = placing || rebreakingSegId !== null;
   const handleRebreakSegment = async (segment: DramaL3Segment) => {
-    if (readOnly || rebreakingSegId) return;
+    if (readOnly || busy) return;
     const capturedProjectId = projectId;
     const capturedInstallVersion = projectInstallVersion;
     const controller = createScopedController();
@@ -1910,7 +1904,7 @@ export function ShortDramaStudioModal({
     setPlacing(true);
     try {
       const { payload: sanitized, response: activePreview } = previewState;
-      const storedPending = readPendingPlaceOperation(capturedProjectId);
+      const storedPending = readPendingPlaceOperation(capturedProjectId) ?? pendingPlaceState;
       const reusePending =
         storedPending &&
         storedPending.mode === placeMode &&
@@ -1927,14 +1921,6 @@ export function ShortDramaStudioModal({
       };
       writePendingPlaceOperation(capturedProjectId, pendingOp);
       setPendingPlaceState(pendingOp);
-
-      if (reusePending) {
-        await queryCommandReceipt(
-          capturedProjectId,
-          operationId,
-          controller.signal,
-        );
-      }
 
       let receipt;
       try {
@@ -2164,7 +2150,7 @@ export function ShortDramaStudioModal({
   );
   const canConfirmPlace =
     !readOnly &&
-    !placing &&
+    !busy &&
     totalShots > 0 &&
     !placementBlocked &&
     !isScriptModifiedSinceBreakdown &&
@@ -2355,7 +2341,7 @@ export function ShortDramaStudioModal({
           type="button"
           className={`cw-drama-step-btn${step === item.num ? " is-active" : ""}${step > item.num ? " is-done" : ""}`}
           aria-current={step === item.num ? "step" : undefined}
-          disabled={showVfxStage || placing}
+          disabled={showVfxStage || busy}
           onClick={() => void goToStep(item.num)}
         >
           <span className="cw-drama-step-num">
@@ -2378,12 +2364,12 @@ export function ShortDramaStudioModal({
       : t("drama.step1.engineReadyRule"));
 
   const handleExitToCanvas = useCallback(() => {
-    if (placing) return;
+    if (busy) return;
     if (analyzing || vfxCompleting) {
       cancelBreakdown();
     }
     onClose();
-  }, [placing, analyzing, vfxCompleting, cancelBreakdown, onClose]);
+  }, [busy, analyzing, vfxCompleting, cancelBreakdown, onClose]);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -2418,7 +2404,7 @@ export function ShortDramaStudioModal({
                   type="button"
                   className="cw-drama-back-btn"
                   data-testid="drama-back-to-canvas"
-                  disabled={placing}
+                  disabled={busy}
                   onClick={handleExitToCanvas}
                 >
                   <CanvasIcon name="arrowLeft" size={14} />
@@ -2482,7 +2468,7 @@ export function ShortDramaStudioModal({
                   {step === 1 && (
                     <DramaScriptInputStep
                       formId={formId}
-                      readOnly={readOnly}
+                      readOnly={readOnly || busy}
                       fileBanner={fileBanner}
                       isScriptModifiedSinceBreakdown={
                         isScriptModifiedSinceBreakdown
@@ -2560,7 +2546,7 @@ export function ShortDramaStudioModal({
                   {step === 2 && (
                     <DramaAssetRegistryStep
                       projectId={projectId}
-                      readOnly={readOnly}
+                      readOnly={readOnly || busy}
                       assets={assets}
                       characterAssets={characterAssets}
                       sceneAssets={sceneAssets}
@@ -2607,7 +2593,7 @@ export function ShortDramaStudioModal({
 
                   {step === 3 && (
                     <DramaDirectorScriptStep
-                      readOnly={readOnly}
+                      readOnly={readOnly || busy}
                       showVfxStage={showVfxStage}
                       storyboard={storyboard}
                       style={style}
@@ -2720,7 +2706,7 @@ export function ShortDramaStudioModal({
                           key={mode}
                           type="button"
                           aria-pressed={placeMode === mode}
-                          disabled={readOnly || placing}
+                          disabled={readOnly || busy}
                           onClick={() => {
                             setPreviewExpiredBanner(false);
                             setPlaceMode(mode);
@@ -2738,7 +2724,7 @@ export function ShortDramaStudioModal({
                     {step > 1 ? (
                       <button
                         type="button"
-                        disabled={showVfxStage || placing}
+                        disabled={showVfxStage || busy}
                         onClick={() =>
                           setStep((prev) => Math.max(1, prev - 1) as WizardStep)
                         }
@@ -2781,7 +2767,7 @@ export function ShortDramaStudioModal({
                   </div>
 
                   <div className="cw-drama-footer-right">
-                    <button type="button" disabled={placing} onClick={onClose}>
+                    <button type="button" disabled={busy} onClick={onClose}>
                       {t("common.cancel")}
                     </button>
                     {step < 3 ? (
@@ -2789,7 +2775,7 @@ export function ShortDramaStudioModal({
                         type="button"
                         data-testid="drama-next"
                         className="cw-domain-primary"
-                        disabled={readOnly || placing || (!hasScriptInput && !storyboard.scenes.length)}
+                        disabled={readOnly || busy || (!hasScriptInput && !storyboard.scenes.length)}
                         onClick={() => void goToStep(step === 1 ? 2 : 3)}
                       >
                         {step === 1 ? t("drama.step1.breakdown") : t("drama.nav.next")}

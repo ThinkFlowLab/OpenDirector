@@ -26,6 +26,7 @@ from opendirector.domain.creation.drama_script import (
     Storyboard,
     auto_optimize_storyboard_timing,
     estimate_dialogue_duration_ms,
+    storyboard_error,
     with_derived_timecodes,
 )
 from opendirector.domain.creation.drama_table_parser import (
@@ -244,6 +245,11 @@ def try_build_ten_column_storyboard(
             )
             if parsed is None:
                 continue
+            extra_content = isinstance(content, dict) and (
+                content.get('skippedTables') or str(content.get('text') or '').strip()
+            )
+            if len(documents) != 1 or len(candidate_tables) != 1 or extra_content:
+                raise storyboard_error('storyboard_table_mixed_sources', locale)
 
             content_loc = infer_drama_locale(parsed['title'], fallback=locale)
             copy = DRAMA_CREATION_COPY[content_loc]

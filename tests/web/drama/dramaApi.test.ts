@@ -9,7 +9,6 @@ import {
   clearPendingPlaceOperation,
   computeCompileClipDurationMs,
   computeQuickDramaScriptStats,
-  draftStoryboardFromScript,
   dramaStoryboardPaths,
   extractScriptFileText,
   formatDramaTimecodeMmSs,
@@ -19,7 +18,6 @@ import {
   nextPatchShotNumber,
   placeStoryboard,
   previewStoryboard,
-  queryCommandReceipt,
   readPendingPlaceOperation,
   rebreakStoryboardSegment,
   sanitizeStoryboardForBackend,
@@ -38,7 +36,6 @@ import {
 test("dramaStoryboardPaths builds canonical /creation/projects/{id}/storyboard/* routes", () => {
   const paths = dramaStoryboardPaths("proj_123");
   assert.deepEqual(paths, {
-    draft: "/creation/projects/proj_123/storyboard/draft",
     draftStream: "/creation/projects/proj_123/storyboard/draft/stream",
     preview: "/creation/projects/proj_123/storyboard/preview",
     place: "/creation/projects/proj_123/storyboard/place",
@@ -297,7 +294,7 @@ test("buildLocalDramaStoryboard preserves contiguous CSV scene order A -> B -> A
   assert.equal(/[\u3400-\u9fff]/.test(built.overview), false);
 });
 
-test("dramaApi strictly separates business 404s from offline fallback and supports receipt.get replay", async (t) => {
+test("dramaApi strictly separates business 404s from offline fallback and preserves placement identity", async (t) => {
   const calls: Array<{
     url: string;
     method: string;
@@ -376,7 +373,8 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
     return Response.json({ detail: "Not Found" }, { status: 404 });
   }) as typeof fetch;
 
-  const offlineDraft = await draftStoryboardFromScript(projectId, {
+  const offlineDraft = await streamStoryboardFromScript(projectId, {
+    parseMode: "rule",
     text: "## Scene 1 INT. LAB - NIGHT\nCast: Nova\nNova: Systems online.",
     title: "Lab Pilot",
   });
@@ -394,7 +392,7 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
     )) as typeof fetch;
   await assert.rejects(
     () =>
-      draftStoryboardFromScript(projectId, {
+      streamStoryboardFromScript(projectId, {
         text: "Nova: Systems online.",
       }),
     (err: unknown) =>
@@ -409,21 +407,7 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method, headers: reqHeaders, body });
 
-    if (url.endsWith("/queries") && body?.type === "receipt.get") {
-      return Response.json({
-        commandId: body.objectId,
-        status: "applied",
-        eventCursor: 11,
-        changed: [
-          {
-            objectType: "canvas_item",
-            id: "77777777-7777-4777-8777-777777777777",
-            revision: 1,
-          },
-        ],
-      });
-    }
-    if (url.endsWith("/storyboard/draft")) {
+    if (url.endsWith("/storyboard/draft/stream")) {
       return Response.json({
         projectId,
         sourceAssetId,
@@ -489,10 +473,7 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
     throw new Error(url);
   }) as typeof fetch;
 
-  const receiptCheck = await queryCommandReceipt(projectId, fixedOpId);
-  assert.equal(receiptCheck?.commandId, fixedOpId);
-
-  const liveDraft = await draftStoryboardFromScript(projectId, {
+  const liveDraft = await streamStoryboardFromScript(projectId, {
     text: "Nova: Systems online.",
     title: "Lab Pilot",
   });
@@ -515,6 +496,21 @@ test("dramaApi strictly separates business 404s from offline fallback and suppor
   });
   assert.equal(placed.commandId, fixedOpId);
   assert.equal(placed.workflowId, "wf_abc123def456");
+});
+
+test("ambiguous breakdown responses never submit a second text or model request", async (ctx) => {
+  const fetch = ctx.mock.method(globalThis, "fetch", async () => new Response(""));
+  for (const parseMode of ["llm", "auto"] as const) {
+    for (const reply of ["", "{}", null]) {
+      fetch.mock.mockImplementation(async () => {
+        if (reply === null) throw new TypeError("Network lost");
+        return new Response(reply);
+      });
+      const previous = fetch.mock.callCount();
+      await assert.rejects(streamStoryboardFromScript("project", { text: "Wind.", parseMode }));
+      assert.equal(fetch.mock.callCount(), previous + 1);
+    }
+  }
 });
 
 test("streamStoryboardFromScript reads multi-chunk NDJSON streams and cancels ReadableStream on abort", async (t) => {

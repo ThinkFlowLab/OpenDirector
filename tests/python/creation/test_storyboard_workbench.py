@@ -708,8 +708,9 @@ def test_storyboard_workbench_adapts_restricted_image_model_ratios_and_reference
             aspectRatio='9:16', stylePreset='suspense-noir', stylePrompt='悬疑暗调',
             imageModelConfigId=UUID(openai_img['id']),
         ),
-        session=session,
+        session=session, locale='en-GB,en;q=0.8',
     )
+    assert 'readback' in draft_openai['readbackVerification']['summary']
     sb_openai = Storyboard.model_validate(draft_openai['storyboard'])
 
     assert not any(a.name == '特写' for a in sb_openai.assets)
@@ -725,10 +726,19 @@ def test_storyboard_workbench_adapts_restricted_image_model_ratios_and_reference
 
     assert {s.parameters.aspectRatio for s in img_specs} <= {'2:3', '3:2'}
 
-    sb_zturbo = sb_openai.model_copy(
-        update={'style': sb_openai.style.model_copy(update={'imageModelConfigId': UUID(z_turbo_img['id'])})}
-    )
-    batch_zturbo, _ = service.preview_storyboard(pid, sb_zturbo, mode='workbench_workflow')
+    video = _router_model(configs, 'video', 'meta/muse-video-2', 'sk-fixture')
+    style = sb_openai.style.model_copy(update={
+        'imageModelConfigId': UUID(z_turbo_img['id']), 'videoModelConfigId': UUID(video['id']),
+    })
+    sb_zturbo = sb_openai.model_copy(update={'style': style})
+    batch_zturbo, framed = service.preview_storyboard(pid, sb_zturbo, mode='workbench_workflow')
+    _, direct = service.preview_storyboard(pid, sb_zturbo, mode='progressive_workflow')
+    assert len(direct['clipPlans'][0]['attachedReferenceKeys']) > 1
+    assert framed['resolvedCapabilities']['videoModel']['maxReferenceImages'] == 1
+    clip = framed['clipPlans'][0]
+    assert len(clip['attachedReferenceKeys']) == 1 and clip['droppedReferenceKeys']
+    assert framed['shots'][0]['retainedReferenceKeys'] == clip['attachedReferenceKeys']
+    assert framed['shots'][0]['droppedReferenceKeys'] == clip['droppedReferenceKeys']
     zturbo_img_ops = [
         op for op in batch_zturbo.payload.operations if op.type == 'canvas.createGeneration' and op.payload.spec.kind == 'image'
     ]
@@ -1925,17 +1935,36 @@ def test_progressive_first_frame_shows_the_packed_clip_duration_and_shot_range(t
     _, preview = service.preview_storyboard(pid, plan, mode='progressive_workflow', locale='en-US')
     clip, = preview['clipPlans']
     assert len(clip['subShotNumbers']) == 2
+    _, detail = service.preview_storyboard(pid, plan, mode='progressive_workflow', shot=2, locale='zh-Hans')
+    assert detail['version'] == preview['version'] and detail['placement'] == preview['shots'][0]
+    assert detail['shot']['number'] == clip['subShotNumbers'][1]
     receipt, extra = service.place_storyboard(
         pid, confirmed_version=UUID(preview['version']), mode='progressive_workflow',
-        storyboard=plan, session=session, locale='en-US',
+        storyboard=plan, session=session, locale='zh-Hans',
     )
     assert receipt.status == 'applied'
     assert extra['readbackVerification']['passed']
+    assert '画布回读' in extra['readbackVerification']['summary']
     snapshot = store.snapshot(pid)
     image, = (item for item in snapshot.canvasItems if 'drama-role:shot-image' in item.tags)
+    assert detail['id'] == str(image.id)
     assert clip['clipLabel'] in image.title
     assert image.title.endswith(f"{clip['durationMs'] / 1000:g} s")
     assert not snapshot.jobs
+
+
+def test_packed_shot_ids_are_preserved_when_too_long_for_canvas_tags(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    src = import_project_file(store, pid, session, 'source.md', b'A tide approaches.')
+    keys = [str(uuid4()) for _ in range(3)]
+    shots = tuple(make_shot(k, 2500, 'The tide rises.', src.id, 'L1', shotKey=k, beatGroupId='a') for k in keys)
+    plan = one_scene('Tide', 'Beach', shots=shots, overview='On the shore.')
+    batch, preview = CreationStoryboardService(store).preview_storyboard(pid, plan, mode='progressive_workflow')
+    clip, = preview['clipPlans']
+    assert clip['subShotKeys'] == clip['subShotNumbers'] == keys
+    image, = (op.payload.item for op in batch.payload.operations if op.type == 'canvas.createGeneration')
+    assert 'drama-packed:1' in image.tags
+    assert not any(tag.startswith(('drama-subshots:', 'drama-subshot-nums:')) for tag in image.tags)
 
 
 def _static_shot_plan(source_id, ids, *, blocker):
@@ -1977,8 +2006,12 @@ def test_placement_rechecks_all_l5_blockers_and_accepts_warnings(tmp_path, mode)
         plan = _static_shot_plan(src.id, ids, blocker=blocker)
         service._save_draft_plan(pid, [src.id], plan)
         assert service._load_draft_plan(pid) == plan
-        batch, preview = service.preview_storyboard(pid, plan, mode=mode)
-        assert any(i['code'] == 'l4_no_causal_progression' for i in preview['l5Checklist']['items'])
+        batch, preview = service.preview_storyboard(pid, plan, mode=mode, locale='zh-CN,zh;q=0.9')
+        _, english = service.preview_storyboard(pid, plan, mode=mode, locale='en-GB')
+        assert preview['version'] == english['version']
+        for result, prefix in ((preview, '镜头'), (english, 'Shot')):
+            issue = next(i for i in result['l5Checklist']['items'] if i['code'] == 'l4_no_causal_progression')
+            assert issue['message'].startswith(prefix)
         for kwargs in ({}, {'draft': batch}, {'draft': batch, 'storyboard': plan}):
             def prepare():
                 return service.build_place_command(pid, mode=mode, confirmed_version=UUID(preview['version']), **kwargs)

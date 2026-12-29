@@ -214,7 +214,7 @@ class Shot(Contract):
     shotKey: Identifier | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description='Optional stable shot key for workflow node tagging and incremental timeline sync.',
+        description='Stable shot key for placement and readback.',
     )
     characterKeys: tuple[Identifier, ...] = Field(
         default=(),
@@ -256,7 +256,7 @@ class Shot(Contract):
         default=None,
         max_length=10000,
         exclude_if=lambda value: value is None,
-        description='Optional spoken dialogue text for timing checks, TTS, and timeline subtitles.',
+        description='Spoken dialogue for timing checks and speech drafts.',
     )
     soundCue: str | None = Field(
         default=None,
@@ -1655,7 +1655,7 @@ def auto_optimize_storyboard_timing(
     created_subshot_count = 0
     tightened_count = 0
     saved_slack_ms = 0
-    split_map: dict[str, list[str]] = {}
+    split_map: dict[tuple[str, str | None, str], list[str]] = {}
 
     next_scenes_pass1: list[Scene] = []
     for sc_idx, scene in enumerate(plan.scenes, 1):
@@ -1731,7 +1731,7 @@ def auto_optimize_storyboard_timing(
                 if len(split_beats) > 1:
                     split_shot_count += 1
                     created_subshot_count += len(split_beats) - 1
-                    split_map[shot.number] = [b.number for b in split_beats]
+                    split_map[sc_id, shot.segmentId, shot.number] = [b.number for b in split_beats]
                     new_shots.extend(split_beats)
                     continue
 
@@ -1812,10 +1812,8 @@ def auto_optimize_storyboard_timing(
         for seg in plan.l3Segments:
             expanded_ids: list[str] = []
             for sid in seg.shotIds:
-                if sid in split_map:
-                    expanded_ids.extend(split_map[sid])
-                else:
-                    expanded_ids.append(sid)
+                split = split_map.get((seg.sceneId, seg.id, sid)) or split_map.get((seg.sceneId, None, sid))
+                expanded_ids.extend(split or [sid])
             rebuilt_l3.append(seg.model_copy(update={'shotIds': tuple(expanded_ids)}))
         next_l3_segments = tuple(rebuilt_l3)
 

@@ -207,7 +207,7 @@ test("switching projects aborts the old draft and changing language preserves th
 
   ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes(pidA) && url.endsWith("/storyboard/draft")) {
+    if (url.includes(pidA) && url.endsWith("/storyboard/draft/stream")) {
       init?.signal?.addEventListener("abort", () => {
         abortedProjectA = true;
       });
@@ -275,6 +275,23 @@ test("switching projects aborts the old draft and changing language preserves th
   });
 });
 
+test("a model refresh keeps unsaved text and a typed title survives reopening before breakdown", async () => {
+  const pid = crypto.randomUUID();
+  await withStudio(async (ui) => {
+    const render = () => ui.render(pid, "Project");
+    await render();
+    await ui.script("First.");
+    await settle(330);
+    await ui.script("Second.");
+    await ui.change(ui.byClass("cw-drama-title-inline")[0]!, "New title");
+    await render();
+    await ui.render("other", "Other");
+    await render();
+    assert.equal(readLocalWorkingDraft(pid)?.scriptText, "Second.");
+    assert.equal(ui.byClass("cw-drama-title-inline")[0]!.value, "New title");
+  });
+});
+
 test("imported script edits survive immediate reopen, append and reanalysis with matching sources", async (ctx) => {
   const [pid, uploaded, appended, revised, mixed] = Array.from({ length: 5 }, () => crypto.randomUUID());
   const { fingerprint } = await import("../../../apps/web/src/backend/generation.ts");
@@ -321,6 +338,7 @@ test("imported script edits survive immediate reopen, append and reanalysis with
     assert.deepEqual(requests[0], { assetIds: [uploaded], text: undefined });
     await ui.step(1);
     await ui.script(edit);
+    await open();
     await close();
     assert.equal(readLocalWorkingDraft(pid)?.scriptText, edit);
     await open();
@@ -354,7 +372,7 @@ test("locked subjects show voice overrides and changing the script invalidates t
   ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (url.endsWith("/storyboard/draft")) {
+    if (url.endsWith("/storyboard/draft/stream")) {
       return Response.json({
         projectId: pid,
         sourceAssetId: srcId,
@@ -537,13 +555,11 @@ test("locked subjects show voice overrides and changing the script invalidates t
   });
 });
 
-test("retrying uncertain placement checks its receipt and reuses the original operation ID", async (ctx) => {
+test("retrying uncertain placement validates its receipt and reuses the original operation ID", async (ctx) => {
   const pid = "33333333-3333-4333-8333-333333333333";
   const srcId = "44444444-4444-4444-8444-444444444444";
   const previewVer = "55555555-5555-4555-8555-555555555555";
   const placeOpIds: string[] = [];
-  let receiptQueries = 0;
-  let failFirstPlace = true;
   let localFallbackCalls = 0;
   let backendPlacedCalls = 0;
 
@@ -561,7 +577,7 @@ test("retrying uncertain placement checks its receipt and reuses the original op
         issues: [],
       });
     }
-    if (url.endsWith("/storyboard/draft")) {
+    if (url.endsWith("/storyboard/draft/stream")) {
       return Response.json({
         projectId: pid,
         sourceAssetId: srcId,
@@ -612,22 +628,13 @@ test("retrying uncertain placement checks its receipt and reuses the original op
         },
       });
     }
-    if (url.endsWith("/queries") && body?.type === "receipt.get") {
-      receiptQueries += 1;
-      return Response.json({
-        commandId: body.objectId,
-        status: "applied",
-        eventCursor: 3,
-        changed: [],
-      });
-    }
     if (url.endsWith("/storyboard/place")) {
       assert.equal(body.confirmedVersion, previewVer);
       placeOpIds.push(String(body?.operationId));
-      if (failFirstPlace) {
-        failFirstPlace = false;
-        throw new TypeError("Failed to fetch");
-      }
+      if (placeOpIds.length === 1) throw new TypeError("Failed to fetch");
+      if (placeOpIds.length === 2) return new Response("{");
+      if (placeOpIds.length === 3) return new Response("", { status: 500 });
+      if (placeOpIds.length === 4) return Response.json({});
       return Response.json({
         commandId: body?.operationId,
         projectId: pid,
@@ -676,11 +683,11 @@ test("retrying uncertain placement checks its receipt and reuses the original op
     await ui.step(2);
     await ui.step(3);
     await settle(350);
-    await ui.click(ui.primary(), 30);
+    for (let retry = 1; retry <= 4; retry++) {
+      await ui.click(ui.primary(), 30);
+      assert.equal(placeOpIds[retry], placeOpIds[0]);
+    }
     assert.equal(localFallbackCalls, 0);
-    assert.equal(receiptQueries, 1);
-    assert.equal(placeOpIds.length, 2);
-    assert.equal(placeOpIds[1], placeOpIds[0]);
     assert.equal(backendPlacedCalls, 1);
     assert.equal(readPendingPlaceOperation(pid), null);
   });
@@ -729,7 +736,7 @@ test("the director excludes CLI models, prefers fast HTTP models, and cancels pe
   ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (url.endsWith("/storyboard/draft")) {
+    if (url.endsWith("/storyboard/draft/stream")) {
       draftRequests.push({
         parseMode: body?.parseMode,
         llmModelConfigId: body?.llmModelConfigId,
@@ -1072,6 +1079,8 @@ test("registration clears blockers and rebreaking preserves shot data until a ma
   const pid = "77777777-6666-4555-8444-333333333333";
   const srcId = "66666666-5555-4444-8333-222222222222";
   let rebreakCalls = 0;
+  let finishRebreak!: () => void;
+  const delayedResponse = new Promise<void>((resolve) => { finishRebreak = resolve; });
   const previewModes: string[] = [];
   const previews: DramaStoryboard[] = [];
   const rebreaks: DramaStoryboard[] = [];
@@ -1385,6 +1394,7 @@ test("registration clears blockers and rebreaking preserves shot data until a ma
 
     if (url.endsWith("/storyboard/rebreak-segment")) {
       rebreakCalls += 1;
+      await delayedResponse;
       const incoming = body.storyboard;
       rebreaks.push(incoming);
       const updated = {
@@ -1487,6 +1497,10 @@ test("registration clears blockers and rebreaking preserves shot data until a ma
     await ui.click("drama-rebreak-segment-btn");
     await ui.click("drama-rebreak-confirm-btn", 40);
     assert.equal(rebreakCalls, 1);
+    assert.equal(ui.primary().disabled, true);
+    assert.ok(ui.byClass("cw-drama-step-btn").every((step) => step.disabled));
+    assert.ok(ui.byTestId("drama-inline-duration-input").every((field) => field.disabled));
+    await act(async () => finishRebreak());
     assert.deepEqual(getTimecodes(), ["00:00", "00:05", "00:08"]);
     await settle(300);
     for (const draft of [previews[0]!, rebreaks[0]!, previews.at(-1)!]) {
@@ -2230,8 +2244,9 @@ test("model changes refresh the reference budget and placement starts no jobs", 
   ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (url.endsWith("/storyboard/draft")) {
+    if (url.endsWith("/storyboard/draft/stream")) {
       return Response.json({
+        projectId: pid,
         storyboard: {
           title: "Studio preview",
           overview: "Test",
@@ -2373,7 +2388,6 @@ test("model changes refresh the reference budget and placement starts no jobs", 
         ],
       });
     }
-    if (url.endsWith("/storyboard/draft/stream")) return new Response(null, { status: 404 });
     if (init?.method === "POST") unexpectedWrites.push(url);
     return projectResponse(pid, "Pilot", srcId);
   });

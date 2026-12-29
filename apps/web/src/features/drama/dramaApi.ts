@@ -1,10 +1,9 @@
 import {
   ApiError,
-  headers as apiHeaders,
   json,
   request,
   responseError,
-  sessionReady,
+  sessionFetch,
 } from "../../backend/api.ts";
 import { assetReference, creationPath } from "../../backend/creationClient.ts";
 import type { Asset } from "../../contracts/generated.ts";
@@ -62,7 +61,6 @@ export function isValidUuid(value: string | null | undefined): value is string {
 export function dramaStoryboardPaths(projectId: string) {
   const base = `${creationPath(encodeURIComponent(projectId))}/storyboard`;
   return {
-    draft: `${base}/draft`,
     draftStream: `${base}/draft/stream`,
     preview: `${base}/preview`,
     place: `${base}/place`,
@@ -1185,34 +1183,20 @@ export function computeLocalTimingWarnings(
   return warnings;
 }
 
-export function isOfflineFallbackError(
-  error: unknown,
-  options: { allowNetworkError?: boolean } = {},
-): boolean {
+export function isOfflineFallbackError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
-  const allowNet = options.allowNetworkError ?? true;
-  if (error.code === "network_error") return allowNet;
+  if (error.code === "network_error") return true;
   if (error.status === 501) return true;
   if (error.status === 404 && error.code === "operation_rejected") return true;
   return false;
 }
 
 export function isUncertainWriteError(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === "network_error" ||
-      error.status === 502 ||
-      error.status === 503 ||
-      error.status === 504)
-  );
+  return !(error instanceof ApiError) || !error.status || error.status >= 500 || error.status === 408;
 }
 
 export function isPreviewExpiredError(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === "preview_expired" ||
-      (error.status === 409 && error.code === "preview_expired"))
-  );
+  return error instanceof ApiError && error.code === "preview_expired";
 }
 
 export function sanitizeStyleForBackend(
@@ -1809,18 +1793,14 @@ export function clearLocalWorkingDraft(projectId: string): void {
 
 function buildNormalizedDraftBody(
   payload: DramaStoryboardDraftRequest,
-): {
-  body: DramaStoryboardDraftRequest;
-  validPrimaryId: string | undefined;
-  validAssetIds: string[];
-} {
+): DramaStoryboardDraftRequest {
   const validAssetIds = (payload.assetIds ?? []).filter((id) =>
     isValidUuid(id),
   );
   const validPrimaryId = isValidUuid(payload.assetId)
     ? payload.assetId.trim()
     : undefined;
-  const body: DramaStoryboardDraftRequest = {
+  return {
     ...(validPrimaryId ? { assetId: validPrimaryId } : {}),
     ...(validAssetIds.length > 0 ? { assetIds: validAssetIds } : {}),
     ...(payload.text != null ? { text: payload.text } : {}),
@@ -1836,93 +1816,61 @@ function buildNormalizedDraftBody(
       ? { operationId: payload.operationId }
       : {}),
   };
-  return { body, validPrimaryId, validAssetIds };
 }
 
-export async function draftStoryboardFromScript(
+function localRuleDraft(
   projectId: string,
   payload: DramaStoryboardDraftRequest,
-  options: { existingAssets?: readonly DramaAssetSpec[] } = {},
-  signal?: AbortSignal,
-): Promise<{
-  response: DramaStoryboardDraftResponse;
-  source: "backend" | "local";
-}> {
-  const paths = dramaStoryboardPaths(projectId);
-  const { body, validPrimaryId, validAssetIds } =
-    buildNormalizedDraftBody(payload);
-
-  try {
-    const response = await request<DramaStoryboardDraftResponse>(paths.draft, {
-      ...json("POST", body),
-      signal,
-    });
-    return { response, source: "backend" };
-  } catch (error) {
-    if (
-      signal?.aborted ||
-      payload.parseMode === "llm" ||
-      !isOfflineFallbackError(error)
-    ) {
-      throw error;
-    }
-    const localStoryboard = buildLocalDramaStoryboard({
-      scriptText: payload.text ?? "",
-      title: payload.title ?? undefined,
-      style: payload.style,
-      existingAssets: options.existingAssets,
-      sourceAssetIds: validAssetIds.length
-        ? validAssetIds
-        : validPrimaryId
-          ? [validPrimaryId]
-          : undefined,
-    });
-    const fallbackSourceId =
-      validPrimaryId ?? validAssetIds[0] ?? "local-script";
-    const localShotCount = localStoryboard.scenes.reduce(
-      (sum, sc) => sum + sc.shots.length,
-      0,
-    );
-    return {
-      response: {
-        projectId,
-        sourceAssetId: fallbackSourceId,
-        sourceAssetIds: validAssetIds.length
-          ? validAssetIds
-          : [fallbackSourceId],
-        storyboard: localStoryboard,
-        timingWarnings: computeLocalTimingWarnings(localStoryboard),
-        readbackVerification: {
-          passed: localShotCount > 0,
-          stage: "draft",
-          checkedCounts: {
+  existingAssets?: readonly DramaAssetSpec[],
+): { response: DramaStoryboardDraftResponse; source: "local" } {
+  const localStoryboard = buildLocalDramaStoryboard({
+    scriptText: payload.text ?? "",
+    title: payload.title ?? undefined,
+    style: payload.style,
+    existingAssets,
+  });
+  const fallbackSourceId = "local-script";
+  const localShotCount = localStoryboard.scenes.reduce(
+    (sum, sc) => sum + sc.shots.length,
+    0,
+  );
+  return {
+    response: {
+      projectId,
+      sourceAssetId: fallbackSourceId,
+      sourceAssetIds: [fallbackSourceId],
+      storyboard: localStoryboard,
+      timingWarnings: computeLocalTimingWarnings(localStoryboard),
+      readbackVerification: {
+        passed: localShotCount > 0,
+        stage: "draft",
+        checkedCounts: {
+          scenes: localStoryboard.scenes.length,
+          shots: localShotCount,
+          assets: localStoryboard.assets?.length ?? 0,
+        },
+        discrepancies: [],
+        summary: formatCreationTemplate(
+          (inferCreationLocaleFromText(localStoryboard.title) === "zh-CN"
+            ? zhDrama.drama
+            : enDrama.drama)["drama.verify.localDraftReadbackPass"],
+          {
             scenes: localStoryboard.scenes.length,
             shots: localShotCount,
             assets: localStoryboard.assets?.length ?? 0,
           },
-          discrepancies: [],
-          summary: formatCreationTemplate(
-            (inferCreationLocaleFromText(localStoryboard.title) === "zh-CN"
-              ? zhDrama.drama
-              : enDrama.drama)["drama.verify.localDraftReadbackPass"],
-            {
-              scenes: localStoryboard.scenes.length,
-              shots: localShotCount,
-              assets: localStoryboard.assets?.length ?? 0,
-            },
-          ),
-        },
-        breakdownMeta: {
-          engine: "rule",
-          modelName: null,
-          harnessValidated: true,
-          repairAttempts: 0,
-          notes: [],
-        },
+        ),
       },
-      source: "local",
-    };
-  }
+      breakdownMeta: {
+        engine: "rule",
+        modelName: null,
+        harnessValidated: true,
+        repairAttempts: 0,
+        notes: [],
+      },
+    },
+    source: "local",
+  };
 }
 
 export async function streamStoryboardFromScript(
@@ -1939,44 +1887,15 @@ export async function streamStoryboardFromScript(
   source: "backend" | "local";
 }> {
   const paths = dramaStoryboardPaths(projectId);
-  const { body } = buildNormalizedDraftBody(payload);
-  await sessionReady;
-
+  const body = buildNormalizedDraftBody(payload);
   let response: Response;
   try {
-    response = await fetch(`/api${paths.draftStream}`, {
-      method: "POST",
-      headers: {
-        ...apiHeaders,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (failure) {
-    if (signal?.aborted) throw failure;
-    const netError = new ApiError(
-      tNow("api.networkError"),
-      null,
-      "network_error",
-    );
-    if (payload.parseMode === "llm" || !isOfflineFallbackError(netError)) {
-      throw netError;
-    }
+    response = await sessionFetch(paths.draftStream, { ...json("POST", body), signal });
+    if (!response.ok) throw await responseError(response);
+  } catch (error) {
+    if (signal?.aborted || body.parseMode !== "rule" || !body.text?.trim() || !isOfflineFallbackError(error)) throw error;
     options.onIndeterminateFallback?.();
-    return draftStoryboardFromScript(projectId, payload, options, signal);
-  }
-
-  if (!response.ok) {
-    const err = await responseError(response);
-    if (
-      (response.status === 404 && err.code === "operation_rejected") ||
-      response.status === 501
-    ) {
-      options.onIndeterminateFallback?.();
-      return draftStoryboardFromScript(projectId, payload, options, signal);
-    }
-    throw err;
+    return localRuleDraft(projectId, body, options.existingAssets);
   }
 
   const VALID_STREAM_TYPES = new Set([
@@ -1991,7 +1910,6 @@ export async function streamStoryboardFromScript(
     "complete",
     "error",
   ]);
-  let sawValidStreamEvent = false;
   let completedResponse: DramaStoryboardDraftResponse | null = null;
   const handleLine = (rawLine: string) => {
     const trimmed = rawLine.trim();
@@ -2005,7 +1923,6 @@ export async function streamStoryboardFromScript(
       typeof parsed.type === "string" &&
       VALID_STREAM_TYPES.has(parsed.type)
     ) {
-      sawValidStreamEvent = true;
       const event = parsed as unknown as DramaDraftStreamEvent;
       options.onEvent?.(event);
       if (event.type === "error") {
@@ -2073,10 +1990,6 @@ export async function streamStoryboardFromScript(
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException("Aborted", "AbortError");
   }
-  if (!sawValidStreamEvent && !completedResponse) {
-    options.onIndeterminateFallback?.();
-    return draftStoryboardFromScript(projectId, payload, options, signal);
-  }
   if (!completedResponse) {
     throw new ApiError(
       tNow("api.unknownError"),
@@ -2122,10 +2035,18 @@ export async function placeStoryboard(
       ? payload.operationId
       : crypto.randomUUID(),
   };
-  return request<DramaStoryboardPlaceResponse>(paths.place, {
+  const receipt = await request<DramaStoryboardPlaceResponse>(paths.place, {
     ...json("POST", body),
     signal,
   });
+  if (
+    receipt?.commandId !== body.operationId ||
+    receipt?.projectId !== projectId ||
+    (receipt.status !== "applied" && receipt.status !== "accepted")
+  ) {
+    throw new ApiError(tNow("api.unknownError"), 502, "invalid_receipt");
+  }
+  return receipt;
 }
 
 const pendingPlaceKey = (projectId: string) =>
@@ -2167,35 +2088,6 @@ export function clearPendingPlaceOperation(projectId: string): void {
     sessionStorage.removeItem(pendingPlaceKey(projectId));
   } catch {
     return;
-  }
-}
-
-export async function queryCommandReceipt(
-  projectId: string,
-  operationId: string,
-  signal?: AbortSignal,
-): Promise<{
-  commandId: string;
-  status: "applied" | "accepted" | "rejected";
-  eventCursor: number;
-  changed?: Array<{ objectType: string; id: string; revision: number }>;
-} | null> {
-  if (!isValidUuid(projectId) || !isValidUuid(operationId)) return null;
-  try {
-    return await request(
-      `${creationPath(encodeURIComponent(projectId))}/queries`,
-      {
-        ...json("POST", {
-          type: "receipt.get",
-          queryId: crypto.randomUUID(),
-          projectId,
-          objectId: operationId,
-        }),
-        signal,
-      },
-    );
-  } catch {
-    return null;
   }
 }
 

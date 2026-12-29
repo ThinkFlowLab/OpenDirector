@@ -121,12 +121,7 @@ export interface DramaReadbackDiscrepancy {
 
 export interface DramaArtifactReadbackReport {
   passed: boolean;
-  stage:
-    | "draft"
-    | "place"
-    | "timeline_sync"
-    | "sync_timeline"
-    | "final_cut_render";
+  stage: "draft" | "place";
   checkedCounts: Record<string, number>;
   discrepancies: DramaReadbackDiscrepancy[];
   summary: string;
@@ -375,6 +370,7 @@ export interface DramaLocalWorkingDraft {
   blastRadius?: DramaStoryboardBlastRadius | null;
   parseMode?: DramaParseMode;
   llmModelConfigId?: string | null;
+  userEditedTitle?: boolean;
   userChangedModelFields?: DramaUserChangedModelFields;
   updatedAt?: string;
 }

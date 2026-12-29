@@ -83,6 +83,7 @@ def extract_video_capability_profile(
     style_min_ms: int | None = None,
     style_max_ms: int | None = None,
     style_max_refs: int | None = None,
+    use_first_frame: bool = False,
 ) -> VideoCapabilityProfile:
     """Derive `VideoCapabilityProfile` strictly from declared `video_rules` / `image_rules` capabilities."""
     supported_durs: list[float] = []
@@ -127,7 +128,7 @@ def extract_video_capability_profile(
 
     direct_video = is_direct_reference_video_rules(video_rules)
     max_refs = style_max_refs
-    if direct_video and isinstance(video_rules, dict):
+    if direct_video and not use_first_frame and isinstance(video_rules, dict):
         allowed = video_rules.get('allowedKinds') or ()
         max_refs = max(0, int(video_rules.get('maxImages', 0) or 0)) if 'image' in allowed else 0
     elif isinstance(image_rules, dict):

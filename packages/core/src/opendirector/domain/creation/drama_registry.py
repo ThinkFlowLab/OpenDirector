@@ -17,7 +17,8 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from .assets import AssetRef
-from .base import Contract, Identifier
+from .base import Contract, Identifier, digest
+from .canvas import CanvasItem
 from .generation import VoiceSelection
 from .project import ProjectSnapshot
 
@@ -1892,6 +1893,29 @@ def select_core_canvas_anchor_keys(
     return set(selected_char_keys) | set(selected_scene_keys)
 
 
+def drama_plan_tag(plan: Contract) -> str:
+    return 'drama-plan:' + digest(plan, exclude={'idsFrozen', 'l1Constitution'})
+
+
+def _plan_asset_items(plan: Contract, snapshot: ProjectSnapshot | None) -> list[tuple[str, CanvasItem]]:
+    if snapshot is None or not snapshot.canvasItems:
+        return []
+    plan_tag = drama_plan_tag(plan)
+    items = []
+    workflows = set()
+    for item in snapshot.canvasItems:
+        if not item.visible or plan_tag not in item.tags:
+            continue
+        workflow = next((tag for tag in item.tags if tag.startswith('drama:')), None)
+        key = next((tag.partition(':')[2] for tag in item.tags if tag.startswith('drama-asset:')), None)
+        if workflow and key:
+            workflows.add(workflow)
+            if len(workflows) > 1:
+                return []
+            items.append((key, item))
+    return items
+
+
 def resolve_live_l2_revisions(plan: Any, snapshot: ProjectSnapshot | None = None) -> dict[str, int]:
     """Resolve authoritative revision per L2 asset key, syncing with `SubjectDocument.revision` when available."""
     revs: dict[str, int] = {}
@@ -1899,30 +1923,20 @@ def resolve_live_l2_revisions(plan: Any, snapshot: ProjectSnapshot | None = None
     docs_by_id = {doc.id: doc for doc in snapshot.editorDocuments} if snapshot is not None else {}
 
     subject_rev_by_asset_tag: dict[str, int] = {}
-    if snapshot is not None:
-        for it in snapshot.canvasItems:
-            if not it.visible:
+    for akey, it in _plan_asset_items(plan, snapshot):
+        if it.kind == 'subject' and getattr(it.binding, 'role', None) == 'editor':
+            doc_id = it.binding.objectRef.id
+        else:
+            doc_tag = next((tag for tag in it.tags if tag.startswith('drama-subject-doc:')), None)
+            if not doc_tag:
                 continue
-            akey: str | None = None
-            subj_doc_tag: str | None = None
-            for tg in it.tags or ():
-                if tg.startswith('drama-asset:'):
-                    akey = tg.partition(':')[2]
-                elif tg.startswith('drama-subject-doc:'):
-                    subj_doc_tag = tg.partition(':')[2]
-            if not akey:
+            try:
+                doc_id = UUID(doc_tag.partition(':')[2])
+            except ValueError:
                 continue
-            if it.kind == 'subject' and getattr(it.binding, 'role', None) == 'editor':
-                doc = docs_by_id.get(it.binding.objectRef.id)
-                if doc is not None:
-                    subject_rev_by_asset_tag[akey] = max(subject_rev_by_asset_tag.get(akey, 1), doc.revision)
-            elif subj_doc_tag:
-                try:
-                    linked_doc = docs_by_id.get(UUID(subj_doc_tag))
-                except ValueError:
-                    linked_doc = None
-                if linked_doc is not None:
-                    subject_rev_by_asset_tag[akey] = max(subject_rev_by_asset_tag.get(akey, 1), linked_doc.revision)
+        doc = docs_by_id.get(doc_id)
+        if doc is not None and doc.kind == 'subject':
+            subject_rev_by_asset_tag[akey] = max(subject_rev_by_asset_tag.get(akey, 1), doc.revision)
 
     for asset in getattr(plan, 'assets', ()) or ():
         cur_rev = max(1, int(getattr(asset, 'revision', 1) or 1))
@@ -1933,7 +1947,7 @@ def resolve_live_l2_revisions(plan: Any, snapshot: ProjectSnapshot | None = None
                 s_doc = docs_by_id.get(s_item.binding.objectRef.id)
                 if s_doc is not None:
                     cur_rev = max(cur_rev, int(s_doc.revision))
-        if asset.key in subject_rev_by_asset_tag:
+        if subj_item_id is None and asset.key in subject_rev_by_asset_tag:
             cur_rev = max(cur_rev, subject_rev_by_asset_tag[asset.key])
         revs[asset.key] = cur_rev
     return revs
@@ -2030,19 +2044,24 @@ def reconcile_clip_anchors(
     docs_by_id = {doc.id: doc for doc in snapshot.editorDocuments} if snapshot is not None else {}
     specs_by_id = {sp.id: sp for sp in snapshot.generationSpecs} if snapshot is not None else {}
 
-    discovered_anchor_items: dict[str, Any] = {}
-    if snapshot is not None:
-        for it in items_by_id.values():
-            akey = next((tg.partition(':')[2] for tg in (it.tags or ()) if tg.startswith('drama-asset:')), '')
-            role = next((tg.partition(':')[2] for tg in (it.tags or ()) if tg.startswith('drama-role:')), '')
-            if akey and role in {'subject', 'character-anchor', 'scene', 'prop'}:
+    assets_by_id = {a.id: a for a in snapshot.assets} if snapshot is not None else {}
+    discovered_anchor_items: dict[str, CanvasItem] = {}
+    if placed_anchor_item_by_key is None:
+        for akey, it in _plan_asset_items(plan, snapshot):
+            role = next((tg.partition(':')[2] for tg in it.tags if tg.startswith('drama-role:')), '')
+            if role in {'subject', 'character-anchor', 'scene', 'prop'}:
                 discovered_anchor_items[akey] = it
 
     def _has_ready_anchor_media(akey: str) -> tuple[bool, Literal['unplaced_anchor', 'unrendered_anchor']]:
         asset = assets_by_key.get(akey)
         if asset is None:
             return False, 'unplaced_anchor'
-        if getattr(asset, 'existingAsset', None) is not None:
+        ref = getattr(asset, 'existingAsset', None)
+        if ref is not None:
+            media = assets_by_id.get(ref.assetId)
+            if snapshot is not None and (media is None or media.kind != ref.kind or media.fingerprint != ref.fingerprint
+                                         or media.revision < ref.revision):
+                return False, 'unplaced_anchor'
             return True, 'unrendered_anchor'
         subj_id = getattr(asset, 'existingSubjectItemId', None)
         if subj_id is not None and subj_id in items_by_id:
@@ -2052,13 +2071,12 @@ def reconcile_clip_anchors(
                 if s_doc is not None and getattr(s_doc.data, 'main', None) is not None:
                     return True, 'unrendered_anchor'
 
-        target_item = None
-        if placed_anchor_item_by_key and akey in placed_anchor_item_by_key:
+        if placed_anchor_item_by_key is not None and akey in placed_anchor_item_by_key:
             target_item = items_by_id.get(placed_anchor_item_by_key[akey])
-            if target_item is None and snapshot is None:
+            if target_item is None:
                 return False, 'unrendered_anchor'
-        if target_item is None:
-            target_item = discovered_anchor_items.get(akey)
+        else:
+            target_item = items_by_id.get(subj_id) if subj_id is not None else discovered_anchor_items.get(akey)
         if target_item is None:
             return False, 'unplaced_anchor'
 
