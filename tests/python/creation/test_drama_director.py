@@ -219,3 +219,42 @@ def test_foreshadowing_asset_key_citation_excerpt_and_dialogue_rates_align_with_
         )
         == 4000
     )
+
+    from opendirector.domain.creation.drama_registry import (
+        DramaAssetSpec,
+        compute_storyboard_blast_radius,
+        select_core_canvas_anchor_keys,
+    )
+    from opendirector.domain.creation.drama_script import Shot
+
+    blast_board = Storyboard(
+        title='Blast Radius Hyphen Key',
+        overview='Stale revision check with hyphenated prop key.',
+        assets=(
+            DramaAssetSpec(key='char_lead-hero', kind='character', name='主角', description='主角设定', revision=1),
+            DramaAssetSpec(key='prop_red-cup', kind='prop', name='红茶杯', description='红茶杯设定', revision=4),
+        ),
+        scenes=(
+            Scene(
+                title='Scene 1',
+                shots=(
+                    Shot(
+                        number='1-1-01',
+                        durationMs=4000,
+                        text='主角拿起红茶杯。',
+                        sources=(Citation(assetId=doc_id, locator='L1'),),
+                        speakerKey='@char_lead-hero@v1-换装态',
+                        dialogue='茶杯裂了。',
+                        propKeys=('prop_red-cup',),
+                        pinnedAssetRevisions={'@prop_red-cup@v3-used': 3},
+                    ),
+                ),
+            ),
+        ),
+    )
+    blast = compute_storyboard_blast_radius(blast_board)
+    assert blast.staleShotCount == 1
+    assert blast.affectedAssetKeys == ('prop_red-cup',)
+    assert blast.staleShots[0].staleRefs[0].pinnedRev == 3
+    assert blast.staleShots[0].staleRefs[0].currentRev == 4
+    assert 'char_lead-hero' in select_core_canvas_anchor_keys(blast_board)

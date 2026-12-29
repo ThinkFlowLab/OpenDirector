@@ -901,7 +901,12 @@ def extract_dialogue_turns(
                 if len(sp.strip()) >= 2:
                     char_by_norm_name.setdefault(sp.strip().lower(), a)
 
-    primary_key = strip_at_prefix(dspec.speakerRef or '') if dspec.speakerRef else (getattr(shot, 'speakerKey', None) or '')
+    known_keys = tuple(assets_by_key.keys())
+    primary_key = (
+        strip_at_prefix(dspec.speakerRef or '', known_keys)
+        if dspec.speakerRef
+        else strip_at_prefix(getattr(shot, 'speakerKey', None) or '', known_keys)
+    )
     if primary_key.startswith('unregistered:'):
         primary_asset = None
         primary_name = primary_key.partition(':')[2].strip()
@@ -1070,20 +1075,21 @@ def resolve_shot_frame_presence(
     assets_by_key: Mapping[str, Any],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Partition `participating_char_keys` into `(in_frame_keys, off_frame_keys)` for `shot`."""
+    known_keys = tuple(assets_by_key.keys())
     in_frame: list[str] = []
     for sref in getattr(shot, 'subjectRefs', ()) or ():
-        k = strip_at_prefix(sref.assetKey)
+        k = strip_at_prefix(sref.assetKey, known_keys)
         if k in assets_by_key and getattr(assets_by_key[k], 'kind', None) == 'character' and k not in in_frame:
             in_frame.append(k)
     for cref in getattr(shot, 'counterpartRefs', ()) or ():
-        k = strip_at_prefix(cref)
+        k = strip_at_prefix(cref, known_keys)
         if k in assets_by_key and getattr(assets_by_key[k], 'kind', None) == 'character' and k not in in_frame:
             in_frame.append(k)
 
     dspec: ShotDialogueSpec | None = getattr(shot, 'dialogueSpec', None)
     off_speaker_key = ''
     if dspec is not None and dspec.deliveryMode in {'off_screen', 'voiceover'} and dspec.speakerRef:
-        off_speaker_key = strip_at_prefix(dspec.speakerRef)
+        off_speaker_key = strip_at_prefix(dspec.speakerRef, known_keys)
 
     ff_raw = (getattr(shot, 'firstFrame', None) or getattr(shot, 'visualPrompt', None) or '').strip()
     frame_keys = {strip_at_prefix(tok, assets_by_key) for tok in scan_at_entity_keys(ff_raw, assets_by_key)}
@@ -1092,7 +1098,7 @@ def resolve_shot_frame_presence(
         return ck in frame_keys or mentions_character_name(ff_raw, str(assets_by_key[ck].name))
 
     if not in_frame:
-        cast = getattr(shot, 'characterKeys', ()) or ()
+        cast = {strip_at_prefix(c, known_keys) for c in (getattr(shot, 'characterKeys', ()) or ())}
         for ck in participating_char_keys:
             if getattr(assets_by_key.get(ck), 'kind', None) != 'character':
                 continue
@@ -1100,7 +1106,7 @@ def resolve_shot_frame_presence(
                 in_frame.append(ck)
 
     if off_speaker_key and off_speaker_key in in_frame:
-        explicitly_in_subj = any(strip_at_prefix(sr.assetKey) == off_speaker_key for sr in (getattr(shot, 'subjectRefs', ()) or ()))
+        explicitly_in_subj = any(strip_at_prefix(sr.assetKey, known_keys) == off_speaker_key for sr in (getattr(shot, 'subjectRefs', ()) or ()))
         if not explicitly_in_subj and not mentioned_in_frame(off_speaker_key):
             in_frame.remove(off_speaker_key)
 
