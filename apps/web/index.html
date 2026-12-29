@@ -34,7 +34,14 @@
             direction: item.direction === "rtl" ? "rtl" : "ltr",
             title: typeof item.title === "string" ? item.title : "",
             description: typeof item.description === "string" ? item.description : "",
-          }));
+          }))
+          .sort((left, right) => {
+            const leftKey = left.locale.toLowerCase();
+            const rightKey = right.locale.toLowerCase();
+            if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+            if (left.locale === right.locale) return 0;
+            return left.locale < right.locale ? -1 : 1;
+          });
         const byExact = new Map(entries.map((entry) => [entry.locale, entry]));
         const official = new Map([
           ["zh-cn", { locale: "zh-CN", direction: "ltr", title: "", description: "" }],

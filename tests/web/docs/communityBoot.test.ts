@@ -314,3 +314,207 @@ test("Community boot metadata — saved locale policy and browser fallback match
     for (const entry of meta) unregisterCommunityLocale(entry.locale);
   }
 });
+
+function injectedBootMeta(html: string): unknown {
+  const script = localeScript(html);
+  const marker = "const community = ";
+  const start = script.indexOf(marker);
+  assert.notEqual(start, -1, "community metadata assignment not found");
+  const end = script.indexOf(";\n", start);
+  assert.notEqual(end, -1, "community metadata assignment terminator not found");
+  return JSON.parse(script.slice(start + marker.length, end));
+}
+
+test("Community boot metadata — real HTML transform preserves dollar sequences in contributor metadata", async () => {
+  const localesDir = await mkdtemp(join(tmpdir(), "od-boot-dollar-"));
+  try {
+    const metadata = {
+      locale: "fr-CA",
+      direction: "ltr" as const,
+      displayName: "Français (CA) $$ $& $` $' $1",
+      title: "Studio $$ $& $` $' $1 · </script>",
+      description: "Description $$ $& $` $' $1 · </script>",
+    };
+    await writeFile(
+      join(localesDir, "fr-CA.json"),
+      `${JSON.stringify(metadata, null, 2)}\n`,
+    );
+    const rawHtml = await readFile(resolve("apps/web/index.html"), "utf8");
+    const plugin = communityLocaleMetaPlugin(localesDir);
+    const hook = plugin.transformIndexHtml as {
+      handler: (html: string) => string;
+    };
+    const html = hook.handler(rawHtml);
+    assert.equal(html.includes(COMMUNITY_LOCALE_PLACEHOLDER), false);
+    assert.deepEqual(injectedBootMeta(html), [metadata]);
+    assert.equal(
+      html.split("</script>").length,
+      rawHtml.split("</script>").length,
+    );
+    assert.deepEqual(runBoot(html, { saved: "fr-CA", language: "en-US" }), {
+      lang: "fr-CA",
+      dir: "ltr",
+      locale: "fr-CA",
+      title: metadata.title,
+      description: metadata.description,
+    });
+    assert.deepEqual(
+      runBoot(html, { saved: null, language: "fr-BE" }),
+      {
+        lang: "fr-CA",
+        dir: "ltr",
+        locale: "fr-CA",
+        title: metadata.title,
+        description: metadata.description,
+      },
+    );
+  } finally {
+    await rm(localesDir, { recursive: true, force: true });
+  }
+});
+
+test("Community boot metadata — primary-language community selection is stable across metadata and registration order", async () => {
+  const metadata = [
+    {
+      locale: "fr-FR",
+      direction: "ltr" as const,
+      title: "Studio français",
+      description: "Description française",
+    },
+    {
+      locale: "fr-CA",
+      direction: "ltr" as const,
+      title: "Studio canadien",
+      description: "Description canadienne",
+    },
+  ];
+  const rawHtml = await readFile(resolve("apps/web/index.html"), "utf8");
+  const metadataOrderings = [
+    {
+      files: { "a-community.json": metadata[0], "z-community.json": metadata[1] },
+      injected: [metadata[1], metadata[0]],
+    },
+    {
+      files: { "a-community.json": metadata[1], "z-community.json": metadata[0] },
+      injected: [metadata[0], metadata[1]],
+    },
+  ];
+  for (const ordering of metadataOrderings) {
+    const localesDir = await mkdtemp(join(tmpdir(), "od-boot-order-"));
+    try {
+      for (const [name, entry] of Object.entries(ordering.files)) {
+        await writeFile(join(localesDir, name), `${JSON.stringify(entry)}\n`);
+      }
+      const meta = readCommunityLocaleBootMeta(localesDir);
+      assert.deepEqual(meta.map((entry) => entry.locale), ["fr-CA", "fr-FR"]);
+      const plugin = communityLocaleMetaPlugin(localesDir);
+      const hook = plugin.transformIndexHtml as {
+        handler: (html: string) => string;
+      };
+      const pluginHtml = hook.handler(rawHtml);
+      const injectedHtml = injectCommunityLocaleBootMeta(rawHtml, ordering.injected);
+      for (const html of [pluginHtml, injectedHtml]) {
+        const boot = runBoot(html, { saved: null, language: "fr-BE" });
+        assert.deepEqual(boot, {
+          lang: "fr-CA",
+          dir: "ltr",
+          locale: "fr-CA",
+          title: "Studio canadien",
+          description: "Description canadienne",
+        });
+      }
+    } finally {
+      await rm(localesDir, { recursive: true, force: true });
+    }
+  }
+
+  const registrationOrders = [
+    ["fr-FR", "fr-CA"],
+    ["fr-CA", "fr-FR"],
+  ];
+  const html = injectCommunityLocaleBootMeta(rawHtml, metadata);
+  try {
+    for (const order of registrationOrders) {
+      unregisterCommunityLocale("fr-CA");
+      unregisterCommunityLocale("fr-FR");
+      for (const locale of order) {
+        registerCommunityLocale({
+          locale,
+          direction: "ltr",
+          messages: {},
+          sourceFingerprints: {},
+        });
+      }
+      for (const [language, expected] of [
+        ["fr", "fr-CA"],
+        ["fr-BE", "fr-CA"],
+        ["fr-CA", "fr-CA"],
+        ["fr-FR", "fr-FR"],
+      ] as const) {
+        const boot = runBoot(html, { saved: null, language });
+        const react = runReactLocale({ saved: null, language });
+        assert.deepEqual(
+          { lang: boot.lang, dir: boot.dir, locale: boot.locale },
+          react,
+          `registration order ${order.join(" -> ")} / browser ${language}: boot and React locale must match`,
+        );
+        assert.deepEqual(
+          react,
+          { lang: expected, dir: "ltr", locale: expected },
+          `registration order ${order.join(" -> ")} / browser ${language}: expected fixed locale`,
+        );
+        if (expected === "fr-CA") {
+          assert.equal(boot.title, "Studio canadien");
+          assert.equal(boot.description, "Description canadienne");
+        }
+      }
+    }
+  } finally {
+    unregisterCommunityLocale("fr-CA");
+    unregisterCommunityLocale("fr-FR");
+  }
+
+  const caseVariants = [
+    {
+      locale: "fr-CA",
+      direction: "ltr" as const,
+      title: "Lowercase locale",
+      description: "Lowercase locale description",
+    },
+    {
+      locale: "FR-ca",
+      direction: "ltr" as const,
+      title: "Upper prefix locale",
+      description: "Upper prefix locale description",
+    },
+  ];
+  const caseHtml = injectCommunityLocaleBootMeta(rawHtml, caseVariants);
+  try {
+    for (const order of [
+      ["fr-CA", "FR-ca"],
+      ["FR-ca", "fr-CA"],
+    ]) {
+      unregisterCommunityLocale("fr-CA");
+      unregisterCommunityLocale("FR-ca");
+      for (const locale of order) {
+        registerCommunityLocale({
+          locale,
+          direction: "ltr",
+          messages: {},
+          sourceFingerprints: {},
+        });
+      }
+      const boot = runBoot(caseHtml, { saved: null, language: "fr-ca" });
+      const react = runReactLocale({ saved: null, language: "fr-ca" });
+      assert.deepEqual(
+        { lang: boot.lang, dir: boot.dir, locale: boot.locale },
+        react,
+        "case-variant exact match must be independent of registration order",
+      );
+      assert.deepEqual(react, { lang: "FR-ca", dir: "ltr", locale: "FR-ca" });
+    }
+  } finally {
+    unregisterCommunityLocale("fr-CA");
+    unregisterCommunityLocale("FR-ca");
+  }
+});

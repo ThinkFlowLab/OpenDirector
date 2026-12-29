@@ -17,6 +17,20 @@ export function isLocale(value: unknown): value is Locale {
   );
 }
 
+function compareLocaleCodes(left: string, right: string): number {
+  const leftKey = left.toLowerCase();
+  const rightKey = right.toLowerCase();
+  if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function sortedCommunityLocaleCodes(): Locale[] {
+  return listCommunityLocales()
+    .map((definition) => definition.locale)
+    .sort(compareLocaleCodes);
+}
+
 function browserLanguage(): string {
   if (typeof navigator === "undefined") return "";
   return navigator.languages?.[0] ?? navigator.language ?? "";
@@ -28,7 +42,7 @@ function exactLocale(language: string): Locale | undefined {
   const candidates: Locale[] = [
     "zh-CN",
     "en-US",
-    ...listCommunityLocales().map((definition) => definition.locale),
+    ...sortedCommunityLocaleCodes(),
   ];
   return candidates.find((code) => code.toLowerCase() === wanted);
 }
@@ -41,9 +55,8 @@ function matchLanguage(language: string): Locale | undefined {
   const primary = wanted.split("-")[0];
   if (primary === "zh") return "zh-CN";
   if (primary === "en") return "en-US";
-  for (const definition of listCommunityLocales()) {
-    const code = String(definition.locale).toLowerCase();
-    if (code.split("-")[0] === primary) return definition.locale;
+  for (const locale of sortedCommunityLocaleCodes()) {
+    if (String(locale).toLowerCase().split("-")[0] === primary) return locale;
   }
   return undefined;
 }

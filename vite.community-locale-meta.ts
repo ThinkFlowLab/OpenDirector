@@ -4,6 +4,14 @@ import type { Plugin } from "vite";
 
 export const COMMUNITY_LOCALE_PLACEHOLDER = "/*__OPENDIRECTOR_COMMUNITY_LOCALES__*/[]";
 
+function compareLocaleCodes(left: string, right: string): number {
+  const leftKey = left.toLowerCase();
+  const rightKey = right.toLowerCase();
+  if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 export type CommunityLocaleBootMeta = {
   locale: string;
   direction: "ltr" | "rtl";
@@ -29,15 +37,16 @@ export function readCommunityLocaleBootMeta(localesDir: string): CommunityLocale
     } catch {
     }
   }
-  return meta;
+  return meta.sort((left, right) => compareLocaleCodes(left.locale, right.locale));
 }
 
 export function injectCommunityLocaleBootMeta(
   html: string,
   meta: CommunityLocaleBootMeta[],
 ): string {
-  const serialized = JSON.stringify(meta).replace(/</g, "\\u003c");
-  return html.replace(COMMUNITY_LOCALE_PLACEHOLDER, serialized);
+  const sorted = [...meta].sort((left, right) => compareLocaleCodes(left.locale, right.locale));
+  const serialized = JSON.stringify(sorted).replace(/</g, "\\u003c");
+  return html.replace(COMMUNITY_LOCALE_PLACEHOLDER, () => serialized);
 }
 
 export function communityLocaleMetaPlugin(localesDir: string): Plugin {
