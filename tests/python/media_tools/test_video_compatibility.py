@@ -844,12 +844,15 @@ class FakeFFmpeg:
 
 @contextmanager
 def make_fake_case(monkeypatch):
-    def install(*outcomes, host=True, **options):
+    def install(*outcomes, host=True, linux=False, device=True, cuvid=True, **options):
         ffmpeg = FakeFFmpeg(*outcomes, **options)
         monkeypatch.setenv(media.HWACCEL_SETTING, 'auto')
         monkeypatch.setattr(media.subprocess, 'run', ffmpeg)
         monkeypatch.setattr(media.shutil, 'which', lambda name: f'/fake/{name}')
         monkeypatch.setattr(media, '_apple_silicon', lambda: host)
+        monkeypatch.setattr(media, '_linux_platform', lambda: linux)
+        monkeypatch.setattr(media, '_linux_nvidia_device', lambda: device)
+        monkeypatch.setattr(media, '_linux_nvidia_cuvid', lambda: cuvid)
         return ffmpeg
     media._FFMPEG_BUILDS.clear()
     media._FRAME_SYNC.clear()
@@ -1205,6 +1208,135 @@ def test_videotoolbox_unavailable_inside_a_sandbox_falls_back_inside_ffmpeg(tmp_
         fallback = media.frames_of(source, tmp_path / 'fallback')
     media._FFMPEG_BUILDS.clear()
     assert re.search(r'requested=videotoolbox confirmed=software reason=(ffmpeg-fallback|hardware-failure)', caplog.text)
+    assert all(np.array_equal(a, b) for a, b in zip(pixels(fallback), pixels(software), strict=True))
+
+
+# Linux NVIDIA NVDEC (#798)
+
+CUDA_CONFIRMED = '[h264 @ 0x1] Reinit context to 64x48, pix_fmt: cuda\n' + graph('nv12')
+CUDA_FELL_BACK = '[h264 @ 0x1] Failed setup for format cuda: hwaccel initialisation returned error.\n' + graph('yuv420p')
+
+
+@pytest.mark.cpu
+def test_nvdec_uses_cuda_hwaccel_and_confirms_backend(fake, tmp_path, caplog):
+    ffmpeg = fake((0, 3, CUDA_CONFIRMED + stats()), host=False, linux=True, methods='cuda')
+    with caplog.at_level(logging.INFO, logger=media.__name__):
+        frames = media.frames_of(tmp_path / 'in.mp4', tmp_path / 'frames')
+    assert hardware(ffmpeg) == [True]
+    command = ffmpeg.decodes[0]
+    assert command[command.index('-hwaccel') + 1] == 'cuda'
+    assert command[command.index('-vf') + 1] == 'format=yuv420p,format=rgb24'
+    assert [path.read_bytes() for path in frames] == [b'hardware'] * 3
+    assert 'requested=cuda confirmed=cuda' in caplog.text
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize('options, expected_reason', [
+    ({'methods': 'vaapi', 'device': True, 'cuvid': True}, 'ffmpeg-build'),
+    ({'methods': 'cuda', 'device': False, 'cuvid': True}, 'no-device'),
+    ({'methods': 'cuda', 'device': True, 'cuvid': False}, 'no-driver-lib'),
+    ({'methods': 'cuda', 'codec': ('hevc', 'yuv420p')}, 'input-format'),
+    ({'methods': 'cuda', 'codec': ('h264', 'yuv420p10le')}, 'input-format'),
+    ({'methods': 'cuda', 'codec': ('h264', 'yuv422p')}, 'input-format'),
+    ({'methods': 'cuda', 'streams': [{'codec_name': 'h264', 'pix_fmt': 'yuv420p',
+                                      'side_data_list': [{'side_data_type': 'Display Matrix'}]}]}, 'input-format'),
+])
+def test_nvdec_unavailable_conditions_fall_back_before_decode(fake, tmp_path, caplog, options, expected_reason):
+    ffmpeg = fake(host=False, linux=True, **options)
+    with caplog.at_level(logging.INFO, logger=media.__name__):
+        media.frames_of(tmp_path / 'in.mp4', tmp_path / 'frames')
+    assert hardware(ffmpeg) == [False]
+    assert f'requested=auto confirmed=software reason={expected_reason}' in caplog.text
+
+
+@pytest.mark.cpu
+def test_nvdec_internal_fallback_and_unknown_outcome(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_fake_case(monkeypatch) as fake:
+            tmp_path = tmp_path_factory.mktemp('nvdec-fb')
+            ffmpeg = fake((0, 3, CUDA_FELL_BACK + stats()), host=False, linux=True, methods='cuda')
+            log_records = []
+            handler = logging.Handler()
+            handler.emit = log_records.append
+            logger = logging.getLogger(media.__name__)
+            logger.addHandler(handler)
+            prev = logger.level
+            logger.setLevel(logging.INFO)
+            try:
+                media.frames_of(tmp_path / 'in.mp4', tmp_path / 'frames')
+            finally:
+                logger.removeHandler(handler)
+                logger.setLevel(prev)
+            assert hardware(ffmpeg) == [True]
+            assert any('requested=cuda confirmed=software reason=ffmpeg-fallback' in r.getMessage() for r in log_records)
+    assert media._hardware_outcome('cuda', graph('nv12') + stats()) == 'unknown'
+    assert media._hardware_outcome('cuda', CUDA_CONFIRMED + stats()) == 'cuda'
+    assert media._hardware_outcome('cuda', CUDA_FELL_BACK + stats()) == 'software'
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize('log', [
+    '[h264 @ 0x1] [error] Cannot load libnvcuvid.so.1\n[fatal] Conversion failed!\n',
+    '[h264 @ 0x1] [error] cuInit failed with error 999\n[fatal] Conversion failed!\n',
+    '[h264 @ 0x1] [error] NVDEC hardware decode failed\n[fatal] Conversion failed!\n',
+])
+def test_nvdec_runtime_failure_retries_software_once(fake, tmp_path, caplog, log):
+    ffmpeg = fake((1, 2, log), host=False, linux=True, methods='cuda')
+    with caplog.at_level(logging.INFO, logger=media.__name__):
+        frames = media.frames_of(tmp_path / 'in.mp4', tmp_path / 'frames')
+    assert hardware(ffmpeg) == [True, False]
+    assert contents(tmp_path / 'frames') == [(f'{index:05d}.png', b'software') for index in (1, 2, 3)]
+    assert len(frames) == 3
+    assert 'requested=cuda confirmed=software reason=hardware-failure' in caplog.text
+
+
+def _nvdec_build():
+    executable = shutil.which('ffmpeg')
+    if not (executable and media._linux_platform() and media._linux_nvidia_device() and media._linux_nvidia_cuvid()):
+        return False
+    try:
+        return 'cuda' in media._ffmpeg_build(executable, time.monotonic() + 30)[1]
+    except ProjectError:
+        return False
+
+
+real_nvdec = pytest.mark.skipif(not _nvdec_build(), reason='needs Linux NVIDIA GPU, libnvcuvid, and FFmpeg with cuda hwaccel')
+
+
+@pytest.mark.cpu
+@real_nvdec
+@pytest.mark.parametrize('gray', [False, True])
+def test_nvdec_frames_match_software_order_count_orientation_and_colour(tmp_path, monkeypatch, caplog, gray):
+    media._FFMPEG_BUILDS.clear()
+    for name, source in samples(tmp_path).items():
+        monkeypatch.setenv(media.HWACCEL_SETTING, 'off')
+        software = media.frames_of(source, tmp_path / f'{name}-software', gray=gray)
+        monkeypatch.setenv(media.HWACCEL_SETTING, 'auto')
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=media.__name__):
+            hardware_frames = media.frames_of(source, tmp_path / f'{name}-hardware', gray=gray)
+        if name == 'rotated':
+            assert 'requested=auto confirmed=software reason=input-format' in caplog.text
+        else:
+            assert 'confirmed=cuda' in caplog.text, caplog.text
+        assert [path.name for path in hardware_frames] == [path.name for path in software], name
+        decoded = pixels(hardware_frames)
+        assert all(np.array_equal(a, b) for a, b in zip(decoded, pixels(software), strict=True)), name
+        assert (len(decoded), decoded[0].shape[:2]) == EXPECTED[name], name
+
+
+@pytest.mark.cpu
+@real_nvdec
+def test_nvdec_missing_driver_lib_falls_back_to_software(tmp_path, monkeypatch, caplog):
+    source = samples(tmp_path)['bframes']
+    monkeypatch.setenv(media.HWACCEL_SETTING, 'off')
+    software = media.frames_of(source, tmp_path / 'software')
+    monkeypatch.setenv(media.HWACCEL_SETTING, 'auto')
+    monkeypatch.setattr(media, '_linux_nvidia_cuvid', lambda: False)
+    media._FFMPEG_BUILDS.clear()
+    with caplog.at_level(logging.INFO, logger=media.__name__):
+        fallback = media.frames_of(source, tmp_path / 'fallback')
+    assert 'requested=auto confirmed=software reason=no-driver-lib' in caplog.text
     assert all(np.array_equal(a, b) for a, b in zip(pixels(fallback), pixels(software), strict=True))
 
 
