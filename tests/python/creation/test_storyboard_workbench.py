@@ -5,6 +5,7 @@ import json
 import shutil
 import struct
 import subprocess
+from unittest.mock import Mock
 from uuid import UUID, uuid4, uuid5
 import wave
 
@@ -854,13 +855,23 @@ def test_http_routes_cli_and_builtin_agent_tools_equivalence(tmp_path, monkeypat
     )
     planning_gw = ToolGateway(agent_tools, planning_ctx)
 
-    ro_draft = asyncio.run(planning_gw.call('c1', 'storyboard_draft', {'assetId': draft_body['sourceAssetId']}))
+    provider = Mock(side_effect=AssertionError('Unexpected model call'))
+    monkeypatch.setattr(agent_tools.storyboard, '_llm_complete', provider)
+    asset = {'assetId': draft_body['sourceAssetId']}
+    for stage in ('planning', 'resuming', 'waiting_confirmation'):
+        planning_ctx.task_stage = stage
+        for mode in ({}, {'parseMode': 'auto'}, {'parseMode': 'llm'}):
+            blocked = asyncio.run(planning_gw.call(str(uuid4()), 'storyboard_draft', asset | mode))
+            assert blocked.value.get('code') == 'plan_confirmation_required'
+    ro_draft = asyncio.run(planning_gw.call('c1', 'storyboard_draft', asset | {'parseMode': 'rule'}))
     assert ro_draft.error is None
     assert ro_draft.value['sourceAssetId'] == draft_body['sourceAssetId']
-    ro_prev = asyncio.run(
-        planning_gw.call('c2', 'storyboard_preview', {'storyboard': ro_draft.value['storyboard'], 'mode': 'workbench_workflow'})
-    )
-    assert ro_prev.error is None and ro_prev.value['version']
+    provider.assert_not_called()
+    preview = {'storyboard': ro_draft.value['storyboard'], 'mode': 'workbench_workflow'}
+    for save in (False, True):
+        ro_prev = asyncio.run(planning_gw.call(f'cli:{uuid4()}', 'storyboard_preview', preview | {'includeDraft': save}))
+        assert ro_prev.error is None and ro_prev.value['version']
+        assert ('draft' in ro_prev.value) == save
 
     gated_draft = asyncio.run(planning_gw.call('c3', 'storyboard_draft', {'text': '第一场 走廊\n陈默：快走！'}))
     assert gated_draft.value['code'] == 'plan_confirmation_required'
@@ -3980,7 +3991,7 @@ def test_placement_preserves_previous_workflows_and_auto_binds_default_models_fo
         assert current_asset(snap_4_done, a_item) is not None
 
 
-def test_direct_to_film_auto_timing_full_wave_pipeline_pause_resume_and_local_ffmpeg_render_cut(tmp_path):
+def test_direct_to_film_auto_timing_full_wave_pipeline_pause_resume_and_local_ffmpeg_render_cut(tmp_path, monkeypatch):
     from fastapi import APIRouter, FastAPI
     from fastapi.testclient import TestClient
     from opendirector.application.creation.creation_canvas import visible_item_ids
@@ -4204,10 +4215,11 @@ def test_direct_to_film_auto_timing_full_wave_pipeline_pause_resume_and_local_ff
     asyncio.run(_run_full_waves_and_verify_reuse())
 
     if shutil.which('ffmpeg') and shutil.which('ffprobe'):
+        operation_id = uuid4()
         render_resp = client.post(
             f'/api/creation/projects/{pid}/storyboard/render-cut',
             headers={'X-OpenDirector-Session': owner_session},
-            json={'workflowId': wf_id},
+            json={'workflowId': wf_id, 'operationId': str(operation_id)},
         )
         assert render_resp.status_code == 200, render_resp.text
         render_body = render_resp.json()
@@ -4233,13 +4245,27 @@ def test_direct_to_film_auto_timing_full_wave_pipeline_pause_resume_and_local_ff
         recut_resp = client.post(
             f'/api/creation/projects/{pid}/storyboard/render-cut',
             headers={'X-OpenDirector-Session': owner_session},
-            json={'workflowId': wf_id},
+            json={'workflowId': wf_id, 'operationId': str(uuid4())},
         )
         assert recut_resp.status_code == 200, recut_resp.text
         recut_body = recut_resp.json()
         assert recut_body['finalCutItemId'] == render_body['finalCutItemId']
         assert recut_body['readbackVerification']['passed'] is True
         assert len(provider.calls) == calls_before_recut
+        assert recut_body['finalCutAssetId'] != render_body['finalCutAssetId']
+
+        from opendirector.application.creation import drama_timeline_projection as projection
+
+        before_retry = store.snapshot(pid)
+        reopened = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path / 'direct_to_film_repo')))
+        retry = dict(workflow_id=wf_id, operation_id=operation_id, session=owner_session)
+        monkeypatch.setattr(projection, 'sync_drama_timeline', lambda *a, **kw: pytest.fail('duplicate sync'))
+        monkeypatch.setattr(projection, '_ffmpeg_run', lambda *a, **kw: pytest.fail('duplicate render'))
+        assert reopened.render_drama_final_cut(pid, **retry) == render_body
+        with pytest.raises(ProjectError) as conflict:
+            reopened.render_drama_final_cut(pid, **retry, title='New cut')
+        assert (conflict.value.status, conflict.value.code) == (409, 'command_conflict')
+        assert store.snapshot(pid) == before_retry
 
 
 def test_clean_room_prompt_compiler_zero_meta_words_and_muse_video_wins_over_self_hosted_pika(tmp_path):

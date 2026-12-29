@@ -15,4 +15,6 @@ Use the active project's creation API under `/api/creation/projects/{project_id}
 2. POST that object under `storyboard` to `/preview`. Choose `text_only` for text cards, `workbench_workflow` for generation drafts, or `progressive_workflow` to place anchors first. Inspect the checklist and the proposed operations.
 3. After confirmation, POST the same plan and mode to `/place` with the preview's `version` as `confirmedVersion`. Preview again after changing the plan or project. Check the placement receipt before requesting any generation.
 
+Before plan confirmation the assistant can only break down registered assets with explicit `parseMode: rule` (`--parse-mode rule` in Agent Shell). Pasted text and model-assisted breakdown require confirmation.
+
 The assistant tools `storyboard_draft`, `storyboard_preview` and `storyboard_place` support all three preview and placement modes. A confirmed workbench or progressive placement saves the plan and returns a readback check. Reuse the same operation ID with the same input to recover the original receipt. The CLI exposes the corresponding `canvas storyboard-draft`, `canvas storyboard-preview` and `canvas storyboard-place` commands. Save the complete CLI preview with `--save` before placing it.

@@ -417,7 +417,7 @@ def tools() -> list[dict]:
                 'text': {'type': 'string', 'maxLength': 1048576, 'description': 'Raw script text when no asset is registered yet.'},
                 'title': {'type': 'string', 'maxLength': 100, 'description': 'Optional drama title override.'},
                 'style': style_schema,
-                'parseMode': {'type': 'string', 'enum': ['auto', 'llm', 'rule'], 'default': 'auto', 'description': 'Breakdown engine mode: auto prefers a configured language model, llm requires LLM breakdown, rule runs deterministic parsing.'},
+                'parseMode': {'type': 'string', 'enum': ['auto', 'llm', 'rule'], 'default': 'auto', 'description': 'Breakdown engine mode: auto prefers a configured language model, llm requires LLM breakdown, rule runs deterministic parsing. Before plan confirmation, use explicit rule mode with registered assets.'},
                 'llmModelConfigId': {'type': 'string', 'format': 'uuid', 'description': 'Optional configured chat/text model UUID for LLM director breakdown.'},
                 'operationId': {'type': 'string', 'format': 'uuid', 'description': 'Optional idempotent operation ID when registering raw text.'},
             },
@@ -432,6 +432,7 @@ def tools() -> list[dict]:
             'type': 'object',
             'properties': {
                 'storyboard': storyboard_schema,
+                'includeDraft': {'type': 'boolean', 'default': False, 'description': 'Return the complete placement draft with a full preview.'},
                 'shot': {'type': 'integer', 'minimum': 1, 'description': 'Optional 1-based shot index across all scenes to inspect.'},
                 'mode': {'type': 'string', 'enum': ['text_only', 'workbench_workflow', 'progressive_workflow'], 'default': 'text_only', 'description': 'text_only previews text cards; workbench_workflow previews character subjects, first-frame image drafts, and video drafts. progressive_workflow stages anchors and first frames.'},
             },
@@ -923,7 +924,7 @@ class AgentTools:
                     mode = arguments.get('mode', 'text_only')
                     if mode not in {'text_only', 'workbench_workflow', 'progressive_workflow'}:
                         raise ValueError('Invalid storyboard mode')
-                    include_draft = bool(arguments.get('includeDraft', False))
+                    include_draft = TypeAdapter(bool).validate_python(arguments.get('includeDraft', False), strict=True)
                 except (KeyError, ValueError, ValidationError) as err:
                     err._invalid_tool_input = True
                     raise

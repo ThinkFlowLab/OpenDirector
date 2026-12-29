@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -1552,6 +1553,48 @@ def render_drama_final_cut(
     locale: str | None = None,
 ) -> dict:
     """Sync the rough-cut Timeline, assemble clips + burned-in subtitles via local $0 FFmpeg, and publish the final cut."""
+    def render() -> dict:
+        return _render_final_cut(
+            service, project_id, timeline_item_id=timeline_item_id, workflow_id=workflow_id,
+            aspect_ratio=aspect_ratio, title=title, storyboard=storyboard, session=session,
+            source=source, cmd_id=operation_id or uuid4(), locale=locale,
+        )
+
+    if operation_id is None:
+        return render()
+
+    receipt_id = uuid5(operation_id, 'drama-final-cut-receipt')
+    fingerprint = 'render:' + sync_request_fingerprint(timeline_item_id, workflow_id, aspect_ratio, title, storyboard)
+    lock = (
+        FileLock(gateway().child(service._state_dir, f'{project_id}.{receipt_id}.render.lock'), timeout=10)
+        if service._state_dir is not None
+        else service._project_sync_mem_lock(uuid5(project_id, 'drama-final-cut'))
+    )
+    with lock:
+        prior = service._lookup_sync_receipt(project_id, receipt_id)
+        if prior is not None:
+            if prior.get('requestFingerprint') != fingerprint:
+                raise ProjectError(contract_text('command_conflict'), 409, code='command_conflict')
+            return deepcopy(prior['response'])
+        response = render()
+        service._remember_sync_receipt(project_id, receipt_id, fingerprint, deepcopy(response))
+        return response
+
+
+def _render_final_cut(
+    service,
+    project_id: UUID,
+    *,
+    timeline_item_id: UUID | None,
+    workflow_id: str | None,
+    aspect_ratio: DramaAspectRatio | None,
+    title: str | None,
+    storyboard: Storyboard | None,
+    session: str | None,
+    source: str,
+    cmd_id: UUID,
+    locale: str | None,
+) -> dict:
     missing = [tool for tool in ('ffmpeg', 'ffprobe') if not shutil.which(tool)]
     if missing:
         raise storyboard_error('storyboard_render_ffmpeg_missing', locale, tools=', '.join(missing))
@@ -1662,7 +1705,6 @@ def render_drama_final_cut(
     except Exception:
         font_file = None
 
-    cmd_id = operation_id or uuid4()
     subtitle_burned_count = 0
 
     try:

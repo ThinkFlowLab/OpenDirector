@@ -221,7 +221,11 @@ def _query_type(name, arguments) -> str | None:
 
 def _read_only(name, arguments) -> bool:
     if name == 'storyboard_draft' and isinstance(arguments, dict):
-        return bool(arguments.get('assetId') or arguments.get('assetIds'))
+        return (
+            arguments.get('parseMode') == 'rule'
+            and 'text' not in arguments
+            and bool(arguments.get('assetId') or arguments.get('assetIds'))
+        )
     return (
         name in {'skill_content', 'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list',
                  'storyboard_preview', 'storyboard_diff'} and isinstance(arguments, dict)
@@ -426,16 +430,11 @@ class ToolGateway:
                 if name == 'linked_media' and isinstance(arguments, dict):
                     task_inspection = arguments.get('action') in {'status', 'operation'}
                 workshop_read = name == 'workshop' and isinstance(arguments, dict) and 'request' not in arguments
-                storyboard_draft_read = (
-                    name == 'storyboard_draft'
-                    and isinstance(arguments, dict)
-                    and bool(arguments.get('assetId') or arguments.get('assetIds'))
-                )
                 if (stage in {'planning', 'resuming', 'waiting_confirmation'}
                         and name not in READ_AND_PLANNING_TOOLS
                         and not task_inspection
                         and not workshop_read
-                        and not storyboard_draft_read):
+                        and not (name == 'storyboard_draft' and _read_only(name, arguments))):
                     raise ProjectError(
                         '当前处于交互式计划阶段，需用户确认当前计划版本后才能修改工程或发起生成。',
                         409,
