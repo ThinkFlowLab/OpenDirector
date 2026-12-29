@@ -16,6 +16,7 @@
       "tests/python/creation/test_creation_generation_service.py",
       "tests/python/creation/test_creation_node_versions.py",
       "tests/python/creation/test_creation_parameters.py",
+      "tests/python/creation/test_storyboard_workbench.py",
       "tests/python/media_tools/test_blockout.py",
       "tests/python/media_tools/test_image_quality_test.py",
       "tests/python/motion/test_motion_document.py",
