@@ -591,7 +591,6 @@ try {
       const owner = await context.newPage();
       const guest = await context.newPage();
       try {
-        // Simulate a lost event stream without releasing the editing session.
         await owner.route("**/subscribe?**", route => route.abort());
         await owner.goto(base + "/projects/" + id);
         await owner.locator('[data-edit-mode="edit"]').first().waitFor();

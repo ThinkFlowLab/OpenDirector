@@ -682,8 +682,6 @@ class LocalProjects:
         if row['to_session'] != session or row['to_page'] != page_id or row['to_partition'] != client_partition:
             raise ProjectError('该交接请求不属于当前窗口。', 409, code='edit_handoff_forbidden')
         now = time.time()
-        # Recheck under the same write transaction as the transfer. A reconnect,
-        # another handoff or a change of editor invalidates the offer.
         if (row['status'] != 'rejected' or row['reason'] != 'disconnected'
                 or now - row['updated_at'] > 120 or not self._offline_owner(db, row, row['updated_at'])
                 or db.execute("SELECT 1 FROM edit_handoffs WHERE project_id=? AND created_at>?",

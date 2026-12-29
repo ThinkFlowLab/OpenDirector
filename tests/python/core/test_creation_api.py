@@ -1541,7 +1541,6 @@ def test_browser_edit_handoff_repeated_post_and_stopped_polling_expire(api, monk
     client, local = api
     path, command, _ = create(client)
     owner, requester = _open_preview_pair(client, path)
-    # Only the requester stops polling. The owner remains connected across retries.
     assert local.attach_stream(owner['X-OpenDirector-Session'], command['projectId'], owner['X-OpenDirector-Page'])
     now = [local_projects.time.time()]
     monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
