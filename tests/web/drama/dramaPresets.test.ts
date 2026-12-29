@@ -142,7 +142,7 @@ test("shot conflict detection and batch one-click extend update only overflowing
             durationMs: 4000,
             text: "Short line",
             sources: [],
-            dialogue: "那你呢？", // 3 chars -> ~858ms <= 4000ms (OK)
+            dialogue: "那你呢？",
           },
           {
             number: "1-2",
@@ -188,6 +188,38 @@ test("shot conflict detection and batch one-click extend update only overflowing
   assert.equal(extended.scenes[0]!.shots[2]!.durationMs, 4500);
   assert.equal(totalStoryboardShots(extended), 3);
   assert.equal(totalStoryboardDurationMs(extended), 16500);
+});
+
+test("trimming and renumbering local shot numbers affect only the requested segment", () => {
+  const ids = ["01", "02", "03"];
+  const board: DramaStoryboard = {
+    title: "Trip", overview: "",
+    scenes: ["A", "B"].map((id) => ({
+      sceneId: id, title: id,
+      shots: ids.map((number) => ({
+        shotKey: id + number, number, segmentId: id, durationMs: 7000, text: id, sources: [],
+      })),
+    })),
+    l3Segments: ["A", "B"].map((id) => ({
+      id, sceneId: id, sceneTitle: id, function: "conflict", event: id,
+      emotionCurve: "", budgetSec: 21, shotIds: ids,
+    })),
+  };
+  for (const action of ["delete", "tighten", "merge"] as const) {
+    const proposal = {
+      id: action, action, shotNumbers: action === "merge" ? ["02", "03"] : ["03"],
+      savedSec: 2, reason: "", narrativeImpact: "",
+    };
+    assert.equal(applyTrimProposalToStoryboard(board, proposal), board);
+    const result = applyTrimProposalToStoryboard(board, { ...proposal, segmentId: "A" });
+    assert.deepEqual(result.scenes[1], board.scenes[1]);
+    assert.deepEqual(result.l3Segments?.[1]?.shotIds, ids);
+    assert.deepEqual(result.l3Segments?.[0]?.shotIds, action === "tighten" ? ids : ["01", "02"]);
+    assert.equal(result.scenes[0]?.shots.at(-1)?.durationMs, { delete: 7000, tighten: 5000, merge: 12000 }[action]);
+  }
+  const renamed = renumberDramaShot(board, 0, 2, "04");
+  assert.deepEqual(renamed.l3Segments?.map((seg) => seg.shotIds), [["01", "02", "04"], ids]);
+  assert.deepEqual(renamed.scenes[1], board.scenes[1]);
 });
 
 test("applyTrimProposalToStoryboard executes explicit merge, tighten, and delete proposals without dropping spoken dialogue", () => {

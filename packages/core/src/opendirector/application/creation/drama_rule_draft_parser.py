@@ -30,7 +30,7 @@ from opendirector.domain.creation.drama_script import (
     with_derived_timecodes,
 )
 from opendirector.domain.creation.drama_table_parser import (
-    _parse_delimited_table_rows,
+    parse_delimited_table_with_locators,
     parse_ten_column_director_table,
 )
 
@@ -226,21 +226,15 @@ def try_build_ten_column_storyboard(
 ) -> Storyboard | None:
     """Losslessly map a 10-column commercial director storyboard table without destructive LLM re-cutting."""
     for aid, _, content in documents:
-        candidate_tables: list[tuple[str, list[list[str]]]] = []
-        if isinstance(content, str):
-            parsed_rows = _parse_delimited_table_rows(content)
-            if parsed_rows:
-                candidate_tables.append(('R', parsed_rows))
-        else:
-            for sheet_label, loc_rows in extract_table_rows(content):
-                prefix = f'{sheet_label}!R' if sheet_label else 'R'
-                candidate_tables.append((prefix, [cells for _, cells in loc_rows]))
-
-        for loc_prefix, raw_rows in candidate_tables:
+        candidate_tables = (
+            [parse_delimited_table_with_locators(content)] if isinstance(content, str)
+            else [rows for _, rows in extract_table_rows(content)]
+        )
+        for rows in candidate_tables:
             parsed = parse_ten_column_director_table(
-                raw_rows,
+                [cells for _, cells in rows],
                 source_asset_id=aid,
-                locator_prefix=loc_prefix,
+                row_locators=[locator for locator, _ in rows],
                 explicit_title=explicit_title,
             )
             if parsed is None:

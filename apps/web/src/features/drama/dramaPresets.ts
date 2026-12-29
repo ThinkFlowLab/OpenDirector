@@ -364,6 +364,31 @@ export function editDramaShots(
   return next;
 }
 
+export function indexDramaShots(board: DramaStoryboard) {
+  const owner = new Map<DramaShot, string>();
+  const shots = new Map<string, DramaShot | null>();
+  const label = (number: string, segmentId?: string | null) =>
+    JSON.stringify([segmentId || null, number]);
+  const add = (key: string, shot: DramaShot) =>
+    shots.set(key, shots.has(key) ? null : shot);
+  for (const [i, scene] of board.scenes.entries()) {
+    const sceneId = scene.sceneId || `${board.episodeId || "1"}-${i + 1}`;
+    const segments = board.l3Segments?.filter((seg) => seg.sceneId === sceneId);
+    for (const shot of scene.shots) {
+      const candidates = !shot.segmentId && segments?.filter((s) => s.shotIds?.includes(shot.number));
+      const id = shot.segmentId || (candidates && candidates.length === 1 ? candidates[0]?.id : null);
+      if (id) {
+        owner.set(shot, id);
+        add(label(shot.number, id), shot);
+      }
+      add(label(shot.number), shot);
+      if (shot.shotKey) add(`key:${shot.shotKey}`, shot);
+    }
+  }
+  const find = (number: string, segmentId?: string | null) => shots.get(label(number, segmentId));
+  return { find, owner, byKey: (key: string) => shots.get(`key:${key}`) };
+}
+
 export function renumberDramaShot(
   board: DramaStoryboard,
   sceneIndex: number,
@@ -373,14 +398,13 @@ export function renumberDramaShot(
   const shot = board.scenes[sceneIndex]!.shots[shotIndex]!;
   const old = shot.number;
   if (board.idsFrozen || old === number || !number) return board;
+  const { find, owner } = indexDramaShots(board);
+  const segmentId = owner.get(shot);
+  if (find(old, segmentId) !== shot || find(number, segmentId) !== undefined) return board;
   const rename = (id: string) => (id === old ? number : id);
+  const updateSelectors = find(old) === shot && /^\d+-\d+-\d+[a-z0-9]*$/i.test(old);
   const selector = (value: string) =>
-    /^\d+-\d+-\d+[a-z0-9]*$/i.test(old)
-      ? value
-          .split("..")
-          .map((id) => (id === `${old}+` ? `${number}+` : rename(id)))
-          .join("..")
-      : value;
+    value.split("..").map((id) => (id === `${old}+` ? `${number}+` : rename(id))).join("..");
   const states = (map?: Record<string, string>, effective = false) =>
     map &&
     Object.fromEntries(
@@ -393,28 +417,28 @@ export function renumberDramaShot(
     r.stateKey ? { ...r, stateKey: selector(r.stateKey) } : r;
   return {
     ...board,
-    assets: board.assets?.map((asset) => ({
+    assets: !updateSelectors ? board.assets : board.assets?.map((asset) => ({
       ...asset,
       stateOutfits: states(asset.stateOutfits),
       stateVariants: states(asset.stateVariants),
       timeStates: states(asset.timeStates),
       stateEffectiveShots: states(asset.stateEffectiveShots, true),
     })),
-    l3Segments: board.l3Segments?.map((segment) => ({
-      ...segment,
-      shotIds: segment.shotIds?.map(rename),
-    })),
+    l3Segments: board.l3Segments?.map((seg) =>
+      seg.id === segmentId ? { ...seg, shotIds: seg.shotIds?.map(rename) } : seg,
+    ),
     scenes: board.scenes.map((scene) => ({
       ...scene,
-      shots: scene.shots.map((sh) => ({
-        ...sh,
-        number: sh === shot ? number : sh.number,
-        subjectRefs: sh.subjectRefs?.map(ref),
-        propStateRefs: sh.propStateRefs?.map(ref),
-        environmentRef: sh.environmentRef
-          ? ref(sh.environmentRef)
-          : sh.environmentRef,
-      })),
+      shots: scene.shots.map((sh) => {
+        const updated = sh === shot ? { ...sh, number } : sh;
+        if (!updateSelectors) return updated;
+        return {
+          ...updated,
+          subjectRefs: sh.subjectRefs?.map(ref),
+          propStateRefs: sh.propStateRefs?.map(ref),
+          environmentRef: sh.environmentRef ? ref(sh.environmentRef) : sh.environmentRef,
+        };
+      }),
     })),
   };
 }
@@ -852,22 +876,19 @@ export function applyTrimProposalToStoryboard(
   proposal: DramaStoryboardTrimProposal,
   modelMaxMs?: number,
 ): DramaStoryboard {
-  const targets = new Set(
-    (proposal.shotNumbers ?? []).map((n) => n.trim()).filter(Boolean),
-  );
-  if (targets.size === 0) return storyboard;
-
+  const { find, owner } = indexDramaShots(storyboard);
+  const targets = proposal.shotNumbers.map((n) => find(n.trim(), proposal.segmentId));
+  if (!targets.length || targets.some((sh) => !sh) || new Set(targets).size !== targets.length)
+    return storyboard;
   const explicitTargetMs = trimTargetMs(proposal);
-  const removedShotNumbers = new Set<string>();
+  const removed = new Set<DramaShot>();
   const nextScenes = storyboard.scenes.map((scene) => {
     if (proposal.action === "merge") {
-      if (proposal.shotNumbers.length !== 2) return scene;
-      const [firstNum, secondNum] = proposal.shotNumbers;
-      const firstIdx = scene.shots.findIndex((s) => s.number === firstNum);
-      if (firstIdx < 0 || scene.shots[firstIdx + 1]?.number !== secondNum)
+      const [primary, secondary] = targets;
+      if (targets.length !== 2 || !primary || !secondary || owner.get(primary) !== owner.get(secondary))
         return scene;
-      const primary = scene.shots[firstIdx]!;
-      const secondary = scene.shots[firstIdx + 1]!;
+      const firstIdx = scene.shots.indexOf(primary);
+      if (firstIdx < 0 || scene.shots[firstIdx + 1] !== secondary) return scene;
       const proposedMs = trimMergeTargetMs(
         primary,
         secondary,
@@ -914,7 +935,7 @@ export function applyTrimProposalToStoryboard(
             ),
         ),
       ];
-      removedShotNumbers.add(secondary.number);
+      removed.add(secondary);
       const mergedShot = {
         durationMs: proposedMs,
         beatKind: undefined,
@@ -947,9 +968,9 @@ export function applyTrimProposalToStoryboard(
     if (proposal.action === "delete") {
       let shots = scene.shots;
       for (let i = shots.length - 1; i >= 0 && shots.length > 1; i--) {
-        const shot = shots[i]!;
-        if (targets.has(shot.number) && !spokenLine(shot) && !shot.propTransitions?.length) {
-          removedShotNumbers.add(shot.number);
+        const shot = scene.shots[i]!;
+        if (targets.includes(shot) && !spokenLine(shot) && !shot.propTransitions?.length) {
+          removed.add(shot);
           shots = editDramaShots(shots, i, null);
         }
       }
@@ -959,15 +980,15 @@ export function applyTrimProposalToStoryboard(
     const perShotSaveMs = Math.max(
       500,
       Math.round(
-        ((proposal.savedSec || 1.5) * 1000) / Math.max(1, targets.size),
+        ((proposal.savedSec || 1.5) * 1000) / targets.length,
       ),
     );
     const tightenedShots = scene.shots.map((sh, index) => {
-      if (!targets.has(sh.number)) return sh;
+      if (!targets.includes(sh)) return sh;
       const lead = isReactionLeadIn(sh, scene.shots[index + 1], storyboardMaxClipMs(storyboard, modelMaxMs));
       const speechFloor = lead ? MIN_REACTION_MS : computeShotTightenFloorMs(sh);
       const targetMs =
-        targets.size === 1 && explicitTargetMs !== null
+        targets.length === 1 && explicitTargetMs !== null
           ? explicitTargetMs
           : sh.durationMs - perShotSaveMs;
       const maxMs = lead ? MAX_REACTION_MS : sh.durationMs;
@@ -979,13 +1000,13 @@ export function applyTrimProposalToStoryboard(
     return { ...scene, shots: tightenedShots };
   });
 
-  if (proposal.action !== "tighten" && !removedShotNumbers.size)
+  if (proposal.action !== "tighten" && !removed.size)
     return storyboard;
   const nextL3 = storyboard.l3Segments?.map((seg) =>
     seg.shotIds
       ? {
           ...seg,
-          shotIds: seg.shotIds.filter((id) => !removedShotNumbers.has(id)),
+          shotIds: seg.shotIds.filter((id) => !removed.has(find(id, seg.id)!)),
         }
       : seg,
   );

@@ -1,7 +1,7 @@
 """Stage 2b · L5 Three-Chain Non-Mutating Diagnostics, POV Consistency, Trim Proposals & Layer 1 Artifact Readback."""
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter
 from collections.abc import Sequence
 from itertools import groupby
 import math
@@ -45,6 +45,7 @@ from .drama_script import (
     extract_pure_spoken_text,
     infer_camera_movement_kind,
     SINGLE_SHOT_MAX_MS,
+    Shot,
     effective_shot_key,
     is_reaction_lead_in,
     is_silent_reaction,
@@ -458,6 +459,30 @@ def _prose_asset_tokens(shot: Any, known_keys: Sequence[str]) -> list[str]:
     return tokens
 
 
+def _shot_targets(plan: Any):
+    inferred = {}
+    for seg in plan.l3Segments:
+        for number in seg.shotIds:
+            label = (seg.sceneId, number)
+            inferred[label] = seg.id if label not in inferred else None
+    scenes, targets = [], {}
+    index = 0
+    for i, scene in enumerate(plan.scenes, 1):
+        scene_id = scene.sceneId or f'{plan.episodeId}-{i}'
+        shots = []
+        for shot in scene.shots:
+            if not shot.segmentId and (owner := inferred.get((scene_id, shot.number))):
+                shot = shot.model_copy(update={'segmentId': owner})
+            shots.append(shot)
+            index += 1
+            key = effective_shot_key(shot, index)
+            for segment in {None, shot.segmentId}:
+                target = (segment, shot.number)
+                targets[target] = key if target not in targets else None
+        scenes.append(scene.model_copy(update={'shots': tuple(shots)}))
+    return scenes, targets
+
+
 def run_l5_gate_checklist(
     plan: Any,
     *,
@@ -492,16 +517,17 @@ def run_l5_gate_checklist(
     known_keys = tuple(assets_by_key.keys())
     assets_by_norm_name = {a.name.strip().lower(): a for a in assets_by_key.values()}
     all_shots: list[tuple[int, str, Any]] = []
-    shots_by_id: dict[str, Any] = {}
+    scenes, targets = _shot_targets(plan)
+    pin_segments: dict[tuple[str, str], str | None] = {}
     shots_by_segment: dict[str, list[Any]] = {}
 
-    scenes = tuple(getattr(plan, 'scenes', ()) or ())
     for sc_idx, sc in enumerate(scenes, 1):
         sc_id = getattr(sc, 'sceneId', None) or f"{getattr(plan, 'episodeId', '1')}-{sc_idx}"
         for sh in sc.shots:
             all_shots.append((sc_idx, sc_id, sh))
-            shots_by_id[sh.number] = sh
-            seg_id = getattr(sh, 'segmentId', None)
+            seg_id = sh.segmentId
+            pin = (sh.shotKey or sh.number, sh.number)
+            pin_segments[pin] = seg_id if pin not in pin_segments else None
             if seg_id:
                 shots_by_segment.setdefault(seg_id, []).append(sh)
 
@@ -530,7 +556,7 @@ def run_l5_gate_checklist(
                 )
             )
 
-        seg_shots = shots_by_segment.get(seg.id) or [shots_by_id[sid] for sid in seg.shotIds if sid in shots_by_id]
+        seg_shots = shots_by_segment.get(seg.id, [])
         if not seg_shots:
             issues.append(
                 L5GateIssue(
@@ -584,7 +610,7 @@ def run_l5_gate_checklist(
     issues.extend(check_shot_pov_angle_consistency(scenes, assets_by_key, locale=locale))
 
     by_group_for_rhythm: list[tuple[str, list[Any]]] = (
-        [(seg.id, shots_by_segment.get(seg.id) or [shots_by_id[sid] for sid in seg.shotIds if sid in shots_by_id]) for seg in l3_segments]
+        [(seg.id, shots_by_segment.get(seg.id, [])) for seg in l3_segments]
         if l3_segments
         else [(f'scene_{idx}', list(sc.shots)) for idx, sc in enumerate(scenes, 1)]
     )
@@ -782,51 +808,30 @@ def run_l5_gate_checklist(
             suggestion=('Keep the last visible placement or stage the move before the change.'
                         if is_en else '延续上镜落点，或先补足改变持有者或位置的动作。'),
         ))
-    unregistered_by_token: OrderedDict[str, list[str]] = OrderedDict()
-
-    def _check_ref_token(raw_token: str | None, shot_num: str):
-        if not raw_token:
-            return
-        clean = strip_at_prefix(raw_token, known_keys)
-        if not clean:
-            return
-        if clean.startswith('unregistered:'):
-            uname = clean.partition(':')[2].strip()
-            if uname and uname.lower() not in assets_by_norm_name:
-                lst = unregistered_by_token.setdefault(uname, [])
-                if shot_num not in lst:
-                    lst.append(shot_num)
-            return
-        if clean not in assets_by_key and clean.lower() not in assets_by_norm_name:
-            lst = unregistered_by_token.setdefault(clean, [])
-            if shot_num not in lst:
-                lst.append(shot_num)
+    unregistered_by_token: dict[str, list[Shot]] = {}
 
     for _, _, sh in all_shots:
-        for sref in getattr(sh, 'subjectRefs', ()) or ():
-            _check_ref_token(sref.assetKey, sh.number)
-        for cref in getattr(sh, 'counterpartRefs', ()) or ():
-            _check_ref_token(cref, sh.number)
-        env = getattr(sh, 'environmentRef', None)
-        if env is not None:
-            _check_ref_token(env.assetKey, sh.number)
-        for pref in getattr(sh, 'propStateRefs', ()) or ():
-            _check_ref_token(pref.assetKey, sh.number)
-        dspec = getattr(sh, 'dialogueSpec', None)
-        if dspec is not None and dspec.speakerRef:
-            _check_ref_token(dspec.speakerRef, sh.number)
-        for ck in getattr(sh, 'characterKeys', ()) or ():
-            _check_ref_token(ck, sh.number)
-        if getattr(sh, 'sceneKey', None):
-            _check_ref_token(sh.sceneKey, sh.number)
-        for pk in getattr(sh, 'propKeys', ()) or ():
-            _check_ref_token(pk, sh.number)
-        _check_ref_token(sh.dominantSubjectKey, sh.number)
-        for move in sh.propTransitions:
-            _check_ref_token(move.assetKey, sh.number)
-            _check_ref_token(move.holderRef, sh.number)
-        for tok in _prose_asset_tokens(sh, known_keys):
-            _check_ref_token(tok, sh.number)
+        tokens = [
+            *(ref.assetKey for ref in sh.subjectRefs), *sh.counterpartRefs,
+            sh.environmentRef.assetKey if sh.environmentRef else None,
+            *(ref.assetKey for ref in sh.propStateRefs),
+            sh.dialogueSpec.speakerRef if sh.dialogueSpec else None,
+            *sh.characterKeys, sh.sceneKey, *sh.propKeys, sh.dominantSubjectKey,
+            *(key for move in sh.propTransitions for key in (move.assetKey, move.holderRef)),
+            *_prose_asset_tokens(sh, known_keys),
+        ]
+        for token in tokens:
+            if not token:
+                continue
+            clean = strip_at_prefix(token, known_keys)
+            if clean.startswith('unregistered:'):
+                clean = clean.partition(':')[2].strip()
+            elif clean in assets_by_key:
+                continue
+            if clean and clean.lower() not in assets_by_norm_name:
+                affected = unregistered_by_token.setdefault(clean, [])
+                if not affected or affected[-1] is not sh:
+                    affected.append(sh)
 
     _STATIC_CAM_SET = {'', '固定', '静止', '定机', '固定机位', 'fixed', 'static', 'locked', 'none'}
     _TRANSITION_CUE_RE = re.compile(
@@ -985,7 +990,16 @@ def run_l5_gate_checklist(
                             )
                         )
 
-    for uname, affected_shot_ids in unregistered_by_token.items():
+    for uname, affected in unregistered_by_token.items():
+        affected_shot_ids = [sh.number for sh in affected]
+        segments = {sh.segmentId for sh in affected}
+        segment = next(iter(segments)) if len(segments) == 1 else None
+        params = {'name': uname, 'shotIds': affected_shot_ids}
+        if any(not targets[None, n] for n in affected_shot_ids):
+            if all(sh.shotKey for sh in affected):
+                params = {'name': uname, 'shotKeys': [sh.shotKey for sh in affected]}
+            elif any(not targets.get((segment, n)) for n in affected_shot_ids):
+                params = {}
         shots_preview = '、'.join(affected_shot_ids[:8]) + ('…' if len(affected_shot_ids) > 8 else '')
         shots_preview_en = ', '.join(affected_shot_ids[:8]) + ('…' if len(affected_shot_ids) > 8 else '')
         issues.append(
@@ -994,7 +1008,7 @@ def run_l5_gate_checklist(
                 chain='chain2_asset',
                 severity='blocker',
                 code='l2_unregistered_asset_ref',
-                shotId=affected_shot_ids[0],
+                shotId=affected_shot_ids[0], segmentId=segment,
                 assetKey=uname,
                 message=(
                     f"Unregistered recurring character/asset '{uname}' is referenced in {len(affected_shot_ids)} shot(s) ({shots_preview_en}) without an L2 card."
@@ -1006,8 +1020,8 @@ def run_l5_gate_checklist(
                     if is_en
                     else f"请先为「{uname}」补建 L2 资产卡（锁定跨镜外观锚点）后再进入生图/生视频。"
                 ),
-                actionKind='register_l2_character',
-                actionParams={'name': uname, 'shotIds': affected_shot_ids},
+                actionKind='register_l2_character' if params else None,
+                actionParams=params,
             )
         )
 
@@ -1082,6 +1096,7 @@ def run_l5_gate_checklist(
                 severity='warning',
                 code='l2_pinned_revision_stale',
                 shotId=stale_hit.shotId,
+                segmentId=pin_segments.get((stale_hit.shotKey, stale_hit.shotId)),
                 message=(
                     f"Shot {stale_hit.shotId} references updated asset snapshot(s): {ref_desc_en}."
                     if is_en
@@ -1233,7 +1248,7 @@ def run_l5_gate_checklist(
 
     if target_ep_sec > 0:
         for seg in l3_segments:
-            seg_shots = shots_by_segment.get(seg.id) or [shots_by_id[sid] for sid in seg.shotIds if sid in shots_by_id]
+            seg_shots = shots_by_segment.get(seg.id, [])
             if not seg_shots:
                 continue
             actual_sec = sum(s.durationMs for s in seg_shots) / 1000.0
@@ -1972,7 +1987,12 @@ def run_l5_gate_checklist(
         'l2_pinned_revision_stale',
         'l4_clean_room_meta_leak',
     }
-    for it in issues:
+    id_counts = Counter(it.id for it in issues)
+    for index, it in enumerate(issues):
+        if id_counts[it.id] > 1:
+            it = it.model_copy(update={'id': f'{index}-{it.id}'[:160]})
+        if it.actionKind in {'extend_shot_duration', 'refresh_pinned_revisions'} and not targets.get((it.segmentId, it.shotId)):
+            it = it.model_copy(update={'actionKind': None, 'actionParams': {}})
         ap: L5AuditPassId = (
             it.auditPass
             if it.auditPass is not None
@@ -2035,7 +2055,8 @@ def build_episode_trim_proposals(
     is_en = locale == 'en-US'
     l3_by_id = {s.id: s for s in (getattr(plan, 'l3Segments', ()) or ())}
     candidates: list[tuple[int, float, StoryboardTrimProposal]] = []
-    used_shots: set[str] = set()
+    scenes, targets = _shot_targets(plan)
+    used_shots: set[tuple[str | None, str]] = set()
 
     def _spoken_floor_ms(sh_obj: Any) -> int:
         pure = extract_pure_spoken_text(getattr(sh_obj, 'dialogueSpec', None), getattr(sh_obj, 'dialogue', None))
@@ -2045,7 +2066,7 @@ def build_episode_trim_proposals(
         sec = (hz / 3.5) + (en_w / 2.5) + 0.5
         return max(3500, int(math.ceil(sec * 2.0) * 500))
 
-    for sc in (getattr(plan, 'scenes', ()) or ()):
+    for sc in scenes:
         sc_shots = list(getattr(sc, 'shots', ()) or ())
         for idx, sh in enumerate(sc_shots):
             spoken_ms = _spoken_floor_ms(sh)
@@ -2059,14 +2080,14 @@ def build_episode_trim_proposals(
                     nb = sc_shots[idx + 1]
                     merged_ms = max(_spoken_floor_ms(nb), nb.durationMs, min(9000, nb.durationMs + 1000))
                     actual_saved = round((sh.durationMs + nb.durationMs - merged_ms) / 1000.0, 1)
-                    if (merged_ms <= max_clip_ms and actual_saved >= 1.5
+                    if (seg_id == nb.segmentId and merged_ms <= max_clip_ms and actual_saved >= 1.5
                             and not (is_silent_reaction(sh) and is_silent_reaction(nb))):
                         candidates.append(
                             (
                                 1,
                                 -actual_saved,
                                 StoryboardTrimProposal(
-                                    id=f'trim-merge-silent-{sh.number}-{nb.number}',
+                                    id=f'trim-merge-silent-{targets[seg_id, sh.number]}',
                                     action='merge',
                                     shotNumbers=(sh.number, nb.number),
                                     segmentId=seg_id,
@@ -2092,7 +2113,7 @@ def build_episode_trim_proposals(
                             1,
                             -saved_del,
                             StoryboardTrimProposal(
-                                id=f'trim-del-silent-{sh.number}',
+                                id=f'trim-del-silent-{targets[seg_id, sh.number]}',
                                 action='delete',
                                 shotNumbers=(sh.number,),
                                 segmentId=seg_id,
@@ -2111,7 +2132,7 @@ def build_episode_trim_proposals(
                         )
                     )
 
-    for sc in (getattr(plan, 'scenes', ()) or ()):
+    for sc in scenes:
         for sh in (getattr(sc, 'shots', ()) or ()):
             spoken_ms = _spoken_floor_ms(sh)
             safe_target_ms = max(2500 if spoken_ms == 0 else 3500, spoken_ms)
@@ -2122,7 +2143,7 @@ def build_episode_trim_proposals(
                         2,
                         -saved_t,
                         StoryboardTrimProposal(
-                            id=f'trim-tighten-{sh.number}',
+                            id=f'trim-tighten-{targets[sh.segmentId, sh.number]}',
                             action='tighten',
                             shotNumbers=(sh.number,),
                             segmentId=getattr(sh, 'segmentId', None),
@@ -2142,11 +2163,11 @@ def build_episode_trim_proposals(
                     )
                 )
 
-    for sc in (getattr(plan, 'scenes', ()) or ()):
+    for sc in scenes:
         sc_shots = list(getattr(sc, 'shots', ()) or ())
         for idx in range(len(sc_shots) - 1):
             sa, sb = sc_shots[idx], sc_shots[idx + 1]
-            if is_silent_reaction(sa) and is_silent_reaction(sb):
+            if sa.segmentId != sb.segmentId or (is_silent_reaction(sa) and is_silent_reaction(sb)):
                 continue
             fl_a, fl_b = _spoken_floor_ms(sa), _spoken_floor_ms(sb)
             combined_floor = max(4000, fl_a + fl_b)
@@ -2164,10 +2185,10 @@ def build_episode_trim_proposals(
                         3,
                         -saved_m,
                         StoryboardTrimProposal(
-                            id=f'trim-merge-beat-{sa.number}-{sb.number}',
+                            id=f'trim-merge-beat-{targets[sa.segmentId, sa.number]}',
                             action='merge',
                             shotNumbers=(sa.number, sb.number),
-                            segmentId=getattr(sa, 'segmentId', None) or getattr(sb, 'segmentId', None),
+                            segmentId=sa.segmentId,
                             savedSec=saved_m,
                             targetDurationMs=combined_floor,
                             reason=(
@@ -2187,10 +2208,11 @@ def build_episode_trim_proposals(
     candidates.sort(key=lambda item: (item[0], item[1]))
     selected: list[StoryboardTrimProposal] = []
     for _, _, prop in candidates:
-        if any(sn in used_shots for sn in prop.shotNumbers):
+        scope = {(prop.segmentId, n) for n in prop.shotNumbers}
+        if used_shots.intersection(scope) or not all(targets.get(key) for key in scope):
             continue
         selected.append(prop)
-        used_shots.update(prop.shotNumbers)
+        used_shots.update(scope)
         if len(selected) >= 24:
             break
     return tuple(selected)

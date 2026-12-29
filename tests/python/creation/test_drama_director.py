@@ -63,7 +63,7 @@ def test_director_table_requires_a_single_source_without_discarding_other_inputs
         ['Shot', 'Start', 'Duration', 'Framing', 'Movement', 'First frame', 'Action', 'Dialogue', 'SFX', 'Super'],
         ['1-1-01', '0:00', '4', 'Wide', 'Static', 'Empty road', 'A bus arrives', '', 'Wind', ''],
     ]
-    cells = {f'{col}{i}': val for i, row in enumerate(rows, 1) for col, val in zip('ABCDEFGHIJ', row)}
+    cells = {f'{col}{i}': val for i, row in zip((4, 9), rows) for col, val in zip('ABCDEFGHIJ', row)}
     sheet = {'name': 'Shots', 'cells': cells}
     aid = uuid4()
     document = (aid, 'shots.xlsx', {'sheets': [sheet]})
@@ -72,9 +72,21 @@ def test_director_table_requires_a_single_source_without_discarding_other_inputs
     def parse(*documents):
         return try_build_ten_column_storyboard(list(documents), explicit_title=None, style=DramaStyleSpec(), locale=None)
 
-    board = parse((aid, 'shots.xlsx', {'sheets': [sheet, {'name': 'Blank', 'cells': {}}, dict(sheet, hidden=True)]}))
-    source = board.scenes[0].shots[0].sources[0]
-    assert (source.assetId, source.locator) == (aid, 'Shots!R2')
+    sheets = [sheet, {'name': 'Blank', 'cells': {}}, dict(sheet, hidden=True)]
+    records = [
+        {'startLine': 1, 'endLine': 1, 'fields': rows[0]},
+        {'startLine': 3, 'endLine': 4, 'fields': rows[1]},
+    ]
+    for name, content, locator in (
+        ('shots.xlsx', {'sheets': sheets}, 'Shots!R9'),
+        ('shots.docx', {'tables': [{'rows': rows}]}, 'T1R2'),
+        ('shots.csv', {'records': records}, 'L3-L4'),
+        ('shots.txt', '\t'.join(rows[0]) + '\n\n' + '\t'.join(rows[1]), 'L3'),
+    ):
+        board = parse((aid, name, content))
+        source = board.scenes[0].shots[0].sources[0]
+        assert (source.assetId, source.locator) == (aid, locator)
+        assert board.l3Segments[0].sourceLocators == (locator,)
     assert parse(script, (uuid4(), 'intro.txt', 'Scene 1')) is None
     for inputs in (
         (document, script),

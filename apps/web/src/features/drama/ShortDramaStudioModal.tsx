@@ -66,6 +66,7 @@ import {
   DEFAULT_TARGET_EPISODE_DURATION_SEC,
   editDramaShots,
   extendConflictingShots,
+  indexDramaShots,
   inferDramaTitleFromScript,
   omitShotDirectionAsset,
   partitionStoryboardAssets,
@@ -74,6 +75,7 @@ import {
   resolveCleanDramaBatchTitle,
   resolveMaxVideoClipDurationMs,
   storyboardMaxClipMs,
+  stripAtRef,
   tightenAllStoryboardSlack,
   totalStoryboardDurationMs,
   totalStoryboardShots,
@@ -1548,18 +1550,22 @@ export function ShortDramaStudioModal({
     }));
   };
 
+  const shotIndex = useMemo(() => indexDramaShots(storyboard), [storyboard]);
   const handleRegisterUnregisteredL2Asset = (issue: DramaL5GateIssue) => {
     if (readOnly) return;
     const rawName = String(
-      issue.actionParams?.assetName ?? issue.assetKey ?? "",
+      issue.actionParams?.name ?? issue.actionParams?.assetName ?? issue.assetKey ?? "",
     ).trim();
     if (!rawName) return;
-    const shotIdsParam = Array.isArray(issue.actionParams?.shotIds)
-      ? (issue.actionParams.shotIds as unknown[]).map((x) => String(x))
-      : issue.shotId
-        ? [issue.shotId]
-        : [];
-    const targetShotSet = new Set(shotIdsParam);
+    const { shotKeys, shotIds } = issue.actionParams ?? {};
+    const targets = Array.isArray(shotKeys)
+      ? shotKeys.map((key) => shotIndex.byKey(key))
+      : (Array.isArray(shotIds) ? shotIds : [issue.shotId]).map((id) => shotIndex.find(id, issue.segmentId));
+    if (!targets.length || targets.some((shot) => !shot)) return;
+    const matches = (ref?: string | null) => {
+      const key = stripAtRef(ref);
+      return key === rawName || key === `unregistered:${rawName}`;
+    };
 
     let nextIdx = assets.filter((a) => a.kind === "character").length + 1;
     while (
@@ -1593,25 +1599,20 @@ export function ShortDramaStudioModal({
         scenes: prev.scenes.map((sc) => ({
           ...sc,
           shots: sc.shots.map((sh) => {
-            const mentionsUnreg =
-              targetShotSet.has(sh.number) ||
-              sh.dialogueSpec?.speakerRef?.includes(rawName) ||
-              sh.subjectRefs?.some((r) => r.assetKey.includes(rawName)) ||
-              sh.counterpartRefs?.some((r) => r.includes(rawName));
-            if (!mentionsUnreg) return sh;
+            if (!targets.includes(sh)) return sh;
             const nextChars = [
               ...new Set([...(sh.characterKeys ?? []), newKey]),
             ];
             const nextSubjRefs = (sh.subjectRefs ?? []).map((sr) =>
-              sr.assetKey.includes(rawName)
+              matches(sr.assetKey)
                 ? { ...sr, assetKey: `@${newKey}` }
                 : sr,
             );
             const nextCounterRefs = (sh.counterpartRefs ?? []).map((cr) =>
-              cr.includes(rawName) ? `@${newKey}` : cr,
+              matches(cr) ? `@${newKey}` : cr,
             );
             const isSpeaker = Boolean(
-              sh.dialogueSpec?.speakerRef?.includes(rawName) ||
+              matches(sh.dialogueSpec?.speakerRef) ||
                 sh.dialogueSpec?.speakerLabel === rawName,
             );
             const nextDialogueSpec = sh.dialogueSpec
@@ -1662,7 +1663,7 @@ export function ShortDramaStudioModal({
     onNotify?.(
       t("drama.l5.registeredToast", {
         name: rawName,
-        count: Math.max(1, targetShotSet.size),
+        count: targets.length,
       }),
     );
   };
@@ -1743,8 +1744,8 @@ export function ShortDramaStudioModal({
       const budget = episodeBudget(updatedTotalSec, target);
       const remainingProposals = (prev.trimProposals ?? []).filter(
         (p) =>
-          p.id !== proposal.id &&
-          !p.shotNumbers.some((n) => proposal.shotNumbers.includes(n)),
+          !p.shotNumbers.some((n) => proposal.shotNumbers.includes(n) &&
+            shotIndex.find(n, p.segmentId) === shotIndex.find(n, proposal.segmentId)),
       );
       return {
         ...prev,
@@ -1808,7 +1809,8 @@ export function ShortDramaStudioModal({
         : Number.isFinite(rawSec) && rawSec > 0
           ? Math.round(rawSec * 1000)
           : 0;
-    if (recMs <= 0) return;
+    const target = shotIndex.find(issue.shotId, issue.segmentId);
+    if (recMs <= 0 || !target) return;
     setPreviewExpiredBanner(false);
     setLastTightenedSec(null);
     setStoryboard((prev) =>
@@ -1817,7 +1819,7 @@ export function ShortDramaStudioModal({
         scenes: prev.scenes.map((sc) => ({
           ...sc,
           shots: sc.shots.map((sh) =>
-            sh.number === issue.shotId ? { ...sh, durationMs: recMs } : sh,
+            sh === target ? { ...sh, durationMs: recMs } : sh,
           ),
         })),
       }),
@@ -2227,18 +2229,16 @@ export function ShortDramaStudioModal({
 
   const effectiveTrimProposals = useMemo(() => {
     if (!isEpisodeOverBudget) return [];
-    const shotMap = new Map<string, DramaShot>();
     const following = new Map<DramaShot, DramaShot>();
     for (const sc of storyboard.scenes) {
       for (const [index, sh] of sc.shots.entries()) {
-        shotMap.set(sh.number, sh);
         const next = sc.shots[index + 1];
         if (next) following.set(sh, next);
       }
     }
     return (effectiveL5Checklist?.trimProposals ?? []).filter((proposal) => {
       const matched = proposal.shotNumbers
-        .map((n) => shotMap.get(n))
+        .map((n) => shotIndex.find(n, proposal.segmentId))
         .filter((s): s is DramaShot => Boolean(s));
       if (matched.length !== proposal.shotNumbers.length) return false;
       if (proposal.action === "delete") {
@@ -2260,6 +2260,7 @@ export function ShortDramaStudioModal({
     isEpisodeOverBudget,
     maxClipMs,
     storyboard.scenes,
+    shotIndex,
     effectiveL5Checklist?.trimProposals,
   ]);
 

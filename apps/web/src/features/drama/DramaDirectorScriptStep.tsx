@@ -607,7 +607,7 @@ export function DramaDirectorScriptStep({
               <div className="cw-drama-l5-list">
                 {filteredL5Items.map((issue) => {
                   const unregName =
-                    issue.code === "l2_unregistered_asset_ref"
+                    issue.actionKind === "register_l2_character"
                       ? String(
                           issue.actionParams?.name ??
                             issue.actionParams?.assetName ??
@@ -615,11 +615,8 @@ export function DramaDirectorScriptStep({
                             "",
                         ).trim()
                       : "";
-                  const unregShotCount = Array.isArray(
-                    issue.actionParams?.shotIds,
-                  )
-                    ? issue.actionParams.shotIds.length
-                    : 1;
+                  const affected = issue.actionParams?.shotKeys ?? issue.actionParams?.shotIds;
+                  const unregShotCount = Array.isArray(affected) ? affected.length : 1;
                   const rawRecMs =
                     typeof issue.actionParams?.recommendedDurationMs ===
                     "number"

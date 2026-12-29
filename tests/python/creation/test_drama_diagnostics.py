@@ -8,6 +8,7 @@ from opendirector.domain.creation.drama_l1_l5 import (
     L3Segment,
     ShotDialogueSpec,
     VideoCapabilityProfile,
+    build_episode_trim_proposals,
     build_l1_constitution,
     clean_visual_entity_name,
     compile_clip_prompts,
@@ -66,6 +67,58 @@ def test_packing_preserves_all_shots_across_scene_boundaries():
     )
     assert 6 <= len(packed_30) <= 12
     assert sum(len(cp.shots) for cp in packed_30) == 30
+
+
+@pytest.mark.parametrize('segments,expected', [(('a', 'b'), {'a', 'b'}), (('a', 'a'), set()), ((None, None), set())])
+def test_repeated_labels_only_offer_unambiguous_trim_and_single_shot_actions(segments, expected):
+    plan = one_scene(
+        'Timing', 'Room', overview='Two beats', assets=(make_asset('char_01', 'character', 'Lin', revision=2),),
+        shots=tuple(
+            make_shot(number, duration, 'Beat', uuid4(), '1', segmentId=segment, shotKey=f's{i}_{number}',
+                      dialogue=line, pinnedAssetRevisions={'char_01': 1})
+            for i, segment in enumerate(segments)
+            for number, duration, line in [('01', 8000, None), ('02', 1000, 'We will cross the river before dawn.')]
+        ),
+    )
+    proposals = build_episode_trim_proposals(plan, target_sec=15, actual_sec=18)
+    assert len({p.id for p in proposals}) == len(proposals) == len(expected)
+    assert {p.segmentId for p in proposals} == expected
+    issues = run_l5_gate_checklist(plan).items
+    for code in ('l4_dialogue_speech_rate_overflow', 'l2_pinned_revision_stale'):
+        hits = [it for it in issues if it.code == code and it.shotId == '02']
+        assert len({it.id for it in hits}) == 2
+        assert {it.segmentId for it in hits if it.actionKind} == expected
+
+
+def test_trim_does_not_merge_across_inferred_segments():
+    plan = one_scene(
+        'Cut', 'Room', overview='Two turns',
+        shots=tuple(make_shot(n, 3500, 'Beat', uuid4(), '1') for n in ('01', '02', '03')),
+        l3Segments=tuple(L3Segment(id=n, sceneId='1-1', sceneTitle='Room', event=n, shotIds=(n,))
+                         for n in ('01', '02', '03')),
+    )
+    proposals = build_episode_trim_proposals(plan, target_sec=15, actual_sec=20)
+    assert [(p.segmentId, p.action) for p in proposals] == [('03', 'delete')]
+    assert all(sh.segmentId is None for sh in plan.scenes[0].shots)
+
+
+def test_registration_uses_only_referenced_shots_with_repeated_numbers():
+    def shot(key, segment, *refs):
+        return make_shot('01', 4000, 'Beat', uuid4(), '1', shotKey=key, segmentId=segment, counterpartRefs=refs)
+
+    def registration(*shots):
+        plan = one_scene('Cast', 'Room', shots=shots, overview='Cast')
+        issue, = [it for it in run_l5_gate_checklist(plan).items if it.code == 'l2_unregistered_asset_ref']
+        return issue
+
+    guest = '@unregistered:Guest'
+    other = shot('other', 'b')
+    keyed = registration(shot('left', 'a', guest), other, shot('right', 'c', guest))
+    assert keyed.actionParams == {'name': 'Guest', 'shotKeys': ['left', 'right']}
+    scoped = registration(shot(None, 'a', guest), other)
+    assert scoped.segmentId == 'a' and scoped.actionParams['shotIds'] == ['01']
+    ambiguous = registration(shot(None, None, guest), other)
+    assert ambiguous.severity == 'blocker' and not ambiguous.actionKind and not ambiguous.actionParams
 
 
 def test_episode_over_budget_reports_excess_and_trim_options():

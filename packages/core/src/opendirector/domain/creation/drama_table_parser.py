@@ -54,29 +54,41 @@ _TEN_COL_HEADER_MAP: dict[str, tuple[str, ...]] = {
 
 
 def _parse_delimited_table_rows(raw_text: str) -> list[list[str]]:
+    return [cells for _, cells in parse_delimited_table_with_locators(raw_text)]
+
+
+def parse_delimited_table_with_locators(raw_text: str) -> list[tuple[str, list[str]]]:
     """Parse TSV, CSV, or Markdown pipe table text (preserving multiline RFC-4180 quoted cells)."""
     cleaned = (raw_text or '').lstrip('\ufeff')
     if not cleaned.strip():
         return []
 
-    non_empty_lines = [ln for ln in cleaned.splitlines() if ln.strip()]
+    non_empty_lines = [(i, ln) for i, ln in enumerate(cleaned.splitlines(), 1) if ln.strip()]
     if len(non_empty_lines) >= 3 and sum(
-        1 for ln in non_empty_lines[:5] if ln.strip().startswith('|') and ln.count('|') >= 6
+        1 for _, ln in non_empty_lines[:5] if ln.strip().startswith('|') and ln.count('|') >= 6
     ) >= 2:
-        md_rows: list[list[str]] = []
-        for ln in non_empty_lines:
+        md_rows = []
+        for line_num, ln in non_empty_lines:
             s = ln.strip()
             if not s.startswith('|'):
                 continue
             cells = [c.strip() for c in s.strip('|').split('|')]
             if all(not c or set(c) <= {'-', ':', ' '} for c in cells):
                 continue
-            md_rows.append(cells)
+            md_rows.append((f'L{line_num}', cells))
         return md_rows
 
     delimiter = '\t' if cleaned.count('\t') >= 8 else ','
-    reader = csv.reader(StringIO(cleaned), delimiter=delimiter, quotechar='"')
-    return [[cell.strip() for cell in row] for row in reader if any(cell.strip() for cell in row)]
+    reader = csv.reader(StringIO(cleaned, newline=''), delimiter=delimiter, quotechar='"')
+    rows = []
+    start = 1
+    for row in reader:
+        end = reader.line_num
+        if any(cell.strip() for cell in row):
+            locator = f'L{start}' if start == end else f'L{start}-L{end}'
+            rows.append((locator, [cell.strip() for cell in row]))
+        start = end + 1
+    return rows
 
 
 def match_ten_column_headers(cells: list[str]) -> dict[str, int]:
@@ -171,6 +183,7 @@ def parse_ten_column_director_table(
     *,
     source_asset_id: UUID,
     locator_prefix: str = 'R',
+    row_locators: list[str] | None = None,
     explicit_title: str | None = None,
     existing_assets: tuple[Any, ...] = (),
 ) -> dict[str, Any] | None:
@@ -231,7 +244,7 @@ def parse_ten_column_director_table(
 
         raw_shot_records.append(
             {
-                'locator': f'{locator_prefix}{offset}',
+                'locator': row_locators[offset - 1] if row_locators is not None else f'{locator_prefix}{offset}',
                 'sceneId': current_scene_id,
                 'number': shot_num,
                 'durationMs': dur_ms,
