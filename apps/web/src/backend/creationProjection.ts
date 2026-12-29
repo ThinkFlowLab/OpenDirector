@@ -142,6 +142,8 @@ function importKey(kind: Asset["kind"], content: string, identity = "", previous
 export class CreationProjection {
   baseline!: CanvasDocument;
   basis!: ProjectSnapshot;
+  private activeDocument?: CanvasDocument;
+  private supersededDocuments = new WeakSet<CanvasDocument>();
   private hydrated?: { snapshot: ProjectSnapshot; document: CanvasDocument };
   private imported = new Map<string, Promise<AssetRef> | StagedUpload>();
   private importHandles = new Map<string, string>();
@@ -2614,8 +2616,22 @@ export class CreationProjection {
     );
   }
 
+  markActiveDocument(document: CanvasDocument) {
+    this.activeDocument = document;
+    this.supersededDocuments.delete(document);
+  }
+
+  supersedeDocument(document: CanvasDocument) {
+    this.supersededDocuments.add(document);
+  }
+
   viewError = "";
   async save(document: CanvasDocument, options: { saveView?: boolean } = {}) {
+    if (
+      this.supersededDocuments.has(document) &&
+      document !== this.activeDocument
+    )
+      return false;
     // Run inside the caller's save queue, after any pending acknowledgement.
     // A no-op must not advance the editing basis to unseen server changes.
     const unchanged =
