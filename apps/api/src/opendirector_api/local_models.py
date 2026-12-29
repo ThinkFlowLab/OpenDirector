@@ -244,17 +244,20 @@ def local_model_routes(service: LocalModels, engines: LocalEngines, *images: Com
 
     @router.get('')
     async def status(library: bool = False) -> dict[str, object]:
-        while True:
-            revision = engines.revision
-            catalog_revision = engines.catalog_revision
-            detail = await engines.snapshot() if library else {}
+        for _ in range(4):
+            if library:
+                detail, revision, catalog_revision = await engines.capture()
+            else:
+                detail = {}
+                revision = engines.revision
+                catalog_revision = engines.catalog_revision
             base = service.status()
-            if (engines.revision, engines.catalog_revision) != (revision, catalog_revision):
-                continue
-            status = {**base, 'revision': revision, 'catalogRevision': catalog_revision}
-            if detail:
-                status.update(detail)
-            return status
+            if (engines.revision, engines.catalog_revision) == (revision, catalog_revision):
+                break
+        status = {**base, 'revision': revision, 'catalogRevision': catalog_revision}
+        if detail:
+            status.update(detail)
+        return status
 
     @router.post('', status_code=202)
     async def deploy(value: DeploymentInput):

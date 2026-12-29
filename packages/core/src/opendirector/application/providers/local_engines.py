@@ -185,21 +185,42 @@ class LocalEngines:
                 await result
         return self._framework_status(framework_id) or status
 
-    async def snapshot(self) -> dict[str, object]:
+    async def capture(self) -> tuple[dict[str, object], int, int]:
         recipes = []
         deployments = []
         directories = {}
+        revision = 0
+        catalog_revision = 0
         for engine in self.engines:
-            for recipe in engine.recipes():
-                recipes.append(recipe)
-                if not recipe.platform_supported:
-                    continue
-                directories[getattr(engine, 'directory_key', recipe.engine)] = engine.directories()
-                record = await engine.deployment(recipe.id)
-                if record:
-                    deployments.append(record)
-        return {'library': model_library(recipes), 'deployments': deployments, 'directories': directories,
-                'frameworks': self.frameworks()}
+            engine_recipes = engine.recipes()
+            recipes.extend(engine_recipes)
+            supported = [recipe for recipe in engine_recipes if recipe.platform_supported]
+            if not supported:
+                revision += getattr(engine, 'revision', 0)
+                catalog_revision += engine.catalog_revision
+                continue
+            directories[getattr(engine, 'directory_key', supported[0].engine)] = engine.directories()
+            capture = getattr(engine, 'capture', None)
+            if capture is not None:
+                records, engine_revision, engine_catalog_revision = await capture(supported)
+            else:
+                records = []
+                for recipe in supported:
+                    record = await engine.deployment(recipe.id)
+                    if record:
+                        records.append(record)
+                engine_revision = getattr(engine, 'revision', 0)
+                engine_catalog_revision = engine.catalog_revision
+            deployments.extend(records)
+            revision += engine_revision
+            catalog_revision += engine_catalog_revision
+        detail = {'library': model_library(recipes), 'deployments': deployments, 'directories': directories,
+                  'frameworks': self.frameworks()}
+        return detail, revision, catalog_revision
+
+    async def snapshot(self) -> dict[str, object]:
+        detail, _, _ = await self.capture()
+        return detail
 
     @staticmethod
     def public_record(record: dict[str, object]) -> dict[str, object]:
@@ -287,6 +308,12 @@ class OmniEngine:
     @property
     def catalog_revision(self) -> int:
         return self.service.catalog_revision
+
+    async def capture(self, recipes: list[Recipe]) -> tuple[list[dict[str, object]], int, int]:
+        records = self.service.deployments()
+        by_recipe = {record['recipeId']: record for record in records}
+        deployments = [by_recipe[recipe.id] for recipe in recipes if recipe.id in by_recipe]
+        return deployments, self.service.revision, self.service.catalog_revision
 
     def recipe_for_config(self, config: dict[str, object]) -> str | None:
         record = self.service.for_config(config['id'])
@@ -490,6 +517,14 @@ class ComfyEngine:
         record['attempt'] = self._attempt
         record['statusRevision'] = self._status_revision
         return record
+
+    async def capture(self, recipes: list[Recipe]) -> tuple[list[dict[str, object]], int, int]:
+        deployments = []
+        for recipe in recipes:
+            record = await self.deployment(recipe.id)
+            if record:
+                deployments.append(record)
+        return deployments, self._status_revision, self.catalog_revision
 
     async def _deployment(self, recipe_id: str) -> dict[str, object] | None:
         if self._transition is not None and not self.installing:

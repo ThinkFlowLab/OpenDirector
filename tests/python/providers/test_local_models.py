@@ -840,6 +840,78 @@ def test_library_snapshot_retries_concurrent_replacement_with_consistent_revisio
         assert settled_deployments == {replacement['id']}
 
 
+def test_library_snapshot_is_bounded_while_progress_keeps_advancing(tmp_path):
+    with application(tmp_path) as (client, _, _):
+        registry = client.app.state.local_engines
+        _, recipe = registry.resolve('moss-image-base')
+
+        class ProgressEngine:
+            def __init__(self):
+                self.recipe = replace(recipe, id='progress-recipe', engine='fixture', backend='cpu',
+                                      acceleration=None, actions=())
+                self._revision = 0
+                self._catalog_revision = 0
+                self.active = True
+                self.calls = 0
+
+            @property
+            def revision(self):
+                value = self._revision
+                if self.active:
+                    self._revision += 1
+                return value
+
+            @property
+            def catalog_revision(self):
+                value = self._catalog_revision
+                if self.active:
+                    self._catalog_revision += 1
+                return value
+
+            def recipes(self):
+                return [self.recipe]
+
+            def recipe_for_config(self, config):
+                return None
+
+            def directories(self):
+                return {'runtime': '/private/progress', 'weights': '/private/progress'}
+
+            async def deployment(self, recipe_id):
+                self.calls += 1
+                if self.active:
+                    self._revision += 1
+                return {'id': 'progress-install', 'recipeId': recipe_id, 'installed': False,
+                        'state': 'downloading', 'attempt': 1, 'statusRevision': self._revision,
+                        'progress': {'phase': 'downloading_weights', 'completedBytes': self._revision,
+                                     'totalBytes': 100}}
+
+        engine = ProgressEngine()
+        registry.engines += (engine,)
+        result = {}
+
+        def fetch():
+            try:
+                result['response'] = client.get('/api/local-models?library=true')
+            except BaseException as error:
+                result['error'] = error
+
+        thread = threading.Thread(target=fetch, daemon=True)
+        thread.start()
+        thread.join(timeout=2)
+        if thread.is_alive():
+            engine.active = False
+            thread.join(timeout=2)
+            pytest.fail('library snapshot did not return while progress kept advancing')
+        assert 'error' not in result, result.get('error')
+        response = result['response']
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        record = next(item for item in payload['deployments'] if item['recipeId'] == 'progress-recipe')
+        assert record['statusRevision'] == payload['revision']
+        assert 1 < engine.calls <= 4
+
+
 def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
     backend = FakeBackend(tmp_path)
     backend.hold_download.clear()
