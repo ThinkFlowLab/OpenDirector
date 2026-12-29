@@ -614,7 +614,17 @@ try {
         await owner.unroute("**/subscribe?**");
         await owner.reload();
         await owner.locator('[data-edit-mode="preview"]').first().waitFor({ timeout: 10000 });
-        console.log("PASS " + locale + " offline handoff recovery");
+        await guest.reload();
+        await guest.getByTestId("canvas-workspace").and(guest.locator('[data-edit-mode="edit"]')).waitFor({ timeout: 10000 });
+        const itemId = await addTextNode(guest, id);
+        const title = "Recovered edit after reload";
+        await renameNode(guest, "Handoff node", title);
+        const node = async () => (await read("/api/creation/projects/" + id)).canvasItems.find(item => item.id === itemId);
+        await until(node, item => item?.title === title, "requester edit after reload");
+        await owner.locator(".cw-node-title").filter({ hasText: title }).waitFor();
+        assert.equal(await owner.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview");
+        assert.equal(await guest.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
+        console.log("PASS " + locale + " offline handoff recovery and requester reload edit");
       } finally {
         await owner.close();
         await guest.close();
