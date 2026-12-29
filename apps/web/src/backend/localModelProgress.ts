@@ -72,7 +72,10 @@ export function mergeLocalDeployment(
   );
   if (!existing)
     return { ...snapshot, deployments: [...snapshot.deployments, deployment] };
-  if (compareLocalDeployments(deployment, existing) === "stale")
+  if (
+    existing.id === deployment.id &&
+    compareLocalDeployments(deployment, existing) === "stale"
+  )
     return snapshot;
   return {
     ...snapshot,
@@ -127,7 +130,8 @@ function deploymentContent(deployment: LocalDeployment) {
 export function compareLocalDeployments(
   candidate: LocalDeployment,
   existing: LocalDeployment,
-): "newer" | "same" | "stale" {
+): "newer" | "same" | "stale" | "different" {
+  if (candidate.id !== existing.id) return "different";
   const [candidateAttempt, candidateRevision] = deploymentOrder(candidate);
   const [existingAttempt, existingRevision] = deploymentOrder(existing);
   if (candidateAttempt !== existingAttempt)
@@ -139,11 +143,207 @@ export function compareLocalDeployments(
     : "stale";
 }
 
+export function snapshotAdvances(
+  previous: LocalModelsSnapshot | null,
+  next: LocalModelsSnapshot,
+): boolean {
+  if (!previous) return true;
+  return (
+    next.revision > previous.revision ||
+    next.catalogRevision > previous.catalogRevision
+  );
+}
+
+export interface RetiredLocalDeployment {
+  deployment: LocalDeployment;
+  supersededBy?: string;
+}
+
+export type LocalRetiredDeployments = Record<string, RetiredLocalDeployment>;
+
+function retireLocalDeployment(
+  retired: LocalRetiredDeployments,
+  deployment: LocalDeployment | undefined,
+  supersededBy?: string,
+) {
+  if (!deployment) return;
+  const previous = retired[deployment.id];
+  const keep =
+    previous &&
+    compareLocalDeployments(deployment, previous.deployment) !== "newer"
+      ? previous.deployment
+      : deployment;
+  const replacement = supersededBy ?? previous?.supersededBy;
+  retired[deployment.id] = replacement
+    ? { deployment: keep, supersededBy: replacement }
+    : { deployment: keep };
+}
+
+export function applyLocalSnapshot(
+  previous: LocalModelsSnapshot | null,
+  next: LocalModelsSnapshot,
+  receipts: Record<string, LocalDeployment>,
+  retired: LocalRetiredDeployments,
+): {
+  snapshot: LocalModelsSnapshot;
+  receipts: Record<string, LocalDeployment>;
+  retired: LocalRetiredDeployments;
+} {
+  const authoritative = snapshotAdvances(previous, next);
+  const nextRetired: LocalRetiredDeployments = { ...retired };
+  const nextReceipts: Record<string, LocalDeployment> = {};
+  const finalByRecipe = new Map<string, LocalDeployment>();
+  const nextByRecipe = new Map(
+    next.deployments.map((item) => [item.recipeId, item] as const),
+  );
+  const previousByRecipe = new Map(
+    (previous?.deployments ?? []).map(
+      (item) => [item.recipeId, item] as const,
+    ),
+  );
+  const recipes = new Set([
+    ...nextByRecipe.keys(),
+    ...previousByRecipe.keys(),
+    ...Object.keys(receipts),
+  ]);
+  for (const recipe of recipes) {
+    const rawCandidate = nextByRecipe.get(recipe);
+    const existing = previousByRecipe.get(recipe);
+    const receipt = receipts[recipe];
+    let candidate = rawCandidate;
+    if (candidate) {
+      const entry = nextRetired[candidate.id];
+      if (entry) {
+        if (
+          entry.supersededBy !== undefined ||
+          compareLocalDeployments(candidate, entry.deployment) !== "newer"
+        )
+          candidate = undefined;
+        else delete nextRetired[candidate.id];
+      }
+    }
+    let base: LocalDeployment | undefined;
+    if (rawCandidate) {
+      if (!candidate) base = existing;
+      else if (!existing) base = candidate;
+      else if (candidate.id === existing.id) {
+        base =
+          compareLocalDeployments(candidate, existing) === "stale"
+            ? existing
+            : candidate;
+      } else if (authoritative) {
+        retireLocalDeployment(nextRetired, existing, candidate.id);
+        base = candidate;
+      } else base = existing;
+    } else if (existing && authoritative) {
+      retireLocalDeployment(nextRetired, existing);
+    }
+    let final = base;
+    let keepReceipt = false;
+    if (receipt && !nextRetired[receipt.id]) {
+      if (base) {
+        if (receipt.id === base.id) {
+          if (compareLocalDeployments(receipt, base) === "newer") {
+            final = receipt;
+            keepReceipt = true;
+          } else {
+            final = base;
+            const confirmed =
+              candidate !== undefined &&
+              candidate.id === receipt.id &&
+              compareLocalDeployments(candidate, receipt) !== "stale";
+            keepReceipt = !confirmed;
+          }
+        } else if (authoritative) {
+          retireLocalDeployment(nextRetired, receipt, base.id);
+        } else {
+          retireLocalDeployment(nextRetired, base, receipt.id);
+          final = receipt;
+          keepReceipt = true;
+        }
+      } else if (rawCandidate) {
+        final = receipt;
+        keepReceipt = true;
+      } else if (authoritative) {
+        retireLocalDeployment(nextRetired, receipt);
+      } else {
+        final = receipt;
+        keepReceipt = true;
+      }
+    }
+    if (final) finalByRecipe.set(recipe, final);
+    if (keepReceipt && receipt) nextReceipts[recipe] = receipt;
+  }
+  const deployments: LocalDeployment[] = [];
+  const added = new Set<string>();
+  for (const item of next.deployments) {
+    if (added.has(item.recipeId)) continue;
+    added.add(item.recipeId);
+    const resolved = finalByRecipe.get(item.recipeId);
+    if (resolved) deployments.push(resolved);
+  }
+  for (const [recipe, resolved] of finalByRecipe) {
+    if (added.has(recipe)) continue;
+    added.add(recipe);
+    deployments.push(resolved);
+  }
+  const unchanged =
+    deployments.length === next.deployments.length &&
+    deployments.every((item, index) => item === next.deployments[index]);
+  return {
+    snapshot: unchanged ? next : { ...next, deployments },
+    receipts: nextReceipts,
+    retired: nextRetired,
+  };
+}
+
+export function applyLocalReceipt(
+  snapshot: LocalModelsSnapshot | null,
+  deployment: LocalDeployment,
+  receipts: Record<string, LocalDeployment>,
+  retired: LocalRetiredDeployments,
+): {
+  accepted: boolean;
+  snapshot: LocalModelsSnapshot | null;
+  receipts: Record<string, LocalDeployment>;
+  retired: LocalRetiredDeployments;
+} {
+  if (retired[deployment.id])
+    return { accepted: false, snapshot, receipts, retired };
+  const existing = snapshot?.deployments.find(
+    (item) => item.recipeId === deployment.recipeId,
+  );
+  if (
+    existing &&
+    existing.id === deployment.id &&
+    compareLocalDeployments(deployment, existing) === "stale"
+  )
+    return { accepted: false, snapshot, receipts, retired };
+  const nextRetired = { ...retired };
+  if (existing && existing.id !== deployment.id) {
+    const previousReceipt = receipts[deployment.recipeId];
+    const previous =
+      previousReceipt &&
+      previousReceipt.id === existing.id &&
+      compareLocalDeployments(previousReceipt, existing) === "newer"
+        ? previousReceipt
+        : existing;
+    retireLocalDeployment(nextRetired, previous, deployment.id);
+  }
+  return {
+    accepted: true,
+    snapshot: mergeLocalDeployment(snapshot, deployment),
+    receipts: { ...receipts, [deployment.recipeId]: deployment },
+    retired: nextRetired,
+  };
+}
+
 export function isNewDeploymentAttempt(
   deployment: LocalDeployment,
   baseline: LocalDeploymentBaseline | undefined,
 ): boolean {
   if (!baseline) return true;
+  if (baseline.id !== undefined && deployment.id !== baseline.id) return true;
   return (deployment.attempt ?? 0) > (baseline.attempt ?? 0);
 }
 
@@ -231,27 +431,33 @@ export function localSubmissionSettled(
   deployment: LocalDeployment | undefined,
   submission: LocalSubmission,
 ): boolean {
-  if (submission.action === "remove") return deployment === undefined;
-  if (!deployment) return false;
+  const baseline = submission.baseline;
+  const replaced =
+    baseline?.id !== undefined &&
+    (!deployment || deployment.id !== baseline.id);
+  if (submission.action === "remove")
+    return deployment === undefined || replaced;
+  if (!deployment) return replaced;
+  if (replaced) return true;
   if (submission.action === "stop") {
     if (deployment.state !== "stopped") return false;
-    if (!submission.baseline) return true;
+    if (!baseline) return true;
     const [attempt, revision] = deploymentOrder(deployment);
-    const [baselineAttempt, baselineRevision] = deploymentOrder(submission.baseline);
+    const [baselineAttempt, baselineRevision] = deploymentOrder(baseline);
     return (
       attempt > baselineAttempt ||
       (attempt === baselineAttempt && revision > baselineRevision)
     );
   }
   if (submission.action === "deploy") {
-    if (!submission.baseline) return true;
+    if (!baseline) return true;
     return (
-      isNewDeploymentAttempt(deployment, submission.baseline) &&
+      isNewDeploymentAttempt(deployment, baseline) &&
       deployment.state !== "stopping"
     );
   }
   return (
-    isNewDeploymentAttempt(deployment, submission.baseline) &&
+    isNewDeploymentAttempt(deployment, baseline) &&
     newAttemptConsistentStates.has(deployment.state)
   );
 }

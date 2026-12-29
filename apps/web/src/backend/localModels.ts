@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, json, request } from "./api.ts";
 import {
-  compareLocalDeployments,
+  applyLocalReceipt,
+  applyLocalSnapshot,
   localDeploymentBaseline,
   localSubmissionAtBaseline,
   localSubmissionDeadlineOutcome,
   localSubmissionObservedProgress,
   localSubmissionSettled,
   localSubmissionSnapshotOutcome,
-  mergeLocalDeployment,
   type LocalDeploymentBaseline,
+  type LocalRetiredDeployments,
 } from "./localModelProgress.ts";
 
 export function localRecipePath(id: string) {
@@ -225,6 +226,7 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
   const current = useRef<LocalModelsSnapshot | null>(null);
   const submissions = useRef<Record<string, LocalSubmission>>({});
   const receipts = useRef<Record<string, LocalDeployment>>({});
+  const retired = useRef<LocalRetiredDeployments>({});
   const notices = useRef<Record<string, string>>({});
   const operationSerial = useRef(0);
   const changed = useRef(onCatalogChanged);
@@ -345,37 +347,15 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
     if (loadController.current === controller) loadController.current = null;
     if (!alive.current || serial !== requestId.current) return null;
     const previous = current.current;
-    const byRecipe = new Map(
-      next.deployments.map((item) => [item.recipeId, item] as const),
+    const merged = applyLocalSnapshot(
+      previous,
+      next,
+      receipts.current,
+      retired.current,
     );
-    if (previous) {
-      for (const existing of previous.deployments) {
-        const candidate = byRecipe.get(existing.recipeId);
-        if (
-          candidate &&
-          compareLocalDeployments(candidate, existing) === "stale"
-        )
-          byRecipe.set(existing.recipeId, existing);
-      }
-    }
-    for (const [recipe, receipt] of Object.entries(receipts.current)) {
-      const existing = byRecipe.get(recipe);
-      if (!existing) byRecipe.set(recipe, receipt);
-      else if (compareLocalDeployments(receipt, existing) === "newer")
-        byRecipe.set(recipe, receipt);
-    }
-    const deployments = next.deployments.map(
-      (item) => byRecipe.get(item.recipeId) ?? item,
-    );
-    for (const [recipe, deployment] of byRecipe) {
-      if (!next.deployments.some((item) => item.recipeId === recipe))
-        deployments.push(deployment);
-    }
-    const applied =
-      deployments.length === next.deployments.length &&
-      deployments.every((item, index) => item === next.deployments[index])
-        ? next
-        : { ...next, deployments };
+    const applied = merged.snapshot;
+    receipts.current = merged.receipts;
+    retired.current = merged.retired;
     const resolved: string[] = [];
     const released: string[] = [];
     const updatedSubmissions = { ...submissions.current };
@@ -416,16 +396,6 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
         .map((recipe) => submissions.current[recipe]?.reconcileError)
         .find(Boolean) || "";
     const updatedReceipts = { ...receipts.current };
-    for (const [recipe, receipt] of Object.entries(updatedReceipts)) {
-      const snapshotDeployment = next.deployments.find(
-        (item) => item.recipeId === recipe,
-      );
-      if (
-        snapshotDeployment &&
-        compareLocalDeployments(snapshotDeployment, receipt) !== "stale"
-      )
-        delete updatedReceipts[recipe];
-    }
     for (const recipe of resolved) {
       const submission = submissions.current[recipe];
       if (submission?.action === "remove") delete updatedReceipts[recipe];
@@ -534,30 +504,31 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
       const pending = recipe ? submissions.current[recipe] : undefined;
       if (pending && pending.operationId !== operationId) return;
       let acceptedDeployment: LocalDeployment | null = null;
+      let retiredReceipt = false;
       if (deployment) {
-        const existing = current.current?.deployments.find(
-          (item) => item.recipeId === deployment.recipeId,
+        const result = applyLocalReceipt(
+          current.current,
+          deployment,
+          receipts.current,
+          retired.current,
         );
-        if (
-          !existing ||
-          compareLocalDeployments(deployment, existing) !== "stale"
-        ) {
+        if (result.accepted) {
           acceptedDeployment = deployment;
           requestId.current++;
           loadController.current?.abort();
           loadController.current = null;
-          receipts.current = {
-            ...receipts.current,
-            [deployment.recipeId]: deployment,
-          };
-          const merged = mergeLocalDeployment(current.current, deployment);
-          if (merged && merged !== current.current) {
-            current.current = merged;
+          receipts.current = result.receipts;
+          retired.current = result.retired;
+          const updatedSnapshot = result.snapshot;
+          if (updatedSnapshot && updatedSnapshot !== current.current) {
+            current.current = updatedSnapshot;
             if (alive.current) {
-              setSnapshot(merged);
+              setSnapshot(updatedSnapshot);
               setError("");
             }
           }
+        } else if (retired.current[deployment.id]) {
+          retiredReceipt = true;
         }
       }
       if (recipe && pending && pending.operationId === operationId) {
@@ -567,7 +538,10 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
         const observed =
           acceptedDeployment !== null &&
           localSubmissionObservedProgress(acceptedDeployment, pending);
-        if (pending.state === "unknown") {
+        if (retiredReceipt) {
+          updateSubmission(recipe, null);
+          delete notices.current[recipe];
+        } else if (pending.state === "unknown") {
           if (settled) {
             updateSubmission(recipe, null);
             delete notices.current[recipe];

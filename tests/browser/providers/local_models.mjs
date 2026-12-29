@@ -409,6 +409,100 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   await h3.waitFor({ state: "detached" });
 }
 
+async function checkGenerationReplacement(page, locale, zh) {
+  const recipeId = "moss-image-sft-comfyui";
+  const snapshotUrl = "**/api/local-models?library=true";
+  const actionUrl = `**/api/local-models/recipes/${recipeId}/actions`;
+  const current = await fetch(base + "/api/local-models?library=true", {
+    headers,
+    cache: "no-store",
+  }).then((result) => result.json());
+  let version = Math.max(current.revision, current.catalogRevision) + 100;
+  const genA = {
+    id: crypto.randomUUID(), recipeId, configId: null, state: "stopped",
+    errorCode: null, installed: true, revision: null, attempt: 3, statusRevision: 12,
+    totalBytes: 1024, accelerated: true, progress: null,
+  };
+  const genB = {
+    id: crypto.randomUUID(), recipeId, configId: null, state: "downloading",
+    errorCode: null, installed: false, revision: null, attempt: 1, statusRevision: 1,
+    totalBytes: null, accelerated: true,
+    progress: { phase: "downloading_package", percent: 25, completedBytes: 1048576,
+      totalBytes: 4194304, artifact: "torch-2.13.0.whl", bytesPerSecond: 1048576,
+      sourceHost: "mirror.test", fileHost: "cdn.test" },
+  };
+  let snapshotMode = "a";
+  let served = 0;
+  const waitServed = async (previous) => {
+    for (let attempt = 0; attempt < 300 && served <= previous; attempt++)
+      await page.waitForTimeout(10);
+    assert.ok(served > previous);
+    await page.waitForTimeout(50);
+  };
+  const unrouteSnapshot = await installSnapshotRoute(page, snapshotUrl, async (json) => {
+    json.deployments = json.deployments.filter((item) => item.recipeId !== recipeId);
+    if (snapshotMode === "a") json.deployments.push(genA);
+    else if (snapshotMode === "b") json.deployments.push(genB);
+    json.revision = version;
+    json.catalogRevision = version;
+    served++;
+    return json;
+  });
+  let actionPosts = 0;
+  const oldReceiptGate = Promise.withResolvers();
+  const unrouteAction = await installRoute(page, actionUrl, async (route) => {
+    actionPosts++;
+    assert.equal(route.request().postDataJSON().action, "start");
+    await oldReceiptGate.promise;
+    await route.fulfill({ json: { deployment: { ...genA, state: "starting", statusRevision: 13,
+      progress: { phase: "launching_process" } } } });
+  });
+  const reload = page.locator(".cw-library-reload");
+  const card = page.locator(".cw-local-card").filter({ hasText: "MOSS-Image-SFT" });
+  const tabs = page.locator(".cw-library-tabs").getByRole("button");
+  let seen = served;
+  await tabs.first().click();
+  await reload.click();
+  await waitServed(seen);
+  await tabs.nth(1).click();
+  const start = card.getByRole("button", { name: zh ? "启动模型" : "Start model", exact: true });
+  await start.waitFor();
+  await start.click();
+  const submittingText = zh ? "正在提交部署请求…" : "Submitting deployment request…";
+  await card.getByRole("status").filter({ hasText: submittingText }).waitFor();
+  assert.equal(actionPosts, 1);
+  assert.ok(await start.isDisabled());
+  snapshotMode = "b";
+  version++;
+  seen = served;
+  await tabs.first().click();
+  await reload.click();
+  await waitServed(seen);
+  await tabs.nth(1).click();
+  await card.getByText(zh ? /正在下载依赖包/ : /Downloading a package/).first().waitFor();
+  assert.equal(await card.getByRole("status").filter({ hasText: submittingText }).count(), 0);
+  assert.equal(await card.getByRole("button", { name: zh ? "启动模型" : "Start model", exact: true }).count(), 0);
+  oldReceiptGate.resolve();
+  await page.waitForTimeout(150);
+  assert.equal(actionPosts, 1);
+  await card.getByText(zh ? /正在下载依赖包/ : /Downloading a package/).first().waitFor();
+  assert.equal(await card.getByRole("status").filter({ hasText: submittingText }).count(), 0);
+  assert.equal(await card.getByText(zh ? "正在启动模型进程" : "Starting the model process", { exact: true }).count(), 0);
+  snapshotMode = "empty";
+  version++;
+  seen = served;
+  await tabs.first().click();
+  await reload.click();
+  await waitServed(seen);
+  await card.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).waitFor();
+  assert.equal(await card.getByText(zh ? /正在下载依赖包/ : /Downloading a package/).count(), 0);
+  await unrouteSnapshot();
+  await unrouteAction();
+  await reload.click();
+  await page.locator(".cw-local-card").filter({ hasText: "MOSS-Image-SFT" })
+    .getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).waitFor();
+}
+
 try {
   for (const locale of ["zh-CN", "en-US"]) {
     const zh = locale === "zh-CN";
@@ -1573,7 +1667,7 @@ try {
     const preparingDeployment = { ...stoppedDeployment, state: "preparing",
       attempt: 2, statusRevision: 1,
       progress: { phase: "creating_environment" } };
-    const readyDeployment = { ...stoppedDeployment, id: recipeId + "-ready", state: "ready", revision: 2,
+    const readyDeployment = { ...stoppedDeployment, state: "ready", revision: 2,
       attempt: 2, statusRevision: 3 };
     const startGate = Promise.withResolvers();
     let startPosts = 0;
@@ -1711,6 +1805,7 @@ try {
     assert.equal(removePosts, 1);
     await unrouteSnapshot4();
     await unrouteAction4();
+    await checkGenerationReplacement(page, locale, zh);
     await page.locator(".cw-library-tabs").getByRole("button").first().click();
     const mac = await fetch(base + "/api/local-model-test/mac", { method: "POST", headers });
     assert.ok(mac.ok);

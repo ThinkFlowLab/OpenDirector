@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyLocalReceipt,
+  applyLocalSnapshot,
   compareLocalDeployments,
   localDeploymentBaseline,
   localDeploymentErrorKey,
@@ -174,6 +176,185 @@ test("Local deployment freshness uses authoritative attempt and status revision"
   assert.equal(initial.deployments[0].state, "failed");
 });
 
+test("Different deployment ids are separate generations, not numeric revisions", () => {
+  const oldA = deployment({
+    id: "gen-a",
+    state: "failed",
+    errorCode: "local_model_download",
+    attempt: 3,
+    statusRevision: 12,
+  });
+  const newB = deployment({
+    id: "gen-b",
+    state: "preparing",
+    progress: { phase: "creating_environment" },
+    attempt: 1,
+    statusRevision: 1,
+  });
+  assert.equal(compareLocalDeployments(newB, oldA), "different");
+  assert.equal(compareLocalDeployments(oldA, newB), "different");
+  assert.deepEqual(mergeLocalDeployment(snapshot([oldA]), newB)?.deployments, [
+    newB,
+  ]);
+});
+
+test("Authoritative snapshots replace and delete deployment generations", () => {
+  const oldA = deployment({
+    id: "gen-a",
+    state: "failed",
+    errorCode: "local_model_download",
+    attempt: 3,
+    statusRevision: 12,
+  });
+  const pendingA = deployment({
+    ...oldA,
+    state: "downloading",
+    errorCode: null,
+    progress: { phase: "downloading_weights", completedBytes: 3, totalBytes: 5 },
+    statusRevision: 13,
+  });
+  const newB = deployment({
+    id: "gen-b",
+    state: "preparing",
+    progress: { phase: "creating_environment" },
+    attempt: 1,
+    statusRevision: 1,
+  });
+  const previous = { ...snapshot([oldA]), revision: 4, catalogRevision: 7 };
+  const staleEmpty = { ...snapshot([]), revision: 4, catalogRevision: 7 };
+  const staleRetained = applyLocalSnapshot(
+    previous,
+    staleEmpty,
+    { "recipe-one": pendingA },
+    {},
+  );
+  assert.deepEqual(staleRetained.snapshot.deployments, [pendingA]);
+
+  const replaced = applyLocalSnapshot(
+    previous,
+    { ...snapshot([newB]), revision: 5, catalogRevision: 8 },
+    { "recipe-one": pendingA },
+    {},
+  );
+  assert.deepEqual(replaced.snapshot.deployments, [newB]);
+  assert.deepEqual(replaced.receipts, {});
+  assert.equal(replaced.retired["gen-a"].supersededBy, "gen-b");
+
+  const deleted = applyLocalSnapshot(
+    previous,
+    { ...snapshot([]), revision: 6, catalogRevision: 9 },
+    { "recipe-one": pendingA },
+    {},
+  );
+  assert.deepEqual(deleted.snapshot.deployments, []);
+  assert.deepEqual(deleted.receipts, {});
+  assert.equal(deleted.retired["gen-a"].deployment.id, "gen-a");
+  assert.equal(deleted.retired["gen-a"].supersededBy, undefined);
+
+  const recreated = applyLocalSnapshot(
+    deleted.snapshot,
+    {
+      ...snapshot([deployment({ ...oldA, attempt: 4, statusRevision: 1 })]),
+      revision: 7,
+      catalogRevision: 10,
+    },
+    {},
+    deleted.retired,
+  );
+  assert.equal(recreated.snapshot.deployments[0].attempt, 4);
+  assert.equal(recreated.retired["gen-a"], undefined);
+});
+
+test("Retired deployment generations reject late receipts", () => {
+  const oldA = deployment({
+    id: "gen-a",
+    state: "failed",
+    errorCode: "local_model_download",
+    attempt: 3,
+    statusRevision: 12,
+  });
+  const lateA = deployment({
+    ...oldA,
+    state: "downloading",
+    errorCode: null,
+    progress: { phase: "downloading_weights", completedBytes: 3, totalBytes: 5 },
+    statusRevision: 13,
+  });
+  const newB = deployment({
+    id: "gen-b",
+    state: "preparing",
+    progress: { phase: "creating_environment" },
+    attempt: 1,
+    statusRevision: 1,
+  });
+  const previous = { ...snapshot([oldA]), revision: 4, catalogRevision: 7 };
+  const replaced = applyLocalSnapshot(
+    previous,
+    { ...snapshot([newB]), revision: 5, catalogRevision: 8 },
+    { "recipe-one": lateA },
+    {},
+  );
+  const rejectedReplacement = applyLocalReceipt(
+    replaced.snapshot,
+    lateA,
+    replaced.receipts,
+    replaced.retired,
+  );
+  assert.equal(rejectedReplacement.accepted, false);
+  assert.deepEqual(rejectedReplacement.snapshot?.deployments, [newB]);
+  assert.deepEqual(rejectedReplacement.receipts, {});
+
+  const deleted = applyLocalSnapshot(
+    previous,
+    { ...snapshot([]), revision: 6, catalogRevision: 9 },
+    { "recipe-one": lateA },
+    {},
+  );
+  const rejectedDeletion = applyLocalReceipt(
+    deleted.snapshot,
+    lateA,
+    deleted.receipts,
+    deleted.retired,
+  );
+  assert.equal(rejectedDeletion.accepted, false);
+  assert.deepEqual(rejectedDeletion.snapshot?.deployments, []);
+  assert.deepEqual(rejectedDeletion.receipts, {});
+});
+
+test("Generation replacement and removal settle pending submissions", () => {
+  const baselineA = localDeploymentBaseline(
+    deployment({
+      id: "gen-a",
+      state: "failed",
+      errorCode: "local_model_download",
+      attempt: 3,
+      statusRevision: 12,
+    }),
+  );
+  const newB = deployment({
+    id: "gen-b",
+    state: "preparing",
+    progress: { phase: "creating_environment" },
+    attempt: 1,
+    statusRevision: 1,
+  });
+  for (const action of ["deploy", "start", "restart", "stop", "remove"] as const) {
+    const pending = submission({ action, state: "unknown", baseline: baselineA });
+    assert.equal(localSubmissionSettled(newB, pending), true);
+    assert.equal(localSubmissionWaiting(pending, newB), undefined);
+    assert.equal(
+      localSubmissionSnapshotOutcome(newB, pending, {
+        now: 2000,
+        manual: true,
+      }),
+      "settled",
+    );
+    assert.equal(localSubmissionSettled(undefined, pending), true);
+  }
+  const deployFromEmpty = submission({ action: "deploy", baseline: undefined });
+  assert.equal(localSubmissionSettled(undefined, deployFromEmpty), false);
+});
+
 test("Old failure snapshots do not settle an accepted retry", () => {
   const oldFailure = deployment({
     state: "failed",
@@ -275,7 +456,7 @@ test("Local deployment submissions settle by action and authoritative revision",
   });
   assert.equal(localSubmissionSettled(deployment({ state: "ready", attempt: 4, statusRevision: 9 }), restart), false);
   assert.equal(localSubmissionSettled(deployment({ state: "preparing", attempt: 5, statusRevision: 1 }), restart), true);
-  assert.equal(localSubmissionSettled(failed, restart), false);
+  assert.equal(localSubmissionSettled(deployment({ ...failed, id: "deployment-one" }), restart), false);
 
   const failedReceipt = submission({
     baseline: localDeploymentBaseline(deployment({ state: "failed", attempt: 1 })),
