@@ -39,6 +39,8 @@ If you reload the same tab while a request is pending, you can copy your latest 
 
 The original window saves its assistant draft and canvas changes before transferring editing access. If it is dragging, has a conflict, cannot save or does not respond, return to that window and resolve the problem before trying again. Losing the connection alone does not release the project.
 
+If the original window has been offline for at least 5 seconds, choose **Edit in this window** in a preview using the same browser profile to see **Force takeover**. Try saving in the original window first. Confirming takeover revokes editing access there and may lose unsaved canvas changes and chat drafts. If the original window reconnects, request a normal handoff again.
+
 The browser tries to keep unsaved edits locally. Each tab, including a tab opened from another tab, keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If a newer local backup fails, the earlier backup may be missing later edits. After refresh, the saved canvas stays unchanged until you choose **Restore backup** to save the recovered edits or **Discard backup** to keep the saved version. For an older assistant draft, compare the local text with the saved line in the composer. Choose **Use local changes** or **Discard local changes**. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
 
 ## Connect models

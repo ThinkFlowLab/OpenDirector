@@ -74,7 +74,7 @@ try {
       saved: "已保存到本机",
       chat: "与 AI 对话",
       editorLabel: "消息内容",
-      preparing: "正在保存当前修改，准备交接编辑权…",
+      preparing: "正在等待原窗口确认交接编辑权…",
       saveFailed: "另一个窗口保存失败",
       keptFailed: "保存失败，未交接编辑权",
       busy: "另一个窗口正在编辑或操作中",
@@ -91,7 +91,7 @@ try {
       saved: "Saved on this device",
       chat: "Chat with AI",
       editorLabel: "Message content",
-      preparing: "Saving your current changes before handing over editing…",
+      preparing: "Waiting for the original window to confirm the handoff…",
       saveFailed: "The other window could not save its changes",
       keptFailed: "Saving failed, so editing was not handed over",
       busy: "The other window is busy editing or dragging",
@@ -586,7 +586,43 @@ try {
       console.log("PASS", locale, "first chat refusal, rejection, cancel, retry, exact drop, prompt recovery, stale rename and undo, reload");
     };
 
+    const checkOfflineRecovery = async () => {
+      const { id } = await createProject("Detached editor " + crypto.randomUUID().slice(0, 8));
+      const owner = await context.newPage();
+      const guest = await context.newPage();
+      try {
+        // Simulate a lost event stream without releasing the editing session.
+        await owner.route("**/subscribe?**", route => route.abort());
+        await owner.goto(base + "/projects/" + id);
+        await owner.locator('[data-edit-mode="edit"]').first().waitFor();
+        await guest.goto(base + "/projects/" + id);
+        await guest.getByRole("button", { name: copy.request, exact: true }).click();
+        const recover = guest.getByRole("button", {
+          name: locale === "zh-CN" ? "强制接管" : "Force takeover", exact: true,
+        });
+        await recover.waitFor({ timeout: 15000 });
+        let warning;
+        guest.once("dialog", dialog => {
+          warning = dialog.message();
+          void dialog.dismiss();
+        });
+        await recover.click();
+        assert.match(warning, locale === "zh-CN" ? /对话草稿/ : /chat drafts/);
+        await guest.locator('[data-edit-mode="preview"]').first().waitFor();
+        guest.once("dialog", dialog => void dialog.accept());
+        await recover.click();
+        await guest.locator('[data-edit-mode="edit"]').first().waitFor({ timeout: 10000 });
+        await owner.unroute("**/subscribe?**");
+        await owner.reload();
+        await owner.locator('[data-edit-mode="preview"]').first().waitFor({ timeout: 10000 });
+        console.log("PASS " + locale + " offline handoff recovery");
+      } finally {
+        await owner.close();
+        await guest.close();
+      }
+    };
     try {
+      await checkOfflineRecovery();
       await checkPendingReload("chat");
       await checkPendingReload("prompt");
       await checkFirstEdit();
