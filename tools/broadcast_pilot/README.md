@@ -3,7 +3,9 @@
 Run a local show with one CPU puppet, a producer console and a read-only viewer page.
 Start the puppet first. Starting the pilot opens the host session and sends the
 opening cue, even with no browsers connected. A producer can advance the rundown
-or end the show. Reloading a page attaches to the current segment.
+or end the show. During a switch, viewers stop the previous segment immediately.
+The next cue is available when the new segment starts playing. Reloading a page
+attaches to the current segment.
 
 ## Run a show
 
@@ -45,8 +47,10 @@ The broadcast sends a public JPEG-mode hello to the puppet's `/ws`. It owns
 the rundown position and paces complete JPEG and mono PCM16 chunks on one clock.
 A joining browser gets the current segment and the offset into the playing
 chunk. A slow subscriber moves on to the current chunk without holding up other
-subscribers. A puppet stop discards partial and queued media. Loss of the
-upstream puts the show offline. Only a new pilot process starts another host.
+subscribers. A rundown advance clears the old segment and waits for the puppet's
+stop signal. Requests seen before that signal are retired, including any chunks
+that arrive late. Loss of the upstream puts the show offline. Only a new pilot
+process starts another host.
 
 The upstream chunk start and end messages describe the pilot programme clock.
 Viewer paint timestamps, spoken cue verification, audience questions, recording

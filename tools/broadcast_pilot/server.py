@@ -24,6 +24,10 @@ class Broadcast:
         self.host = None
         self.socket = None
         self.current = None
+        self.can_advance = False
+        self.waiting_for_stop = False
+        self.latest_request = -1
+        self.retired_through = -1
         self.listeners = set()
         self.pending = asyncio.Queue(maxsize=12)
         self.cut = asyncio.Event()
@@ -52,9 +56,11 @@ class Broadcast:
                 self.status = "ended"
                 self.clear_media()
                 await self.socket.close()
-            elif name == "next" and self.position + 1 < len(self.rundown):
+            elif name == "next" and self.can_advance and self.position + 1 < len(self.rundown):
+                self.can_advance = False
+                self.waiting_for_stop = True
                 self.position += 1
-                self.notify()
+                self.clear_media()
                 await self.cue()
 
     async def run(self):
@@ -96,17 +102,24 @@ class Broadcast:
                 elif kind == "stop":
                     header = None
                     parts = []
+                    self.retired_through = self.latest_request
+                    self.waiting_for_stop = False
                     self.clear_media()
                 elif kind == "error":
                     raise RuntimeError("Puppet reported a session error")
                 elif kind == "chunk":
+                    request = event["request"]
+                    self.latest_request = max(self.latest_request, request)
+                    header = None
+                    parts = []
+                    if self.waiting_for_stop or request <= self.retired_through:
+                        continue
                     if (event.get("codec") != "jpeg" or not 0 < event["n_frames"] <= 120
                             or not 0 < event["duration"] <= 10 or not 0 < event["fps"] <= 120
                             or not 8000 <= event["sample_rate"] <= 192000):
                         raise ValueError("Unsupported puppet chunk")
                     header = {key: event[key] for key in
                               ("request", "chunk", "n_frames", "fps", "sample_rate", "duration")}
-                    parts = []
                     size = 0
             elif msg.type == WSMsgType.BINARY and header is not None:
                 size += len(msg.data)
@@ -114,7 +127,8 @@ class Broadcast:
                     raise ValueError("Puppet chunk too large")
                 parts.append(msg.data)
                 if len(parts) == header["n_frames"] + 1:
-                    self.pending.put_nowait((header, parts))
+                    if not self.waiting_for_stop:
+                        self.pending.put_nowait((header, parts))
                     header = None
                     parts = []
 
@@ -124,6 +138,7 @@ class Broadcast:
             cut = self.cut
             started = time.monotonic()
             self.current = (header, parts, started)
+            self.can_advance = True
             self.notify()
             key = {k: header[k] for k in ("request", "chunk")}
             await ws.send_json({"type": "chunk_start", **key})
@@ -144,7 +159,8 @@ class Broadcast:
             current = self.current
             await ws.send_json({"type": "show", "status": self.status, "host": self.host,
                                 "position": self.position, "count": len(self.rundown),
-                                "segment": self.rundown[self.position], "has_media": current is not None})
+                                "segment": self.rundown[self.position], "has_media": current is not None,
+                                "can_advance": self.can_advance})
             if current is not None and current is not previous:
                 header, parts, started = current
                 await ws.send_json({"type": "chunk", **header, "offset": time.monotonic() - started})

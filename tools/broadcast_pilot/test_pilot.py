@@ -88,8 +88,16 @@ class PilotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await viewer.receive()).data, 1008)
         producer = await self.attach(await self.ticket("producer"))
         await producer.receive_json()
+        await self.puppet.send_json(dict(type="chunk", request=1, chunk=0, n_frames=1, codec="jpeg",
+                                         sample_rate=16000, fps=1, duration=5))
+        await self.puppet.send_bytes(b"jpeg")
+        await self.puppet.send_bytes(b"pcm")
+        self.assertTrue((await producer.receive_json(timeout=2))["can_advance"])
+        await producer.receive_json(timeout=2)
+        await producer.receive_bytes(timeout=2)
+        await producer.receive_bytes(timeout=2)
         await producer.send_json({"type": "next", "position": 0})
-        self.assertEqual((await producer.receive_json())["segment"], "Reading")
+        self.assertEqual((await producer.receive_json(timeout=2))["segment"], "Reading")
         await producer.close()
         viewer = await self.attach(await self.ticket())
         self.assertEqual((await viewer.receive_json())["position"], 1)
@@ -121,6 +129,48 @@ class PilotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await late.receive_bytes(), b"pcm")
         self.assertEqual(self.connections, 1)
         self.assertFalse(self.closed.is_set())
+
+    async def test_segment_switch_retires_old_media_before_puppet_stop(self):
+        async def send_chunk(request, chunk, frame, audio):
+            await self.puppet.send_json(dict(
+                type="chunk", request=request, chunk=chunk, n_frames=1, codec="jpeg",
+                sample_rate=16000, fps=1, duration=5,
+            ))
+            await self.puppet.send_bytes(frame)
+            await self.puppet.send_bytes(audio)
+
+        first = await self.attach(await self.ticket())
+        producer = await self.attach(await self.ticket("producer"))
+        await first.receive_json(timeout=2)
+        await producer.receive_json(timeout=2)
+        await send_chunk(1, 0, b"opening-jpeg", b"opening-pcm")
+        self.assertTrue((await first.receive_json(timeout=2))["has_media"])
+        self.assertEqual((await first.receive_json(timeout=2))["request"], 1)
+        self.assertEqual(await first.receive_bytes(timeout=2), b"opening-jpeg")
+        self.assertEqual(await first.receive_bytes(timeout=2), b"opening-pcm")
+        await send_chunk(1, 1, b"queued-jpeg", b"queued-pcm")
+
+        self.ready.clear()
+        await producer.send_json({"type": "next", "position": 0})
+        await asyncio.wait_for(self.ready.wait(), 2)
+        late = await self.attach(await self.ticket())
+        for viewer in (first, late):
+            state = await viewer.receive_json(timeout=2)
+            self.assertEqual(state["segment"], "Reading")
+            self.assertFalse(state["has_media"])
+
+        await send_chunk(2, 0, b"delayed-jpeg", b"delayed-pcm")
+        await self.puppet.send_json({"type": "stop"})
+        await send_chunk(1, 2, b"retired-jpeg", b"retired-pcm")
+        await send_chunk(2, 1, b"retired-jpeg", b"retired-pcm")
+        await send_chunk(3, 0, b"reading-jpeg", b"reading-pcm")
+        for viewer in (first, late):
+            async with asyncio.timeout(2):
+                while (event := await viewer.receive_json())["type"] == "show":
+                    self.assertEqual(event["segment"], "Reading")
+                self.assertEqual((event["type"], event["request"], event["chunk"]), ("chunk", 3, 0))
+                self.assertEqual(await viewer.receive_bytes(), b"reading-jpeg")
+                self.assertEqual(await viewer.receive_bytes(), b"reading-pcm")
 
     async def test_host_loss_leaves_existing_and_new_viewers_offline(self):
         ws = await self.attach(await self.ticket())

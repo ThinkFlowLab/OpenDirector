@@ -97,12 +97,19 @@ async function join() {
     if (typeof data === "string") {
       const msg = JSON.parse(data);
       if (msg.type === "show") {
+        if (position !== msg.position) {
+          stopPlayback();
+          incoming = null;
+          const canvas = el("screen");
+          canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+          delete canvas.dataset.frame;
+        }
         position = msg.position;
         el("status").textContent = states[msg.status];
         el("position").textContent = t("Rundown", "节目单") + " · " + (position+1) + " / " + msg.count;
         el("segment").textContent = msg.segment;
         el("host").textContent = msg.host || "";
-        el("next").disabled = msg.status !== "live" || position+1 >= msg.count;
+        el("next").disabled = !msg.can_advance || msg.status !== "live" || position+1 >= msg.count;
         el("end").disabled = msg.status !== "live";
         if (!msg.has_media) stopPlayback();
       } else if (msg.type === "chunk") {

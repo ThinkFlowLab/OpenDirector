@@ -24,12 +24,16 @@ def main():
         producer.goto(producer_url)
         first.goto(viewer_url)
         advancing(first)
+        opening_request = first.locator("canvas").get_attribute("data-frame").split(".")[0]
         host = first.locator("#host").text_content()
         assert host and producer.locator("#host").text_content() == host
         producer.locator("#next").click()
         expect(first.locator("#position")).to_contain_text("2 /")
         late.goto(viewer_url)
         advancing(late)
+        new_frame = re.compile(rf"^(?!{re.escape(opening_request)}\.)\d+\.")
+        for viewer in (first, late):
+            expect(viewer.locator("canvas")).to_have_attribute("data-frame", new_frame, timeout=20000)
         assert first.locator("#segment").text_content() == late.locator("#segment").text_content()
         producer.reload()
         advancing(producer)
