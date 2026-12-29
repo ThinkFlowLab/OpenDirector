@@ -66,9 +66,11 @@ merge candidate, use the preliminary review mode in
 [validation](../../../docs/development/validation.md#预审优先试点--review-first-pilot).
 Read the full diff, issue fit, architecture, test design and available evidence
 as below. Treat known static/security or other failures and actionable defects
-as blockers. The explicitly waiting Release aggregate is not a code failure
-and the missing heavy checks are expected at this stage; list them in
-`Not run:`. Do not claim their success.
+as blockers. The explicitly waiting Release gate is not a code failure. After the administrator
+enables the pending-status flow, the native aggregate can be green while its
+same-name required commit status is pending. Inspect both; heavy checks are
+expected to be unrun at this stage. List them in `Not run:` and do not claim
+full CI success.
 
 Submit a structured GitHub Review (not a conversation comment) with one of
 these exact first lines and the **full** current PR head SHA:
@@ -159,7 +161,10 @@ gh pr checks <number> --repo ThinkFlowLab/OpenDirector
 ```
 
 Confirm the check run's SHA in the Actions URL or check-run payload. A
-green run on an older head is not evidence for this tip.
+green run on an older head is not evidence for this tip. For a review-first
+PR, inspect both native check runs and commit statuses on that head; the
+same-name `checks / checks` pending commit status blocks final PASS even if
+the native aggregate is green. Confirm the applicable heavy jobs actually ran.
 
 - Green required checks on this SHA, and a clean merge against current
   main: eligible for PASS when the rest of the review is clean.

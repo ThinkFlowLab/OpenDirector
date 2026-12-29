@@ -8,7 +8,8 @@ def main():
     results = json.loads(os.environ['CHECK_RESULTS'])
     static_enabled = json.loads(os.environ['STATIC_ENABLED'])
     review_first_enabled = json.loads(os.environ['REVIEW_FIRST_ENABLED'])
-    if not isinstance(static_enabled, bool) or not isinstance(review_first_enabled, bool):
+    pending_enabled = json.loads(os.environ.get('REVIEW_FIRST_PENDING_STATUS', 'false'))
+    if not all(isinstance(value, bool) for value in (static_enabled, review_first_enabled, pending_enabled)):
         raise SystemExit('Gate settings must be JSON booleans')
     if review_first_enabled and not static_enabled:
         raise SystemExit('Review-first requires static checks')
@@ -38,12 +39,19 @@ def main():
         )
     ):
         raise SystemExit('Unproven desktop skip / 无法证明桌面安装检查的跳过依据')
+    admission = results['review-first'].get('outputs', {})
+    waiting = (pending_enabled and review_first_enabled and heavy == 'true' and comparable
+               and event == 'pull_request' and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
+               and results['review-first']['result'] == 'success'
+               and admission.get('waiting') == 'true' and admission.get('admitted') == 'false')
     rows = []
     failed = []
     for name in sorted(expected):
         result = results[name]['result']
         allowed = {'success'}
         if (name == 'desktop' and skip_desktop) or (docs_only and name not in {'static', 'desktop'}):
+            allowed = {'skipped'}
+        if waiting and name not in {'static', 'review-first'}:
             allowed = {'skipped'}
         if name == 'review-first':
             allowed = {'success'} if review_first_enabled and not docs_only else {'skipped'}
@@ -56,6 +64,9 @@ def main():
     if docs_only:
         summary = ('Documentation-only PR / merge group: static passed; heavy checks intentionally skipped. / '
                    '纯文档 PR / 合并组合：静态通过，按明确范围跳过重检查。')
+    elif waiting:
+        summary = ('Static checks passed; the required commit status is pending independent PRECHECK PASS. / '
+                   '静态已通过，必需提交状态等待独立预审，全面 CI 尚未执行。')
     elif review_first_enabled and results['static']['result'] == 'success' and 'review-first' in failed:
         summary = ('Static passed; independent PRECHECK admission is not successful. Full Release checks cannot pass. / '
                    '静态检查已通过；独立预审尚未准入，全面检查未通过。')

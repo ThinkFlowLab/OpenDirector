@@ -15,6 +15,10 @@ on:
         required: false
         type: boolean
         default: false
+      review-first-pending-status:
+        description: Report initial PRECHECK wait through the required commit status
+        type: boolean
+        default: false
       python-mark-expression:
         description: 'Pytest selection; empty preserves the full suite / pytest 筛选，空值保留全量'
         required: false
@@ -81,10 +85,10 @@ jobs:
           PUSH_BASE_SHA: ${{ github.event.before }}
         run: python scripts/ci/select_checks.py
       - name: Record static pass for this exact pilot merge candidate
-        if: inputs.review-first-pilot && steps.scope.outputs.run-heavy != 'false'
+        if: inputs.review-first-pilot
         run: printf '%s\n' "$GITHUB_SHA" > review-first-static.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: inputs.review-first-pilot && steps.scope.outputs.run-heavy != 'false'
+        if: inputs.review-first-pilot
         with:
           name: review-first-static-${{ github.event.pull_request.number }}-${{ github.sha }}
           path: review-first-static.txt
@@ -101,15 +105,22 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+      statuses: read
+    outputs:
+      admitted: ${{ steps.admission.outputs.admitted }}
+      waiting: ${{ steps.admission.outputs.waiting }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Admit full checks after independent PRECHECK PASS
+        id: admission
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEW_FIRST_PENDING_STATUS: ${{ inputs.review-first-pending-status }}
         run: python scripts/ci/review_first.py admit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.admission.outputs.admitted == 'true'
         with:
           name: review-first-started-${{ github.event.pull_request.number }}-${{ github.sha }}
           path: review-first-started.txt
@@ -119,12 +130,12 @@ jobs:
 
   desktop:
     needs: [static, review-first]
-    if: ${{ !cancelled() && (!inputs.review-first-pilot || needs.review-first.result == 'success') && ((needs.static.result == 'success' && needs.static.outputs.run-desktop != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) && ((needs.static.result == 'success' && needs.static.outputs.run-desktop != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
     uses: ./.github/workflows/desktop-installers.yml
 
   windows-cli:
     needs: [static, review-first]
-    if: ${{ !cancelled() && (!inputs.review-first-pilot || needs.review-first.result == 'success') && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -205,7 +216,7 @@ jobs:
 
   python:
     needs: [static, review-first]
-    if: ${{ !cancelled() && (!inputs.review-first-pilot || needs.review-first.result == 'success') && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
@@ -296,7 +307,7 @@ jobs:
 
   python-native:
     needs: [static, review-first]
-    if: ${{ !cancelled() && (!inputs.review-first-pilot || needs.review-first.result == 'success') && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -401,7 +412,7 @@ jobs:
 
   frontend:
     needs: [static, review-first]
-    if: ${{ !cancelled() && (!inputs.review-first-pilot || needs.review-first.result == 'success') && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -482,7 +493,7 @@ jobs:
 
   browser:
     needs: [static, review-first]
-    if: ${{ !cancelled() && (!inputs.review-first-pilot || needs.review-first.result == 'success') && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) && ((needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false') || (!inputs.static-checks && needs.static.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
@@ -695,4 +706,5 @@ jobs:
           CHECK_RESULTS: ${{ toJSON(needs) }}
           STATIC_ENABLED: ${{ toJSON(inputs.static-checks) }}
           REVIEW_FIRST_ENABLED: ${{ toJSON(inputs.review-first-pilot) }}
+          REVIEW_FIRST_PENDING_STATUS: ${{ toJSON(inputs.review-first-pending-status) }}
         run: python scripts/ci/summarize_checks.py

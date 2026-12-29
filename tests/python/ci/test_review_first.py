@@ -234,7 +234,7 @@ def test_release_keeps_required_suite_and_never_runs_on_review():
     assert ci[True]['merge_group'] == {'types': ['checks_requested'], 'branches': ['main']}
     jobs = ci['jobs']
     assert set(jobs) == {'checks'}
-    assert jobs['checks']['permissions'] == {'contents': 'read', 'actions': 'read', 'pull-requests': 'read'}
+    assert jobs['checks']['permissions'] == {'contents': 'read', 'actions': 'read', 'pull-requests': 'read', 'statuses': 'read'}
     assert 'ci-review-first/' in jobs['checks']['with']['review-first-pilot']
     assert jobs['checks']['uses'] == './.github/workflows/release-checks.yml'
     release = workflow('release-checks')
@@ -242,7 +242,7 @@ def test_release_keeps_required_suite_and_never_runs_on_review():
     assert admission['needs'] == 'static'
     assert "needs.static.result == 'success'" in admission['if']
     assert 'inputs.review-first-pilot' in admission['if']
-    assert admission['permissions'] == {'contents': 'read', 'actions': 'read', 'pull-requests': 'read'}
+    assert admission['permissions'] == {'contents': 'read', 'actions': 'read', 'pull-requests': 'read', 'statuses': 'read'}
     assert admission['steps'][1]['run'] == 'python scripts/ci/review_first.py admit'
     assert admission['steps'][0]['with']['persist-credentials'] is False
     assert release['permissions'] == {'contents': 'read'}
@@ -266,7 +266,7 @@ def test_only_trusted_dispatcher_can_request_retry():
     assert identity['outputs'] == {
         'ready': '${{ steps.key.outputs.ready }}', 'matrix': '${{ steps.key.outputs.matrix }}'}
     job = dispatcher['jobs']['dispatch']
-    assert job['permissions'] == {'contents': 'read', 'actions': 'write', 'pull-requests': 'read'}
+    assert job['permissions'] == {'contents': 'read', 'actions': 'write', 'pull-requests': 'read', 'statuses': 'read'}
     assert job['needs'] == 'identity'
     assert job['if'] == "needs.identity.outputs.ready == 'true'"
     assert job['strategy'] == {'fail-fast': False, 'matrix': '${{ fromJSON(needs.identity.outputs.matrix) }}'}
@@ -502,3 +502,172 @@ def test_dispatch_cli_posts_only_admission_job_rerun(case, tmp_path, monkeypatch
     gate.main()
     assert calls == [(['gh', 'api', '--method', 'POST', f'{ROOT_API}/actions/jobs/200/rerun'],
                       {'check': True, 'timeout': 30})]
+
+
+def pending_receipt(pr, run_id=100):
+    return {'statuses': [{
+        'context': gate.AGGREGATE, 'state': 'pending', 'creator': {'login': gate.STATUS_ACTOR},
+        'description': gate.waiting_description(pr['merge_commit_sha'], run_id),
+        'target_url': gate.run_url(REPO, run_id),
+    }]}
+
+
+STATUS_PATH = f'{ROOT_API}/commits/{HEAD}/status'
+
+
+def test_waiting_admission_verifies_exact_trusted_pending_status(case):
+    event, _, routes, pr, _ = case
+    routes[STATUS_PATH] = pending_receipt(pr)
+    assert gate.initial_wait(event, REPO, MERGE, 100, read=routes.__getitem__)
+    assert not gate.initial_wait(event, REPO, MERGE, 101, read=routes.__getitem__)
+    for changes in ({'state': 'success'}, {'creator': {'login': 'reviewer'}}, {'context': 'other'},
+                    {'target_url': gate.run_url(REPO, 101)}, {'description': 'Waiting for PRECHECK PASS'}):
+        routes[STATUS_PATH] = pending_receipt(pr)
+        routes[STATUS_PATH]['statuses'][0].update(changes)
+        assert not gate.initial_wait(event, REPO, MERGE, 100, read=routes.__getitem__)
+    routes[STATUS_PATH] = pending_receipt(pr)
+    pr['merge_commit_sha'] = 'c' * 40
+    assert not gate.initial_wait(event, REPO, MERGE, 100, read=routes.__getitem__)
+
+
+def test_successful_waiting_job_retries_only_after_valid_precheck(case):
+    _, signal, routes, pr, review = case
+    routes[RUN_PATH]['conclusion'] = 'success'
+    for job in routes[JOBS_PATH]['jobs'][1:3]:
+        job['conclusion'] = 'success'
+    routes[STATUS_PATH] = pending_receipt(pr)
+    assert dispatch(case) is None
+    target = lambda: gate.dispatch_target(signal, REPO, pending_enabled=True, read=routes.__getitem__)[0]
+    assert target() == (100, 200)
+    review['body'] = 'Not yet authorized'
+    assert target() is None
+    review['body'] = REVIEW['body']
+    routes[STATUS_PATH]['statuses'][0]['state'] = 'success'
+    assert target() is None
+    routes[STATUS_PATH] = pending_receipt(pr)
+    routes[JOBS_PATH]['jobs'][3]['conclusion'] = 'success'
+    assert target() is None
+
+
+def status_case(case, *, attempt=1, status='completed'):
+    import base64
+
+    _, signal, routes, pr, _ = case
+    signal['workflow_run'].update(path=gate.WORKFLOW, event='pull_request', id=100, run_attempt=attempt, status=status)
+    run = routes[RUN_PATH]
+    run.update(run_attempt=attempt, status=status)
+    routes[f'{ROOT_API}/pulls?state=open&base=main&per_page=100&page=1'] = [pr]
+    routes[f'{ROOT_API}/contents/{gate.WORKFLOW}?ref={MERGE}'] = {
+        'encoding': 'base64', 'content': base64.b64encode(b'review-first-pending-status: true').decode(),
+    }
+    routes[f'{ROOT_API}/actions/workflows/ci.yml/runs?head_sha={HEAD}&event=pull_request&per_page=100&page=1'] = {'workflow_runs': [run]}
+    return signal, routes, pr, run
+
+
+def test_trusted_status_waits_before_and_after_static_only_attempt(case):
+    signal, routes, pr, run = status_case(case, status='in_progress')
+    expected = (HEAD, 'pending', gate.waiting_description(MERGE, 100), gate.run_url(REPO, 100))
+    assert gate.status_target(signal, REPO, read=routes.__getitem__) == expected
+    run['status'] = signal['workflow_run']['status'] = 'completed'
+    run['conclusion'] = 'success'
+    for job in routes[JOBS_PATH]['jobs'][1:3]:
+        job['conclusion'] = 'success'
+    assert gate.status_target(signal, REPO, read=routes.__getitem__) == expected
+    routes[JOBS_PATH]['jobs'][0]['conclusion'] = 'failure'
+    run['conclusion'] = 'failure'
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'failure'
+
+
+def test_pending_status_never_publishes_success_without_exact_full_evidence(case):
+    signal, routes, pr, run = status_case(case, attempt=2)
+    run['conclusion'] = 'success'
+    jobs = routes[JOBS_PATH]['jobs']
+    latest = copy.deepcopy(jobs[1:])
+    for job in latest:
+        job['conclusion'] = 'success'
+    routes[JOBS_PATH.replace('/attempts/1/', '/attempts/2/')] = {'jobs': latest}
+    routes[STARTED_PATH]['artifacts'] = [{'name': STARTED_NAME, 'expired': False, 'workflow_run': {'id': 100}}]
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'success'
+    for job in latest[2:]:
+        job['conclusion'] = 'skipped'
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'pending'
+    for job in latest[2:]:
+        job['conclusion'] = 'success'
+    routes[REVIEWS_PATH].clear()
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'success'
+    routes[STARTED_PATH]['artifacts'].clear()
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'pending'
+
+
+def test_status_accepts_proven_docs_only_and_reuses_passed_lanes_after_retry(case):
+    signal, routes, pr, run = status_case(case)
+    run['conclusion'] = 'success'
+    routes[JOBS_PATH]['jobs'][1]['conclusion'] = 'success'
+    routes[JOBS_PATH]['jobs'][2]['conclusion'] = 'skipped'
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'success'
+    run['run_attempt'] = signal['workflow_run']['run_attempt'] = 3
+    prior = copy.deepcopy(routes[JOBS_PATH]['jobs'][1:])
+    for job in prior:
+        job['conclusion'] = 'success'
+    prior[2]['conclusion'] = 'failure'
+    routes[JOBS_PATH.replace('/attempts/1/', '/attempts/2/')] = {'jobs': prior}
+    routes[JOBS_PATH.replace('/attempts/1/', '/attempts/3/')] = {'jobs': [
+        {'name': prior[2]['name'], 'conclusion': 'success'}, {'name': gate.AGGREGATE, 'conclusion': 'success'}]}
+    routes[STARTED_PATH]['artifacts'] = [{'name': STARTED_NAME, 'expired': False, 'workflow_run': {'id': 100}}]
+    assert gate.status_target(signal, REPO, read=routes.__getitem__)[1] == 'success'
+
+
+def test_status_writer_rejects_stale_runs_old_protocol_and_shared_head(case):
+    signal, routes, pr, run = status_case(case, status='in_progress')
+    route = f'{ROOT_API}/actions/workflows/ci.yml/runs?head_sha={HEAD}&event=pull_request&per_page=100&page=1'
+    routes[route]['workflow_runs'].append({**run, 'id': 101})
+    assert gate.status_target(signal, REPO, read=routes.__getitem__) is None
+    routes[route]['workflow_runs'].pop()
+    routes[f'{ROOT_API}/pulls?state=open&base=main&per_page=100&page=1'].append({**pr, 'number': 18})
+    assert gate.status_target(signal, REPO, read=routes.__getitem__) is None
+    routes[f'{ROOT_API}/pulls?state=open&base=main&per_page=100&page=1'].pop()
+    routes[f'{ROOT_API}/contents/{gate.WORKFLOW}?ref={MERGE}']['content'] = 'b2xkLXdvcmtmbG93'
+    assert gate.status_target(signal, REPO, read=routes.__getitem__) is None
+
+
+def test_status_writer_uses_only_trusted_main_code_and_required_context(monkeypatch):
+    status = workflow('review-first-status')
+    assert status[True] == {'workflow_run': {'workflows': ['Release checks'], 'types': ['in_progress', 'completed']}}
+    assert status['permissions'] == {}
+    job = status['jobs']['publish']
+    assert "vars.REVIEW_FIRST_PENDING_STATUS == 'true'" in job['if']
+    assert job['permissions'] == {'contents': 'read', 'actions': 'read', 'pull-requests': 'read', 'statuses': 'write'}
+    assert job['steps'][0]['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
+    assert job['steps'][1]['run'] == 'python scripts/ci/review_first.py publish-status'
+    calls = []
+    monkeypatch.setattr(gate.subprocess, 'run', lambda args, **kwargs: calls.append(args))
+    gate.set_status(REPO, (HEAD, 'pending', 'Waiting', gate.run_url(REPO, 100)))
+    assert calls == [['gh', 'api', '--method', 'POST', f'{ROOT_API}/statuses/{HEAD}', '-f', 'context=checks / checks',
+                      '-f', 'state=pending', '-f', 'description=Waiting', '-f', f'target_url={gate.run_url(REPO, 100)}']]
+
+
+def test_pending_admission_cli_only_emits_waiting_receipt(case, tmp_path, monkeypatch):
+    event, _, routes, pr, _ = case
+    routes[STATUS_PATH] = pending_receipt(pr)
+    event_path, output = tmp_path / 'event.json', tmp_path / 'output'
+    event_path.write_text(json.dumps(event), encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(event_path))
+    monkeypatch.setenv('GITHUB_REPOSITORY', REPO)
+    monkeypatch.setenv('GITHUB_SHA', MERGE)
+    monkeypatch.setenv('GITHUB_RUN_ID', '100')
+    monkeypatch.setenv('GITHUB_RUN_ATTEMPT', '1')
+    monkeypatch.setenv('GITHUB_OUTPUT', str(output))
+    monkeypatch.setenv('REVIEW_FIRST_PENDING_STATUS', 'true')
+    monkeypatch.setattr(sys, 'argv', ['review_first.py', 'admit'])
+    original = gate.initial_wait
+    monkeypatch.setattr(gate, 'initial_wait', lambda *args: original(*args, read=routes.__getitem__))
+    gate.main()
+    assert output.read_text(encoding='utf-8') == 'admitted=false\nwaiting=true\n'
+    assert not (tmp_path / 'review-first-started.txt').exists()
+    monkeypatch.setattr(gate.time, 'sleep', lambda delay: None)
+    routes[STATUS_PATH]['statuses'][0]['state'] = 'success'
+    output.unlink()
+    with pytest.raises(SystemExit, match='initial PR event runs static only'):
+        gate.main()
+    assert not output.exists()

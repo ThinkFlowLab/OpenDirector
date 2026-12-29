@@ -39,6 +39,7 @@ jobs:
       contents: read
       actions: write
       pull-requests: read
+      statuses: read
     concurrency:
       group: review-first-dispatch-${{ matrix.key }}
       cancel-in-progress: false
@@ -54,4 +55,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVIEW_FIRST_PR: ${{ matrix.number }}
           REVIEW_FIRST_KEY: ${{ matrix.key }}
+          REVIEW_FIRST_PENDING_STATUS: ${{ vars.REVIEW_FIRST_PENDING_STATUS }}
         run: python scripts/ci/review_first.py dispatch
