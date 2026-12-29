@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, Field
 
-from opendirector.agent.native import codex_environment, executable
+from opendirector.agent.native import codex_environment, executable, workbuddy_launcher
 from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
 
@@ -133,10 +133,11 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
     args = ['app-server'] if runtime == 'codex' else [
         '-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
     try:
+        launcher, env = workbuddy_launcher(binary) if runtime == 'workbuddy' else ([binary], None)
         process = await asyncio.create_subprocess_exec(
-            binary, *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            *launcher, *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True, limit=4 * 1024 * 1024,
-            env=codex_environment() if runtime == 'codex' else None)
+            env=codex_environment() if runtime == 'codex' else env)
     except OSError as error:
         raise ProjectError('CLI 无法启动，请检查安装。', 503) from error
 
@@ -223,7 +224,15 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
     except (TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
         raise ProjectError('读取 CLI 模型列表失败，请重试或检查 CLI 配置。', 503) from error
     finally:
-        await terminate(process, group=True)
+        try:
+            if runtime == 'workbuddy' and process.stdin:
+                # The desktop CLI waits for EOF after its initialize reply.
+                process.stdin.close()
+                await asyncio.wait_for(process.wait(), 2)
+        except TimeoutError:
+            pass
+        finally:
+            await terminate(process, group=True)
 
 
 async def codex_default_choice(*, verification_context: dict | None = None) -> dict:

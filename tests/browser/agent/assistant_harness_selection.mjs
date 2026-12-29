@@ -34,6 +34,7 @@ const catalogPath = "/api/harness-generation?runtime=codex";
 
 const browser = await launchBrowser();
 const verification = Promise.withResolvers();
+const slowProbe = Promise.withResolvers();
 let statusPause, catalogPause;
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -43,7 +44,18 @@ try {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
   });
   const defaultRuntime = { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false };
-  await page.route(/\/assistant\/runtimes\?probe=false$/, route => route.fulfill({ json: [defaultRuntime, codex] }));
+  const deepseek = { ...codex, id: "deepseek", label: "DeepSeek Harness", status: "checking" };
+  const workbuddy = { ...codex, id: "workbuddy", label: "WorkBuddy", status: "checking" };
+  let deepseekRequests = 0;
+  await page.route(/\/assistant\/runtimes\?probe=false$/, route =>
+    route.fulfill({ json: [defaultRuntime, codex, deepseek, workbuddy] }));
+  await page.route("**/assistant/runtimes/deepseek/status", async route => {
+    deepseekRequests++;
+    await slowProbe.promise;
+    await route.fulfill({ json: { ...deepseek, status: "needs_login" } });
+  });
+  await page.route("**/assistant/runtimes/workbuddy/status", route =>
+    route.fulfill({ json: { ...workbuddy, status: "needs_login" } }));
   await page.route("**/assistant/runtimes/default/status", route => route.fulfill({ json: defaultRuntime }));
   await page.route("**/assistant/runtimes/codex/status", async route => {
     if (statusPause) await statusPause.promise;
@@ -63,6 +75,7 @@ try {
     } });
   });
 
+  const warmStatus = page.waitForResponse("**/assistant/runtimes/workbuddy/status");
   await page.goto(`${base}/projects/${projectId}`);
   const clientPartition = await page.evaluate(() => localStorage.getItem("opendirector.clientPartition.v1"));
   assert.ok(clientPartition);
@@ -79,7 +92,17 @@ try {
 
   const chatToggle = page.getByRole("button", { name: "Chat with AI", exact: true });
   if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
-  await page.getByRole("button", { name: /^Agent: / }).click();
+  await warmStatus;
+  const agentButton = page.getByRole("button", { name: /^Agent: / });
+  await agentButton.click();
+  const harnessRow = label => page.getByRole("menuitemradio").filter({ hasText: label });
+  await harnessRow("WorkBuddy").getByText("Not signed in").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("menuitemradio").first().waitFor({ state: "hidden" });
+  await agentButton.click();
+  slowProbe.resolve();
+  await harnessRow("DeepSeek Harness").getByText("Not signed in").waitFor();
+  assert.equal(deepseekRequests, 1, "A faster sibling must not restart the pending CLI");
   await page.getByRole("menuitemradio").filter({ hasText: "Codex" }).click();
 
   const picker = page.getByRole("button", { name: "Model settings: Multimodal", exact: true });
@@ -177,6 +200,7 @@ try {
   assert.equal((await readAssistant()).modelSelections.image, apiModel.id);
   console.log("Assistant kept manual image sources across refresh, verification and removal of the selected API model");
 } finally {
+  slowProbe.resolve();
   verification.resolve();
   statusPause?.resolve();
   catalogPause?.resolve();

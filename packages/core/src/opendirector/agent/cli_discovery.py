@@ -29,19 +29,38 @@ def codex_candidates(home: Path, platform: str, env: Mapping[str, str]) -> Itera
             yield apps / 'ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
 
 
+def _windows_programs(home: Path, env: Mapping[str, str]) -> Iterator[Path]:
+    local = home / 'AppData/Local'
+    yield from dict.fromkeys((
+        Path(env.get('LOCALAPPDATA') or local) / 'Programs', local / 'Programs',
+        Path(env.get('ProgramFiles') or r'C:\Program Files'),
+        Path(env.get('ProgramFiles(x86)') or r'C:\Program Files (x86)'),
+    ))
+
+
+def _workbuddy_versions(app: Path) -> Iterator[Path]:
+    # Updates leave older installs and hidden stub directories behind.
+    versions = {}
+    for path in (app / 'versions').glob('*'):
+        parts = path.name.split('.')
+        if len(parts) == 3 and all(part.isdecimal() for part in parts):
+            versions[tuple(map(int, parts))] = path
+    for version in sorted(versions, reverse=True):
+        yield versions[version]
+
+
 def workbuddy_candidates(home: Path, platform: str, env: Mapping[str, str]) -> Iterator[Path]:
     if platform == 'darwin':
         for apps in (home / 'Applications', Path('/Applications')):
             for app in ('WorkBuddy AI.app', 'WorkBuddy.app'):
                 yield apps / app / 'Contents/Resources/app.asar.unpacked/cli/bin/codebuddy'
     if platform == 'win32':
-        local = Path(env.get('LOCALAPPDATA') or home / 'AppData/Local')
-        bases = (local / 'Programs', Path(env.get('ProgramFiles') or 'C:\\Program Files'),
-                 Path(env.get('ProgramFiles(x86)') or 'C:\\Program Files (x86)'))
-        for base in bases:
+        for base in _windows_programs(home, env):
             for app in base.glob('WorkBuddy*'):
-                yield app / 'resources/app.asar.unpacked/cli/bin/codebuddy.exe'
-                yield app / 'resources/app.asar.unpacked/cli/bin/codebuddy.cmd'
+                for root in (app, *_workbuddy_versions(app)):
+                    folder = root / 'resources/app.asar.unpacked/cli/bin'
+                    for name in ('codebuddy.exe', 'codebuddy.cmd', 'codebuddy'):
+                        yield folder / name
     yield from common_candidates('codebuddy', home, platform, env)
     yield from common_candidates('cbc', home, platform, env)
 
@@ -115,6 +134,10 @@ def common_candidates(name: str, home: Path, platform: str, env: Mapping[str, st
     for directory in bins:
         for suffix in suffixes:
             yield directory / (name + suffix)
+
+    if platform == 'win32' and name == 'dsh':
+        for base in _windows_programs(home, env):
+            yield base / 'DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'
 
 
 def cli_executable(name: str) -> str | None:

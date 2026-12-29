@@ -133,6 +133,26 @@ def codex_session_available(session_id: str) -> bool:
                for path in (home / folder).glob(f'**/*{session_id}*.jsonl'))
 
 
+def workbuddy_launcher(binary: str, env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str] | None]:
+    if sys.platform == 'win32':
+        launcher = Path(binary)
+        if launcher.is_absolute() and launcher.name == 'codebuddy':
+            node = shutil.which('node')
+            if not node:
+                raise FileNotFoundError('node')
+            # Desktop builds ship only the lite bundle. The wrapper's --version
+            # succeeds even if its default full bundle is missing.
+            if (launcher.parent.parent / 'dist/codebuddy-lite-wb.mjs').is_file():
+                env = {**(os.environ if env is None else env), 'CODEBUDDY_FORCE_LITE_WB_BUNDLE': '1'}
+            return [node, binary], env
+        if launcher.suffix.lower() in {'.cmd', '.bat'}:
+            entry = launcher.parent / 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
+            node = shutil.which('node')
+            if entry.is_file() and node:
+                return [node, str(entry)], env
+    return [binary], env
+
+
 def command(runtime: str, work: Path, socket: str, token: str, model: str | None,
             model_url: str, catalog: list[dict], *, input_modalities: list[str] | None = None,
             bridge_env: dict[str, str] | None = None,
@@ -185,14 +205,6 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         return args, env
     if runtime == 'antigravity':
         return antigravity.command(binary, work, model=model), env
-    entry_prefix: list[str] = []
-    if runtime == 'workbuddy' and sys.platform == 'win32':
-        launcher = Path(binary)
-        if launcher.suffix.lower() in {'.cmd', '.bat'}:
-            entry = launcher.parent / 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
-            node = shutil.which('node')
-            if entry.is_file() and node:
-                binary, entry_prefix = node, [str(entry)]
     if runtime == 'codex':
         settings = ['features.shell_tool=true', 'features.apply_patch_freeform=false', 'web_search="disabled"',
             'sandbox_workspace_write.network_access=true',
@@ -227,8 +239,12 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         args += ['--input-format', 'stream-json', '--replay-user-messages']
     if model:
         args += ['--model', model]
-    if entry_prefix:
-        args = [args[0], *entry_prefix, *args[1:]]
+    if runtime == 'workbuddy':
+        try:
+            launcher, env = workbuddy_launcher(binary, env)
+            args = [*launcher, *args[1:]]
+        except OSError as error:
+            raise ProjectError('CLI 无法启动，请检查安装。', 503) from error
     return args, env
 
 

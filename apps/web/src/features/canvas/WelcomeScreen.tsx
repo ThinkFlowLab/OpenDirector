@@ -54,6 +54,7 @@ const runtimeStatusKeys: Record<RuntimeInfo["status"], MessageKey> = {
   checking: "assistant.agent.status.checking",
   ready: "firstRun.harnessDetected",
   not_installed: "assistant.agent.status.notInstalled",
+  launch_failed: "assistant.agent.status.launchFailed",
   needs_login: "assistant.agent.status.needsLogin",
   needs_configuration: "assistant.agent.status.needsConfiguration",
   unsupported_version: "assistant.agent.status.unsupportedVersion",

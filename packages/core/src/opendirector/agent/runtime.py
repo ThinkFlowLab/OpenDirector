@@ -137,7 +137,7 @@ async def runtime_catalog_cached() -> list[dict]:
 
 async def runtime_readiness(engine: str, *, account_identity: dict | None = None) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
-    executable = await installation_cached(engine, refresh=engine == 'deepseek')
+    executable = await installation_cached(engine, refresh=engine in {'deepseek', 'workbuddy'})
     if executable is None:
         return 'not_installed'
     if engine == 'deepseek':
@@ -147,7 +147,7 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
         except ProjectError as error:
             return 'needs_login' if error.status == 401 else 'unknown'
         except OSError:
-            return 'unknown'
+            return 'launch_failed'
     if engine == 'jiuwenswarm':
         return await jiuwenswarm.readiness(executable)
     if engine == 'pi':
@@ -162,10 +162,14 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
         if native.bundled_engine() == 'opencode' and not await native.git_available():
             return 'unknown'
         args, env = native.version_command(str(executable))
+    elif engine == 'workbuddy':
+        try:
+            launcher, env = native.workbuddy_launcher(str(executable))
+        except OSError:
+            return 'launch_failed'
+        args = [*launcher, '-p', '--max-turns', '0', '--output-format', 'json', '--no-session-persistence', 'ping']
     else:
-        probe = (['login', 'status'] if engine == 'codex'
-                 else ['-p', '--max-turns', '0', '--output-format', 'json', '--no-session-persistence', 'ping'] if engine == 'workbuddy'
-                 else ['auth', 'status', '--json'])
+        probe = ['login', 'status'] if engine == 'codex' else ['auth', 'status', '--json']
         args = [str(executable), *probe]
         env = None
     try:
@@ -174,7 +178,7 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
             stderr=asyncio.subprocess.STDOUT if engine == 'codex' else asyncio.subprocess.PIPE,
             start_new_session=True)
     except OSError:
-        return 'unknown'
+        return 'launch_failed' if engine == 'workbuddy' else 'unknown'
     try:
         if engine == 'codex':
             async with asyncio.timeout(5):

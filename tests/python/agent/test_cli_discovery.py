@@ -189,3 +189,62 @@ def test_macos_codex_candidates_include_chatgpt_app_in_user_and_system_applicati
     assert Path('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex') in candidates
     assert tmp_path / 'Applications/Codex.app/Contents/Resources/codex' in candidates
     assert Path('/Applications/Codex.app/Contents/Resources/codex') in candidates
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows desktop launchers')
+def test_windows_desktop_harnesses(tmp_path, monkeypatch):
+    import asyncio
+    from opendirector.agent import catalog
+
+    programs = tmp_path / 'AppData/Local/Programs'
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'redirected'))
+    monkeypatch.setattr(discovery, '_windows_dsh_bins', lambda: [])
+    node = discovery.shutil.which('node')
+    assert node
+    monkeypatch.setattr(discovery.shutil, 'which', lambda name: node if name == 'node' else None)
+    dsh = programs / 'DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'
+    dsh.parent.mkdir(parents=True)
+    dsh.touch()
+    assert runtime.installation('deepseek') == str(dsh)
+    assert deepseek.arguments(tmp_path)[0] == str(dsh)
+
+    async def denied(*args, **kwargs):
+        raise PermissionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(asyncio, 'create_subprocess_exec', denied)
+        assert asyncio.run(runtime.runtime_readiness('deepseek')) == 'launch_failed'
+
+    versions = programs / 'WorkBuddy/versions'
+    for version in ('5.9.0', '.5.13.0.stub', '5.10.0'):
+        script = versions / version / 'resources/app.asar.unpacked/cli/bin/codebuddy'
+        script.parent.mkdir(parents=True)
+        script.touch()
+    (versions / '5.11.0').mkdir()
+    assert runtime.installation('workbuddy') == str(script)
+    bundle = script.parent.parent / 'dist/codebuddy-lite-wb.mjs'
+    bundle.parent.mkdir()
+    bundle.touch()
+    monkeypatch.delenv('CODEBUDDY_FORCE_LITE_WB_BUNDLE', raising=False)
+    script.write_text("""#!/usr/bin/env node
+if (process.env.CODEBUDDY_FORCE_LITE_WB_BUNDLE !== '1') process.exit(2);
+if (process.argv.includes('--max-turns')) process.exit(0);
+process.stdin.once('data', data => {
+  const req = JSON.parse(data);
+  console.log(JSON.stringify({type:'control_response', response:{subtype:'success',
+    request_id:req.request_id, response:{models:[{id:'fixture', name:'Fixture'}]}}}));
+});
+""", encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+    assert asyncio.run(catalog.model_choices('workbuddy'))[0]['id'] == 'fixture'
+    work = tmp_path / 'work'
+    work.mkdir()
+    args, env = native.command('workbuddy', work, 'sock', 'tok', None, '', [])
+    assert args[:3] == [node, str(script), '-p']
+    assert env['CODEBUDDY_FORCE_LITE_WB_BUNDLE'] == '1'
+    assert 'CODEBUDDY_FORCE_LITE_WB_BUNDLE' not in os.environ
+    script.write_text("console.error('Authentication required'); process.exit(1)", encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+    monkeypatch.setattr(discovery.shutil, 'which', lambda _: None)
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'launch_failed'

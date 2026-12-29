@@ -293,6 +293,7 @@ export const assistant = {
   "assistant.agent.status.needsConfiguration": "尚未配置模型",
   "assistant.agent.status.unsupportedVersion": "版本不支持所需协议",
   "assistant.agent.status.catalogUnreadable": "无法读取模型目录，请检查配置",
+  "assistant.agent.status.launchFailed": "已安装，但无法启动。请检查命令行程序及其依赖。",
   "assistant.agent.status.unknown": "无法确认配置状态",
   "assistant.agent.modelFallback": "选择模型",
   "assistant.agent.loading": "正在加载引擎…",

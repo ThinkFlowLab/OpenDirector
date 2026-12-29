@@ -301,6 +301,7 @@ export const assistant = {
   "assistant.agent.status.needsConfiguration": "No model configured",
   "assistant.agent.status.unsupportedVersion": "This version lacks the required protocol",
   "assistant.agent.status.catalogUnreadable": "Cannot read the model catalog; check the configuration",
+  "assistant.agent.status.launchFailed": "Installed but could not start. Check the CLI and its dependencies.",
   "assistant.agent.status.unknown": "Cannot confirm the configuration status",
   "assistant.agent.modelFallback": "Select a model",
   "assistant.agent.loading": "Loading engines…",
