@@ -22,22 +22,15 @@ from typing import Any, Literal
 from pydantic import Field
 
 from .base import Contract, Identifier, PositiveInt
-from .drama_registry import (
-    compute_compile_clip_duration_ms,
-    infer_drama_locale,
-    strip_at_prefix,
-    visible_shot_assets,
-)
+from .drama_registry import compute_compile_clip_duration_ms, strip_at_prefix, visible_shot_assets
 from .drama_script import (
     SINGLE_SHOT_MAX_MS,
     L3Segment,
     Shot,
     Storyboard,
-    _split_monologue_subshot,
     collect_shot_referenced_asset_keys,
     dominant_subject_key,
     effective_shot_key,
-    extract_shot_dialogue,
     framing_scale_rank,
     infer_shot_tension_intensity,
     is_reaction_lead_in,
@@ -506,47 +499,13 @@ def plan_capability_clips(
         _, priority = _ordered_clip_entity_keys(shots, assets_by_key)
         return sum(key in anchor_pool for key in priority) <= max_refs
 
-    is_en_plan = infer_drama_locale(plan.title, plan.overview) == 'en-US'
-    used_numbers_pool = {sh.number for sc in plan.scenes for sh in sc.shots}
-
     for scene_idx, scene in enumerate(plan.scenes, 1):
         sc_id = scene.sceneId or f'{plan.episodeId}-{scene_idx}'
-        expanded_scene_shots: list[Shot] = []
-        for raw_shot in scene.shots:
-            if raw_shot.durationMs > hard_pack_cap_ms:
-                pure_spoken = (
-                    raw_shot.dialogueSpec.line.strip()
-                    if (raw_shot.dialogueSpec and raw_shot.dialogueSpec.line and raw_shot.dialogueSpec.line.strip())
-                    else extract_shot_dialogue(raw_shot)
-                )
-                if pure_spoken:
-                    split_sub = _split_monologue_subshot(
-                        raw_shot,
-                        pure_spoken,
-                        max_subshot_ms=min(hard_pack_cap_ms, 6500),
-                        max_clip_ms=hard_pack_cap_ms,
-                        first_budget_ms=hard_pack_cap_ms,
-                        scene_id=sc_id,
-                        used_numbers=used_numbers_pool,
-                        assets_by_key=assets_by_key,
-                        is_en=is_en_plan,
-                    )
-                    if len(split_sub) > 1 and all(s.durationMs <= capabilities.maxDurationMs for s in split_sub):
-                        expanded_scene_shots.extend(split_sub)
-                        continue
-            expanded_scene_shots.append(raw_shot)
-
-        if len(expanded_scene_shots) != len(scene.shots):
-            number_counts = Counter(
-                sh.number
-                for idx_s, sc_s in enumerate(plan.scenes, 1)
-                for sh in (expanded_scene_shots if idx_s == scene_idx else sc_s.shots)
-            )
-        group_sizes = Counter(sh.beatGroupId for sh in expanded_scene_shots if sh.beatGroupId)
+        group_sizes = Counter(sh.beatGroupId for sh in scene.shots if sh.beatGroupId)
         current_group: list[tuple[str, Shot]] = []
 
-        for index, shot in enumerate(expanded_scene_shots):
-            following = expanded_scene_shots[index + 1] if index + 1 < len(expanded_scene_shots) else None
+        for index, shot in enumerate(scene.shots):
+            following = scene.shots[index + 1] if index + 1 < len(scene.shots) else None
             global_shot_idx += 1
             s_key = effective_shot_key(shot, global_shot_idx)
             is_unpacked = (s_key in unpacked_norm) or (number_counts[shot.number] == 1 and shot.number in unpacked_norm)
