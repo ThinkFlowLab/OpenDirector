@@ -25,6 +25,8 @@ try {
   const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
   const listedProjects = Array.from({ length: 25 }, (_, index) => ({
     id: crypto.randomUUID(), name: `Listed ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
+  const laterProjects = Array.from({ length: 20 }, (_, index) => ({
+    id: crypto.randomUUID(), name: `ZZ Existing ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
   // Twenty legacy projects each add one warning line, as in a long-lived workspace.
   await page.route(/\/api\/creation\/projects(\?.*)?$/, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
@@ -33,7 +35,7 @@ try {
     const listed = await (await route.fetch()).json();
     const legacy = Array.from({ length: 20 }, () => crypto.randomUUID());
     await route.fulfill({ json: {
-      projects: [...listed.projects, ...listedProjects],
+      projects: [...listed.projects, ...listedProjects, ...laterProjects],
       unreadable: legacy.map((project) => ({ id: project, name: project, path: "/fixture", reason: "legacy" })),
       warnings: legacy.map((project) => `工程 ${project} 使用旧格式，统一工程接口不支持读取或转换。`),
     } });
@@ -61,14 +63,19 @@ try {
       .map((element) => element.className);
   });
   assert.deepEqual(outside, [], "every menu section stays inside the menu");
-  await page.locator(".cw-project-list").hover();
-  await page.mouse.wheel(0, 4000);
-  const last = page.getByRole("menuitemradio", { name: "Listed 25", exact: true });
-  await page.waitForFunction((element) => {
-    const row = element.getBoundingClientRect();
-    const list = element.closest(".cw-project-list").getBoundingClientRect();
-    return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
-  }, await last.elementHandle());
+  const list = page.locator(".cw-project-list");
+  assert.equal(await list.getByRole("menuitemradio", { name: /^Listed \d{2}$/ }).count(), 25);
+  await list.hover();
+  await page.mouse.wheel(0, await list.evaluate(element => element.scrollHeight));
+  await page.waitForFunction(() => {
+    const list = document.querySelector(".cw-project-list");
+    const last = list?.querySelector(".cw-project-row:last-child [role=menuitemradio]");
+    if (!last) return false;
+    const row = last.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    return row.top >= viewport.top - 1 && row.bottom <= viewport.bottom + 1 &&
+      list.scrollHeight - list.clientHeight - list.scrollTop <= 1;
+  });
   await page.getByRole("menuitem", { name: /Remove unreadable projects/ }).waitFor();
   console.log("PASS project list: warnings scroll inside the menu and every project stays reachable");
 } finally {
