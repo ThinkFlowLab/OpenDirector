@@ -594,6 +594,8 @@ class NativeRuntime:
                 except OSError as error:
                     if runtime == 'deepseek' and isinstance(error, PermissionError):
                         raise deepseek.access_failure(work, 'dsh_launch_denied') from error
+                    if runtime == 'workbuddy':
+                        raise cli_launch_error() from error
                     if run.runtime == 'default':
                         raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable') from error
                     raise

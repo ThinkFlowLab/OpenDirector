@@ -122,6 +122,37 @@ sys.stdin.read()
     assert rows == [{'id': 'hy4flash-free', 'label': 'Hy4 flash', 'efforts': []}]
 
 
+def test_workbuddy_spawn_failure_including_windows(tmp_path, monkeypatch):
+    local = LocalProjects(tmp_path)
+    binary = tmp_path / 'codebuddy.exe'
+    binary.touch()
+    monkeypatch.setattr(native, 'executable', lambda kind: str(binary) if kind == 'workbuddy' else sys.executable)
+    command = native.command
+
+    def remove_resolved_launcher(*args, **kwargs):
+        result = command(*args, **kwargs)
+        assert result[0][0] == str(binary)
+        assert binary.is_file()
+        binary.unlink()
+        return result
+
+    monkeypatch.setattr(native, 'command', remove_resolved_launcher)
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        pid = str(uuid4())
+        path = f'/api/creation/projects/{pid}'
+        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'Vanished launcher'}}).status_code == 200
+        assert client.post(path + '/open').status_code == 200
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': 'workbuddy', 'runtimeModel': 'hy4flash-free', 'text': 'Reply OK.'})
+        assert response.status_code == 200, response.text
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        reply = events[-1]['conversation']['messages'][-1]
+        assert not binary.exists()
+        assert reply['errorCode'] == 'agent_cli_launch_failed'
+
+
 def test_silent_zero_exit_reports_output_invalid(tmp_path, monkeypatch):
     local = LocalProjects(tmp_path)
     script = tmp_path / 'silent_cli.py'
