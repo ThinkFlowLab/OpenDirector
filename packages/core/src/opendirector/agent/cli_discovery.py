@@ -39,7 +39,6 @@ def _windows_programs(home: Path, env: Mapping[str, str]) -> Iterator[Path]:
 
 
 def _workbuddy_versions(app: Path) -> Iterator[Path]:
-    # Updates leave older installs and hidden stub directories behind.
     versions = {}
     for path in (app / 'versions').glob('*'):
         parts = path.name.split('.')

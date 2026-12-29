@@ -140,8 +140,6 @@ def workbuddy_launcher(binary: str, env: dict[str, str] | None = None) -> tuple[
             node = shutil.which('node')
             if not node:
                 raise FileNotFoundError('node')
-            # Desktop builds ship only the lite bundle. The wrapper's --version
-            # succeeds even if its default full bundle is missing.
             if (launcher.parent.parent / 'dist/codebuddy-lite-wb.mjs').is_file():
                 env = {**(os.environ if env is None else env), 'CODEBUDDY_FORCE_LITE_WB_BUNDLE': '1'}
             return [node, binary], env

@@ -37,7 +37,6 @@ const EFFORT_LABELS: Record<"auto" | "low" | "medium" | "high", MessageKey> = {
 const MAX_BACKGROUND_PROBES = 3;
 const PROBE_DELAY_MS = 350;
 
-// Key each probe by runtime so a sibling finishing does not restart it.
 function RuntimeProbe({ id, refresh }: {
   id: AgentRuntime;
   refresh: (runtime: AgentRuntime, signal: AbortSignal) => Promise<void>;
@@ -91,7 +90,6 @@ export function AgentPicker({
   const [warm, setWarm] = useState(false);
   const canProbe = visible && !disabled;
   useEffect(() => {
-    // Skip brief panel visits. Opening the picker bypasses the delay.
     if (!canProbe || open) {
       setWarm(canProbe);
       return;

@@ -226,7 +226,6 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
     finally:
         try:
             if runtime == 'workbuddy' and process.stdin:
-                # The desktop CLI waits for EOF after its initialize reply.
                 process.stdin.close()
                 await asyncio.wait_for(process.wait(), 2)
         except TimeoutError:
