@@ -6,6 +6,7 @@ function listen(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('opendirectorDesktop', {
+  videoPlayback: (project, asset, revision) => ipcRenderer.invoke('desktop:video-playback', project, asset, revision),
   updates: {
     snapshot: () => ipcRenderer.invoke('updates:snapshot'),
     check: () => ipcRenderer.invoke('updates:check'),

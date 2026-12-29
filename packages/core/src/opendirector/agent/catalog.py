@@ -1,5 +1,6 @@
 """Read model choices from the installed harness without starting a model turn."""
 import asyncio
+from collections import Counter
 import json
 import os
 import re
@@ -14,11 +15,17 @@ from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
 
 
+DEFAULT_INITIALIZE_TIMEOUT = 15
+WORKBUDDY_INITIALIZE_TIMEOUT = 30
+
+
 class ModelChoice(BaseModel):
     id: str
     label: str
     efforts: list[str] = Field(default_factory=list)
     isDefault: bool = Field(default=False, exclude_if=lambda value: not value)
+    inputModalities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    resolvedModel: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 async def opencode_fallback(binary: str, configured_providers: list[str]) -> str | None:
@@ -49,7 +56,24 @@ async def opencode_fallback(binary: str, configured_providers: list[str]) -> str
         await terminate(process, group=True)
 
 
-async def model_choices(runtime: str) -> list[dict]:
+async def codex_image_tool_enabled(request) -> bool | None:
+    cursor = None
+    try:
+        async with asyncio.timeout(3):
+            while True:
+                result = await request({'id': 5, 'method': 'experimentalFeature/list',
+                                        'params': {'limit': 100, 'cursor': cursor}}, 5)
+                for feature in result.get('data', []):
+                    if feature.get('name') == 'image_generation' and isinstance(feature.get('enabled'), bool):
+                        return feature['enabled']
+                cursor = result.get('nextCursor')
+                if not cursor:
+                    return None
+    except (ProjectError, TimeoutError):
+        return None
+
+
+async def model_choices(runtime: str, *, verification_context: dict | None = None) -> list[dict]:
     if runtime == 'deepseek':
         from opendirector.agent.deepseek import model_choices as deepseek_models
         return await deepseek_models()
@@ -68,7 +92,7 @@ async def model_choices(runtime: str) -> list[dict]:
         if binary is None:
             raise ProjectError('CLI 尚未安装。', 503)
         return await antigravity_models(binary)
-    if runtime not in {'opencode', 'codex', 'claude'}:
+    if runtime not in {'opencode', 'codex', 'claude', 'workbuddy'}:
         raise ProjectError('此引擎使用模型设置中的模型。')
     binary = executable(runtime)
     if binary is None:
@@ -125,7 +149,7 @@ async def model_choices(runtime: str) -> list[dict]:
                 if 'error' in event:
                     raise ProjectError('CLI 无法提供模型列表。', 503)
                 return event['result']
-            if runtime == 'claude' and event.get('type') == 'control_response':
+            if runtime in {'claude', 'workbuddy'} and event.get('type') == 'control_response':
                 response = event['response']
                 if response.get('request_id') == request_id:
                     if response['subtype'] != 'success':
@@ -134,7 +158,7 @@ async def model_choices(runtime: str) -> list[dict]:
         raise ProjectError('CLI 未返回模型列表。', 503)
 
     try:
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(WORKBUDDY_INITIALIZE_TIMEOUT if runtime == 'workbuddy' else DEFAULT_INITIALIZE_TIMEOUT):
             if runtime == 'codex':
                 await request({'id': 1, 'method': 'initialize', 'params': {
                     'clientInfo': {'name': 'opendirector', 'version': '0.1'},
@@ -142,9 +166,26 @@ async def model_choices(runtime: str) -> list[dict]:
                 process.stdin.write(b'{"method":"initialized"}\n')
                 try:
                     configuration = await request({'id': 3, 'method': 'config/read', 'params': {'includeLayers': False}}, 3)
-                    configured = configuration.get('config', {}).get('model')
+                    config = configuration.get('config', {})
+                    configured = config.get('model')
+                    if verification_context is not None and isinstance(config.get('model_provider'), str):
+                        verification_context['modelProvider'] = config['model_provider']
                 except ProjectError:
                     configured = None
+                if verification_context is not None:
+                    try:
+                        result = await request({'id': 4, 'method': 'account/read', 'params': {'refreshToken': False}}, 4)
+                    except ProjectError:
+                        result = {}
+                    account = result.get('account') or {}
+                    user_id = result.get('userId') or account.get('email')
+                    if isinstance(user_id, str) and user_id:
+                        verification_context['user'] = user_id
+                    verification_context.update({key: account[key] for key in ('type', 'workspaceName', 'planType')
+                                                 if isinstance(account.get(key), str) and account[key]})
+                    enabled = await codex_image_tool_enabled(request)
+                    if enabled is not None:
+                        verification_context['imageGeneration'] = enabled
                 rows, cursor = [], None
                 while True:
                     result = await request({'id': 2, 'method': 'model/list',
@@ -155,17 +196,37 @@ async def model_choices(runtime: str) -> list[dict]:
                         break
                 choices = [ModelChoice(id=item['model'], label=item['displayName'],
                     efforts=[effort['reasoningEffort'] for effort in item.get('supportedReasoningEfforts', [])],
+                    inputModalities=item.get('inputModalities'),
                     isDefault=item['model'] == configured if configured else item.get('isDefault', False))
-                    for item in rows if not item.get('hidden', False)]
+                    for item in rows if not item.get('hidden', False) or item['model'] == configured]
                 if configured and not any(item.id == configured for item in choices):
                     choices.insert(0, ModelChoice(id=configured, label=configured, isDefault=True))
                 return [item.model_dump() for item in choices]
             result = await request({'type': 'control_request', 'request_id': 'model-catalog',
                 'request': {'subtype': 'initialize'}}, 'model-catalog')
-            return [ModelChoice(id=item['value'], label=(item.get('resolvedModel') if item['value'] == 'default' else None) or item.get('displayName') or item['value'],
-                efforts=item.get('supportedEffortLevels', []), isDefault=item['value'] == 'default' or item.get('isDefault', False)).model_dump()
-                for item in result['models'] if not item.get('disabled', False)]
+            if runtime == 'workbuddy':
+                names = Counter(item.get('name') or item['id'] for item in result['models'])
+                return [ModelChoice(id=item['id'], label=(item.get('name') or item['id'])
+                        + (f" ({item['id']})" if names[item.get('name') or item['id']] > 1 else '')).model_dump()
+                        for item in result['models']]
+            choices = []
+            for item in result['models']:
+                if item.get('disabled', False):
+                    continue
+                model_id = item['value']
+                resolved = item.get('resolvedModel') if model_id == 'default' else None
+                choices.append(ModelChoice(id=model_id,
+                    label=resolved or item.get('displayName') or model_id,
+                    resolvedModel=resolved or None, efforts=item.get('supportedEffortLevels', []),
+                    isDefault=model_id == 'default' or item.get('isDefault', False)))
+            return [item.model_dump() for item in choices]
     except (TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
         raise ProjectError('读取 CLI 模型列表失败，请重试或检查 CLI 配置。', 503) from error
     finally:
         await terminate(process, group=True)
+
+
+async def codex_default_choice(*, verification_context: dict | None = None) -> dict:
+    choices = (await model_choices('codex') if verification_context is None
+               else await model_choices('codex', verification_context=verification_context))
+    return next((item for item in choices if item.get('isDefault')), {})

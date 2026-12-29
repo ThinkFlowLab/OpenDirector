@@ -20,6 +20,7 @@ The terminal discovers the local server registered for its data directory. Use `
 ```bash
 opendirector project list
 opendirector --project PROJECT_UUID project show
+opendirector --project PROJECT_UUID asset read --id ASSET_UUID
 opendirector model list --kind video --search H3-Lite
 opendirector model show MiniMax-H3-Lite
 opendirector --project PROJECT_UUID asset import ./after.png --kind image
@@ -30,7 +31,131 @@ opendirector --project PROJECT_UUID video create   --model MODEL_CONFIG_UUID   -
 
 `canvas add-material` 和 `video create` 通过必填的 `--x`、`--y` 明确创建位置。`canvas add-material` 新建的节点默认以素材文件名为标题，在画布和时间线素材库中显示；可用 `--title` 另行指定。Agent 先读取画布对象的位置、尺寸及分组，再安排新元素布局。`video create` 创建可编辑的生成节点与参考关系，返回 `specId` 和 `itemId`。所有画布修改命令以及批量事务通过共用返回层提供 `canvasItems`，包含元素身份、版本、位置、尺寸、父级、坐标系及可见性。位置未变化的操作也返回目标元素的几何信息，供后续布局判断。几何信息读取失败时，回执保留已提交状态并返回 `geometryReadError`。模型可通过配置 UUID 或唯一匹配的完整模型名指定。重名配置返回候选 UUID 和端点，由调用者明确选择。模型的输入模式必须支持所选参数。`--reference-item` 支持重复指定参考节点。`--keyframe ITEM_UUID@秒数` 把一张图片节点固定到成片的该时间点，可重复指定；它只用于参考模式，需要模型的 `inputRules.maxKeyframes` 不为空，并且至少同时有一个 `--reference-item`。提交生成时使用创建回执中的对象版本，后台任务由服务端继续执行。
 
+## MCP 标准输入输出服务 / MCP over stdio
+
+在已安装当前版本的环境里运行以下命令。先启动 OpenDirector 桌面版或 API，然后把第一条命令输出的 `opendirector` 条目合并到 WorkBuddy 的 `mcpServers`，保留已有服务。确保客户端的 PATH 能找到当前版本的 `opendirector`。客户端会启动 `opendirector mcp`，无需另开 MCP 端口。命令只打印配置，不修改客户端。
+
+Run these commands in an environment with the current package installed. Start the desktop app or API, then merge the first command’s `opendirector` entry into WorkBuddy’s `mcpServers`, keeping existing entries. Make sure the client can find the current `opendirector` on PATH. The client launches the server over standard input and output without an MCP port. The config command prints JSON and leaves client settings untouched.
+
+```bash
+opendirector mcp config
+opendirector --url http://127.0.0.1:18000 --project PROJECT_UUID mcp config --read-only
+opendirector mcp config --toolset core --toolset timeline --files-root /absolute/exchange
+```
+
+未指定服务地址和工程时，默认配置如下。 / Default configuration without a server URL or project ID.
+
+```json
+{
+  "mcpServers": {
+    "opendirector": {
+      "command": "opendirector",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+- **连接和范围**。沿用 CLI 服务发现和 `OPENDIRECTOR_API_URL`。客户端工作目录不同或发现失败时显式指定 `--url`。默认用 `project_list` 查找工程，在工具参数中传 `projectId`。用 `--project` 或 `OPENDIRECTOR_PROJECT_ID` 固定工程后，不提供工程列表和新建工具，也不能在调用里切换工程。用 `--read-only` 限制为查询。默认允许写入和提交可能计费的生成任务，仅连接可信客户端。
+- **工具**。默认 `core` 包含工程、素材、模型、画布文本、视频生成和任务查询等常用操作。`--toolset` 可重复指定，显式选择后替换默认集合。按需加入下表中的组，或用 `all` 加载所有已开放的工具。仅在指定 `--files-root` 后开放本地素材导入、下载和时间线包导入导出，文件路径须在此目录内。请使用专门的交换目录。时间线导出得到可编辑的 `.timeline.zip`。服务不开放通用命令执行、安装升级、凭证管理、编辑权接管或依赖内置会话的工具。
+- **试用**。请 WorkBuddy「查询工程摘要，创建一个标题为 MCP test、正文为 Hello 的文本节点，然后按返回的 itemId 读回正文」。`project_show` 用 `summary: true` 时省略 `view` 和 `item_id`。`canvas_text_create` 直接传 `markdown`、`x` 和 `y`。用 `asset_write_text` 时带上文件扩展名，如 `plan.txt`。
+- **任务和重试**。写入前生成并保存 `operationId`（部分手工命令使用 `operation_id`，见工具定义）。仅用原身份和相同输入重试支持重放的操作。结果未知时先用 `receipt_show` 查询。`video_create` 创建可编辑节点，回执的 `next.arguments` 包含提交所需的版本和操作身份。确认后调用 `generation_submit`，收到 `jobIds` 后用 `job_wait` 或 `job_show` 查询。断开 MCP 不取消已受理的后台任务。版本冲突时重新读取工程并核对修改。单次 CLI 输入上限为 16 MiB。结果超过 4 MiB 时改查摘要或单个对象。
+
+| 工具组 / Toolsets | 取值 / Values |
+| --- | --- |
+| 常用与查询 / Common and queries | `core`, `project`, `query`, `model`, `receipt`, `job` |
+| 创作与生成 / Creation and generation | `asset`, `canvas`, `video`, `audio`, `generation`, `generation-spec`, `reference`, `result` |
+| 编辑与编排 / Editing and orchestration | `editor`, `timeline`, `motion`, `history`, `group`, `pipeline`, `creation` |
+
+- **Connection and scope.** The server uses normal CLI discovery and `OPENDIRECTOR_API_URL`. Supply `--url` if the client starts in another directory or discovery fails. Use `project_list` and pass `projectId` to project tools. Pinning with `--project` or `OPENDIRECTOR_PROJECT_ID` removes project listing and creation and prevents switching projects per call. Use `--read-only` for queries only. Connect trusted clients only, since defaults allow writes and potentially billable submissions.
+- **Tools.** The default `core` set covers common project, asset, model, canvas text, video generation and job operations. Repeated `--toolset` options replace the default. Include `core` to keep it, or use `all` for all exposed tools. Use a dedicated `--files-root` directory to enable local asset import/download and timeline package import/export. Paths must stay inside it. Timeline export produces an editable `.timeline.zip`. Shell execution, upgrades, credentials, edit takeover and tools requiring an internal agent turn are excluded.
+- **Try it.** Ask WorkBuddy to read a project summary, create a text item titled MCP test containing Hello and read it back by itemId. With `project_show`, use `summary: true` alone. Pass `markdown`, `x` and `y` to `canvas_text_create`. Include an extension such as `plan.txt` for `asset_write_text`.
+- **Jobs and retries.** Generate and save an `operationId` before writing (some tools use `operation_id`, see the schema). For replayable writes, retry only with identical input and identity. Check `receipt_show` first if the outcome is unknown. After `video_create`, review the editable node and pass `next.arguments` to `generation_submit` when authorized. Track the returned `jobIds` with `job_wait` or `job_show`. Disconnecting leaves accepted jobs running. Reread and reconcile edits on conflict. CLI input is limited to 16 MiB per call. Request summaries or individual objects for results exceeding 4 MiB.
+
+## 业务命令 / Business commands
+
+### 读取文档 / Read a document
+
+在 Agent Shell 中，从 `opendirector project show --summary` 返回的 `turnReferences` 中选择本轮素材 ID，运行 `opendirector asset read --id ASSET_UUID`。独立终端使用上面的 `--project` 形式。命令输出 JSON，不下载原件。普通文本返回字符串，DOCX 返回正文与可用的标题、表格和插图位置，XLSX 返回工作表和单元格，CSV 返回带原始行号的记录。沿用现有读取限额，超限时请先拆分文件。
+
+In Agent Shell, select the asset ID from `turnReferences` in `opendirector project show --summary` and run `opendirector asset read --id ASSET_UUID`. In a standalone terminal, use the `--project` form above. The command prints JSON without downloading the original. Plain text returns a string. DOCX returns body text and available headings, tables and picture positions. XLSX returns sheets and cells. CSV returns records with source line numbers. Split files that exceed the existing read limits.
+
+### 分页读取 CSV / Read CSV pages
+
+```bash
+opendirector asset read --id ASSET_UUID --csv-page first
+opendirector asset read --id ASSET_UUID --csv-page NEXT_CURSOR
+```
+
+在 Agent Shell 中，先用 `first`，再用上一页的 `nextCursor` 替换 `NEXT_CURSOR`，直到返回 `null`。独立终端在 `asset` 前加 `--project PROJECT_UUID`。换项目、换素材或改名后从第一页重读。只有读完所有页才能按全文汇总。
+
+In Agent Shell start with `first`, then substitute the previous `nextCursor` for `NEXT_CURSOR` until it is `null`. In a standalone terminal add `--project PROJECT_UUID` before `asset`. Restart after changing projects or assets, or renaming the file. Read all pages before summarizing the whole file.
+
+已登记的 CSV 原件仍限 64 KiB。每次校验全文，返回最多 100 条完整记录和最多 64 KiB 的 JSON。`startRecord`、`endRecord` 从 1 开始，包含两端，表头计入 `totalRecords`。用 `startLine`、`endLine` 引用跨行记录。单条过大时请拆分该条。聊天上传和默认整读仍检查整份结果大小。
+
+Registered CSV files remain limited to 64 KiB. Each call validates the file and returns up to 100 complete records in at most 64 KiB of JSON. The inclusive range `startRecord` through `endRecord` starts at 1. The header counts toward `totalRecords`. Cite multiline records by `startLine` and `endLine`. Split any oversized record. Chat upload and default reads still check the full result size.
+
+### 逐镜预览 / Preview individual shots
+
+在 Agent Shell 中用下列命令预览。独立终端在 `canvas` 前加 `--project PROJECT_UUID`。用项目素材 ID 替换示例中的 UUID，`locator` 填原文段落、表格坐标或行号。出处由制作者提供，命令只核对素材归属。
+
+Run the commands below in Agent Shell. In a standalone terminal add `--project PROJECT_UUID` before `canvas`. Replace UUID with a project asset ID. Supply a passage, cell or line range as the locator. The command checks asset membership. Check the cited passages yourself.
+
+```json
+{"title":"留灯","overview":"夜景","scenes":[{"title":"修表铺","shots":[{"number":"07","durationMs":8000,"text":"老林捋平红线","sources":[{"assetId":"UUID","locator":"分镜!A12"}]}]}]}
+```
+
+```bash
+opendirector canvas storyboard-preview --file plan.json
+opendirector canvas storyboard-preview --file plan.json --shot 1
+```
+
+方案使用 UTF-8 JSON，最多 512 KiB，可用 `--file -` 从标准输入读取。时长按正整数毫秒填写。来源卡、概览卡、场次组和镜头合计最多 500 个节点。按全片顺序从 1 开始展开，示例第一镜的原镜号为 07。场次坐标相对画布，镜头坐标相对场次。方案或项目事件变化后重新预览。预览不修改项目，放入画布需另行确认。
+
+Supply up to 512 KiB of UTF-8 JSON or use `--file -` for stdin. Use positive integer milliseconds. The 500-node batch limit includes two sidebar cards, scenes and shots. Count from 1 across scenes, so the first shot above has label 07. Scene positions are on the canvas and shots are relative to their scene. Preview again after plan edits or project events. Preview leaves the project unchanged. Ask separately before placement.
+
+### 确认后放入画布 / Place a confirmed storyboard
+
+在 Agent Shell 中先把完整预览保存到新文件。独立终端在命令名后加 `--project PROJECT_UUID`。看过场次、镜头和时长并明确同意写入整份分镜后，才执行第二条命令。用预览返回的版本替换 `VERSION`，为此次写入指定一个 UUID。
+
+Save a full preview to a new file in Agent Shell. In a standalone terminal add `--project PROJECT_UUID` after the executable. Review the scenes, shots and durations. Run the second command only after explicit approval to place the entire storyboard. Replace `VERSION` with the preview version and choose a UUID for this operation.
+
+```bash
+opendirector canvas storyboard-preview --file plan.json --save draft.json
+opendirector --operation-id OPERATION_UUID canvas storyboard-place --file draft.json --confirmed-version VERSION
+```
+
+草稿含全文和坐标，最多 4 MiB，请妥善保管。重试沿用同一草稿、版本和操作 ID。项目或方案变化时重新预览并确认。回执中的 `canvasPlacements` 给出节点 ID、组内和画布坐标。写入到此为止，可在画布上继续编辑，不生成媒体或改动时间线。
+
+Keep the draft private. It includes text and positions and is limited to 4 MiB. Retry with the same file, version and operation ID. If the project or plan changes, preview again and confirm the new version. Use `canvasPlacements` for item IDs, local and canvas coordinates. Continue editing on the canvas. Placement creates no media jobs and leaves the timeline unchanged.
+
+助手写入成功后，点击回复中的场次或分镜按钮即可在画布上定位。历史回复按当前节点位置定位。已隐藏或删除的节点不会自动恢复。
+
+After placement, choose a scene or shot in the assistant reply to focus it on the canvas. Earlier replies follow the item's current position. Hidden or deleted items stay unavailable.
+
+### 核对局部改稿 / Review shot text changes
+
+```bash
+opendirector canvas storyboard-diff --draft draft.json --version VERSION --file changes.json
+```
+
+用放入时保存的完整草稿和确认版本。按回执中的镜头 ID 提交 `{"changes":[{"itemId":"UUID","text":"含出处的完整新文本"}]}`。每次 1–12 镜，UTF-8 JSON 上限 512 KiB。独立终端加 `--project PROJECT_UUID`。只读比较原稿、当前文本和拟议文本，跳过原稿未改或已应用的内容。读取已转成素材的手改文本需要运行中的 API。
+
+Use the draft and version from placement. Submit 1–12 distinct shot IDs from the receipt with full replacement Markdown including citations. Supply UTF-8 JSON up to 512 KiB. Add `--project PROJECT_UUID` in a standalone terminal. The comparison skips unchanged proposals and already applied text. Reading asset-backed edits requires the running API.
+
+保留 `conflict` 手改、`locked` 锁定和 `unavailable` 不可用的节点。确认具体改动后重查差异，只对仍一致且获准的 `review` 项用返回的 `expectedVersion` 执行 `canvas text update`。每镜单独提交，逐项核对回执。
+
+Leave conflict, locked and unavailable items untouched. After explicit approval, rerun the comparison. For each unchanged, approved `review` entry, use its `expectedVersion` with `canvas text update`. Each update commits separately. Check each receipt.
+
+上一轮获准的文本也可能与原稿不同。仅当用户澄清某镜的文本冲突后，把该行的 `currentRevision` 作为 `resolvedRevision` 随选定文本再次预览。版本变化后需重新澄清，写入仍需另外确认。没有返回 `currentRevision` 时保留原状。
+
+A previous approved edit can differ from the original draft too. After the user resolves a specific text conflict, copy that row's `currentRevision` into `resolvedRevision` alongside the chosen text and preview again. Ask again if the revision changes. Get separate approval to write. Leave conflicts without `currentRevision` untouched.
+
 ### 画布坐标与分组 / Canvas coordinates and groups
+
+单独设置锁定状态会保留分组。首次打开项目也会保留已有锁。需要解锁时，在画布右键菜单选择「解锁」。显式传入 `--parent-id null` 才会移到顶层。
+
+Changing a lock preserves group membership. Existing locks persist the first time you open a project. Choose Unlock from the canvas context menu to release a lock. Pass `--parent-id null` explicitly to move a node to the root.
 
 `canvas.show` 和 `canvas.createGeneration` 接受 `positionSpace: "canvas"`，`canvas.move` 可在每个 `items` 条目中指定它。服务端会减去所有祖先分组的偏移。传 `"parent"` 时使用组内坐标。新建分组子节点必须显式指定坐标空间。顶层节点的两种坐标相同。在 `creation batch` 中，使用画布坐标的子节点应排在其父组之后。例如父组在 `(1600, 620)`，子节点用 `"canvas"` 提交 `(1650, 700)`，保存的组内坐标为 `(50, 80)`。
 
@@ -73,14 +198,37 @@ Pass `--operation-id UUID` before a write subcommand for idempotent retries. Rep
 
 普通 CLI 写入申请独立的 60 秒租约，可与正在编辑同一工程的浏览器协作。命令结束时默认释放租约。使用 `--session UUID` 可保留该命令行会话，租约到期后需重新打开。若明确指定本工程正在编辑的浏览器会话，命令沿用该会话，退出时不会关闭它。文件锁、节点锁和版本检查仍然生效。画布顶栏会提示外部工具或 AI 助手的修改，撤销或重做前可查看操作来源。互不影响的画布改动会自动合并。同一节点发生冲突时，其他改动可先保存，请逐个选择要保留的版本。删除与编辑相遇时，先核对所选操作是删除还是保留节点。确认期间选项暂时锁定，刷新失败后可以修改选择并重试。并发移动导致分组循环或缺少父分组时，画布保留本地草稿。请调整分组，或先导出副本再重新加载。
 
-如需独占浏览器编辑权，在子命令前加 `--take-over`。原窗口转为预览，未完成的保存可能被拒绝，可通过“在此编辑”收回。Agent 接管前须征得用户同意。接管租约同样是 60 秒，长时间操作可能需要重新执行。
+如需独占浏览器编辑权，在子命令前加 `--take-over`。原窗口转为预览，未完成的保存可能被拒绝；请先核对旧窗口的未保存内容，切勿依赖浏览器本地备份。Agent 接管前须征得用户同意。接管租约同样是 60 秒，长时间操作可能需要重新执行。
 
 CLI writes use an independent 60-second lease alongside an editing browser. Commands normally release the lease on exit. Use `--session UUID` to keep a CLI session until expiry. Supplying the active browser session ID for this project reuses its editing session and leaves it open on exit. Locks and version checks still apply. The canvas identifies external and assistant changes in the toolbar and undo or redo labels. Independent changes merge automatically and can save while you resolve conflicts. For each conflict, choose a version and check whether that choice keeps or deletes the node. Choices are locked during confirmation. If the refresh fails, you can change your selection and retry. If concurrent moves create a cycle or leave a group without its parent, the canvas keeps your local draft. Adjust the grouping or export a copy before reloading.
 
-Use `--take-over` before a subcommand only when you need the browser's editing rights. The former editor enters preview and pending saves may fail. Use **Edit here** to reclaim editing. Agents need the user's agreement before takeover. The takeover lease also expires after 60 seconds, so longer operations may require a retry.
+Use `--take-over` before a subcommand only when you need the browser's editing rights. The former editor enters preview and pending saves may fail; check unsaved work in that window before proceeding. A browser backup may be unavailable. Agents need the user's agreement before takeover. The takeover lease also expires after 60 seconds, so longer operations may require a retry.
 
 Agent 的 Shell 通过 PATH 使用同一个 `opendirector`。宿主提供受令牌保护的本轮连接、工程范围、编辑会话和执行目录，文件登记限制在本轮执行目录。每次调用产生业务活动及回执，供聊天与轨迹页展示。
 
+### 对话中的画布链接 / Canvas links in chat replies
+
+`opendirector capabilities` 和 `project show --summary` 的 `canvasLinks` 字段给出回复中可点击链接的格式与示例：同工程画布项使用 `[标题](canvas:ITEM_UUID)`，跨工程画布项使用 `[标题](project:PROJECT_UUID/canvas:ITEM_UUID)`；交付文件的相对链接 `[名称](文件名)` 会按本轮执行上下文和素材来源解析。链接只保存稳定 ID，点击时重新解析对象当前状态。外部助手返回的 `#ITEM_UUID`、`#canvas:ITEM_UUID` 或 `#node-ITEM_UUID` 也可定位本工程节点。请优先生成标准的 `canvas:` 链接。
+
+The `canvasLinks` field of `opendirector capabilities` and `project show --summary` describes the link format for clickable chat references: use `[title](canvas:ITEM_UUID)` for an item in this project and `[title](project:PROJECT_UUID/canvas:ITEM_UUID)` for another project; a delivered file link such as `[name](file.md)` resolves through the originating turn and asset provenance. Links store stable IDs and resolve the current object state when selected. Chat also recognizes local item IDs in fragments such as `#ITEM_UUID`, `#canvas:ITEM_UUID` and `#node-ITEM_UUID` from external assistants. Prefer `canvas:` when generating links.
+
+
+## 创作技能 / Creative skills
+
+安装 [OpenDirector 入口技能](../../skills/opendirector/SKILL.md)时复制整个目录。以下命令可离线使用。要查询工程和工作区技能，请在 `skill` 前加 `--url URL --project UUID`。助手会话按本轮快照读取。
+
+Copy the entire [OpenDirector entry skill](../../skills/opendirector/SKILL.md) directory into your assistant's skills folder. The commands below work offline. Put `--url URL --project UUID` before `skill` to include project and workspace skills. An active assistant turn reads its own snapshot.
+
+```sh
+opendirector skill list
+opendirector skill show character-replacement
+opendirector skill read character-replacement examples/case03-frame-plan.json
+opendirector skill exec character-replacement scripts/validate_frame_plan.py -- plan.json
+```
+
+先把第三条命令返回的 `content` 字符串保存为本机的 `plan.json`，再运行最后一条。只读取清单中的 UTF-8 文本资源，每个文件最多 1 MiB。`exec` 只在本机运行与所选内置技能版本匹配的 Python 脚本，保留标准输入、输出和退出码。
+
+Save the third command's `content` string as a local `plan.json` before running the last command. Read UTF-8 files listed by `show` up to 1 MiB each. `exec` runs only local Python helpers matching the selected built-in skill version. It preserves standard input, output and exit status.
 
 ## 紧凑工程索引与生成前预检
 
@@ -130,6 +278,10 @@ opendirector --project PROJECT_UUID query generation.impact --file impact-query.
 | `unavailable` | 已采用结果文件不可用 | The adopted result file is unavailable |
 | `unknown` | 输入、模型或执行依据不足 | Input, model or execution evidence is incomplete |
 | `no_result` | 没有已采用结果 | No result is currently adopted |
+
+对于已采用的 Harness 生成结果，查询不会启动本机 CLI 探测当前模型。只读目录无法确认当前模型时，报告返回 `inputState=unresolved`、`reuseState=unknown` 和原因 `model_unresolved`。已采用任务的模型和验证记录保持不变。
+
+For adopted Harness results, the query leaves the local CLI idle. When the read-only catalog cannot confirm the current model, the report returns `inputState=unresolved`, `reuseState=unknown` and `model_unresolved`. The adopted Job retains its model and verification record.
 
 例如 A→B→C 与独立 D：只改 B 提示词时，B 为 `stale`，C 为 `pending_upstream`，D 仍为 `reusable`。生成 B2 候选尚未采用不会改变 C 的当前输入；采用 B2 后，跟随 B 的 C 变为 `stale`。C 固定引用 B1 则不跟随 B2。`inputState` 独立说明本次输入是否相同，`relation` 表示相对请求根的关系；独立节点仍会检查自己的输入和文件。
 
@@ -454,3 +606,13 @@ When `--output-dir` is supplied to `motion inspect`, labeled JPEG contact sheets
 In an active Agent turn, repeated inspections reuse a browser session until the turn closes. If a system pause expires the Agent write lease, the active turn can renew it only while the project remains at its original directory; a renamed or trashed project is not reopened automatically. Ordinary CLI sessions retain the lease behavior described above.
 
 活跃 Agent 轮次中的多次检帧复用浏览器会话，轮次关闭时释放。系统暂停导致 Agent 写租约过期后，仅当工程仍位于原目录时恢复当前轮次租约；已改名或移入回收站的工程不会自动重开。普通终端 CLI 会话仍遵循上文租约规则。
+
+For a mixed timeline, publish the plan with `group publish-run` before starting the Pipeline. Use `kind: source` for unchanged half-open frame ranges in the pinned working video. Only generated entries need jobs. Original ranges are fitted inside the timeline dimensions with padding and use the same frame rate. The assembled timeline and MP4 use the separate original audio track. Verify cut frames and audio before accepting delivery.
+
+混剪时先使用 `group publish-run` 发布计划，再启动 Pipeline。以 `kind: source` 标记固定版本工作片中直接保留的帧区间，含起帧、不含结束帧。只有生成段需要任务。原片区间保持帧率，按比例缩放并补边至时间线尺寸。时间线和成片统一使用独立原声音轨。交付前请核对切点和音频。
+
+### Published guide bindings · 已发布计划的导帧绑定
+
+Publish only after configuring the segment references. Anchors have no donor. Each continuation follows the declared upstream canvas node with the exact ordered pair of raw frame indices. A prompt-only retry can keep these bindings. If the plan and the generation settings differ, restore the saved donor and frame order before starting a Pipeline.
+
+配置好片段引用后再发布。锚点不需要导帧，续接段须跟随计划指定的上游画布节点，并按计划顺序使用两个原始帧号。只改提示词可以沿用这些绑定。若计划和生成设置不一致，请先恢复已发布的导帧来源及帧序，再启动流水线。

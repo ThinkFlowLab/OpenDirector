@@ -9,9 +9,13 @@ import { initialTurn, runtimeName, traceRuntime, traceSources, type Conversation
 
 import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
 import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
+import { EMPTY_TURN_AUDIT, hasTurnAudit, readTurnAudit, type TurnAudit } from "./traceAudit.ts";
+import TraceAudit from "./TraceAudit.tsx";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
 import { downloadFile } from "../library/assets.ts";
-import { conversationTraceArchive, TraceExportError } from "./traceExport.ts";
+import {
+  conversationTraceArchive, MAX_ARCHIVE_BYTES, omittedSizeLabel, TraceExportError, type OmittedSource,
+} from "./traceExport.ts";
 import { maskSecrets } from "../canvas/secretText.ts";
 
 import "./assistant-trace.css";
@@ -235,6 +239,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
   const [status, setStatus] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(live);
   const [jobs, setJobs] = useState<TurnJob[]>([]);
+  const [audit, setAudit] = useState<TurnAudit>(EMPTY_TURN_AUDIT);
   const t = useT();
 
   useEffect(() => {
@@ -252,6 +257,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
     setStatus(null);
     setTraces([]);
     setJobs([]);
+    setAudit(EMPTY_TURN_AUDIT);
     let timer: number | undefined;
     let polling = live;
     async function refresh() {
@@ -276,10 +282,17 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           delay = 0;
           return;
         }
-        const nextJobs = await fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
-          .then(readTurnJobs, () => null);
+        const [nextJobs, nextAudit] = await Promise.all([
+          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
+            .then(readTurnJobs, () => null),
+          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/audit`, options)
+            .then(readTurnAudit, () => null),
+        ]);
         if (!controller.signal.aborted && nextJobs) {
           setJobs((previous) => JSON.stringify(previous) === JSON.stringify(nextJobs) ? previous : nextJobs);
+        }
+        if (!controller.signal.aborted && nextAudit) {
+          setAudit((previous) => JSON.stringify(previous) === JSON.stringify(nextAudit) ? previous : nextAudit);
         }
       } finally {
         if (polling && !controller.signal.aborted) timer = window.setTimeout(refresh, delay);
@@ -317,6 +330,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           status === 404 ? t("trace.notFound") :
           t("trace.loadFailed")}</p>
       )}
+      {hasTurnAudit(audit) && <TraceAudit audit={audit} />}
       {jobs.length > 0 && <TraceJobs jobs={jobs} />}
     </>
   );
@@ -333,6 +347,7 @@ function ConversationTrace({ project, conversationId, target, turns }: {
   const initial = initialTurn(turns, target);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const running = turns.some((item) => item.status === "streaming");
   useEffect(() => () => exportAbort.current?.abort(), []);
@@ -352,15 +367,27 @@ function ConversationTrace({ project, conversationId, target, turns }: {
       default: return t("trace.export.error.read", params);
     }
   }
+  function partialNotice(omitted: readonly OmittedSource[]): string {
+    const shown = omitted.slice(0, 5).map((item) => t("trace.export.partialItem", {
+      turn: item.turn, source: item.source,
+      size: omittedSizeLabel(item),
+    }));
+    return t("trace.export.partial", {
+      count: omitted.length, limit: Math.round(MAX_ARCHIVE_BYTES / 1048576),
+      sources: shown.join("; ") + (omitted.length > shown.length ? "…" : ""),
+    });
+  }
   async function exportArchive() {
     if (exporting || running || !window.confirm(t("trace.export.warning"))) return;
     const controller = new AbortController();
     exportAbort.current = controller;
     setExporting(true);
     setExportError(null);
+    setExportNotice(null);
     try {
       const archive = await conversationTraceArchive(project, conversationId, { signal: controller.signal });
       downloadFile(archive, "opendirector-trace-" + conversationId + ".zip");
+      if (archive.omitted.length > 0) setExportNotice(partialNotice(archive.omitted));
     } catch (error) {
       setExportError(exportMessage(error));
     } finally {
@@ -401,6 +428,7 @@ function ConversationTrace({ project, conversationId, target, turns }: {
         {exporting && <button type="button" onClick={() => exportAbort.current?.abort()}>{t("trace.export.cancel")}</button>}
         {running && !exporting && <span role="status">{t("trace.export.blockedRunning")}</span>}
         {exportError && <span role="alert">{exportError}</span>}
+        {exportNotice && !exportError && <span role="status">{exportNotice}</span>}
       </div>
       <TraceTimingOverview turns={turns} selected={selected} onSelect={reveal} />
       <nav className="cw-trace-turnnav" aria-label={t("trace.turns.nav")}>

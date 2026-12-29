@@ -14,7 +14,6 @@ type Received = {
 
 async function withUploadServer(check: (received: Received[]) => Promise<void>) {
   const received: Received[] = [];
-  // Synthetic bytes only. This verifies transport, not backend media acceptance.
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -33,8 +32,6 @@ async function withUploadServer(check: (received: Received[]) => Promise<void>) 
   assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
   const nativeFetch = globalThis.fetch;
-  // Node has no document origin; resolve the production relative request as a
-  // browser would, then use real HTTP. Refuse any external test destination.
   globalThis.fetch = async (input, options) => {
     assert.equal(typeof input, "string");
     const target = new URL(String(input), origin);

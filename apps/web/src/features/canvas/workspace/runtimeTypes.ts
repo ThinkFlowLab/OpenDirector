@@ -1,10 +1,12 @@
 import type { Edge, Node, ReactFlowInstance } from "@xyflow/react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
+import type { useBackendModels } from "../../../backend/models.ts";
 import type { useToolCatalog } from "../../../backend/tools.ts";
 import type { Translate } from "../../../i18n/I18nProvider.tsx";
 import type { Locale } from "../../../i18n/types.ts";
 import type { ProjectEditorTarget } from "../../assistant/assistantResultEditors.ts";
 import type { GenerationJob } from "../generationHistory.ts";
+import type { GenerationReferenceControls } from "../GenerationReferenceEditor.tsx";
 import type { NodeGenerationActivity } from "../generationActivity.ts";
 import type { CanvasHistory } from "../history.ts";
 import type { LinkedMediaResult, ResultSource } from "../linkedResults.ts";
@@ -26,6 +28,7 @@ import {
   type WorkspaceSetters,
   type WorkspaceState,
 } from "./state.ts";
+import type { EditorGuardHandle } from "./editorGuard.ts";
 import type { ServiceRun } from "./workspaceChrome.tsx";
 import type {
   PipelineCachePolicy,
@@ -43,6 +46,9 @@ type CanvasReferences = ReturnType<typeof useCanvasReferences>;
  * object so later hooks and the view read the same render's values.
  */
 export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
+  generationReferenceControls: (target: CanvasNode, firstEditPrompt?: string) =>
+    GenerationReferenceControls & Required<Pick<GenerationReferenceControls, "onFrame" | "removeReference">>;
+  firstEdit?: import("./firstEdit.ts").FirstEdit;
   doc: CanvasDocument;
   openProjectEditor: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
   single: CanvasNode | null;
@@ -54,7 +60,7 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   t: Translate;
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  notify: (message: string, options?: { error?: boolean }) => void;
+  notify: (message: string, options?: { error?: boolean; action?: { label: string; onClick: () => void } }) => void;
   flow: ReactFlowInstance<WorkspaceFlowNode, Edge>;
   jobs: GenerationJob[];
   setJobs: Dispatch<SetStateAction<GenerationJob[]>>;
@@ -93,6 +99,7 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   serviceRuns: RefObject<Map<string, ServiceRun>>;
   references: CanvasReferences;
   generationByNode: ReadonlyMap<string, NodeGenerationActivity>;
+  backendCatalog: ReturnType<typeof useBackendModels>;
   toolCatalog: ReturnType<typeof useToolCatalog>;
   selectionNodes: CanvasNode[];
   selectionGeometry: ReturnType<typeof multiSelectionGeometry>;
@@ -104,7 +111,7 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   root: RefObject<HTMLDivElement | null>;
   canvasRegion: RefObject<HTMLDivElement | null>;
   workspaceMode: WorkspaceMode;
-  changeWorkspaceMode: (mode: WorkspaceMode) => boolean;
+  changeWorkspaceMode: (mode: WorkspaceMode, options?: { preserveModelSetup?: boolean }) => boolean;
   assistantVisible: boolean;
   canvasVisible: boolean;
   composerElement: RefObject<HTMLDivElement | null>;
@@ -127,5 +134,8 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
     tool: CanvasToolId,
     parameters?: ToolParameters,
   ) => Promise<void>;
+  registerEditorGuard: (guard: EditorGuardHandle | null) => void;
+  requestCloseEditor: () => boolean | Promise<boolean>;
+  prepareActiveEditorForAssistant: () => Promise<boolean>;
   [key: string]: any;
 }

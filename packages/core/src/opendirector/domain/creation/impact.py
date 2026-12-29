@@ -1,4 +1,3 @@
-"""Reconstructible, read-only dependency and adopted-result reuse evidence."""
 from typing import Annotated, Literal, Union
 from uuid import UUID
 

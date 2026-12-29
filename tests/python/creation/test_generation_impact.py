@@ -1,4 +1,3 @@
-"""Impact reports follow saved business bindings, never display or historical guesses."""
 from uuid import UUID
 
 import pytest
@@ -23,7 +22,6 @@ def impact_model(public=None):
 
 
 def graph(count=4, links=((0, 1), (1, 2))):
-    """Four adopted image specs: A -> B -> C, with independent D."""
     data = dict(project=dict(id=PROJECT, name='Impact'), generationSpecs=[
         entity(100+i, kind='image', purpose='generation', modelConfigId=uid(20), prompt=f'Shot {i}')
         for i in range(count)], canvasItems=[
@@ -177,7 +175,6 @@ def test_pinned_hidden_override_and_subject_bindings():
     pinned = replace(state, 'references', 1, binding='pinned', source=asset_ref(state.assets[1]).model_dump(),
         sourceVersion=dict(objectType='canvas_item', id=uid(201), revision=1))
     assert [e.targetSpecId for e in build_generation_dependencies(pinned, resolved(pinned))] == [uid(101)]
-    # An explicit override wins even when it is the same bytes as a generated result.
     data = state.model_dump()
     override = asset(310, 'image').model_copy(update={'provenance': state.assets[0].provenance.model_copy(
         update={'source': 'imported', 'importedFrom': 'generated'})})
@@ -225,7 +222,6 @@ def test_impact_query_is_registered_without_changing_ordinary_queries():
 def test_dependency_budget_rejects_partial_reports():
     from opendirector.domain.creation.validation import ContractError
     state = graph()
-    # Construct a trusted in-memory stress fixture without a huge persisted document.
     state = state.model_copy(update={'references': tuple(
         state.references[0].model_copy(update={'id': uid(10000+i), 'order': i}) for i in range(20001))})
     with pytest.raises(ContractError) as error:
@@ -265,7 +261,6 @@ def by_spec(value):
 
 
 def new_result(state, index, *, adopt=True, number=1000):
-    """Build an accepted result from real inputs, independently of the analyzer."""
     from opendirector.domain.creation.generation import execution_spec
     spec, refs = current_generation_inputs(state, state.generationSpecs[index], impact_model().inputRules)
     frozen = InputSnapshot(spec=execution_spec(spec, refs, impact_model().inputRules).model_copy(
@@ -290,7 +285,7 @@ def test_unchanged_adopted_results_are_reusable():
     assert [item.relation for item in value.items] == ['independent', 'root', 'downstream', 'independent']
     assert all(item.inputState == 'equal' and item.baselineInputFingerprint == item.currentInputFingerprint for item in value.items)
     assert [item.baselineJobId for item in value.items] == [uid(400+i) for i in range(4)]
-    assert sorted(calls) == [uid(300+i) for i in range(4)]  # shared inputs checked once
+    assert sorted(calls) == [uid(300+i) for i in range(4)]
 
 
 def test_preset_instructions_are_compared_without_rewriting_accepted_evidence(monkeypatch):
@@ -554,7 +549,7 @@ def test_candidate_and_pinned_reference_do_not_invalidate():
     assert all(i.reuseState == 'reusable' for i in report(candidate).items)
     pinned = replace(state, 'references', 1, binding='pinned', source=asset_ref(state.assets[1]).model_dump(),
         sourceVersion=dict(objectType='canvas_item', id=uid(201), revision=1))
-    pinned = new_result(pinned, 2)  # Adopt C generated from a fixed reference.
+    pinned = new_result(pinned, 2)
     adopted = new_result(pinned, 1, number=1100)
     item = report(adopted).items[2]
     assert (item.inputState, item.reuseState, item.relation) == ('equal', 'reusable', 'independent')
@@ -616,7 +611,6 @@ def test_missing_output_and_unrecorded_inputs_are_not_reusable():
     incomplete = replace(state, 'jobs', 1, adapterParameters={'guide_frames': [0, 8], 'adapter': 'external'})
     assert report(incomplete).items[1].reuseState == 'unknown'
     assert 'execution_basis_incomplete' in [r.code for r in report(incomplete).items[1].reasons]
-    # Defensive analyzer checks also reject inconsistent in-memory adopted links.
     broken = state.model_copy(update={'results': tuple(r for r in state.results if r.id != uid(501))})
     assert report(broken).items[1].reuseState == 'unknown'
     missing_input = report(state, missing=(uid(300),)).items[1]
@@ -654,7 +648,7 @@ def test_timeline_consumers_are_reported_without_mutation(source_role):
         inputConnections=[dict(id=uid(801), sourceId=source_id, slotId='b', asset=asset_ref(state.assets[1]))],
         data=dict(fps=24, width=128, height=128, tracks=[dict(id='v', kind='visual', title='Shots', clips=[
             dict(id=key, resource=res, inPoint=0, outPoint=1) for key, res in zip(('b', 'c', 'd'), resources)])]))]
-    state = new_result(ProjectSnapshot.model_validate(data), 1)  # timeline retains B1
+    state = new_result(ProjectSnapshot.model_validate(data), 1)
     before = state.model_dump_json()
     value = report(state)
     association = 'asset_and_source' if source_role == 'generation' else 'asset'
@@ -662,7 +656,6 @@ def test_timeline_consumers_are_reported_without_mutation(source_role):
             for c in value.timelineConsumers] == [
         ('b', association, uid(301), (uid(101),), 3, source_id),
         ('c', 'asset', uid(302), (uid(102),), 3, None)]
-    # Retained material provenance does not introduce another generation edge.
     assert [(e.sourceSpecId, e.targetSpecId) for e in value.dependencies] == [
         (uid(100), uid(101)), (uid(101), uid(102))]
     assert state.model_dump_json() == before
@@ -814,7 +807,6 @@ def test_unknown_upstream_overrides_pending_independently_of_reference_order(rev
         targetSpecId=uid(102), source=dict(id=uid(203)), order=1)]
     state = new_result(ProjectSnapshot.model_validate(data), 2)
     state = replace(state, 'generationSpecs', 1, prompt='B changed')
-    # D's adopted inputs still match, but its execution evidence is incomplete.
     state = replace(state, 'jobs', 3, adapterParameters={'guide': 'unregistered'})
     if reverse:
         state = state.model_copy(update={'references': tuple(reversed(state.references))})
@@ -826,7 +818,7 @@ def test_unknown_upstream_overrides_pending_independently_of_reference_order(rev
 
 def test_timeline_text_overlay_retains_generated_source_without_replacing_text():
     from opendirector.domain.creation.generation import TextGenerationSpec
-    from test_creation_timeline_text import data as timeline_data
+    from test_creation_timeline_render import data as timeline_data
     public = model('agent')
     text_model = ModelSnapshot(modelConfigId=public.id, inputRules=public.inputRules,
         **{key: getattr(public, key) for key in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'videoAdapter')})

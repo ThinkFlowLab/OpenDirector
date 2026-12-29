@@ -1,4 +1,5 @@
 """Shared acceptance, HTTP, CLI and Agent tests with isolated model doubles."""
+from test_creation_canvas_service import make_project_case
 import asyncio
 import base64
 from contextlib import contextmanager
@@ -56,7 +57,16 @@ def command_for(project, config):
         payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
 
 
-def test_generation_rejection_creates_no_job_or_provider_call(project):
+def test_generation_rejection_creates_no_job_or_provider_call(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    project = make_project_case(tmp_path)
+    check_generation_rejection_creates_no_job_or_provider_call(project)
+    tmp_path = tmp_path_factory.mktemp('case')
+    project = make_project_case(tmp_path)
+    check_missing_required_input_is_rejected_before_job_acceptance(project)
+
+
+def check_generation_rejection_creates_no_job_or_provider_call(project):
     store, pid, session = project
     provider = Provider()
     runner, config = runtime(project, provider)
@@ -82,7 +92,7 @@ def test_generation_rejection_creates_no_job_or_provider_call(project):
         probe.close()
 
 
-def test_missing_required_input_is_rejected_before_job_acceptance(project):
+def check_missing_required_input_is_rejected_before_job_acceptance(project):
     store, pid, session = project
     provider = Provider()
     runner, config = runtime(project, provider)
@@ -98,8 +108,14 @@ def test_missing_required_input_is_rejected_before_job_acceptance(project):
         probe.close()
 
 
-@pytest.mark.parametrize('change', ['url', 'apiKey'])
-def test_generation_identity_change_during_query_is_rejected_under_commit(project, change):
+def test_generation_identity_change_during_query_is_rejected_under_commit(tmp_path_factory):
+    for change in ['url', 'apiKey']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        check_generation_identity_change_during_query_is_rejected_under_commit(project, change)
+
+
+def check_generation_identity_change_during_query_is_rejected_under_commit(project, change):
     store, pid, session = project
     runner, config = runtime(project, Provider())
     if change == 'apiKey':
@@ -232,9 +248,15 @@ def deny_new_work(availability, config, declaration, mode):
         setattr(availability, method, Mock(side_effect=AssertionError('accepted work must not be readmitted')))
 
 
-@pytest.mark.parametrize('denial', ['unsupported', 'paused'])
-@pytest.mark.parametrize('action', ['remote', 'download', 'cancel'])
-def test_accepted_generation_keeps_original_remote_work_after_capability_change(project, video, action, denial):
+def test_accepted_generation_keeps_original_remote_work_after_capability_change(tmp_path_factory, video):
+    for action in ['remote', 'download', 'cancel']:
+        for denial in ['unsupported', 'paused']:
+            tmp_path = tmp_path_factory.mktemp('case')
+            project = make_project_case(tmp_path)
+            check_accepted_generation_keeps_original_remote_work_after_capability_change(project, video, action, denial)
+
+
+def check_accepted_generation_keeps_original_remote_work_after_capability_change(project, video, action, denial):
     store, pid, session = project
     kind = 'image' if action == 'download' else 'video'
     configs = ModelConfigs(store.local.repository)
@@ -313,8 +335,15 @@ def test_accepted_generation_keeps_original_remote_work_after_capability_change(
         probe.close()
 
 
-@pytest.mark.parametrize('denial', ['unsupported', 'paused'])
-def test_remote_tool_frozen_execution_recovery_and_replay_ignore_new_capabilities(project, denial, monkeypatch):
+def test_remote_tool_frozen_execution_recovery_and_replay_ignore_new_capabilities(tmp_path_factory):
+    for denial in ['unsupported', 'paused']:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            project = make_project_case(tmp_path)
+            check_remote_tool_frozen_execution_recovery_and_replay_ignore_new_capabilities(project, denial, monkeypatch)
+
+
+def check_remote_tool_frozen_execution_recovery_and_replay_ignore_new_capabilities(project, denial, monkeypatch):
     store, project_id, session = project
     pid = str(project_id)
     configs = configure_tools(store, H3)
@@ -422,8 +451,14 @@ def test_saved_http_api_and_draft_checks_share_parser_but_not_observations(tmp_p
         assert len(calls) == 2
 
 
-@pytest.mark.parametrize('scenario', ['unsupported', 'missing_input', 'changed_before_acceptance', 'native'])
-def test_assistant_admission_and_native_runtime_boundary(tmp_path, monkeypatch, scenario):
+def test_assistant_admission_and_native_runtime_boundary(tmp_path_factory):
+    for scenario in ['unsupported', 'missing_input', 'changed_before_acceptance', 'native']:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            check_assistant_admission_and_native_runtime_boundary(tmp_path, monkeypatch, scenario)
+
+
+def check_assistant_admission_and_native_runtime_boundary(tmp_path, monkeypatch, scenario):
     configs = ModelConfigs(tmp_path)
     saved = configs.save('agent', 'http://assistant.test/v1', 'demo', '', connection_type='self_hosted')
     calls, turns = [], []
@@ -494,18 +529,19 @@ def test_loopback_http_discovery_checks_real_route_without_inference(tmp_path):
         thread.join(2)
 
 
-@pytest.mark.parametrize('live', [False, True])
-def test_cli_availability_uses_shared_read_or_refresh(live, monkeypatch):
-    client = Mock(live=live, opened=False)
-    client.request.return_value = client.call.return_value = {'revision': 'test', 'models': []}
-    monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
-    model = str(uuid4())
-    result = CliRunner().invoke(cli.app, ['model', 'availability', '--refresh', '--manual', '--model', model])
-    assert result.exit_code == 0, result.output
-    if live:
-        client.call.assert_called_once_with('model_availability', {'refresh': True, 'manual': True, 'configIds': [model]})
-    else:
-        client.request.assert_called_once_with('POST', '/api/model-configs/availability', json={'manual': True, 'configIds': [model]})
+def test_cli_availability_uses_shared_read_or_refresh():
+    for live in [False, True]:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            client = Mock(live=live, opened=False, operation_id=None)
+            client.request.return_value = client.call.return_value = {'revision': 'test', 'models': []}
+            monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+            model = str(uuid4())
+            result = CliRunner().invoke(cli.app, ['model', 'availability', '--refresh', '--manual', '--model', model])
+            assert result.exit_code == 0, result.output
+            if live:
+                client.call.assert_called_once_with('model_availability', {'refresh': True, 'manual': True, 'configIds': [model]})
+            else:
+                client.request.assert_called_once_with('POST', '/api/model-configs/availability', json={'manual': True, 'configIds': [model]})
 
 
 def test_agent_reads_and_refreshes_the_same_availability(project):
@@ -546,9 +582,16 @@ def local_api(app):
             assert not thread.is_alive(), 'Local API did not shut down'
 
 
-@pytest.mark.parametrize('entry', ['cli', 'agent'])
-@pytest.mark.parametrize('state', ['supported', 'unsupported', 'paused'])
-def test_cli_and_agent_generation_apply_real_admission(project, monkeypatch, entry, state):
+def test_cli_and_agent_generation_apply_real_admission(tmp_path_factory):
+    for state in ['supported', 'unsupported', 'paused']:
+        for entry in ['cli', 'agent']:
+            with pytest.MonkeyPatch.context() as monkeypatch:
+                tmp_path = tmp_path_factory.mktemp('case')
+                project = make_project_case(tmp_path)
+                check_cli_and_agent_generation_apply_real_admission(project, monkeypatch, entry, state)
+
+
+def check_cli_and_agent_generation_apply_real_admission(project, monkeypatch, entry, state):
     store, pid, session = project
     provider = Provider()
     provider.finish.set()
@@ -690,23 +733,101 @@ async def test_local_engine_choice_survives_agent_control_and_project_reopen(
         await service.close()
 
 
-@pytest.mark.parametrize('live', [False, True])
-def test_cli_local_model_control(live: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    client = Mock(live=live, opened=False)
-    client.request.return_value = client.call.return_value = {'deployments': []}
-    monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
-    runner = CliRunner()
-    assert runner.invoke(cli.app, ['model', 'local', '--action', 'stop']).exit_code != 0
-    client.call.assert_not_called()
-    client.request.assert_not_called()
-    assert runner.invoke(cli.app, ['model', 'local']).exit_code == 0
-    args = ['model', 'local', '--action', 'start', '--recipe', 'selected', '--deployment', 'installed']
-    result = runner.invoke(cli.app, args)
-    assert result.exit_code == 0, result.output
-    payload = {'recipeId': 'selected', 'deploymentId': 'installed', 'action': 'start'}
-    if live:
-        client.call.assert_any_call('local_models', {})
-        client.call.assert_called_with('local_model_control', payload)
-    else:
-        client.request.assert_any_call('GET', '/api/local-models/inventory')
-        client.request.assert_called_with('POST', '/api/local-models/control', json=payload)
+def test_cli_local_model_control():
+    for live in [False, True]:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            client = Mock(live=live, opened=False, operation_id=None)
+            client.request.return_value = client.call.return_value = {'deployments': []}
+            monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+            runner = CliRunner()
+            assert runner.invoke(cli.app, ['model', 'local', '--action', 'stop']).exit_code != 0
+            client.call.assert_not_called()
+            client.request.assert_not_called()
+            assert runner.invoke(cli.app, ['model', 'local']).exit_code == 0
+            args = ['model', 'local', '--action', 'start', '--recipe', 'selected', '--deployment', 'installed']
+            result = runner.invoke(cli.app, args)
+            assert result.exit_code == 0, result.output
+            payload = {'recipeId': 'selected', 'deploymentId': 'installed', 'action': 'start'}
+            if live:
+                client.call.assert_any_call('local_models', {})
+                client.call.assert_called_with('local_model_control', payload)
+            else:
+                client.request.assert_any_call('GET', '/api/local-models/inventory')
+                client.request.assert_called_with('POST', '/api/local-models/control', json=payload)
+
+
+def test_model_preflight_and_status_only_read_the_running_manager(tmp_path, monkeypatch):
+    from test_local_models import application, deploy
+
+    backend = FakeBackend(tmp_path)
+    image = {**backend.catalog['models'][0], 'mergedBytes': 123}
+    image.pop('optionalAdapter', None)
+    backend.catalog = {**backend.catalog, 'models': [image]}
+    with application(tmp_path, backend) as (api, service, _):
+        client = Mock(live=False, opened=False, _http=None)
+        client.request.side_effect = lambda method, path: api.request(method, path).raise_for_status().json()
+        monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+        runner = CliRunner()
+        recipe = next(iter(service.recipes))
+        revision = service.revision
+        result = runner.invoke(cli.app, ['model', 'preflight', '--recipe', recipe, '--json'])
+        assert result.exit_code == 0, result.output
+        plan = json.loads(result.output)
+        assert plan['runtime']['versions'] == backend.spec['versions']
+        assert plan['runtime']['python'] == backend.spec['python']
+        assert plan['device']['runtimeFreeBytes'] == 80 << 30
+        assert plan['device']['weightsFreeBytes'] == 40 << 30
+        assert plan['recipes'][0]['mergedBytes'] == 123
+        assert plan['recipes'][0]['downloadBytes'] == service.recipes[recipe]['downloadBytes']
+        assert 'adapterBytes' not in plan['recipes'][0]
+        assert 'directory' not in plan and 'modelCacheDirectory' not in plan
+        runtime = api.get('/api/local-models').json()['runtime']
+        assert runtime.pop('directory') == str(backend.runtime)
+        assert 'progress' in runtime and 'error' in runtime
+        assert plan['runtime'] == runtime
+        assert runner.invoke(cli.app, ['model', 'preflight', '--recipe', '../logs']).exit_code != 0
+        assert service.revision == revision and not service.records and not backend.prepare_calls
+        assert not backend.downloads and not backend.launched
+        record = deploy(api, recipe)
+        result = runner.invoke(cli.app, ['model', 'status', '--recipe', recipe])
+        assert result.exit_code == 0, result.output
+        status = json.loads(result.output)
+        assert status['deployments'] == [record]
+        assert 'directory' not in status['runtime']
+        assert backend.prepare_calls == 1 and len(backend.launched) == 1
+        client.live = True
+        client.request = Mock()
+        for action in ('preflight', 'status'):
+            assert runner.invoke(cli.app, ['model', action]).exit_code != 0
+        client.request.assert_not_called()
+
+
+@pytest.mark.parametrize('cached', [False, True])
+def test_preflight_matches_settings_for_metal_recipes_without_requirements(tmp_path, monkeypatch, cached):
+    from test_local_models import application
+
+    with application(tmp_path) as (api, service, backend):
+        if cached:
+            monkeypatch.setattr(backend, 'acceleration', lambda item: 'available')
+        client = Mock(live=False, opened=False, _http=None)
+        client.request.side_effect = lambda method, path: api.request(method, path).raise_for_status().json()
+        monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+        revision = service.revision
+        result = CliRunner().invoke(cli.app, ['model', 'preflight', '--json'])
+        assert result.exit_code == 0, result.output
+        client.request.assert_called_once_with('GET', '/api/local-models')
+        settings = api.get('/api/local-models?library=true').json()
+        metal = {item['id']: item for model in settings['library'] for item in model['recipes'] if item['backend'] == 'metal'}
+        plan = {item['id']: item for item in json.loads(result.output)['recipes']}
+        assert plan.keys() == metal.keys()
+        for key, item in plan.items():
+            assert item['requirement'] == metal[key]['requirement']
+            assert item['downloadBytes'] == metal[key]['downloadBytes']
+            assert item.get('adapterBytes') == metal[key].get('adapterBytes')
+        base = service.recipes['moss-image-base']
+        assert 'requirement' not in base and plan[base['id']]['requirement'] == 'macOS 15+ · Apple Silicon · Python 3.12'
+        extra = 0 if cached else base['optionalAdapter']['bytes']
+        assert plan[base['id']]['downloadBytes'] == base['downloadBytes'] + extra
+        assert plan[base['id']].get('adapterBytes', 0) == extra
+        assert service.revision == revision and not service.tasks and not service.records
+        assert not backend.prepare_calls and not backend.downloads and not backend.adapter_downloads and not backend.launched

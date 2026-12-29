@@ -113,6 +113,7 @@ export const errors = {
   "errors.rules.audioDisable": "当前视频适配器不支持关闭生成音频。",
   "errors.rules.duration": "当前模型不支持所选时长，请重新选择。",
   "errors.rules.resolution": "当前模型或参考模式不支持所选分辨率，请重新选择。",
+  "errors.rules.videoAspectRatio": "当前分辨率或参考帧不支持该画幅，请选择自动或其他可用比例。",
   "errors.rules.videoMode": "当前模型不支持所选视频模式。",
   "errors.rules.lastFrame": "当前服务只支持首帧，请移除尾帧。",
   "errors.rules.lastFrameMissing": "尾帧素材未连接或已丢失，请重新选择。",
@@ -218,6 +219,8 @@ export const errors = {
   "errors.videoCapabilities.pixelPair": "像素宽高须同时填写或留空。",
   "errors.videoCapabilities.pixelRequired":
     "该适配方式需要填写像素宽高（仅 H3 的 480P、768P 可按档位推算）。",
+  "errors.videoCapabilities.pixelUnsupported":
+    "OpenRouter 按分辨率档位和画幅比例请求视频，不需要填写像素宽高。",
   "errors.videoCapabilities.pixelBounds":
     "横屏宽高须为 64–8192 的整数，宽不小于高，并符合像素对齐步长。",
   "errors.videoCapabilities.duplicateResolution": "分辨率不能重复。",
@@ -503,6 +506,26 @@ export const errors = {
   "errors.upload.kindMismatch": "该节点仅支持{kind}素材，上传文件类型不匹配。",
   "errors.upload.unsupported": "当前操作不支持此素材类型。",
   "errors.upload.size": "参考文件超过大小限制（{kib} KiB）。",
+  "errors.read.assetNotReadable":
+    "无法读取该素材。请选择 DOCX、XLSX、CSV 文件或不超过 65,536 字节的文本素材。",
+  "errors.read.csvEncoding": "文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。",
+  "errors.read.csvInvalid": "表格格式有误。请检查引号是否成对，或重新导出为逗号分隔的文本。",
+  "errors.read.csvEmpty": "表格中没有可读内容。请添加数据后重试。",
+  "errors.read.csvLimit": "表格原件或读取结果超过 65,536 字节。请分成较小的文件后重试。",
+  "errors.read.csvPageInput": "请在项目中选择逗号分隔文件，或移除分页参数后重试。",
+  "errors.read.csvCursor": "分页游标无效或文件版本已变化。请从第一页重新读取当前文件。",
+  "errors.read.csvRecordLimit": "单条记录超出分页容量。请拆分过长的记录后重试。",
+  "errors.read.xlsxInvalid": "无法读取此工作簿。请检查文件是否损坏，另存为未加密的工作簿副本后重试。",
+  "errors.read.xlsxEmpty": "可见工作表中没有可读单元格。请检查内容或取消隐藏所需工作表。",
+  "errors.read.xlsxLimit": "工作簿超出读取限制。请拆分工作表或缩小数据范围后重试。",
+  "errors.upload.docxSize":
+    "DOCX 剧本不能超过 8 MiB（含内部解析限制）。请压缩文档中的图片或按场次拆分后重试。",
+  "errors.upload.docxInvalid":
+    "无法解析此 DOCX 文件。请用 Word 打开文档，确认格式正确并另存为未加密的副本后重试。",
+  "errors.upload.docxEmpty":
+    "DOCX 中没有可读取的正文段落或普通表格。请将图片或复杂表格中的文字转为正文后再试。",
+  "errors.upload.docxTextLimit":
+    "DOCX 读取结果超过 64 KiB。请按场次拆分文档后重试。",
   "errors.pendingRef.unsupported": "该类型暂不支持作为对话参考。",
   "errors.pendingRef.mediaMissing": "素材已丢失，请先恢复原文件。",
   "errors.pendingRef.noAsset":
@@ -553,7 +576,7 @@ export const errors = {
   "errors.history.interrupted": "服务任务已中断。",
   "errors.generationFailure.input": "生成服务拒绝了输入内容或参数。",
   "errors.generationFailure.reference": "生成服务拒绝了参考素材。",
-  "errors.generationFailure.authentication": "生成服务鉴权失败。",
+  "errors.generationFailure.authentication": "生成服务鉴权失败。请在设置中检查 API Key。",
   "errors.generationFailure.permission": "生成服务拒绝了访问请求。请检查 API Key 是否正确及有效、模型调用权限和服务安全策略。",
   "errors.generationFailure.quota": "模型账户余额或套餐额度不足。",
   "errors.generationFailure.rateLimit": "模型服务繁忙或请求受限，请稍后再试。批量提交时降低并发或调用频率，并逐步拉长重试间隔。",
@@ -677,6 +700,7 @@ export const errors = {
   "errors.refEvidence.historyMaterial": "源节点历史素材",
   "errors.refEvidence.nextUses": "下次生成使用：",
   "errors.refEvidence.separator": "：",
+  "errors.refs.connected": "已连接",
   "errors.refs.canvasMaterial": "画布素材",
   "errors.refs.projectMaterial": "项目素材",
   "errors.refs.tooLarge": "文件超过参考大小限制",
@@ -824,5 +848,6 @@ export const errors = {
   "errors.capability.label.audioMask": "音频编辑蒙版",
   "errors.capability.label.videoTask": "视频生成模式",
   "errors.capability.label.aspectRatio": "画面比例",
+  "errors.rules.museEditAudio": "Muse 编辑视频不支持音频参考，请移除音频。",
   "errors.rules.happywanSource": "视频编辑和续写需要一个源视频。",
 } as const;

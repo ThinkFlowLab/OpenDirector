@@ -1,4 +1,3 @@
-"""Shared query entry points against committed projects and real small image files."""
 import asyncio
 import hashlib
 from io import BytesIO
@@ -26,7 +25,6 @@ pytestmark = pytest.mark.cpu
 
 
 class ImageProvider:
-    """Only model execution is replaced; acceptance, files and adoption are real."""
     def __init__(self):
         self.calls = 0
 
@@ -163,7 +161,7 @@ def test_managed_breeze_keeps_voice_rules_across_http_and_agent(tmp_path, recipe
     from unittest.mock import AsyncMock, Mock
     from opendirector.infrastructure.cuda_inference import CudaInferenceBackend
     from test_local_models import FakeBackend, deploy
-    from test_result_artifacts import wav
+    from test_creation_artifacts import wav
 
     backend = FakeBackend(tmp_path)
     if recipe == 'breeze-tts-2-cuda':
@@ -268,7 +266,7 @@ def test_impact_errors_and_codes_are_locale_safe(saved, locale):
     assert response.status_code == 422 and response.json()['code'] == 'impact_scope_exceeded'
     message = response.json()['detail']
     assert ('上限' in message) if locale == 'zh-CN' else ('limit' in message and not any('\u4e00' <= c <= '\u9fff' for c in message))
-    for roots in ([uuid4()], [pid]):  # foreign and wrong-kind identity
+    for roots in ([uuid4()], [pid]):
         response = api.post(f'/api/creation/projects/{pid}/queries', json=impact_query(pid, roots).model_dump(mode='json'))
         assert response.status_code == 404 and response.json()['code'] == 'missing_object'
         message = response.json()['detail']
@@ -403,7 +401,6 @@ def test_reopenable_dependency_case_uses_real_commands_and_files(saved, tmp_path
     assert (by_id[specs[2]].inputState, by_id[specs[2]].reuseState) == ('equal', 'reusable' if pinned else 'pending_upstream')
     assert by_id[specs[3]].reuseState == 'reusable'
     if not pinned:
-        # Keep the actual public request/response as a reproducible handoff artifact.
         (tmp_path / 'impact-request.json').write_text(query.model_dump_json(indent=2), encoding='utf-8')
         (tmp_path / 'impact-response.json').write_text(changed.model_dump_json(indent=2), encoding='utf-8')
     candidate = submit_existing(saved, 1)
@@ -427,7 +424,6 @@ def test_reopenable_dependency_case_uses_real_commands_and_files(saved, tmp_path
     assert CreationCanvas(reopened).query_snapshot(query) == after
     assert reopened.snapshot(pid).model_dump_json() == snapshot_bytes
     assert files_under(store.local.repository) == files
-    # Remove one isolated result's real bytes, retaining all metadata and history.
     with store.local.transaction() as db:
         directory, _ = store._find(db, pid)
     (directory / 'assets' / str(selected[specs[3]].asset.assetId)).unlink()
@@ -592,7 +588,7 @@ def test_impact_shares_one_reader_per_query_and_detects_replacements(saved, monk
     assert len(readers) == 1
     assert len({asset.id for asset in readers[0].assets}) == 4
     assert all(item['reuseState'] == 'reusable' for item in read()['items'])
-    assert len(calls) == 4  # unchanged file signatures reuse the safe reader's cache
+    assert len(calls) == 4
     assert len(readers) == 2
     state = store.snapshot(pid)
     adopted = next(r for r in state.results if r.specId == specs[3])

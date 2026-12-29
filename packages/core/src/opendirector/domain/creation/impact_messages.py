@@ -1,5 +1,3 @@
-"""Impact-query display copy; error codes keep their existing business meaning."""
-
 IMPACT_ERROR_ZH = {
     'impact_scope_exceeded': '依赖分析超出节点、参考或证据数量上限。',
     'invalid_input': '请提供 1 至 100 个不同的生成配置。',

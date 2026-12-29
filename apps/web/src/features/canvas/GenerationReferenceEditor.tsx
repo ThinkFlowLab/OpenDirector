@@ -30,7 +30,11 @@ import { useI18n } from "../../i18n/I18nProvider.tsx";
 import { presetPart, withPresetPart, type PresetPart } from "../assistant/promptSkill.ts";
 import type { PinnedReferenceAsset } from "../library/pinnedReferenceAssets.ts";
 
+type FrameField = "firstFrameNodeId" | "lastFrameNodeId";
+
 export interface GenerationReferenceControls {
+  uploadDisabled?: boolean;
+  onFrame?: (source: CanvasNode, field: FrameField) => void;
   projectId: string;
   /** All logical sources remain available for resolving existing references. */
   nodes: CanvasNode[];
@@ -51,7 +55,8 @@ export interface GenerationReferenceControls {
 export interface GenerationReferenceHandle {
   promptContent: () => ReferenceContent | null;
   replacePrompt: (content: ReferenceContent) => boolean;
-  focusPrompt: () => void;
+  focusPrompt: () => boolean;
+  addFrame: (option: MentionOption, field: FrameField) => void;
   openPicker: () => void;
   openUpload: () => void;
   notify: (message: string) => void;
@@ -113,17 +118,22 @@ export function GenerationReferenceEditor({
   const editor = useRef<ChatReferenceEditorHandle>(null);
   const file = useRef<HTMLInputElement>(null);
   const upload = useRef<AbortController | null>(null);
+  const framePick = useRef<Partial<Record<FrameField, AbortController>>>({});
   const latestNode = useRef(node);
   latestNode.current = node;
   const latestContent = useRef<ReferenceContent>([]);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState("");
+  useEffect(() => setNotice(""), [node.id, controls?.uploadDisabled]);
   const runningRef = useRef(running);
   runningRef.current = running;
   const uploadingRef = useRef(uploading);
   uploadingRef.current = uploading;
   useEffect(
-    () => () => upload.current?.abort(),
+    () => () => {
+      upload.current?.abort();
+      for (const pick of Object.values(framePick.current)) pick.abort();
+    },
     [controls?.projectId, node.id],
   );
   const prepared = useRef(new Map<string, CanvasNode>());
@@ -304,6 +314,7 @@ export function GenerationReferenceEditor({
     ),
     [],
     check,
+    new Set(incoming.map((source) => source.id)),
   );
   const adoptAsset = async (
     asset: ReferenceAsset,
@@ -379,7 +390,22 @@ export function GenerationReferenceEditor({
   useImperativeHandle(pickerRef, () => ({
     promptContent: () => uploading ? null : latestContent.current,
     replacePrompt: (content) => editor.current?.replace(content) ?? false,
-    focusPrompt: () => editor.current?.focus(),
+    focusPrompt: () => editor.current?.focus() ?? false,
+    addFrame: (option, field) => {
+      if (runningRef.current || uploadingRef.current) return;
+      framePick.current[field]?.abort();
+      const controller = new AbortController();
+      framePick.current[field] = controller;
+      void choose(option, controller.signal).then((items) => {
+        if (controller.signal.aborted || runningRef.current) return;
+        const id = items?.[0]?.nodeId;
+        const source = id && (nodes.find((item) => item.id === id) ?? prepared.current.get(id));
+        if (!source) throw new Error(t("generation.error.sourceMissing"));
+        controls?.onFrame?.(source, field);
+      }).catch((error) => {
+        if (!controller.signal.aborted) setNotice(error.message);
+      });
+    },
     openPicker: () => editor.current?.openPicker(),
     openUpload: () => {
       if (!runningRef.current && !uploadingRef.current) file.current?.click();
@@ -416,6 +442,7 @@ export function GenerationReferenceEditor({
   }));
   const uploadFiles = async (files: File[]) => {
     if (running || upload.current || !files.length) return;
+    if (controls?.uploadDisabled) return setNotice(t("generation.reference.editBeforeUpload"));
     let registered = false;
     const startingData = generationEditIdentity(node, value);
     const abort = new AbortController();
@@ -541,7 +568,7 @@ export function GenerationReferenceEditor({
       <input
         ref={file}
         type="file"
-        disabled={running || uploading}
+        disabled={running || uploading || controls?.uploadDisabled}
         hidden
         multiple
         accept={

@@ -13,6 +13,8 @@ flowchart LR
     Host --> Store["工程存储"]
 ```
 
+图中客户端连接的是桌面 Host。独立后台服务、远程目标和插件对实例管理权限的核验见 [OpenDirector 服务与 DSH 连接](runtime.zh-CN.md)。
+
 ## Electron 与本机工具共用同一个 Host
 
 主进程通过私有标准输入输出控制管道启动随包提供的 Python。Host 在 `127.0.0.1` 上默认优先绑定 `18000` 端口（可通过 `OPENDIRECTOR_DESKTOP_PORT` 覆盖），遇到端口冲突时自动向上顺延最多 20 个端口，全部被占时回退到系统分配的临时端口并报告实际地址。就绪后，Host 会原子写入 `<workspace>/.opendirector/server.json`（POSIX 权限 `0600`），记录 URL、端口与 PID，并在退出时仅清理属于当前 PID 的发现文件。
@@ -28,6 +30,14 @@ flowchart LR
 Host 与独立 API 共用工程存储、命令校验和编辑会话规则。桌面壳管理窗口，并通过原生对话框选择文件和保存下载。
 
 安装包提供 Web UI、Python 运行时和内置工具。Host 和终端命令共用 Python 数据目录解析器，默认使用 `~/.opendirector/`，也支持 `OPENDIRECTOR_ROOT`。隔离测试未指定显式根目录时使用 `OPENDIRECTOR_DESKTOP_DATA/workspace`。桌面日志和语言偏好留在 Electron 用户数据目录。共享迁移服务只读盘点旧版桌面工作区，用户确认后才复制工程。参见[安装与升级指南](../guides/installation.zh-CN.md#从旧版桌面应用升级)。
+
+## 私有目录与启动恢复
+
+Host 分别解析固定配置根目录和用户选择的工程目录。[WorkspaceDirectories](../../packages/core/src/opendirector/workspace_directories.py) 将两个根目录分别映射到各自的 `.opendirector` 状态目录。推理环境位于工程状态目录下的 `local-inference`，日志保存在其中。切换工程时，密钥仍保留在配置根目录。模型缓存和单独指定的推理根目录各自管理。
+
+工程存储、模型设置和本地推理通过 `ensure_private` 管理应用私有状态。[Windows 目录适配器](../../packages/core/src/opendirector/windows_directories.py) 在创建目录时传入受保护的 DACL，只给当前有效用户的 SID、SYSTEM 和管理员组授予可继承的访问权限。提权进程创建的目录可能归管理员组所有，只依赖 OWNER RIGHTS 会让同一账号在退出提权后失去访问权限。已有 Windows ACL 保持不变，应用不会递归修改用户所选工程目录或共享模型缓存的权限。
+
+启动时检查已有状态目录能否列出内容和创建文件。预检独占创建临时文件，关闭时自动删除，缺失的状态允许首次初始化。工程状态或推理日志目录无法访问时进入目录恢复页。保存新选择时，在设置锁内核对原选择，包括原先没有偏好文件的情况。固定配置目录不可访问时优先显示受影响的路径，用户恢复访问后重启。切换工程不能迁移密钥。预检无法保证后续写入一定成功，运行时仍以文件系统的实际结果为准。
 
 ## 关窗后 Host 继续运行
 

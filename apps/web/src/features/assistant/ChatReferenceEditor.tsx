@@ -32,7 +32,10 @@ import {
   selection,
   type Caret,
 } from "./chatReferenceDOM.ts";
-import { referenceInsertion } from "./chatReferenceInsertion.ts";
+import {
+  CHAT_REFERENCE_RULES,
+  referenceInsertion,
+} from "./chatReferenceInsertion.ts";
 import { presetPart, withoutPresetParts, withPresetPart } from "./promptSkill.ts";
 import type { ReferenceRules } from "./chatReferenceInsertion.ts";
 import {
@@ -89,7 +92,7 @@ interface DraftInstruction {
 }
 
 export interface ChatReferenceEditorHandle {
-  focus: () => void;
+  focus: () => boolean;
   replaceText: (text: string) => void;
   /** One undoable replacement, also used while the editor is read-only. */
   replace: (content: ReferenceContent) => boolean;
@@ -153,11 +156,7 @@ interface Props {
 }
 type Snapshot = { content: ReferenceContent; caret: Caret };
 const CLIPBOARD = "application/x-opendirector-references";
-const defaultRules: ReferenceRules = {
-  allowedKinds: ["image", "video", "audio", "text"],
-  maxImages: Infinity,
-  imageBytes: 32 * 1024 * 1024,
-};
+const defaultRules: ReferenceRules = CHAT_REFERENCE_RULES;
 const CATEGORY_LABELS: Record<ReferenceCategory, MessageKey> = {
   all: "assistant.reference.category.all",
   image: "assistant.kind.image",
@@ -422,9 +421,13 @@ export function ChatReferenceEditor({
     }
   }
   function focus(at = saved.current) {
-    if (!root.current) return;
-    root.current.focus({ preventScroll: true });
-    select(root.current, at);
+    const element = root.current;
+    if (!element || element.closest("[inert]") || !element.isContentEditable)
+      return false;
+    element.focus({ preventScroll: true });
+    if (document.activeElement !== element) return false;
+    select(element, at);
+    return true;
   }
   function placeCaretAfterPreset() {
     if (disabled || busy || composing.current || !root.current ||
@@ -1022,7 +1025,7 @@ export function ChatReferenceEditor({
   return (
     <>
       <span ref={iconTemplates} hidden aria-hidden="true">
-        {["image", "video", "audio", "text", "subject"].map((kind) => (
+        {["image", "video", "audio", "text", "subject", "file"].map((kind) => (
           <CanvasIcon key={kind} name={kind} data-kind={kind} size={20} />
         ))}
         <CanvasIcon name="sliders" data-kind="sliders" size={14} />
@@ -1417,7 +1420,10 @@ export function ChatReferenceEditor({
                     )}
                     <span>
                       <strong>{option.title}</strong>
-                      <small>{option.disabledReason || option.detail}</small>
+                      <small>
+                        {option.connected && <>{t("errors.refs.connected")} · </>}
+                        {option.disabledReason || option.detail}
+                      </small>
                     </span>
                   </button>
                 ))

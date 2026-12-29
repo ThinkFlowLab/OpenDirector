@@ -38,7 +38,6 @@ const messages: Readonly<Record<string, MessageKey>> = {
   presetPrompt: "generationImpact.presetPrompt",
 };
 
-/** Localize stable codes without rendering unknown provider or user content. */
 export function generationImpactText(code: string, t: Translate): string {
   return t(Object.hasOwn(messages, code) ? messages[code]! : "generationImpact.fallback");
 }

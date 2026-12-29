@@ -1,4 +1,3 @@
-"""Read current business bindings and adopted execution evidence without mutations."""
 from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
@@ -22,8 +21,6 @@ from opendirector.domain.projects import ProjectError
 from opendirector.integrations.fasth3 import native_prompt
 from opendirector.ports.gateway import gateway
 
-# Separate ceilings for active references and their expanded dependency edges.
-# Neither consumes the retained Job/timeline budget in GENERATION_IMPACT_EVIDENCE_LIMIT.
 MAX_IMPACT_EDGES = 20000
 
 
@@ -37,14 +34,11 @@ class CreationImpact:
         self.assets = assets if assets is not None else CreationAssets(projects)
 
     def query(self, query: GenerationImpactQuery) -> GenerationImpactReport:
-        from opendirector.application.creation.creation_generation import generation_model_snapshot
+        from opendirector.application.creation.creation_generation import CreationGeneration
         from opendirector.application.providers.model_availability import ModelAvailability
         snapshot = self.projects.snapshot(query.projectId)
         configs = self.configs if self.configs is not None else gateway().models(self.projects.local.repository)
         models = {}
-        # The project, catalog and capability observations have independent read
-        # boundaries. Report versions identify only the project snapshot; this
-        # query neither reserves model rules nor refreshes capability probes.
         with ExitStack() as resources:
             availability = self.availability
             if availability is None:
@@ -57,7 +51,7 @@ class CreationImpact:
                     continue
                 try:
                     current = ModelConfigPublic.from_service(private, availability.effective_input_rules(private))
-                    models[identity] = generation_model_snapshot(current, private, self.local_engines)
+                    models[identity] = CreationGeneration.generation_model_snapshot(current, private, self.local_engines)
                 except (ValueError, ProjectError):
                     models[identity] = None
         read_media = None
@@ -80,7 +74,6 @@ def build_generation_dependencies(
     snapshot: ProjectSnapshot,
     resolved_by_spec: Mapping[UUID, tuple[ResolvedReference, ...] | None],
 ) -> tuple[ImpactDependency, ...]:
-    """Only current follow bindings propagate; content identity is not source identity."""
     items = {item.id: item for item in snapshot.canvasItems}
     resolved = {spec_id: None if values is None else _by_reference(values)
                 for spec_id, values in resolved_by_spec.items()}
@@ -93,7 +86,6 @@ def build_generation_dependencies(
             and source.binding.role == 'generation' and source.binding.materialOverride is None else None)
         by_ref = resolved.get(reference.targetSpecId)
         values = by_ref.get(reference.id) if by_ref is not None else None
-        # A missing resolution is explicit uncertainty, never "no dependencies".
         for value in values or (None,):
             if value is not None and value.transmission == 'context_only':
                 continue
@@ -138,11 +130,6 @@ class _SnapshotIndex:
                 self.active_jobs.setdefault(job.inputSnapshot.spec.id, []).append(job.id)
 
     def resolution_view(self, spec):
-        """Narrow the existing resolver's search space without changing any saved facts.
-
-        The resolver reads one level only. Index once, then pass the exact source
-        objects needed by each spec; avoid rescanning all assets for every edge.
-        """
         specs, items, assets, results, documents = {spec.id: spec}, {}, {}, {}, {}
         refs = self.references.get(spec.id, ())
         for ref in refs:
@@ -194,10 +181,6 @@ class _SnapshotIndex:
         return job
 
 
-# Ordinary adapter output settings and generated seeds are already captured
-# execution facts, not extra input dependencies. Unrecognized extension fields
-# (guides, LoRA, external windows, transcription model snapshots, etc.) require
-# additional persisted evidence before this query can assert reuse.
 _KNOWN_ADAPTER_FIELDS = {
     'text': {'thinking', 'max_tokens'},
     'image': {'size', 'quality', 'response_format', 'output_format', 'watermark', 'watermark_enabled',
@@ -216,7 +199,6 @@ def _basis_complete(job):
         return False
     if job.adapterParameters.keys() - _KNOWN_ADAPTER_FIELDS[job.inputSnapshot.spec.kind]:
         return False
-    # No arbitrary nested adapter data is accepted as known scalar settings.
     for key, value in job.adapterParameters.items():
         if key == 'audio_params':
             if not isinstance(value, dict) or value.keys() - {'format', 'sample_rate'}:
@@ -248,7 +230,6 @@ def _plain_prompt_adds_labels(current: InputSnapshot) -> bool:
 
 
 def _reuse_inputs(current: InputSnapshot, accepted: InputSnapshot) -> InputSnapshot:
-    """Compare equivalent plain text in the adopted Job's representation."""
     spec, old = current.spec, accepted.spec
     if spec.prompt != old.prompt or spec.promptContent == old.promptContent:
         return current
@@ -277,8 +258,6 @@ def _changed_fields(old, current):
         paths.append('model')
     if old.presetPrompt != current.presetPrompt:
         paths.append('presetPrompt')
-    # Delegate reference equality to the shared fingerprint, including its
-    # deliberate exclusions for display labels and audit-only revisions.
     if old.model_copy(update={'references': current.references}).fingerprint() != old.fingerprint():
         paths.append('references')
     return tuple(paths)
@@ -296,7 +275,6 @@ def _reachable(seeds, outgoing):
 
 
 def _cycle_dependents(spec_ids, outgoing):
-    """Kahn elimination leaves cycles and their dependents, with no recursion."""
     incoming = dict.fromkeys(spec_ids, 0)
     for targets in outgoing.values():
         for target in targets:
@@ -353,11 +331,6 @@ def _timeline_consumers(index, related):
 def analyze_generation_impact(snapshot: ProjectSnapshot, *, root_spec_ids: tuple[UUID, ...],
         models: Mapping[UUID, ModelSnapshot | None], asset_available: Callable[[UUID], bool],
         max_nodes: int, local_engines_available: bool = True) -> GenerationImpactReport:
-    """Compare one snapshot with locally frozen models keyed by modelConfigId.
-
-    Reuse concerns existing assets, not deterministic re-generation, creative
-    approval, provider health, or the availability of remote continuation cache.
-    """
     from opendirector.application.creation.creation_canvas import current_generation_inputs
     if (type(max_nodes) is not int or not 1 <= max_nodes <= 10000
             or len(snapshot.generationSpecs) > max_nodes
@@ -380,8 +353,6 @@ def analyze_generation_impact(snapshot: ProjectSnapshot, *, root_spec_ids: tuple
         reasons, current = [], None
         job = index.baseline(spec) if spec.currentResultId else None
         model = models.get(spec.modelConfigId)
-        # A standalone reader without the engine registry cannot infer that
-        # a previously managed model has lost its recipe.
         if not local_engines_available and job is not None:
             previous = job.inputSnapshot.model
             if previous.modelConfigId == spec.modelConfigId and (previous.localEngine or previous.localRecipeId):

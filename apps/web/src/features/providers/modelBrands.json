@@ -192,6 +192,11 @@
       "badge": "HF"
     },
     {
+      "org": "SandAI",
+      "name": "Sand AI",
+      "badge": "SD"
+    },
+    {
       "org": "OpenDev",
       "name": "OpenDev",
       "badge": "OD"
@@ -210,6 +215,11 @@
       "org": "vllm-project",
       "name": "vLLM",
       "badge": "VL"
+    },
+    {
+      "org": "OpenRouter",
+      "name": "OpenRouter",
+      "badge": "OR"
     }
   ]
 }

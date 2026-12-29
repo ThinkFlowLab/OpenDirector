@@ -491,7 +491,7 @@ Chromium 151 passed the existing canvas locale check. A separate browser harness
 
 #### Local FFmpeg boundary
 
-The first complete CPU attempt with FFmpeg 9.0.2 and FFprobe 8.1 failed both early-audio cases in [test_ffmpeg_frame_sync.py](../../tests/python/media_tools/test_ffmpeg_frame_sync.py). A clean export of the same upstream base reproduced both failures. The 24 video frames remained intact, but the padded MP4 and WebM durations measured 1.230658 s and 1.248 s against the 1 s target with a one-frame tolerance. [The upstream media job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/49503823051/job/152401037863) used FFmpeg and FFprobe 4.4.2 on Ubuntu. With a task-local FFmpeg 4.4.1 and the same FFprobe 8.1 on macOS, all seven frame-sync tests passed on both trees. The base durations were 1.020998 s and 1.008 s. The PR changes neither media processing nor these tests. The newer-FFmpeg duration discrepancy remains open.
+The first complete CPU attempt with FFmpeg 9.0.2 and FFprobe 8.1 failed both early-audio cases in [test_blockout.py](../../tests/python/media_tools/test_blockout.py). A clean export of the same upstream base reproduced both failures. The 24 video frames remained intact, but the padded MP4 and WebM durations measured 1.230658 s and 1.248 s against the 1 s target with a one-frame tolerance. [The upstream media job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/49503823051/job/152401037863) used FFmpeg and FFprobe 4.4.2 on Ubuntu. With a task-local FFmpeg 4.4.1 and the same FFprobe 8.1 on macOS, all seven frame-sync tests passed on both trees. The base durations were 1.020998 s and 1.008 s. The PR changes neither media processing nor these tests. The newer-FFmpeg duration discrepancy remains open.
 
 The same FFmpeg 9.0.2 attempt also failed two native H3 upload cases on both the candidate and the exported base. FFmpeg rejected `-vsync` during guide extraction. The H3 and frame-sync modules passed together with 4.4.1 (35 tests). Application code and the media tests are unchanged for these upstream behaviors.
 
@@ -524,3 +524,20 @@ With the four-view image preset, 1,999 text blocks plus the preset fit the 2,000
 在 Chromium 中通过画布保存 B 的修改，再逐字恢复并重开工程。修复前仅剩的差异是 `spec.promptContent`，B 仍显示过期，C 仍等待上游。修复后两份原始指纹仍不同，浏览器客户端、CLI 与 Agent 均返回四个可复用结果。移动结构化引用，即使显示文本相同也仍会报告差异。验证使用落盘素材和模拟图片服务，未调用真实模型，也未验证工作台影响面板。
 
 独立审查后补测了 FastH3 的实际请求准备和四视图预设的边界。已有标签、双帧锚点、仅作关键帧的图片，恢复纯文本后仍可复用。兼作普通参考的关键帧仍需检查标签。四视图预设另占一个文本块，1,999 块原文可以通过，2,000 块原文会超出上限。
+
+### Harness and canvas checks, 2026-12-29
+
+Main `778e5972e2b0957707c147ad715657629ff8fe93` adds Harness generation sources. The saved Job retains the verified model ID, explicit selection flag, input modalities and verification fingerprint. An impact query reads the ordinary model catalog. It cannot revalidate a CLI environment without starting an external process. A missing current model therefore yields `unresolved / unknown` with `model_unresolved` for an adopted result.
+
+Run the [durable Harness cases](../../tests/python/creation/test_creation_generation_service.py) with text and image provider doubles, with and without a pinned image.
+
+```sh
+python -m pytest -q tests/python/creation/test_creation_generation_service.py -k enabled_harness_source_runs
+python -m pytest -q tests/python/creation/test_generation_impact*.py tests/python/docs/test_localization.py
+```
+
+All four Harness cases checked the adopted result before querying, failed on any new environment probe and compared the persisted snapshots. The three cases submitted through the assistant also compared Agent and canvas-query reports. No native model or paid provider ran.
+
+The [saved chain](../../tests/python/creation/test_generation_impact_queries.py) reproduced the cursor 27, 28 and 29 results in the table above using Chromium 151, Vite, the production canvas projection and a local API. Both saves included `generationSpec.update` and `generationSpec.setPrompt` for B. After reopening, the browser, CLI over loopback and Agent agreed on four reusable results, two dependencies and zero reasons. The stored Jobs and adoption records were unchanged. The image provider double still had four calls. The browser switched both catalogs and the API returned localized 422 and 404 responses. This exercises the query client and saved project data. There is no rendered impact panel in this change.
+
+Harness 生成任务保留实际模型、输入类型和验证记录。查询不会启动 CLI 重新验证模型。无法从只读目录确认当前模型时，已采用结果返回 `unresolved / unknown` 和 `model_unresolved`。文本、图片各带或不带固定图片引用的四种情况均已验证。画布修改并恢复 B 后，重开工程时浏览器、CLI 和 Agent 的报告一致。验证使用本机服务和模拟模型，未调用付费服务。

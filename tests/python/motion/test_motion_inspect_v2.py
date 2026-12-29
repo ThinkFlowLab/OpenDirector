@@ -217,7 +217,16 @@ def test_motion_summary_seam_report_and_legibility_unit():
     assert len(leg["transientOverlaps"]) == 1 and leg["transientOverlaps"][0]["pair"] == ["c", "d"]
 
 
-def test_inspect_frames_validation_http_and_prompt_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_inspect_frames_validation_http_and_prompt_budget(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_inspect_frames_validation_http_and_prompt_budget(tmp_path, monkeypatch)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_style_reference_image_dimensions_and_filmstrip_comparison_prompt(tmp_path, monkeypatch)
+
+
+def check_inspect_frames_validation_http_and_prompt_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     catalog = discover_motion_skills()
     md = next(s for s in catalog if s["name"] == "motion-director")
     assert set(md.get("files") or []) == {
@@ -460,7 +469,7 @@ def test_director_agent_inspect_v2_session_cache_multisheet_folding_and_antiloop
     assert "clipped_out:bad-box" in _extract_inspect_defect_keys(step4_if3_json)
 
 
-def test_style_reference_image_dimensions_and_filmstrip_comparison_prompt(
+def check_style_reference_image_dimensions_and_filmstrip_comparison_prompt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     png_768x420 = _make_png_bytes(768, 420, (24, 96, 200))
@@ -612,7 +621,61 @@ def _require_chrome() -> None:
         pytest.skip("Local Chrome not available")
 
 
-def test_chrome_clip_opacity_uses_overrides_and_inner_css_after_seek():
+def test_chrome_inspect_visible_clip_under_hidden_ancestor():
+    check_chrome_inspect_visible_clip_under_hidden_ancestor()
+    check_chrome_clip_opacity_uses_overrides_and_inner_css_after_seek()
+    check_chrome_warm_inspect_session_reuse_and_cleanup()
+
+
+def test_chrome_inspect_geometry_without_paint_frames(monkeypatch):
+    from opendirector.application.motion import motion_web_render as mwr
+
+    start = mwr._ChromePipeSession.start
+
+    def start_without_animation_frames(chrome):
+        start(chrome)
+        chrome.send(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {"source": "window.requestAnimationFrame = () => 1;"},
+            chrome.session_id,
+        )
+
+    monkeypatch.setattr(mwr._ChromePipeSession, "start", start_without_animation_frames)
+    check_chrome_inspect_visible_clip_under_hidden_ancestor()
+
+
+def check_chrome_inspect_visible_clip_under_hidden_ancestor():
+    _require_chrome()
+    web = {
+        "version": 1,
+        "baseWidth": 640,
+        "baseHeight": 360,
+        "html": (
+            '<div style="visibility:hidden"><div data-clip-id="visible" data-track="text" '
+            'data-enter="none" style="visibility:visible;font-size:32px">Visible title</div></div>'
+            '<div style="display:none"><div data-clip-id="no-box" data-track="text" '
+            'data-enter="none">No box</div></div>'
+            '<div style="opacity:0"><div data-clip-id="transparent" data-track="text" '
+            'data-enter="none">Transparent</div></div>'
+            '<div style="visibility:hidden"><div data-clip-id="inherited" data-track="text" '
+            'data-enter="none">Inherited hidden title</div></div>'
+            '<div data-clip-id="collapsed" data-track="text" data-enter="none" '
+            '>Collapsed title</div>'
+        ),
+        "css": (
+            '[data-clip-id="inherited"] { visibility: inherit !important; }'
+            '[data-clip-id="collapsed"] { visibility: collapse !important; }'
+        ),
+        "script": "",
+    }
+    result = inspect_web_motion_frames(web=web, width=640, height=360, duration=2, times=[1])
+    assert result["ok"], result
+    active, = result["frames"][0]["activeClips"]
+    assert (active["id"], active["status"]) == ("visible", "ok")
+    assert result["legibility"]["minStageFontPx"] == pytest.approx(32, abs=0.5)
+
+
+def check_chrome_clip_opacity_uses_overrides_and_inner_css_after_seek():
     _require_chrome()
     from opendirector.application.motion.motion_web_edit import execute_motion_edit
 
@@ -747,6 +810,11 @@ def test_chrome_range_burst_moving_vs_static_and_canvas_guard():
 
 
 def test_chrome_seam_jump_blank_flash_and_double_exposure():
+    check_chrome_seam_jump_blank_flash_and_double_exposure()
+    check_chrome_mobile_360px_legibility_16x9_and_9x16()
+
+
+def check_chrome_seam_jump_blank_flash_and_double_exposure():
     _require_chrome()
 
     clean_web = {
@@ -833,7 +901,7 @@ def test_chrome_seam_jump_blank_flash_and_double_exposure():
     assert res_de["seamReport"]["doubleExposureClips"][0]["pair"] == ["t1", "t2"]
 
 
-def test_chrome_mobile_360px_legibility_16x9_and_9x16():
+def check_chrome_mobile_360px_legibility_16x9_and_9x16():
     _require_chrome()
 
     web_16 = {
@@ -910,7 +978,7 @@ def test_chrome_mobile_360px_legibility_16x9_and_9x16():
     assert res_9["legibility"]["minStageFontPx"] == pytest.approx(40.0, abs=1.0)
 
 
-def test_chrome_warm_inspect_session_reuse_and_cleanup():
+def check_chrome_warm_inspect_session_reuse_and_cleanup():
     _require_chrome()
 
     web_v1 = {

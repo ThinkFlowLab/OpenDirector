@@ -124,13 +124,22 @@ export type WorkspaceState = {
   help: boolean;
   settingsOpen: boolean;
   businessHistory: { undo: boolean; redo: boolean; undoSource?: string; redoSource?: string };
-  settingsCategory: "general" | "models";
   settingsModelKind: SettingsModelKind | null;
   welcomeOpen: boolean;
   activeGenerations: ActiveGeneration[];
   arrivingNodes: ReadonlySet<string>;
   assistantOpen: boolean;
+  assistantOpenRequest: number;
   assistantSelectionRequest: number;
+  assistantSelectionSuppressed: {
+    projectId: string;
+    nodeIds: string[];
+  } | null;
+  composerPromptFocusRequest: {
+    projectId: string;
+    nodeId: string;
+    token: string;
+  } | null;
   presentationFocus: number;
   zoom: number;
 };
@@ -194,13 +203,15 @@ const workspaceKeys = [
   "help",
   "settingsOpen",
   "businessHistory",
-  "settingsCategory",
   "settingsModelKind",
   "welcomeOpen",
   "activeGenerations",
   "arrivingNodes",
   "assistantOpen",
+  "assistantOpenRequest",
   "assistantSelectionRequest",
+  "assistantSelectionSuppressed",
+  "composerPromptFocusRequest",
   "presentationFocus",
   "zoom",
 ] as const satisfies readonly (keyof WorkspaceState)[];
@@ -212,7 +223,7 @@ type MissingWorkspaceKey = Exclude<
 const _allWorkspaceKeys: MissingWorkspaceKey extends never ? true : never = true;
 void _allWorkspaceKeys;
 
-export function createWorkspaceState(): WorkspaceState {
+export function createWorkspaceState(openAssistant = false): WorkspaceState {
   return {
     history: createHistory(createDocument()),
     historyReplaying: false,
@@ -255,13 +266,15 @@ export function createWorkspaceState(): WorkspaceState {
     help: false,
     settingsOpen: false,
     businessHistory: { undo: false, redo: false },
-    settingsCategory: "general",
     settingsModelKind: null,
     welcomeOpen: false,
     activeGenerations: [],
     arrivingNodes: new Set(),
-    assistantOpen: readAssistantLayoutPreference().open,
+    assistantOpen: openAssistant || readAssistantLayoutPreference().open,
+    assistantOpenRequest: 0,
     assistantSelectionRequest: 0,
+    assistantSelectionSuppressed: null,
+    composerPromptFocusRequest: null,
     presentationFocus: 0,
     zoom: 1,
   };
@@ -298,13 +311,13 @@ export function workspaceSetters(
   ) as WorkspaceSetters;
 }
 
-export function useWorkspaceStore(): WorkspaceState & WorkspaceSetters & {
+export function useWorkspaceStore(openAssistant = false): WorkspaceState & WorkspaceSetters & {
   historyWriteVersion: RefObject<number>;
   historyRenderVersion: number;
 } {
   const [state, dispatch] = useReducer(
     workspaceReducer,
-    undefined,
+    openAssistant,
     createWorkspaceState,
   );
   const historyWriteVersion = useRef(0);

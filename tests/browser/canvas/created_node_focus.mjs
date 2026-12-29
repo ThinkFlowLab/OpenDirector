@@ -1,6 +1,7 @@
 /** Remote creation changes only the viewport; no paid generation. */
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
+import { sendWorkspaceCommand } from "../support/workspaceCommand.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
@@ -96,13 +97,16 @@ try {
   // Restoring an existing identity must not be mistaken for remote creation,
   // including when it arrives through the event stream rather than UI undo.
   const read = () => call(`/api/creation/projects/${projectId}`);
-  const send = async (type, payload) => {
-    const current = await read();
-    return call(`/api/creation/projects/${projectId}/commands`, {
-      commandId: crypto.randomUUID(), projectId, type, payload,
-      expectedVersions: current.canvasItems.map((item) => ({ objectType: 'canvas_item', id: item.id, revision: item.revision })),
-    });
+  const waitForWorkspaceSaveIdle = async () => {
+    const saved = page.locator('.cw-save-status .saved');
+    await saved.waitFor({ state: 'attached' });
+    await page.evaluate(() => new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await saved.waitFor({ state: 'attached' });
   };
+  const send = (type, payload, itemId) => sendWorkspaceCommand({
+    projectId, type, payload, itemId, call, readProject: read, waitSaveIdle: waitForWorkspaceSaveIdle,
+  });
   const shown = (id) => page.locator(`.react-flow__node[data-id="${id}"]`);
   const selection = () => page.locator('.react-flow__node.selected').evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort());
   const assertViewRetained = async (before, selected, message) => {
@@ -119,17 +123,15 @@ try {
   await page.waitForTimeout(250);
   assert.deepEqual(await selection(), [third]);
   await editor.fill('保留我的视图和输入焦点');
-  const hidden = await send('canvas.hide', { itemId: first });
-  assert.equal(hidden.status, 'applied');
+  const hidden = await send('canvas.hide', { itemId: first }, first);
   await shown(first).waitFor({ state: 'detached' });
   await page.waitForTimeout(250);
   const beforeUndo = await transform(), selectedBeforeUndo = await selection();
-  const undone = await send('history.undo', { targetCommandId: hidden.commandId });
-  assert.equal(undone.status, 'applied');
+  await send('history.undo', { targetCommandId: hidden.commandId }, first);
   await shown(first).waitFor({ state: 'attached' });
   await assertViewRetained(beforeUndo, selectedBeforeUndo, 'undoing a hide must not reveal the restored node');
 
-  await send('history.redo', { targetCommandId: hidden.commandId });
+  await send('history.redo', { targetCommandId: hidden.commandId }, first);
   await shown(first).waitFor({ state: 'detached' });
   await assertViewRetained(beforeUndo, selectedBeforeUndo, 'redoing a hide must retain the view');
   // Restoring again after reload also uses the persisted hidden identity.
@@ -162,21 +164,19 @@ try {
   const beforeShow = await transform(), selectedBeforeShow = await selection();
   const hiddenItem = (await read()).canvasItems.find((item) => item.id === first);
   assert.equal(hiddenItem.visible, false);
-  const restored = await send('canvas.show', { item: hiddenItem });
-  assert.equal(restored.status, 'applied');
+  await send('canvas.show', { item: hiddenItem }, first);
   await shown(first).waitFor({ state: 'attached' });
   await assertViewRetained(beforeShow, selectedBeforeShow, 're-showing a hidden node after reopen must retain the view');
 
   // A hidden-only snapshot can leave the visible projection unchanged. Its
   // authoritative identity still predates a later request to show the item.
   const hiddenId = crypto.randomUUID();
-  const registered = await send('creation.batch', { operations: [
+  await send('creation.batch', { operations: [
     { type: 'canvas.show', payload: { item: { id: hiddenId, projectId, kind: 'image',
       title: 'Previously registered', position: { x: 25000, y: 25000 },
       width: 352, height: 528, binding: { role: 'empty' } } } },
     { type: 'canvas.hide', payload: { itemId: hiddenId } },
   ] });
-  assert.equal(registered.status, 'applied');
   let registeredSnapshotObserved = false;
   for (let attempt = 0; attempt < 150; attempt++) {
     registeredSnapshotObserved = await page.evaluate(async ({ projectId, hiddenId }) => {
@@ -191,8 +191,7 @@ try {
   const beforeFirstShow = await transform(), selectedBeforeFirstShow = await selection();
   const registeredItem = (await read()).canvasItems.find((item) => item.id === hiddenId);
   assert.equal(registeredItem.visible, false);
-  const firstShow = await send('canvas.show', { item: registeredItem });
-  assert.equal(firstShow.status, 'applied');
+  await send('canvas.show', { item: registeredItem }, hiddenId);
   await shown(hiddenId).waitFor({ state: 'attached' });
   await assertViewRetained(beforeFirstShow, selectedBeforeFirstShow, 'showing a previously registered hidden identity must retain the view');
 
@@ -201,8 +200,7 @@ try {
   await checkCentered(fresh);
   const entries = await call(`/api/creation/projects/${projectId}/history`);
   const creationId = entries[0].commandId;
-  const undoneCreation = await send('history.undo', { targetCommandId: creationId });
-  assert.equal(undoneCreation.status, 'applied');
+  await send('history.undo', { targetCommandId: creationId }, fresh);
   await shown(fresh).waitFor({ state: 'detached' });
   await page.mouse.move(panX, panY);
   await page.mouse.down({ button: 'middle' });
@@ -211,8 +209,7 @@ try {
   await page.waitForTimeout(250);
   await editor.fill('重做时不要改变视图');
   const beforeRedo = await transform(), selectedBeforeRedo = await selection();
-  const redone = await send('history.redo', { targetCommandId: creationId });
-  assert.equal(redone.status, 'applied');
+  await send('history.redo', { targetCommandId: creationId }, fresh);
   await shown(fresh).waitFor({ state: 'attached' });
   await assertViewRetained(beforeRedo, selectedBeforeRedo, 'redoing creation must not reveal an existing identity');
   const final = await read();
