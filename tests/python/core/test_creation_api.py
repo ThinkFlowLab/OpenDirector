@@ -1478,6 +1478,38 @@ def test_browser_edit_handoff_requires_poll_ack_before_transfer(api, monkeypatch
     assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
 
 
+def test_owner_handoff_status_never_acknowledges_or_renews_requester(api, monkeypatch):
+    from opendirector.infrastructure import local_projects
+
+    client, local = api
+    path, _, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    now = [local_projects.time.time()]
+    monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
+    handoff = _start_handoff(client, path, requester)['handoff']
+    url = path + '/edit-session/handoffs/' + handoff['id']
+    assert client.get(url, headers=owner).json()['status'] == 'pending'
+    assert client.get(url, headers={**owner, 'X-OpenDirector-Page': 'wrong-page'}).status_code == 409
+    assert client.get(url, headers={**owner, 'X-OpenDirector-Session': str(uuid4())}).status_code == 409
+    assert client.delete(url, headers=owner).status_code == 409
+    with local.lease_db_read() as db:
+        row = db.execute('SELECT requester_acked, updated_at FROM edit_handoffs WHERE id=?', (handoff['id'],)).fetchone()
+        assert row['requester_acked'] == 0 and row['updated_at'] == now[0]
+    _poll_handoff(client, path, handoff, requester)
+    now[0] += 1
+    assert client.get(url, headers=owner).json()['status'] == 'pending'
+    now[0] += 2
+    assert client.get(url, headers=owner).json() == {'id': handoff['id'], 'status': 'rejected', 'reason': 'canceled'}
+    assert client.get(path + '/edit-session', headers=owner).json()['mode'] == 'edit'
+    assert client.get(path + '/edit-session', headers=requester).json()['mode'] == 'preview'
+    retry = _start_handoff(client, path, requester)['handoff']
+    _poll_handoff(client, path, retry, requester)
+    retry_url = path + '/edit-session/handoffs/' + retry['id']
+    assert client.post(retry_url + '/confirm', json={'accepted': True}, headers=owner).json() == {'mode': 'preview'}
+    assert client.get(retry_url, headers=owner).json() == {'id': retry['id'], 'status': 'applied', 'reason': ''}
+    assert client.get(path + '/edit-session', headers=owner).json()['mode'] == 'preview'
+
+
 def test_browser_edit_handoff_active_polling_survives_slow_save(api, monkeypatch):
     from opendirector.infrastructure import local_projects
 

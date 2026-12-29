@@ -167,6 +167,14 @@ async function readHandoffStatus(
   };
 }
 
+export async function waitForTerminalHandoff(projectId: string, handoffId: string, signal: AbortSignal) {
+  for (;;) {
+    const status = await readHandoffStatus(projectId, handoffId, signal);
+    if (status.status !== "pending") return status;
+    await waitForPoll(HANDOFF_POLL_MS, signal);
+  }
+}
+
 export async function confirmEditHandoff(
   projectId: string,
   handoffId: string,
