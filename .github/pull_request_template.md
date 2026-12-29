@@ -16,6 +16,13 @@ Apply one `type:` label and at least one `area:` label. The taxonomy is in [CONT
 
 - [ ] Labels applied
 
+## CI workflow
+
+For new feature or bug-fix PRs targeting main that need heavy Release checks, prefer `ci-review-first/<description>` as the head branch. Existing PRs can retain their branches; documentation-only changes follow the existing rules. See [review-first CI guidance](../CONTRIBUTING.md#review-first-ci-pilot).
+
+- CI mode (review-first pilot / standard):
+- Reviewer: on eligible pilot PRs, after static checks pass and no actionable findings remain, submit a GitHub Review beginning with `PRECHECK PASS <full current head SHA>`. Heavy checks then start automatically. Final PASS is separate; do not claim full CI success while awaiting pre-review.
+
 ## Test plan
 
 Say what you ran locally and what you left to Release checks. Name checks you could not run. Do not list a check you did not run. Commands are in [docs/development/validation.md](../docs/development/validation.md).
