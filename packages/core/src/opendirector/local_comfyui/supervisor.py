@@ -536,6 +536,13 @@ class Supervisor:
             current.reused = True
             with self.while_open(generation):
                 return current
+        with self._lifecycle:
+            process = self._process
+            if process is not None:
+                if process.poll() is None:
+                    raise ComfyUIError('local_model_busy')
+                self._terminated_pids.add(process.pid)
+                self._forget()
         self.layout.ensure()
         token = secrets.token_urlsafe(32)
         self._write_auth_node()

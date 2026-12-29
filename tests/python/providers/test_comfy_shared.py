@@ -632,6 +632,7 @@ def test_supervisor_abort_start_preserves_tracking_when_process_will_not_exit(
             return 0
 
     process = FakeProcess()
+    launched = []
     record = {
         'pid': process.pid, 'port': runtime.port, 'startedAt': 123,
         'models': str(runtime.layout.models),
@@ -650,6 +651,7 @@ def test_supervisor_abort_start_preserves_tracking_when_process_will_not_exit(
     monkeypatch.setattr(supervisor_module, '_terminate', lambda pid: None)
 
     def launch(*args, **kwargs):
+        launched.append(process)
         ready['value'] = True
         return process
 
@@ -668,6 +670,18 @@ def test_supervisor_abort_start_preserves_tracking_when_process_will_not_exit(
     with pytest.raises(OSError) as raised:
         runtime.start(timeout=5)
     assert raised.value.errno == errno.ENOSPC
+    assert launched == [process]
+    assert runtime._process is process
+    assert process.pid not in runtime._terminated_pids
+    assert runtime._owned_record == record
+    assert runtime.layout.runtime_state.read_text(encoding='utf-8') == payload
+    assert owned_state.read_text(encoding='utf-8') == payload
+    ready['value'] = False
+    monkeypatch.setattr(installer, 'record_phase', original_phase)
+    with pytest.raises(ComfyUIError) as busy:
+        runtime.start(timeout=5)
+    assert busy.value.code == 'local_model_busy'
+    assert launched == [process]
     assert runtime._process is process
     assert process.pid not in runtime._terminated_pids
     assert runtime._owned_record == record
