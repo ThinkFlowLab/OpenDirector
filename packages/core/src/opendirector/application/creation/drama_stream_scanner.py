@@ -272,6 +272,15 @@ def _read_partial_json_string(buf: str, quote_idx: int) -> str | None:
     return None
 
 
+def _build_seg_token_pattern(seg_index_by_id: dict[str, int]) -> re.Pattern[str]:
+    if not seg_index_by_id:
+        return _SEG_TOKEN_RE
+    ordered = sorted((k for k in seg_index_by_id if k), key=len, reverse=True)
+    if not ordered:
+        return _SEG_TOKEN_RE
+    return re.compile(r'"(' + '|'.join(re.escape(k) for k in ordered) + r')"')
+
+
 def _shot_dict_to_preview(
     sh: dict[str, Any],
     *,
@@ -295,6 +304,8 @@ def _shot_dict_to_preview(
     l3_ref = str(sh.get('segmentId') or '').strip()
     raw_segs = sh.get('segmentIds')
     valid_segs: list[str] = []
+    if l3_ref and l3_ref in seg_index_by_id:
+        valid_segs.append(l3_ref)
     if isinstance(raw_segs, list):
         for sid in raw_segs:
             s_str = str(sid or '').strip()
@@ -416,6 +427,9 @@ class IncrementalStoryboardStreamScanner:
         last_seen_seg_id: str | None = None
         streaming_preview: dict[str, Any] | None = None
 
+        known_l3_ids = {s['id'] for s in latest_l3_segments} | set(self.seg_index_by_id)
+        seg_token_re = _build_seg_token_pattern(self.seg_index_by_id)
+
         if 'scenes' in top_fields and top_fields['scenes'][0] == 'array':
             current_phase = 'staging_shots'
             scenes_open = top_fields['scenes'][1]
@@ -440,7 +454,11 @@ class IncrementalStoryboardStreamScanner:
                             seg_index_by_id=self.seg_index_by_id,
                         )
                         l3_ref = preview_obj.get('segmentId')
-                        if l3_ref and l3_ref not in completed_l3_ids:
+                        if (
+                            l3_ref
+                            and (not known_l3_ids or l3_ref in known_l3_ids)
+                            and l3_ref not in completed_l3_ids
+                        ):
                             completed_l3_ids.append(l3_ref)
                         for s_str in valid_segs:
                             if s_str not in covered_seg_ids:
@@ -454,7 +472,7 @@ class IncrementalStoryboardStreamScanner:
                             fallback_number=f'{len(latest_shots) + 1:02d}',
                         )
 
-            for m_seg in _SEG_TOKEN_RE.finditer(cleaned[scenes_open:]):
+            for m_seg in seg_token_re.finditer(cleaned[scenes_open:]):
                 sid = m_seg.group(1)
                 if sid in self.seg_index_by_id:
                     if sid not in covered_seg_ids:
@@ -547,6 +565,8 @@ def _scan_batch_shots_stream(
     covered_segs: list[str] = []
     live_preview: dict[str, Any] | None = None
 
+    seg_token_re = _build_seg_token_pattern(seg_index_by_id)
+
     if 'clips' in top_fields and top_fields['clips'][0] == 'array':
         clips_open = top_fields['clips'][1]
         parsed_clips, is_closed, unclosed_clip = _extract_array_objects(cleaned, clips_open + 1)
@@ -591,7 +611,7 @@ def _scan_batch_shots_stream(
                         kind='shot',
                         fallback_number=f'{scene_id}-{next_shot_index + len(previews):02d}',
                     )
-        for m_seg in _SEG_TOKEN_RE.finditer(cleaned[clips_open:]):
+        for m_seg in seg_token_re.finditer(cleaned[clips_open:]):
             sid = m_seg.group(1)
             if sid in seg_index_by_id and sid not in covered_segs:
                 covered_segs.append(sid)
@@ -620,7 +640,7 @@ def _scan_batch_shots_stream(
                 kind='shot',
                 fallback_number=f'{scene_id}-{next_shot_index + len(raw_shots):02d}',
             )
-        for m_seg in _SEG_TOKEN_RE.finditer(cleaned[shots_open:]):
+        for m_seg in seg_token_re.finditer(cleaned[shots_open:]):
             sid = m_seg.group(1)
             if sid in seg_index_by_id and sid not in covered_segs:
                 covered_segs.append(sid)

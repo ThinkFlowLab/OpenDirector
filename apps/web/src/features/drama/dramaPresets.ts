@@ -264,17 +264,45 @@ export function totalStoryboardDurationMs(storyboard: DramaStoryboard): number {
   );
 }
 
-export function boundPropKeys(shot: DramaShot): string[] {
-  const excluded = new Set(shot.excludedPropKeys);
-  return [...new Set([
-    ...(shot.propKeys ?? []),
-    ...(shot.propStateRefs ?? []).map((ref) => ref.assetKey),
-    ...(shot.propTransitions ?? []).map((move) => move.assetKey),
-  ].map(stripAtRef).filter((key) => key && !excluded.has(key)))];
+export function boundPropKeys(
+  shot: DramaShot,
+  knownKeys?: Iterable<string>,
+): string[] {
+  const baseKnown = [...(knownKeys ?? [])];
+  const excluded = new Set(
+    (shot.excludedPropKeys ?? [])
+      .map((key) => stripAtRef(key, baseKnown))
+      .filter(Boolean),
+  );
+  const propBases = (shot.propKeys ?? [])
+    .map((key) => stripAtRef(key, [...baseKnown, ...excluded]))
+    .filter(Boolean);
+  const effectiveKnown = [...baseKnown, ...excluded, ...propBases];
+  return [
+    ...new Set(
+      [
+        ...propBases,
+        ...(shot.propStateRefs ?? []).map((ref) =>
+          stripAtRef(ref.assetKey, effectiveKnown),
+        ),
+        ...(shot.propTransitions ?? []).map((move) =>
+          stripAtRef(move.assetKey, effectiveKnown),
+        ),
+      ].filter((key) => key && !excluded.has(key)),
+    ),
+  ];
 }
 
-export function omitShotDirectionAsset(shot: DramaShot, key: string) {
-  const keep = (ref?: string | null) => stripAtRef(ref) !== key;
+export function omitShotDirectionAsset(
+  shot: DramaShot,
+  key: string,
+  knownKeys?: Iterable<string>,
+) {
+  const baseKnown = [...(knownKeys ?? [])];
+  const target = stripAtRef(key, baseKnown);
+  const effectiveKnown = target ? [target, ...baseKnown] : baseKnown;
+  const keep = (ref?: string | null) =>
+    stripAtRef(ref, effectiveKnown) !== target;
   return {
     dominantSubjectKey: keep(shot.dominantSubjectKey)
       ? shot.dominantSubjectKey
@@ -291,7 +319,9 @@ export function omitShotDirectionAsset(shot: DramaShot, key: string) {
     pinnedAssetRevisions:
       shot.pinnedAssetRevisions &&
       Object.fromEntries(
-        Object.entries(shot.pinnedAssetRevisions).filter(([asset]) => keep(asset)),
+        Object.entries(shot.pinnedAssetRevisions).filter(([asset]) =>
+          keep(asset),
+        ),
       ),
   };
 }
@@ -300,7 +330,9 @@ export function editDramaShots(
   shots: DramaShot[],
   index: number,
   patch: Partial<DramaShot> | null,
+  knownKeys?: Iterable<string>,
 ): DramaShot[] {
+  const baseKnown = [...(knownKeys ?? [])];
   const next = shots.slice();
   const shot = shots[index]!;
   if (patch) next[index] = { ...shot, ...patch };
@@ -336,30 +368,65 @@ export function editDramaShots(
     }
     const edited = next[index]!;
     edited.shotProse = undefined;
-    const priorScene = stripAtRef(shot.sceneKey ?? shot.environmentRef?.assetKey);
-    if ("sceneKey" in patch && priorScene && stripAtRef(patch.sceneKey) !== priorScene) {
-      Object.assign(edited, omitShotDirectionAsset(edited, priorScene));
+    const priorScene = stripAtRef(
+      shot.sceneKey ?? shot.environmentRef?.assetKey,
+      baseKnown,
+    );
+    if (
+      "sceneKey" in patch &&
+      priorScene &&
+      stripAtRef(patch.sceneKey, [priorScene, ...baseKnown]) !== priorScene
+    ) {
+      Object.assign(
+        edited,
+        omitShotDirectionAsset(edited, priorScene, baseKnown),
+      );
     }
     if (patch.characterKeys) {
-      for (const key of shot.characterKeys ?? []) {
-        if (!patch.characterKeys.includes(key))
-          Object.assign(edited, omitShotDirectionAsset(edited, key));
+      const priorChars = (shot.characterKeys ?? [])
+        .map((key) => stripAtRef(key, baseKnown))
+        .filter(Boolean);
+      const charKnown = [...baseKnown, ...priorChars];
+      const keepChars = new Set(
+        patch.characterKeys
+          .map((key) => stripAtRef(key, charKnown))
+          .filter(Boolean),
+      );
+      for (const key of priorChars) {
+        if (!keepChars.has(key)) {
+          Object.assign(edited, omitShotDirectionAsset(edited, key, charKnown));
+        }
       }
+      edited.characterKeys = [...keepChars];
     }
     if (patch.propKeys) {
-      const keep = new Set(patch.propKeys.map(stripAtRef));
-      const excluded = new Set(edited.excludedPropKeys);
-      for (const key of boundPropKeys(shot)) {
+      const priorBound = boundPropKeys(shot, baseKnown);
+      const propKnown = [...baseKnown, ...priorBound];
+      const keep = new Set(
+        patch.propKeys
+          .map((key) => stripAtRef(key, propKnown))
+          .filter(Boolean),
+      );
+      const excluded = new Set(
+        (edited.excludedPropKeys ?? [])
+          .map((key) => stripAtRef(key, propKnown))
+          .filter(Boolean),
+      );
+      for (const key of priorBound) {
         if (!keep.has(key)) {
           excluded.add(key);
-          Object.assign(edited, omitShotDirectionAsset(edited, key));
+          Object.assign(edited, omitShotDirectionAsset(edited, key, propKnown));
         }
       }
       for (const key of keep) excluded.delete(key);
       edited.propKeys = [...keep];
       edited.excludedPropKeys = excluded.size ? [...excluded] : undefined;
     }
-    if (("dialogue" in patch || "dialogueSpec" in patch) && edited.beatKind === "reaction" && spokenLine(edited))
+    if (
+      ("dialogue" in patch || "dialogueSpec" in patch) &&
+      edited.beatKind === "reaction" &&
+      spokenLine(edited)
+    )
       edited.beatKind = undefined;
   }
   return next;
@@ -403,6 +470,8 @@ export function indexDramaShots(board: DramaStoryboard) {
   return { find, owner, canDelete, byKey: (key: string) => shots.get(`key:${key}`) };
 }
 
+const CAUSAL_SHOT_ID_RE = /^\d+-\d+-\d+[a-z0-9]*$/i;
+
 export function renumberDramaShot(
   board: DramaStoryboard,
   sceneIndex: number,
@@ -414,11 +483,71 @@ export function renumberDramaShot(
   if (board.idsFrozen || old === number || !number) return board;
   const { find, owner } = indexDramaShots(board);
   const segmentId = owner.get(shot);
-  if (find(old, segmentId) !== shot || find(number, segmentId) !== undefined) return board;
+  if (find(old, segmentId) !== shot || find(number, segmentId) !== undefined)
+    return board;
+  if (CAUSAL_SHOT_ID_RE.test(number) && find(number) !== undefined)
+    return board;
   const rename = (id: string) => (id === old ? number : id);
-  const updateSelectors = find(old) === shot && /^\d+-\d+-\d+[a-z0-9]*$/i.test(old);
   const selector = (value: string) =>
-    value.split("..").map((id) => (id === `${old}+` ? `${number}+` : rename(id))).join("..");
+    value
+      .split("..")
+      .map((id) => (id === `${old}+` ? `${number}+` : rename(id)))
+      .join("..");
+  const oldIsUniqueCausal =
+    find(old) === shot && CAUSAL_SHOT_ID_RE.test(old);
+  const hasSelectorRefs =
+    oldIsUniqueCausal &&
+    ((board.assets ?? []).some((asset) =>
+      [
+        asset.stateOutfits,
+        asset.stateVariants,
+        asset.timeStates,
+        asset.stateEffectiveShots,
+      ].some(
+        (map) =>
+          map !== undefined &&
+          Object.entries(map).some(
+            ([id, val]) =>
+              selector(id) !== id ||
+              (map === asset.stateEffectiveShots && selector(val) !== val),
+          ),
+      ),
+    ) ||
+      board.scenes.some((sc) =>
+        sc.shots.some((sh) =>
+          [
+            ...(sh.subjectRefs ?? []),
+            ...(sh.propStateRefs ?? []),
+            ...(sh.environmentRef ? [sh.environmentRef] : []),
+          ].some((r) => Boolean(r.stateKey && selector(r.stateKey) !== r.stateKey)),
+        ),
+      ));
+  if (
+    hasSelectorRefs &&
+    (!CAUSAL_SHOT_ID_RE.test(number) || find(number) !== undefined)
+  ) {
+    return board;
+  }
+  const updateSelectors =
+    oldIsUniqueCausal &&
+    CAUSAL_SHOT_ID_RE.test(number) &&
+    find(number) === undefined;
+  if (updateSelectors) {
+    for (const asset of board.assets ?? []) {
+      for (const map of [
+        asset.stateOutfits,
+        asset.stateVariants,
+        asset.timeStates,
+        asset.stateEffectiveShots,
+      ]) {
+        if (!map) continue;
+        const mappedKeys = Object.keys(map).map(selector);
+        if (new Set(mappedKeys).size !== mappedKeys.length) {
+          return board;
+        }
+      }
+    }
+  }
   const states = (map?: Record<string, string>, effective = false) =>
     map &&
     Object.fromEntries(
@@ -491,9 +620,133 @@ export function isMinorOrExtraCharacterName(
   return false;
 }
 
-export function stripAtRef(raw: string | null | undefined): string {
-  const key = (raw ?? "").trim().replace(/^@+/, "");
-  return key.startsWith("unregistered:") ? key : key.split(/[@:]/, 1)[0]!;
+const DEFAULT_PARSED_STATE_KEYS = new Set([
+  "\u5e38\u6001",
+  "\u9ed8\u8ba4",
+  "default",
+  "normal",
+  "base",
+  "initial",
+]);
+const DEFAULT_STATE_SUFFIX_RE = /-(?:\u5e38\u6001|\u9ed8\u8ba4|default|normal)$/i;
+const INTERNAL_ENTITY_BASE_RE = /^(?:char|scene|prop)_\d+$/i;
+const COMPOUND_DUP_ENTITY_KEY_RE =
+  /^(?:char|scene|prop)_\d+_((?:char|scene|prop)_\d+)(?:_([A-Za-z0-9\u4e00-\u9fff-]+))?$/i;
+const ENTITY_REV_TOKEN_RE = /@[vV]?(\d+)(?=$|[:-])/;
+const ENTITY_REV_SUFFIX_RE = /@[vV]?(\d+)$/;
+const CJK_STATE_TAIL_RE =
+  /^([A-Za-z][A-Za-z0-9_-]*?)-([\u4e00-\u9fff]{1,8}\u6001)$/;
+
+function cleanParsedStateKey(rawState: string | null | undefined): string | null {
+  if (!rawState) return null;
+  const trimmed = rawState.trim().replace(DEFAULT_STATE_SUFFIX_RE, "").trim();
+  if (!trimmed || DEFAULT_PARSED_STATE_KEYS.has(trimmed.toLowerCase())) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function parseEntityToken(
+  raw: string | null | undefined,
+  knownKeys?: Iterable<string>,
+): {
+  key: string;
+  stateKey: string | null;
+  revision: number | null;
+} {
+  if (typeof raw !== "string") {
+    return { key: "", stateKey: null, revision: null };
+  }
+  const cleaned = raw.trim().replace(/^@+/, "");
+  if (!cleaned) {
+    return { key: "", stateKey: null, revision: null };
+  }
+  if (cleaned.startsWith("unregistered:")) {
+    return { key: cleaned, stateKey: null, revision: null };
+  }
+  const knownSet = new Set<string>();
+  for (const k of knownKeys ?? []) {
+    if (typeof k === "string" && k.trim()) knownSet.add(k.trim());
+  }
+  const compoundMatch = COMPOUND_DUP_ENTITY_KEY_RE.exec(cleaned);
+  if (compoundMatch) {
+    const innerKey = compoundMatch[1]!;
+    const innerState = cleanParsedStateKey(compoundMatch[2]);
+    if (knownSet.size === 0 || knownSet.has(innerKey) || !knownSet.has(cleaned)) {
+      return { key: innerKey, stateKey: innerState, revision: null };
+    }
+  }
+  if (knownSet.has(cleaned)) {
+    return { key: cleaned, stateKey: null, revision: null };
+  }
+  let stateKey: string | null = null;
+  let revision: number | null = null;
+  let work = cleaned;
+  while (true) {
+    const revMatch = ENTITY_REV_TOKEN_RE.exec(work);
+    if (!revMatch) break;
+    if (revision === null) revision = Number.parseInt(revMatch[1]!, 10);
+    work = `${work.slice(0, revMatch.index)}${work.slice(revMatch.index + revMatch[0].length)}`;
+  }
+  const colonIdx = work.indexOf(":");
+  if (colonIdx >= 0) {
+    const stPart = work.slice(colonIdx + 1);
+    work = work.slice(0, colonIdx).trim();
+    stateKey = cleanParsedStateKey(stPart);
+  }
+  const revBase = ENTITY_REV_SUFFIX_RE.exec(work);
+  if (revBase) {
+    if (revision === null) revision = Number.parseInt(revBase[1]!, 10);
+    work = work.slice(0, revBase.index);
+  }
+  if (knownSet.has(work)) {
+    return { key: work, stateKey, revision };
+  }
+  if (work.includes("-")) {
+    if (knownSet.size > 0) {
+      const sortedKnown = [...knownSet].sort((a, b) => b.length - a.length);
+      for (const k of sortedKnown) {
+        if (work.startsWith(`${k}-`)) {
+          const tailSt = cleanParsedStateKey(work.slice(k.length + 1));
+          return { key: k, stateKey: stateKey ?? tailSt, revision };
+        }
+      }
+    }
+    const dashIdx = work.indexOf("-");
+    const baseH = work.slice(0, dashIdx);
+    const tailH = work.slice(dashIdx + 1);
+    if (INTERNAL_ENTITY_BASE_RE.test(baseH) && tailH) {
+      return {
+        key: baseH,
+        stateKey: stateKey ?? cleanParsedStateKey(tailH),
+        revision,
+      };
+    }
+    const cjkTail = CJK_STATE_TAIL_RE.exec(work);
+    if (cjkTail) {
+      return {
+        key: cjkTail[1]!,
+        stateKey: stateKey ?? cleanParsedStateKey(cjkTail[2]),
+        revision,
+      };
+    }
+  }
+  const compoundMatch2 = COMPOUND_DUP_ENTITY_KEY_RE.exec(work);
+  if (compoundMatch2) {
+    const innerKey = compoundMatch2[1]!;
+    const innerState = cleanParsedStateKey(compoundMatch2[2]);
+    if (knownSet.size === 0 || knownSet.has(innerKey) || !knownSet.has(work)) {
+      return { key: innerKey, stateKey: stateKey ?? innerState, revision };
+    }
+  }
+  return { key: work, stateKey, revision };
+}
+
+export function stripAtRef(
+  raw: string | null | undefined,
+  knownKeys?: Iterable<string>,
+): string {
+  return parseEntityToken(raw, knownKeys).key;
 }
 
 export function selectCoreCanvasAnchorKeys(
@@ -509,6 +762,7 @@ export function selectCoreCanvasAnchorKeys(
   const maxTotal = options.maxTotal ?? 9;
   const assets = storyboard.assets ?? [];
   if (assets.length === 0) return new Set();
+  const knownKeys = assets.map((a) => a.key);
 
   const spokenCounts = new Map<string, number>();
   const subjectCounts = new Map<string, number>();
@@ -517,30 +771,31 @@ export function selectCoreCanvasAnchorKeys(
 
   for (const sc of storyboard.scenes ?? []) {
     for (const sh of sc.shots ?? []) {
-      const spRef = stripAtRef(sh.dialogueSpec?.speakerRef);
+      const spRef = stripAtRef(sh.dialogueSpec?.speakerRef, knownKeys);
       const hasLine = Boolean(
         sh.dialogueSpec?.line?.trim() || sh.dialogue?.trim(),
       );
       if (hasLine) {
-        const effSp = sh.speakerKey || spRef;
+        const effSp = stripAtRef(sh.speakerKey, knownKeys) || spRef;
         if (effSp) {
           spokenCounts.set(effSp, (spokenCounts.get(effSp) ?? 0) + 1);
         }
       }
       for (const sr of sh.subjectRefs ?? []) {
-        const rk = stripAtRef(sr.assetKey);
+        const rk = stripAtRef(sr.assetKey, knownKeys);
         if (rk) subjectCounts.set(rk, (subjectCounts.get(rk) ?? 0) + 1);
       }
       const seenInShot = new Set<string>();
       for (const ck of sh.characterKeys ?? []) {
-        const cleanCk = stripAtRef(ck);
+        const cleanCk = stripAtRef(ck, knownKeys);
         if (cleanCk && !seenInShot.has(cleanCk)) {
           seenInShot.add(cleanCk);
           appearCounts.set(cleanCk, (appearCounts.get(cleanCk) ?? 0) + 1);
         }
       }
       const scKey =
-        stripAtRef(sh.sceneKey) || stripAtRef(sh.environmentRef?.assetKey);
+        stripAtRef(sh.sceneKey, knownKeys) ||
+        stripAtRef(sh.environmentRef?.assetKey, knownKeys);
       if (scKey) {
         sceneCounts.set(scKey, (sceneCounts.get(scKey) ?? 0) + 1);
       }

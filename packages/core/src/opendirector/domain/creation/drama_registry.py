@@ -252,6 +252,9 @@ _COMPOUND_DUP_ENTITY_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 _ENTITY_REV_SUFFIX_RE = re.compile(r'@[vV]?(?P<rev>\d+)$')
+_ENTITY_REV_TOKEN_RE = re.compile(r'@[vV]?(?P<rev>\d+)(?=$|[:\-])')
+_DEFAULT_STATE_SUFFIX_RE = re.compile(r'-(?:常态|默认|default|normal)$', re.IGNORECASE)
+_CJK_STATE_TAIL_RE = re.compile(r'^(?P<base>[A-Za-z][A-Za-z0-9_-]*?)-(?P<st>[\u4e00-\u9fff]{1,8}态)$')
 _FUTURE_STATE_SPOILER_CLAUSE_RE = re.compile(
     r'^(?:'
     r'后段|后期|随后|稍后|之后|后续|最后|末尾|终段|临近结尾|片尾|次日|不久后|接下来|'
@@ -466,12 +469,21 @@ def sanitize_clean_room_prompt(text: str) -> str:
     return cleaned.strip()
 
 
+def _clean_parsed_state(raw_state: str | None) -> str | None:
+    if not raw_state:
+        return None
+    trimmed = _DEFAULT_STATE_SUFFIX_RE.sub('', raw_state.strip()).strip()
+    if not trimmed or trimmed.lower() in _DEFAULT_STATE_KEYS:
+        return None
+    return trimmed
+
+
 def parse_entity_token(
     raw_token: str | None,
     known_keys: Iterable[str] = (),
 ) -> tuple[str, str | None, int | None]:
     """Canonical structural parser for all entity mention forms:
-    `@id`, `@id:state`, `@id@rev`, `@id@vN:state`, `@id-状态态`, and compound `prop_XX_prop_YY_<state>`.
+    `@id`, `@id:state`, `@id@rev`, `@id@vN:state`, `@id@vN-state`, `@id-状态态`, and compound `prop_XX_prop_YY_<state>`.
 
     Returns `(canonical_asset_key, state_key, revision)`.
     """
@@ -489,7 +501,7 @@ def parse_entity_token(
     m_compound = _COMPOUND_DUP_ENTITY_KEY_RE.match(cleaned)
     if m_compound:
         inner_key = m_compound.group('inner')
-        inner_state = (m_compound.group('state') or '').strip() or None
+        inner_state = _clean_parsed_state(m_compound.group('state'))
         if not known_set or inner_key in known_set or cleaned not in known_set:
             return inner_key, inner_state, None
 
@@ -500,18 +512,18 @@ def parse_entity_token(
     revision: int | None = None
     work = cleaned
 
-    m_rev_tail = _ENTITY_REV_SUFFIX_RE.search(work)
-    if m_rev_tail:
-        revision = int(m_rev_tail.group('rev'))
-        work = work[: m_rev_tail.start()]
+    while True:
+        m_rev = _ENTITY_REV_TOKEN_RE.search(work)
+        if not m_rev:
+            break
+        if revision is None:
+            revision = int(m_rev.group('rev'))
+        work = f'{work[: m_rev.start()]}{work[m_rev.end() :]}'
 
     if ':' in work:
         base_part, _, st_part = work.partition(':')
         work = base_part.strip()
-        raw_st = st_part.strip()
-        if raw_st:
-            raw_st = re.sub(r'-(?:常态|默认|default|normal)$', '', raw_st, flags=re.IGNORECASE).strip()
-            state_key = raw_st or None
+        state_key = _clean_parsed_state(st_part)
 
     m_rev_base = _ENTITY_REV_SUFFIX_RE.search(work)
     if m_rev_base:
@@ -526,16 +538,19 @@ def parse_entity_token(
         if known_set:
             for k in sorted(known_set, key=len, reverse=True):
                 if work.startswith(f'{k}-'):
-                    tail_st = work[len(k) + 1 :].strip()
-                    return k, (state_key or tail_st or None), revision
+                    tail_st = _clean_parsed_state(work[len(k) + 1 :])
+                    return k, (state_key or tail_st), revision
         base_h, _, tail_h = work.partition('-')
         if _INTERNAL_ENTITY_BASE_RE.match(base_h) and tail_h:
-            return base_h, (state_key or tail_h), revision
+            return base_h, (state_key or _clean_parsed_state(tail_h)), revision
+        m_cjk = _CJK_STATE_TAIL_RE.match(work)
+        if m_cjk:
+            return m_cjk.group('base'), (state_key or _clean_parsed_state(m_cjk.group('st'))), revision
 
     m_compound2 = _COMPOUND_DUP_ENTITY_KEY_RE.match(work)
     if m_compound2:
         inner_key = m_compound2.group('inner')
-        inner_state = (m_compound2.group('state') or '').strip() or None
+        inner_state = _clean_parsed_state(m_compound2.group('state'))
         if not known_set or inner_key in known_set or work not in known_set:
             return inner_key, (state_key or inner_state), revision
 
@@ -624,12 +639,24 @@ def compute_compile_clip_duration_ms(
     supported_durations_sec: tuple[float, ...] | list[float] = (),
 ) -> int:
     """Clamp editing duration upward to the video model's legal clip duration range."""
+    if min_clip_ms > max_clip_ms:
+        raise ValueError(f'min_clip_ms ({min_clip_ms}) must not exceed max_clip_ms ({max_clip_ms})')
     clamped_ms = max(min_clip_ms, min(max_clip_ms, int(math.ceil(edit_duration_ms / 1000.0) * 1000)))
     if supported_durations_sec:
-        tiers_ms = sorted({int(round(float(d) * 1000)) for d in supported_durations_sec if float(d) >= 1.0})
-        if tiers_ms:
-            ge = [t for t in tiers_ms if t >= max(edit_duration_ms, min_clip_ms)]
-            return ge[0] if ge else tiers_ms[-1]
+        legal_tiers_ms = sorted(
+            {
+                tier_ms
+                for d in supported_durations_sec
+                if float(d) > 0
+                and min_clip_ms <= (tier_ms := int(round(float(d) * 1000))) <= max_clip_ms
+            }
+        )
+        if not legal_tiers_ms:
+            raise ValueError(
+                f'No supported clip duration tier falls within [{min_clip_ms}, {max_clip_ms}] ms'
+            )
+        ge = [t for t in legal_tiers_ms if t >= max(edit_duration_ms, min_clip_ms)]
+        return ge[0] if ge else legal_tiers_ms[-1]
     return clamped_ms
 
 
@@ -750,7 +777,7 @@ def build_cjk_safe_at_token_pattern(known_keys: Iterable[str] = ()) -> re.Patter
         branches.extend(rf'{re.escape(k)}(?![A-Za-z0-9_]){state_suffix}' for k in sorted_known)
     branches.append(rf'(?:char|scene|prop)_[A-Za-z0-9_]+{state_suffix}')
     branches.append(
-        r'[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*(?:@[vV]?\d+)?(?::[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+|-[\u4e00-\u9fff]{1,6}态)?)?'
+        rf'[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*{state_suffix}'
     )
     return re.compile(r'@{1,2}(?:%s)' % '|'.join(branches))
 
@@ -954,6 +981,8 @@ class L1Constitution(Contract):
 
     @model_validator(mode='after')
     def ensure_compiled_under_limit(self):
+        if self.minClipDurationSec > self.maxClipDurationSec:
+            raise ValueError('minClipDurationSec must not exceed maxClipDurationSec')
         if not self.compiledText.strip():
             built = format_l1_constitution_text(
                 aspect_ratio=self.aspectRatio,
@@ -1124,6 +1153,12 @@ class DramaStyleSpec(Contract):
         exclude_if=lambda value: value is None,
         description='Optional target episode runtime in seconds (0 means natural unlimited duration).',
     )
+
+    @model_validator(mode='after')
+    def validate_clip_duration_bounds(self):
+        if self.minClipDurationMs > self.maxClipDurationMs:
+            raise ValueError('minClipDurationMs must not exceed maxClipDurationMs')
+        return self
 
 
 class DramaAssetSpec(Contract):
@@ -1652,17 +1687,26 @@ def count_prop_shot_references(
 ) -> tuple[int, bool]:
     """Return `(distinct_shot_count, linked_to_foreshadowing)` for `prop` across `scenes`."""
     pkey = str(getattr(prop, 'key', '') or '').strip()
+    known_prop = (pkey,) if pkey else ()
     pname = str(getattr(prop, 'name', '') or '').strip()
     distinct_shots = 0
     has_foreshadow = False
     for sc in scenes or ():
         for sh in getattr(sc, 'shots', ()) or ():
-            referenced = False
-            if pkey and pkey in (getattr(sh, 'propKeys', ()) or ()):
+            ftag = getattr(sh, 'foreshadowingTag', None)
+            ftag_asset = (
+                strip_at_prefix(getattr(ftag, 'assetKey', None) or '', known_prop)
+                if ftag is not None
+                else ''
+            )
+            referenced = bool(pkey and ftag_asset == pkey)
+            if not referenced and pkey and any(
+                strip_at_prefix(pk, known_prop) == pkey for pk in (getattr(sh, 'propKeys', ()) or ())
+            ):
                 referenced = True
             if not referenced and pkey:
                 for pref in getattr(sh, 'propStateRefs', ()) or ():
-                    if strip_at_prefix(getattr(pref, 'assetKey', '')) == pkey:
+                    if strip_at_prefix(getattr(pref, 'assetKey', ''), known_prop) == pkey:
                         referenced = True
                         break
             if not referenced:
@@ -1673,15 +1717,13 @@ def count_prop_shot_references(
                     getattr(dlg_spec, 'line', '') if dlg_spec is not None else '',
                 )
                 joined = ' '.join(f for f in fields if f)
-                if pkey and any(strip_at_prefix(tok, (pkey,)) == pkey for tok in scan_at_entity_keys(joined, (pkey,))):
+                if pkey and any(strip_at_prefix(tok, known_prop) == pkey for tok in scan_at_entity_keys(joined, known_prop)):
                     referenced = True
                 elif pname and len(pname) >= 2 and pname in joined:
                     referenced = True
             if referenced:
                 distinct_shots += 1
-                ftag = getattr(sh, 'foreshadowingTag', None)
                 if ftag is not None:
-                    ftag_asset = strip_at_prefix(getattr(ftag, 'assetKey', None) or '')
                     sh_pkeys = tuple(getattr(sh, 'propKeys', ()) or ())
                     if (ftag_asset and ftag_asset == pkey) or (not ftag_asset and len(sh_pkeys) <= 1):
                         has_foreshadow = True
@@ -1704,7 +1746,7 @@ def should_admit_prop_to_registry(
     if getattr(prop, 'existingAsset', None) is not None or getattr(prop, 'existingSubjectItemId', None) is not None:
         return True
     scenes = tuple(scenes)
-    if any(strip_at_prefix(move.assetKey) == prop.key for scene in scenes for shot in scene.shots
+    if any(strip_at_prefix(move.assetKey, (prop.key,)) == prop.key for scene in scenes for shot in scene.shots
            for move in getattr(shot, 'propTransitions', ())):
         return True
     shot_count, has_foreshadow = count_prop_shot_references(prop, scenes)

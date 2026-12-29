@@ -266,6 +266,7 @@ export function sanitizeRestoredDramaStyleModelIds(params: {
   hasCachedScenes: boolean;
   userChangedModelFields?: DramaUserChangedModelFields;
   serviceModels: readonly ModelConfig[];
+  catalogLoaded?: boolean;
 }): {
   style: DramaStyleSpec | undefined;
   restoredUserChangedFields: DramaUserChangedModelFields;
@@ -276,9 +277,22 @@ export function sanitizeRestoredDramaStyleModelIds(params: {
     hasCachedScenes,
     userChangedModelFields,
     serviceModels,
+    catalogLoaded,
   } = params;
   if (!cachedStyle) {
     return { style: undefined, restoredUserChangedFields: {} };
+  }
+  const isCatalogReady = catalogLoaded ?? serviceModels.length > 0;
+  if (!isCatalogReady) {
+    return {
+      style: {
+        ...cachedStyle,
+        aspectRatio: hasCachedScenes
+          ? cachedStyle.aspectRatio
+          : initialStyle.aspectRatio,
+      },
+      restoredUserChangedFields: { ...(userChangedModelFields ?? {}) },
+    };
   }
   const restoredUserChangedFields: DramaUserChangedModelFields = {};
   const resolveRestoredField = (
@@ -337,6 +351,104 @@ export function sanitizeRestoredDramaStyleModelIds(params: {
       ),
     },
     restoredUserChangedFields,
+  };
+}
+
+const BREAKDOWN_SCENE_HEADING_RE =
+  /^(?:#{1,3}\s*)?(?:\u7b2c\s*[0-9\u4e00-\u9fa5]+\s*\u573a|\u573a(?:\u6b21)?\s*[0-9\-\u4e00-\u9fa5]+|Scene\s+\d+|(?:INT|EXT)\.\s+)/i;
+
+export function computeBreakdownSceneProgress(params: {
+  displaySegments: readonly DramaAnchoredSegmentPreview[];
+  liveL3Segments: readonly DramaStreamL3SegmentPreview[];
+  liveShots: readonly DramaStreamShotPreview[];
+  activeSegmentCursorIndex: number;
+  coveredSegmentIndex: number;
+  vfxCompleting: boolean;
+  liveStage: string;
+}): { current: number; total: number } {
+  const {
+    displaySegments,
+    liveL3Segments,
+    liveShots,
+    activeSegmentCursorIndex,
+    coveredSegmentIndex,
+    vfxCompleting,
+    liveStage,
+  } = params;
+  const headingIndices: number[] = [];
+  displaySegments.forEach((seg, idx) => {
+    if (
+      seg.kind === "scene_heading" ||
+      BREAKDOWN_SCENE_HEADING_RE.test(seg.preview.trim())
+    ) {
+      headingIndices.push(idx);
+    }
+  });
+  if (headingIndices.length === 0) {
+    const orderedScenes: string[] = [];
+    for (const seg of liveL3Segments) {
+      if (seg.sceneId && !orderedScenes.includes(seg.sceneId)) {
+        orderedScenes.push(seg.sceneId);
+      }
+    }
+    const total = Math.max(1, orderedScenes.length);
+    if (
+      vfxCompleting ||
+      liveStage === "verifying" ||
+      liveStage === "complete"
+    ) {
+      return { current: total, total };
+    }
+    const segSceneById = new Map(
+      liveL3Segments.map((s) => [s.id, s.sceneId] as const),
+    );
+    let activeSceneId: string | null = null;
+    for (let i = liveShots.length - 1; i >= 0; i--) {
+      const sh = liveShots[i]!;
+      const candidateSegIds = [
+        ...(sh.segmentId ? [sh.segmentId] : []),
+        ...(sh.segmentIds ?? []),
+      ];
+      for (const sid of candidateSegIds) {
+        const mapped = segSceneById.get(sid);
+        if (mapped) {
+          activeSceneId = mapped;
+          break;
+        }
+      }
+      if (activeSceneId) break;
+      const mNum = /^(\d+-\d+)-\d+/i.exec(sh.number);
+      if (mNum && orderedScenes.includes(mNum[1]!)) {
+        activeSceneId = mNum[1]!;
+        break;
+      }
+    }
+    if (!activeSceneId && activeSegmentCursorIndex >= 0) {
+      const cursorSeg = displaySegments[activeSegmentCursorIndex];
+      if (cursorSeg && segSceneById.has(cursorSeg.id)) {
+        activeSceneId = segSceneById.get(cursorSeg.id) ?? null;
+      }
+    }
+    const scenePos = activeSceneId ? orderedScenes.indexOf(activeSceneId) : -1;
+    const cur = scenePos >= 0 ? scenePos + 1 : 1;
+    return { current: Math.min(total, Math.max(1, cur)), total };
+  }
+  const cursor =
+    activeSegmentCursorIndex >= 0
+      ? activeSegmentCursorIndex
+      : Math.max(0, coveredSegmentIndex - 1);
+  let current = 1;
+  for (let i = 0; i < headingIndices.length; i++) {
+    if (cursor >= headingIndices[i]!) {
+      current = i + 1;
+    }
+  }
+  if (vfxCompleting || liveStage === "verifying" || liveStage === "complete") {
+    current = headingIndices.length;
+  }
+  return {
+    current: Math.min(headingIndices.length, Math.max(1, current)),
+    total: headingIndices.length,
   };
 }
 
