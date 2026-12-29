@@ -18,7 +18,7 @@ Apply one `type:` label and at least one `area:` label. The taxonomy is in [CONT
 
 ## CI workflow
 
-For new feature or bug-fix PRs targeting main that need heavy Release checks, prefer `ci-review-first/<description>` as the head branch. Existing PRs can retain their branches; documentation-only changes follow the existing rules. See [review-first CI guidance](../CONTRIBUTING.md#review-first-ci-pilot).
+For new feature or bug-fix PRs targeting main that need heavy Release checks, prefer `ci-review-first/<description>` as the head branch. Existing PRs can retain their branches; the heavy-check exemption applies only to diffs entirely within the existing CI documentation allowlist (not `AGENTS.md`, skills, or `.github/` files). See [review-first CI guidance](../CONTRIBUTING.md#review-first-ci-pilot).
 
 - CI mode (review-first pilot / standard):
 - Reviewer: on eligible pilot PRs, after the current merge candidate passes static checks and no actionable findings remain, an independent reviewer with repository write access submits a GitHub Review (not a conversation comment) whose exact first line is `PRECHECK PASS <full current head SHA>`. Put any explanation on subsequent lines. Heavy checks then start automatically. Final PASS is separate; do not claim full CI success while awaiting pre-review.
