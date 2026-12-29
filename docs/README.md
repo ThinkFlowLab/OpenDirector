@@ -9,6 +9,7 @@ This directory is the entry point for the repository's shared documentation. The
 | [Development guidance](../AGENTS.md) | Product direction and enduring principles | Architecture principles or product boundaries change |
 | [Contributing](../CONTRIBUTING.md) | Label taxonomy, how to pick labels, and what a PR must satisfy | Process, labels, or submission requirements change |
 | [Unified project architecture](architecture/unified-project.md) | Business objects, shared entry points, and interaction rules | Object responsibilities, commands, persistence, or interaction rules change |
+| [Short Drama Studio](guides/short-drama-studio.md) ([中文](guides/short-drama-studio.zh-CN.md)) | Drafting, previewing, placing and editing a script on the canvas | The workflow, model-selection rules or placement behavior changes |
 | [Workspace modes RFC (中文)](architecture/workspace-modes-rfc.zh-CN.md) | Chat and canvas creation, first-run selection, docked and floating chat, result editing, and acceptance criteria | The mode design or its acceptance criteria change |
 | [Services and DSH connections](architecture/runtime.md) ([中文](architecture/runtime.zh-CN.md)) | Desktop, background and remote targets, discovery, ownership and recovery | Service launch, binding or control rules change |
 | [Desktop architecture](architecture/desktop.md) ([中文](architecture/desktop.zh-CN.md)) | Electron, the Python Host, project storage, and shutdown behavior | Process, request, storage, or lifecycle boundaries change |
