@@ -2368,7 +2368,7 @@ def test_unknown_continuation_dispatch_is_never_resubmitted(fake_default_agent, 
     with TestClient(create_app(fake_default_agent), headers=headers) as client:
         rejected = client.post(root + f'/assistant/continuations/{continuation_id}', headers={'Accept-Language': 'en-US'})
         assert rejected.status_code == 409 and rejected.json()['code'] == 'continuation_status_unknown'
-        assert rejected.json()['detail'] == 'Verify the status of the previous operation before running a revised plan.'
+        assert rejected.json()['detail'] == 'The last result is unconfirmed. Check it before running the adjusted plan.'
         assert read_decision(client, root, asked['decisions'][0]['requestId'])['status'] == 'status_unknown'
 
 

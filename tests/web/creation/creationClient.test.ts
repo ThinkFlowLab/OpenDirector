@@ -302,6 +302,32 @@ test("creationClient — empty", async () => {
   }
 });
 
+test("history after a handoff rejects a newer target before its event arrives", async () => {
+  const original = globalThis.fetch;
+  try {
+    for (const redo of [false, true]) {
+      const prior = empty();
+      const client = new CreationClient(prior.project.id);
+      client.install(prior);
+      let latest = prior;
+      const sent: string[] = [];
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith("/history")) {
+          latest = { ...prior, eventCursor: prior.eventCursor + 1 };
+          return Response.json([{ commandId: crypto.randomUUID(), state: redo ? "undone" : "applied" }]);
+        }
+        if (String(url).endsWith("/commands")) sent.push(String(url));
+        return Response.json(latest);
+      };
+      await assert.rejects(client.undo(redo, prior.eventCursor));
+      assert.deepEqual(sent, []);
+      assert.equal(client.snapshot.eventCursor, prior.eventCursor + 1);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("creationClient — rapid undo gestures choose consecutive targets and fresh revisions in the command queue", async () => {
   // rapid undo gestures choose consecutive targets and fresh revisions in the command queue
   {
@@ -462,6 +488,42 @@ test("creationClient — rapid undo gestures choose consecutive targets and fres
     assert.deepEqual(moved.nodes[0]?.position, { x: 90, y: 70 });
   }
 });
+
+for (const committed of [false, true]) {
+  test(`rename recovery after ${committed ? "a later edit" : "a missing receipt"} uses the correct command ID`, async t => {
+    const { project } = empty();
+    const client = new CreationClient(project.id);
+    const sent: { commandId: string; expectedVersions: ObjectVersion[] }[] = [];
+    let current = project;
+    const lookups: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/commands")) {
+        const data = JSON.parse(String(options.body));
+        sent.push(data);
+        if (sent.length === 1) throw new TypeError("connection lost");
+        return Response.json({ status: "applied", commandId: data.commandId });
+      }
+      if (url.includes("/receipts/")) {
+        lookups.push(url.split("/").at(-1)!);
+        if (lookups.length === 1) throw new TypeError("offline");
+        if (!committed) return Response.json({ code: "missing_receipt" }, { status: 404 });
+        return Response.json({
+          status: "applied", commandId: sent[0].commandId,
+          changed: [{ id: project.id, objectType: "project", revision: 2 }],
+        });
+      }
+      return Response.json({ project: current });
+    });
+    await assert.rejects(client.renameProject(project.name, "Final"));
+    if (committed) current = { ...project, name: "Another title", revision: 3 };
+    const result = await client.renameProject(current.name, "Final");
+    assert.deepEqual(lookups, [sent[0].commandId, sent[0].commandId]);
+    assert.equal(sent.length, 2);
+    assert.equal(result.commandId, sent[1].commandId);
+    assert.equal(result.commandId === sent[0].commandId, !committed);
+    assert.equal(sent[1].expectedVersions[0].revision, current.revision);
+  });
+}
 
 test("creationClient — a lost command response resolves its original receipt without issuing another command", async () => {
   // a lost command response resolves its original receipt without issuing another command
@@ -2186,6 +2248,204 @@ test("creationClient — mediaFixture", async () => {
       client.close();
       globalThis.fetch = original;
     }
+  }
+});
+
+test("creationClient — deferred text failure reports missing state and can retry", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  let fail = true;
+  let textReads = 0;
+  let openReads = 0;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/open-canvas")) {
+      openReads += 1;
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    }
+    if (path.includes("/canvas-texts")) {
+      textReads += 1;
+      if (fail) return Response.json({ detail: "canvas texts unavailable" }, { status: 503 });
+      return Response.json({ cursor: snapshot.eventCursor, texts: { [text.id]: "retried body" } });
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    let failed!: () => void;
+    const failureSeen = new Promise<void>((resolve) => { failed = resolve; });
+    let failedState: string | undefined;
+    client.listenMedia(() => {
+      const state = client.projectedText(text.id)?.state;
+      if (state === "missing") {
+        failedState = state;
+        failed();
+      }
+    });
+    const document = await projection.open();
+    await failureSeen;
+    assert.equal(failedState, "missing");
+    assert.equal(client.projectedText(text.id)?.state, "missing");
+    const failedDocument = projection.withMediaAvailability(document);
+    assert.equal(
+      failedDocument.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState,
+      "missing",
+    );
+    assert.equal(textReads, 1);
+    fail = false;
+    await client.retryDeferredTexts();
+    assert.equal(client.projectedText(text.id)?.state, "ready");
+    const retried = projection.withMediaAvailability(failedDocument);
+    const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
+    assert.equal(node?.data.text, "retried body");
+    assert.equal(node?.data.assetState, "ready");
+    assert.equal(openReads, 1);
+    assert.equal(textReads, 2);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("creationClient — deferred text failure after a cursor advance reports missing and retries", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  const initialCursor = snapshot.eventCursor;
+  const nextCursor = initialCursor + 1;
+  let fail = true;
+  let textReads = 0;
+  let openReads = 0;
+  const signals: AbortSignal[] = [];
+  const requests: string[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    requests.push(path);
+    if (options?.signal) signals.push(options.signal);
+    if (path.endsWith("/open-canvas")) {
+      openReads += 1;
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    }
+    if (path.includes("/canvas-texts")) {
+      textReads += 1;
+      if (path.endsWith(`cursor=${initialCursor}`)) {
+        const signal = options?.signal;
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      if (path.endsWith(`cursor=${nextCursor}`)) {
+        if (fail) return Response.json({ detail: "canvas texts unavailable" }, { status: 503 });
+        return Response.json({ cursor: nextCursor, texts: { [text.id]: "recovered body" } });
+      }
+      throw new Error(`Unexpected canvas texts request ${path}`);
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    let failed!: () => void;
+    const failureSeen = new Promise<void>((resolve) => { failed = resolve; });
+    let failedState: string | undefined;
+    let ready!: () => void;
+    const readySeen = new Promise<void>((resolve) => { ready = resolve; });
+    let readyState: string | undefined;
+    client.listenMedia(() => {
+      const state = client.projectedText(text.id)?.state;
+      if (state === "missing") {
+        failedState = state;
+        failed();
+      }
+      if (state === "ready") {
+        readyState = state;
+        ready();
+      }
+    });
+    const document = await projection.open();
+    client.install({ ...snapshot, eventCursor: nextCursor });
+    await failureSeen;
+    assert.equal(failedState, "missing");
+    assert.equal(client.projectedText(text.id)?.state, "missing");
+    const failedDocument = projection.withMediaAvailability(document);
+    assert.equal(
+      failedDocument.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState,
+      "missing",
+    );
+    assert.ok(requests.some((path) => path.endsWith(`cursor=${nextCursor}`)));
+    assert.equal(signals.some((signal) => signal.aborted), true);
+    assert.equal(textReads, 2);
+    fail = false;
+    await client.retryDeferredTexts();
+    await readySeen;
+    assert.equal(readyState, "ready");
+    const retried = projection.withMediaAvailability(failedDocument);
+    const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
+    assert.equal(node?.data.text, "recovered body");
+    assert.equal(node?.data.assetState, "ready");
+    assert.equal(openReads, 1);
+    assert.equal(textReads, 3);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("creationClient — deferred texts refetch when the snapshot advances during the initial read", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  const initialCursor = snapshot.eventCursor;
+  const nextCursor = initialCursor + 1;
+  let finishFirst!: (response: Response) => void;
+  const firstTexts = new Promise<Response>((resolve) => { finishFirst = resolve; });
+  const requests: string[] = [];
+  const signals: AbortSignal[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    requests.push(path);
+    if (options?.signal) signals.push(options.signal);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    if (path.includes("/canvas-texts")) {
+      if (path.endsWith(`cursor=${initialCursor}`)) return firstTexts;
+      if (path.endsWith(`cursor=${nextCursor}`))
+        return Response.json({ cursor: nextCursor, texts: { [text.id]: "newer body" } });
+      throw new Error(`Unexpected canvas texts request ${path}`);
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    const document = await projection.open();
+    assert.equal(document.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState, "loading");
+    const ready = new Promise<void>((resolve) => client.listenMedia(() => resolve()));
+    client.install({ ...snapshot, eventCursor: nextCursor });
+    await ready;
+    assert.ok(requests.some((path) => path.endsWith(`cursor=${nextCursor}`)));
+    assert.equal(signals.some((signal) => signal.aborted), true);
+    const loaded = projection.withMediaAvailability(document).nodes
+      .find((node) => node.data.backendAssetId === text.id);
+    assert.equal(loaded?.data.text, "newer body");
+    assert.equal(loaded?.data.assetState, "ready");
+    finishFirst(Response.json({ cursor: initialCursor, texts: { [text.id]: "stale body" } }));
+    await new Promise((resolve) => setTimeout(resolve));
+    const afterStale = projection.withMediaAvailability(document).nodes
+      .find((node) => node.data.backendAssetId === text.id);
+    assert.equal(afterStale?.data.text, "newer body");
+  } finally {
+    finishFirst(Response.json({ cursor: initialCursor, texts: {} }));
+    client.close();
+    globalThis.fetch = original;
   }
 });
 

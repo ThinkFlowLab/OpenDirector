@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import uvicorn
 from fastapi import File, Form
-from opendirector import local_hardware
+from opendirector import installation, local_hardware
 from opendirector.domain.providers.local_models import load_catalog
 from opendirector.infrastructure.local_projects import LocalProjects
-from opendirector.local_comfyui import catalog, hardware, modelscope
+from opendirector.local_comfyui import catalog, hardware, installer as comfy_installer, modelscope
 from opendirector.local_comfyui.models import h3_lite
 from opendirector.local_model_paths import huggingface_paths
 from opendirector_api.main import create_app
@@ -26,11 +26,17 @@ parser.add_argument('--port', type=int, default=8042)
 args = parser.parse_args()
 root = Path(tempfile.mkdtemp(prefix='opendirector-local-models-'))
 os.environ['LOCALAPPDATA'] = str(root)
+os.environ['APPDATA'] = str(root / 'appdata')
+os.environ['XDG_CONFIG_HOME'] = str(root / 'xdg-config')
+os.environ['XDG_CACHE_HOME'] = str(root / 'xdg-cache')
 os.environ['OPENDIRECTOR_DESKTOP_DATA'] = str(root)
 os.environ['OPENDIRECTOR_ROOT'] = str(root)
+os.environ.pop('OPENDIRECTOR_PROJECT_HOME', None)
 os.environ.pop('OPENDIRECTOR_LOCAL_MODELS_ROOT', None)
 os.environ['HF_HOME'] = str(root / 'weights')
 os.environ.pop('HF_HUB_CACHE', None)
+installation._host_folders = None
+installation.startup_choice.cache_clear()
 for folder in ('.', 'weights'):
     (root / folder / 'New disk').mkdir(parents=True)
 os.environ['OPENDIRECTOR_LOCAL_H3_ROOT'] = str(root / 'h3')
@@ -154,6 +160,12 @@ async def windows(low: bool = False, distinct: bool = False) -> dict[str, str]:
     if low:
         card = local_hardware.NvidiaGpu(uuid='GPU-B', name='NVIDIA RTX 3060 Laptop GPU', vram_mb=6144, driver='590.2')
     local_hardware.nvidia_gpus = lambda: (card,)
+    target_shared = comfy_installer.shared_runtime()
+    assert target_shared.resolve().is_relative_to(root.resolve()), target_shared
+    for engine in app.state.local_engines.engines:
+        layout = getattr(getattr(getattr(engine, 'manager', None), 'installer', None), 'layout', None)
+        if layout is not None and layout.shared is not None:
+            layout.shared = target_shared
     moss_engine = next((engine for engine in app.state.local_engines.engines
                         if getattr(engine, 'directory_key', None) == 'moss-image-sft-comfyui'), None)
     if moss_engine is not None:
@@ -188,11 +200,13 @@ async def moss_runtime(state: str = 'missing') -> dict[str, object]:
     engine = next(engine for engine in app.state.local_engines.engines
                   if getattr(engine, 'directory_key', None) == 'moss-image-sft-comfyui')
     runtime_dir = engine.manager.installer.layout.runtime
+    if not runtime_dir.resolve().is_relative_to(root.resolve()):
+        raise RuntimeError(runtime_dir)
     if runtime_dir.exists():
         shutil.rmtree(runtime_dir)
     sparse_runtime_files.clear()
-    artifacts = catalog.RUNTIME_ARTIFACTS
-    if state in ('full', 'partial'):
+    artifacts = catalog.runtime_artifacts(local_hardware.host().arch)
+    if state in ('full', 'partial') and artifacts:
         runtime_dir.mkdir(parents=True)
         if state == 'full':
             for item in artifacts:
