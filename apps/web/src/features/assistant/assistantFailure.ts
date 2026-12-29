@@ -10,6 +10,7 @@ const BY_CODE: Record<string, MessageKey> = {
   dsh_sandbox_denied: "assistant.failure.dsh.sandbox",
   agent_cli_login: "assistant.failure.login",
   agent_cli_cleanup_failed: "assistant.failure.cleanup",
+  agent_cli_launch_failed: "assistant.agent.status.launchFailed",
   agent_cli_exit: "assistant.failure.exit",
   agent_cli_output_invalid: "assistant.failure.output",
   context_budget_exceeded: "assistant.failure.budget",

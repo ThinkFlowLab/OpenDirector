@@ -140,6 +140,7 @@ ENGLISH_BY_CODE = {
     'agent_cli_configuration': 'Codex could not load its configuration. Run codex login status in a terminal and check the local settings it reports.',
     'agent_cli_turn_failed': 'Codex could not finish this turn. Open the trace for this turn to check what happened.',
     'agent_cli_cleanup_failed': 'The Agent CLI process tree may still be running. Check system processes before retrying.',
+    'agent_cli_launch_failed': 'Installed but could not start. Check the CLI and its dependencies.',
     'agent_cli_exit': 'The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'agent_cli_output_invalid': 'The Agent CLI produced no usable output. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'h3_duration': 'Choose an H3 video duration from 4 to 15 seconds.',

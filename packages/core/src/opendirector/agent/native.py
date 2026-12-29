@@ -133,6 +133,10 @@ def codex_session_available(session_id: str) -> bool:
                for path in (home / folder).glob(f'**/*{session_id}*.jsonl'))
 
 
+def cli_launch_error() -> ProjectError:
+    return ProjectError('已安装，但无法启动。请检查命令行程序及其依赖。', 503, code='agent_cli_launch_failed')
+
+
 def workbuddy_launcher(binary: str, env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str] | None]:
     if sys.platform == 'win32':
         launcher = Path(binary)
@@ -242,7 +246,7 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
             launcher, env = workbuddy_launcher(binary, env)
             args = [*launcher, *args[1:]]
         except OSError as error:
-            raise ProjectError('CLI 无法启动，请检查安装。', 503) from error
+            raise cli_launch_error() from error
     return args, env
 
 

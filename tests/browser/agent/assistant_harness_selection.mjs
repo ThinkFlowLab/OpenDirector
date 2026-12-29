@@ -35,6 +35,7 @@ const catalogPath = "/api/harness-generation?runtime=codex";
 const browser = await launchBrowser();
 const verification = Promise.withResolvers();
 const slowProbe = Promise.withResolvers();
+const freeSlot = Promise.withResolvers();
 let statusPause, catalogPause;
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -46,9 +47,22 @@ try {
   const defaultRuntime = { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false };
   const deepseek = { ...codex, id: "deepseek", label: "DeepSeek Harness", status: "checking" };
   const workbuddy = { ...codex, id: "workbuddy", label: "WorkBuddy", status: "checking" };
+  const claude = { ...deepseek, id: "claude", label: "Claude" };
+  const pi = { ...deepseek, id: "pi", label: "Pi" };
+  const started = new Set();
+  page.on("request", request => {
+    const match = request.url().match(/runtimes\/(deepseek|claude|pi|workbuddy)\/status$/);
+    if (match) started.add(match[1]);
+  });
   let deepseekRequests = 0;
   await page.route(/\/assistant\/runtimes\?probe=false$/, route =>
-    route.fulfill({ json: [defaultRuntime, codex, deepseek, workbuddy] }));
+    route.fulfill({ json: [defaultRuntime, codex, deepseek, claude, pi, workbuddy] }));
+  for (const item of [claude, pi]) {
+    await page.route(`**/assistant/runtimes/${item.id}/status`, async route => {
+      await (item === pi ? freeSlot : slowProbe).promise;
+      await route.fulfill({ json: { ...item, status: "needs_login" } });
+    });
+  }
   await page.route("**/assistant/runtimes/deepseek/status", async route => {
     deepseekRequests++;
     await slowProbe.promise;
@@ -76,6 +90,8 @@ try {
   });
 
   const warmStatus = page.waitForResponse("**/assistant/runtimes/workbuddy/status");
+  const firstGroup = Promise.all(["deepseek", "claude", "pi"].map(id =>
+    page.waitForRequest(`**/assistant/runtimes/${id}/status`)));
   await page.goto(`${base}/projects/${projectId}`);
   const clientPartition = await page.evaluate(() => localStorage.getItem("opendirector.clientPartition.v1"));
   assert.ok(clientPartition);
@@ -92,6 +108,9 @@ try {
 
   const chatToggle = page.getByRole("button", { name: "Chat with AI", exact: true });
   if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
+  await firstGroup;
+  assert.equal(started.size, 3, "The fourth probe waits for a free slot");
+  freeSlot.resolve();
   await warmStatus;
   const agentButton = page.getByRole("button", { name: /^Agent: / });
   await agentButton.click();
@@ -200,6 +219,7 @@ try {
   assert.equal((await readAssistant()).modelSelections.image, apiModel.id);
   console.log("Assistant kept manual image sources across refresh, verification and removal of the selected API model");
 } finally {
+  freeSlot.resolve();
   slowProbe.resolve();
   verification.resolve();
   statusPause?.resolve();

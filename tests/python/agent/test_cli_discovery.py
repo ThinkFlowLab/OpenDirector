@@ -195,6 +195,8 @@ def test_macos_codex_candidates_include_chatgpt_app_in_user_and_system_applicati
 def test_windows_desktop_harnesses(tmp_path, monkeypatch):
     import asyncio
     from opendirector.agent import catalog
+    from opendirector.domain.projects import ProjectError
+    from opendirector_api.localization import localized_error_for_language
 
     programs = tmp_path / 'AppData/Local/Programs'
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
@@ -248,3 +250,12 @@ process.stdin.once('data', data => {
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
     monkeypatch.setattr(discovery.shutil, 'which', lambda _: None)
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'launch_failed'
+    with pytest.raises(ProjectError) as turn:
+        native.command('workbuddy', work, 'sock', 'tok', None, '', [])
+    with pytest.raises(ProjectError) as models:
+        asyncio.run(catalog.model_choices('workbuddy'))
+    for failure in (turn.value, models.value):
+        assert failure.code == 'agent_cli_launch_failed'
+        details = dict(chinese=str(failure), status=failure.status, code=failure.code)
+        assert '无法启动' in localized_error_for_language('zh-CN', **details)
+        assert 'could not start' in localized_error_for_language('en-US', **details)
