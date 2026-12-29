@@ -1,17 +1,85 @@
-from uuid import uuid4, uuid5
+"""End-to-end verification for short-drama storyboard contracts, CreationStoryboardService, HTTP routes, CLI, and built-in Agent tools."""
+import asyncio
+from unittest.mock import Mock
+from uuid import UUID, uuid4, uuid5
 
 import pytest
+from docx_fixture import docx_bytes
 from drama_fixtures import (
     import_project_file,
+    local_model,
+    make_asset,
     make_shot,
     one_scene,
+    png_bytes,
+    save_mock_configs,
+    sheet_bytes,
+    state_ref,
 )
+from opendirector.application.creation.creation_canvas import asset_ref, current_asset
+from opendirector.application.creation.creation_generation import CreationGeneration
+from opendirector.application.creation.creation_storyboard import CreationStoryboardService
 from opendirector.domain.creation.base import digest
-from opendirector.domain.creation.drama_script import estimate_dialogue_duration_ms
+from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.drama_script import (
+    Citation,
+    Scene,
+    Shot,
+    ShotChange,
+    Storyboard,
+    StoryboardRevision,
+    check_storyboard_dialogue_timing,
+    estimate_dialogue_duration_ms,
+)
+from opendirector.domain.creation.drama_registry import DramaStyleSpec
 from opendirector.domain.creation.drama_canvas_projector import prepare_storyboard
-from test_creation_canvas_service import make_project_case
+from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.model_configs import ModelConfigs
+from test_creation_canvas_service import make_project_case, send, ver
 
 pytestmark = pytest.mark.cpu
+
+
+class _ImageProvider:
+    def validate(self, kind, config):
+        assert kind == 'image'
+
+    async def generate(self, config, task, submitted, **kwargs):
+        assert config['kind'] == 'image'
+        return 'png', png_bytes('teal')
+
+
+async def _generate_anchor(store, configs, pid, session, item):
+    runner = CreationGeneration(store, configs, _ImageProvider())
+    spec = next(s for s in store.snapshot(pid).generationSpecs if s.id == item.binding.objectRef.id)
+    command = parse_command(dict(
+        commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('generation_spec', spec), ver('canvas_item', item)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id),
+    ))
+    try:
+        receipt = await runner.execute(command, session=session)
+        assert receipt.status == 'accepted', receipt
+        job_id, = receipt.jobIds
+        job = await runner.wait_for_job(pid, job_id)
+        assert job.status == 'succeeded' and job.adopted
+    finally:
+        await runner.close()
+
+
+def _router_model(configs, kind, model, token, **options):
+    return configs.save(kind, 'https://openrouter.ai/api/v1', model, token, protocol='openrouter',
+                        connection_type='api', capability_auto_check=False, **options)
+
+
+def _availability(**by_status):
+    availability = Mock()
+    availability.list.return_value = {
+        'models': [{'configId': str(key), 'status': status} for status, keys in by_status.items() for key in keys],
+    }
+    return availability
 
 
 def test_text_only_backward_compatibility_and_timing_warnings(tmp_path):
@@ -20,6 +88,7 @@ def test_text_only_backward_compatibility_and_timing_warnings(tmp_path):
         store, pid, session, 'ep01.md',
         '# 雨夜重逢\n第一场 天台\n林晚：你以为把真相藏在旧怀表里，我这一辈子就永远查不到当年那场大火的幕后黑手了吗？\n'.encode('utf-8'),
     )
+    service = CreationStoryboardService(store)
 
     legacy_plan = one_scene(
         '雨夜重逢', '第一场 天台',
@@ -41,17 +110,454 @@ def test_text_only_backward_compatibility_and_timing_warnings(tmp_path):
 
     snapshot_before = store.snapshot(pid)
     direct_batch, direct_preview = prepare_storyboard(snapshot_before, legacy_plan)
-    assert store.snapshot(pid) == snapshot_before
-    assert direct_preview['version'] == str(uuid5(pid, digest(direct_batch)))
-    assert 'mode' not in direct_preview
+    svc_batch, svc_preview = service.preview_storyboard(pid, legacy_plan, mode='text_only')
 
-    warnings = direct_preview['timingWarnings']
+    assert store.snapshot(pid) == snapshot_before
+    assert digest(svc_batch) == digest(direct_batch)
+    assert svc_preview['version'] == direct_preview['version'] == str(uuid5(pid, digest(direct_batch)))
+    assert 'mode' not in svc_preview
+
+    warnings = svc_preview['timingWarnings']
     assert len(warnings) == 2
     assert warnings[0]['shotIndex'] == 1 and warnings[0]['recommendedDurationMs'] > 2000
     assert warnings[0]['estimatedDurationMs'] == estimate_dialogue_duration_ms(
         '你以为把真相藏在旧怀表里，我这一辈子就永远查不到当年那场大火的幕后黑手了吗？'
     )
     assert warnings[1]['shotIndex'] == 2 and warnings[1]['recommendedDurationMs'] > 1500
+
+    _, shot_only = service.preview_storyboard(pid, legacy_plan, shot=2, mode='text_only')
+    assert shot_only['index'] == 2 and shot_only['shot']['number'] == '02'
+
+    confirmed_ver = UUID(svc_preview['version'])
+    op_id = uuid4()
+    receipt, extra = service.place_storyboard(
+        pid, confirmed_version=confirmed_ver, mode='text_only', session=session, operation_id=op_id
+    )
+    assert receipt.status == 'applied'
+    assert extra['mode'] == 'text_only'
+    assert extra['readbackVerification']['passed'] is True
+    replay_receipt, _ = service.place_storyboard(
+        pid, confirmed_version=confirmed_ver, mode='text_only', session=session, operation_id=op_id
+    )
+    assert replay_receipt == receipt
+
+    snapshot_after = store.snapshot(pid)
+    assert len(snapshot_after.jobs) == 0
+    groups = [i for i in snapshot_after.canvasItems if i.kind == 'group']
+    texts = [i for i in snapshot_after.canvasItems if i.kind == 'text']
+    assert len(groups) == 1 and len(texts) == 4
+
+    shot1_card = next(i for i in texts if i.title.startswith('01'))
+    shot2_card = next(i for i in texts if i.title.startswith('02'))
+    assert send(
+        store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', shot2_card)],
+        itemId=shot2_card.id, locked=True,
+    ).status == 'applied'
+
+    diff_result = service.diff_storyboard(
+        pid,
+        version=confirmed_ver,
+        revision=StoryboardRevision(
+            changes=(
+                ShotChange(itemId=shot1_card.id, text='画面：雨水顺着黑色伞骨急促滑落\n林晚：真相藏不住了。\n\n[1] L3'),
+                ShotChange(itemId=shot2_card.id, text='Visual: Pocket watch snaps shut.\n\n[1] L2'),
+            )
+        ),
+    )
+    statuses = {row['itemId']: row['status'] for row in diff_result['changes']}
+    assert statuses == {str(shot1_card.id): 'review', str(shot2_card.id): 'locked'}
+
+    fresh_service = CreationStoryboardService(store)
+    stale_receipt, _ = fresh_service.place_storyboard(
+        pid,
+        confirmed_version=confirmed_ver,
+        storyboard=legacy_plan,
+        mode='text_only',
+        session=session,
+        operation_id=uuid4(),
+    )
+    assert stale_receipt.status == 'rejected'
+    assert stale_receipt.issues[0].code == 'preview_expired'
+
+
+def test_draft_from_script_across_txt_docx_xlsx_and_csv(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+
+    raw_script = (
+        '# 霓虹追缉\n'
+        '第一场 旧钟表铺（夜）\n'
+        '人物：苏眠、陆沉\n'
+        '道具：青铜怀表、旧钥匙\n'
+        '△ 苏眠推开吱呀作响的木门，把青铜怀表放在柜台上。\n'
+        '【门铃清脆响声】\n'
+        '苏眠（冷声）：这块表停在十年前的零点零七分，陆沉，你当时就在现场。\n'
+        '陆沉：你既然找到了旧钥匙，就该知道不该问的别问。\n'
+    )
+    draft_raw = service.draft_from_script(
+        pid, text=raw_script, style=DramaStyleSpec(aspectRatio='9:16', stylePreset='suspense-noir'),
+        session=session,
+    )
+    sb_raw = Storyboard.model_validate(draft_raw['storyboard'])
+    assert sb_raw.title == '霓虹追缉'
+    assert sb_raw.style is not None and sb_raw.style.aspectRatio == '9:16'
+    char_names = [a.name for a in sb_raw.assets if a.kind == 'character']
+    prop_names = [a.name for a in sb_raw.assets if a.kind == 'prop']
+    scene_names = [a.name for a in sb_raw.assets if a.kind == 'scene']
+    assert '苏眠' in char_names and '陆沉' in char_names
+    assert '青铜怀表' in prop_names and '旧钥匙' in prop_names
+    assert len(scene_names) >= 1
+    assert len(sb_raw.scenes) == 1 and len(sb_raw.scenes[0].shots) == 2
+    assert sb_raw.scenes[0].shots[0].dialogue.startswith('这块表停在十年前')
+    assert sb_raw.scenes[0].shots[0].soundCue == '门铃清脆响声'
+    assert all(sh.sources[0].assetId == UUID(draft_raw['sourceAssetId']) for sh in sb_raw.scenes[0].shots)
+
+    docx_xml = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>深海回响</w:t></w:r></w:p>'
+        '<w:tbl>'
+        '<w:tr><w:tc><w:p><w:r><w:t>角色</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>设定描述</w:t></w:r></w:p></w:tc></w:tr>'
+        '<w:tr><w:tc><w:p><w:r><w:t>叶澜</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>深潜工程师，短发深蓝工装</w:t></w:r></w:p></w:tc></w:tr>'
+        '</w:tbl>'
+        '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>第一场 潜艇舱室</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>△ 红色警报灯闪烁，叶澜紧盯声呐屏幕。</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>叶澜：三千米海底不可能有规律敲击声！</w:t></w:r></w:p>'
+    )
+    docx_asset = import_project_file(store, pid, session, 'deep_sea.docx', docx_bytes(docx_xml))
+    draft_docx = service.draft_from_script(pid, asset_id=docx_asset.id, session=session)
+    sb_docx = Storyboard.model_validate(draft_docx['storyboard'])
+    assert sb_docx.title == '深海回响'
+    yelan = next(a for a in sb_docx.assets if a.kind == 'character' and a.name == '叶澜')
+    assert '深潜工程师' in yelan.description
+    assert sb_docx.scenes[0].title == '第一场 潜艇舱室'
+    assert sb_docx.scenes[0].shots[0].speakerKey == yelan.key
+
+    xlsx_bytes = sheet_bytes(
+        ('场次', '镜号', '时长', '景别', '画面', '角色', '台词', '道具'),
+        (
+            '第一场 宴会厅', 'S01', '1s', '特写', '沈知意举起香槟杯冷笑', '沈知意',
+            '沈知意：各位今晚喝的这杯庆功酒，怕是用城南三百户拆迁户的血汗换来的吧！', '水晶香槟杯',
+        ),
+        ('合计', None, '1s'),
+    )
+    xlsx_asset = import_project_file(store, pid, session, 'shots.xlsx', xlsx_bytes)
+    draft_xlsx = service.draft_from_script(pid, asset_id=xlsx_asset.id, session=session)
+    sb_xlsx = Storyboard.model_validate(draft_xlsx['storyboard'])
+    assert len(sb_xlsx.scenes) == 1 and len(sb_xlsx.scenes[0].shots) == 1
+    sh0 = sb_xlsx.scenes[0].shots[0]
+    assert sh0.number == 'S01' and sh0.durationMs == 1000
+    assert sh0.sources[0].locator == '分镜!R2'
+    assert any(a.kind == 'prop' and a.name == '水晶香槟杯' for a in sb_xlsx.assets)
+    assert len(draft_xlsx['timingWarnings']) == 1
+    assert draft_xlsx['timingWarnings'][0]['shotNumber'] == 'S01'
+    assert draft_xlsx['timingWarnings'][0]['recommendedDurationMs'] >= 8000
+
+    csv_shots = '镜号,画面,台词,时长(秒)\n01,走廊尽头灯光忽明忽暗,顾言：谁在那边？,3\n'.encode('utf-8')
+    csv_sfx = '镜号,音效\n01,电流滋滋声与脚步回声\n'.encode('utf-8')
+    a_shots = import_project_file(store, pid, session, 'scene1.csv', csv_shots)
+    a_sfx = import_project_file(store, pid, session, 'sfx.csv', csv_sfx)
+    draft_csv = service.draft_from_script(pid, asset_ids=(a_shots.id, a_sfx.id), session=session)
+    sb_csv = Storyboard.model_validate(draft_csv['storyboard'])
+    merged_shot = sb_csv.scenes[0].shots[0]
+    assert merged_shot.soundCue == '电流滋滋声与脚步回声'
+    assert {c.assetId for c in merged_shot.sources} == {a_shots.id, a_sfx.id}
+
+
+def test_workbench_workflow_places_drafts_and_references_with_zero_media_jobs(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    configs, model_ids = save_mock_configs(store.local.repository)
+    service = CreationStoryboardService(store)
+
+    script_asset = import_project_file(
+        store, pid, session, 'drama.md', '第一场 雨夜天台\n林晚：怀表还在你手里。\n顾深：一直都在。\n'.encode('utf-8'),
+    )
+    existing_char_img = import_project_file(store, pid, session, 'gushen_ref.png', png_bytes('darkred'), expected_kind='image')
+
+    plan = one_scene(
+        '时间怀表', '第一场 雨夜天台',
+        overview='双人天台对手戏。',
+        style=DramaStyleSpec(
+            aspectRatio='9:16', stylePreset='cinematic-noir', stylePrompt='电影级冷调雨夜光影，高对比度胶片质感',
+            imageModelConfigId=model_ids['image'], videoModelConfigId=model_ids['video'],
+            speechModelConfigId=model_ids['audio'],
+        ),
+        assets=(
+            make_asset(
+                'char_linwan', 'character', '林晚', description='25岁女侦探，黑色风衣，短发利落', preset='three-view',
+                defaultVoiceName='female-calm',
+            ),
+            make_asset(
+                'char_gushen', 'character', '顾深', description='28岁钟表师，深灰西装，金丝眼镜',
+                existingAsset=asset_ref(existing_char_img), preset='three-view', defaultVoiceName='male-deep',
+            ),
+            make_asset('scene_rooftop', 'scene', '雨夜天台', description='城市霓虹远景，积水地面倒映冷光'),
+            make_asset('prop_watch', 'prop', '青铜怀表', description='表盖刻有蔷薇纹样的旧怀表'),
+        ),
+        shots=(
+            make_shot(
+                '01', 4000, '画面：林晚撑伞站在天台边缘，拿出青铜怀表。\n林晚：怀表还在你手里。', script_asset.id, 'L2',
+                shotKey='s01_sh001', characterKeys=('char_linwan',), sceneKey='scene_rooftop',
+                propKeys=('prop_watch',), visualPrompt='中近景，林晚撑黑伞站在天台边缘，低头看向青铜怀表',
+                motionPrompt='镜头缓慢推近，雨丝飘落，林晚抬头直视前方', speakerKey='char_linwan',
+                dialogue='怀表还在你手里。', soundCue='雨声与远处雷鸣',
+            ),
+            make_shot(
+                '02', 3500, '画面：顾深从阴影中走出，镜片反光。\n顾深：一直都在。', script_asset.id, 'L3',
+                shotKey='s01_sh002', characterKeys=('char_gushen', 'char_linwan'),
+                sceneKey='scene_rooftop', visualPrompt='正反打近景，顾深站在天台阴影处，林晚背影虚化在前景',
+                motionPrompt='顾深向前迈出半步，雨水滑过镜框', speakerKey='char_gushen', dialogue='一直都在。',
+            ),
+        ),
+    )
+
+    before_preview = store.snapshot(pid)
+    _, preview = service.preview_storyboard(pid, plan, mode='workbench_workflow')
+    assert store.snapshot(pid) == before_preview
+    assert preview['mode'] == 'workbench_workflow'
+    assert preview['plannedNodes']['subjectCount'] == 2
+    assert preview['plannedNodes']['imageDraftCount'] == 5
+    assert preview['plannedNodes']['videoDraftCount'] == 2
+    assert preview['plannedNodes']['audioDraftCount'] == 2
+    assert preview['plannedNodes']['mediaJobsSubmitted'] == 0
+    assert check_storyboard_dialogue_timing(plan) == []
+
+    confirmed_version = UUID(preview['version'])
+    receipt, extra = service.place_storyboard(
+        pid, confirmed_version=confirmed_version, mode='workbench_workflow', storyboard=plan, session=session,
+    )
+    assert receipt.status == 'applied'
+    assert extra['mode'] == 'workbench_workflow' and extra['workflowId']
+
+    snap = store.snapshot(pid)
+
+    assert len(snap.jobs) == 0
+    assert len(snap.results) == 0
+
+    items_by_id = {i.id: i for i in snap.canvasItems}
+    specs_by_id = {s.id: s for s in snap.generationSpecs}
+    docs_by_id = {d.id: d for d in snap.editorDocuments}
+    refs_by_target = {}
+    for ref in snap.references:
+        if ref.active:
+            refs_by_target.setdefault(ref.targetSpecId, []).append(ref)
+
+    asset_map = {entry['key']: entry for entry in extra['assetPlacements']}
+    linwan_subj_item = items_by_id[UUID(asset_map['char_linwan']['subjectItemId'])]
+    linwan_subj_doc = docs_by_id[linwan_subj_item.binding.objectRef.id]
+    assert linwan_subj_doc.data.main is None
+    assert linwan_subj_doc.data.defaultSpeechVoice.voiceName == 'female-calm'
+    assert linwan_subj_doc.data.defaultSpeechVoice.modelConfigId == str(model_ids['audio'])
+
+    linwan_anchor_item = items_by_id[UUID(asset_map['char_linwan']['anchorImageItemId'])]
+    linwan_anchor_spec = specs_by_id[linwan_anchor_item.binding.objectRef.id]
+    assert linwan_anchor_spec.parameters.preset == 'three-view'
+    assert linwan_anchor_spec.parameters.aspectRatio == '9:16'
+    assert '电影级冷调雨夜光影' in linwan_anchor_spec.prompt
+
+    gushen_subj_item = items_by_id[UUID(asset_map['char_gushen']['subjectItemId'])]
+    gushen_subj_doc = docs_by_id[gushen_subj_item.binding.objectRef.id]
+    assert gushen_subj_doc.data.main == asset_ref(existing_char_img)
+    assert asset_map['char_gushen']['anchorImageItemId'] is None
+    assert asset_map['char_gushen']['referenceItemId'] == str(gushen_subj_item.id)
+
+    shot1_meta, shot2_meta = extra['shotPlacements']
+    shot1_img_item = items_by_id[UUID(shot1_meta['imageItemId'])]
+    shot1_img_spec = specs_by_id[shot1_img_item.binding.objectRef.id]
+    assert shot1_img_spec.parameters.aspectRatio == '9:16'
+    assert '电影级冷调雨夜光影' in shot1_img_spec.prompt
+    shot1_img_refs = [r.source.id for r in sorted(refs_by_target[shot1_img_spec.id], key=lambda r: r.order)]
+    assert shot1_img_refs == [
+        linwan_anchor_item.id,
+        UUID(asset_map['scene_rooftop']['referenceItemId']),
+        UUID(asset_map['prop_watch']['referenceItemId']),
+    ]
+
+    shot2_img_item = items_by_id[UUID(shot2_meta['imageItemId'])]
+    shot2_img_spec = specs_by_id[shot2_img_item.binding.objectRef.id]
+    shot2_img_refs = [r.source.id for r in sorted(refs_by_target[shot2_img_spec.id], key=lambda r: r.order)]
+    assert shot2_img_refs == [
+        gushen_subj_item.id,
+        linwan_anchor_item.id,
+        UUID(asset_map['scene_rooftop']['referenceItemId']),
+    ]
+
+    shot1_vid_item = items_by_id[UUID(shot1_meta['videoItemId'])]
+    shot1_vid_spec = specs_by_id[shot1_vid_item.binding.objectRef.id]
+    assert shot1_vid_spec.parameters.videoMode == 'first_frame'
+    assert shot1_vid_spec.parameters.aspectRatio == '9:16'
+    assert shot1_vid_spec.parameters.durationSeconds == 4.0
+    shot1_vid_refs = refs_by_target[shot1_vid_spec.id]
+    assert len(shot1_vid_refs) == 1
+    assert shot1_vid_refs[0].binding == 'follow_current'
+    assert shot1_vid_refs[0].role == 'first_frame'
+    assert shot1_vid_refs[0].source.id == shot1_img_item.id
+
+    shot1_aud_item = items_by_id[UUID(shot1_meta['audioItemId'])]
+    shot1_aud_spec = specs_by_id[shot1_aud_item.binding.objectRef.id]
+    assert shot1_aud_spec.parameters.speechSubjectId == linwan_subj_item.id
+    assert shot1_aud_spec.prompt == '怀表还在你手里。'
+
+    diff_wb = service.diff_storyboard(
+        pid,
+        version=confirmed_version,
+        mode='workbench_workflow',
+        storyboard=plan,
+        revision=StoryboardRevision(
+            changes=(ShotChange(itemId=UUID(shot1_meta['textItemId']), text='画面：林晚收起怀表。\n林晚：时间到了。\n\n[1] L2'),)
+        ),
+    )
+    assert len(diff_wb['changes']) == 1
+    assert diff_wb['changes'][0]['status'] == 'review'
+    assert diff_wb['changes'][0]['itemId'] == shot1_meta['textItemId']
+
+
+def test_workbench_beat_group_shares_visuals_but_keeps_each_script_and_voice(tmp_path):
+    from opendirector.domain.creation.drama_l1_l5 import ShotDialogueSpec
+
+    store, pid, session = make_project_case(tmp_path)
+    configs, ids = save_mock_configs(store.local.repository)
+    video = _router_model(configs, 'video', 'meta/muse-video-2', 'sk-fixture')
+    service = CreationStoryboardService(store, configs)
+    source = import_project_file(store, pid, session, 'duet.md', b'Jo: Ready?\nLee: Go!\nThe boat departs.')
+    shots = (
+        make_shot(
+            '01', 4000, 'Jo waves.', source.id, 'L1', shotKey='ready', characterKeys=('jo',),
+            shotSizeAndAngle='Close-up', dominantSubjectKey='jo', beatGroupId='dialogue',
+            speakerKey='jo', dialogue='Ready?',
+        ),
+        make_shot(
+            '02', 5000, 'Jo nods.', source.id, 'L2', shotKey='go', characterKeys=('jo', 'lee'),
+            shotSizeAndAngle='Medium close-up', dominantSubjectKey='jo', beatGroupId='dialogue',
+            speakerKey='lee', speech=ShotDialogueSpec(speakerRef='@lee', deliveryMode='off_screen', line='Go!'),
+        ),
+        make_shot('03', 6000, 'The boat departs.', source.id, 'L3', shotKey='exit', beatGroupId='departure',
+                  clipSceneBlocking='The boat is at the pier.', shotSizeAndAngle='Wide shot'),
+    )
+    plan = one_scene(
+        'Departure', 'Pier', shots=shots, overview='Two sailors leave.',
+        assets=(make_asset('jo', 'character', 'Jo'), make_asset('lee', 'character', 'Lee')),
+        style=DramaStyleSpec(imageModelConfigId=ids['image'], videoModelConfigId=UUID(video['id']),
+                             speechModelConfigId=ids['audio']),
+    )
+    mode = 'workbench_workflow'
+    ungrouped = tuple(sh.model_copy(update={'beatGroupId': None}) for sh in shots)
+    separate = plan.model_copy(update={'scenes': (plan.scenes[0].model_copy(update={'shots': ungrouped}),)})
+    _, single = service.preview_storyboard(pid, separate, mode=mode)
+    assert single['packedClipCount'] == 3
+    assert any(i['code'] == 'l5_cross_clip_jump_cut' and i['severity'] == 'blocker' for i in single['l5Checklist']['items'])
+
+    _, preview = service.preview_storyboard(pid, plan, mode=mode)
+    assert [c['subShotKeys'] for c in preview['clipPlans']] == [['ready', 'go'], ['exit']]
+    assert not any(i['code'] == 'l5_cross_clip_jump_cut' for i in preview['l5Checklist']['items'])
+    assert preview['plannedNodes']['videoDraftCount'] == preview['plannedNodes']['audioDraftCount'] == 2
+    _, selected = service.preview_storyboard(pid, plan, mode=mode, shot=2)
+    assert selected['version'] == preview['version']
+    assert selected['id'] == preview['shots'][1]['textItemId']
+    assert selected['shot']['shotKey'] == 'go'
+    version = UUID(preview['version'])
+    request = dict(confirmed_version=version, mode=mode, storyboard=plan, session=session)
+    receipt, result = service.place_storyboard(pid, **request)
+    assert receipt.status == 'applied' and result['readbackVerification']['passed']
+    first, second, last = result['shotPlacements']
+    assert [row['shotKey'] for row in result['shotPlacements']] == [shot.shotKey for shot in shots]
+    assert first['imageItemId'] == second['imageItemId'] != last['imageItemId']
+    assert first['videoItemId'] == second['videoItemId'] != last['videoItemId']
+    assert first['textItemId'] != second['textItemId'] == selected['id']
+    assert first['audioItemId'] != second['audioItemId'] and last['audioItemId'] is None
+
+    snap = store.snapshot(pid)
+    assert not snap.jobs
+    items = {str(i.id): i for i in snap.canvasItems}
+    specs = {s.id: s for s in snap.generationSpecs}
+    subjects = {a['key']: a for a in result['assetPlacements']}
+    shared = specs[items[first['videoItemId']].binding.objectRef.id]
+    assert shared.parameters.durationSeconds == 9
+    for row, placement in zip(shots[:2], (first, second), strict=True):
+        assert placement['durationMs'] == row.durationMs
+        assert shared.prompt.count(row.dialogue) == 1
+        text = items[placement['textItemId']].binding.manualText
+        assert row.text in text and row.dialogue in text and row.sources[0].locator in text
+        subject = subjects[row.speakerKey]
+        assert subject['name'] in text
+        audio = specs[items[placement['audioItemId']].binding.objectRef.id]
+        assert audio.prompt == row.dialogue and str(audio.parameters.speechSubjectId) == subject['subjectItemId']
+
+    reopened = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path)))
+    assert reopened.place_storyboard(pid, **request) == (receipt, result)
+    revision = StoryboardRevision(changes=(ShotChange(itemId=UUID(selected['id']), text='Lee: Wait!'),))
+    change, = reopened.diff_storyboard(pid, version=version, mode=mode, revision=revision)['changes']
+    assert change['itemId'] == second['textItemId'] and change['status'] == 'review'
+    assert store.snapshot(pid) == snap
+
+
+def test_storyboard_workbench_adapts_restricted_image_model_ratios_and_reference_caps(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    configs = ModelConfigs(tmp_path)
+    openai_img = local_model(configs, 'image', 'fixture-openai-image', 'http://127.0.0.1:19999/v1')
+    volc_img = configs.save(
+        'image',
+        'https://ark.cn-beijing.volces.com/api/v3',
+        'doubao-seedream-3-0-t2i',
+        'test-key',
+        connection_type='api',
+        protocol='volcengine',
+        auth_mode='bearer',
+        capability_auto_check=False,
+    )
+    z_turbo_img = local_model(configs, 'image', 'Tongyi-MAI/Z-Image-Turbo', 'http://127.0.0.1:19999/v1')
+    service = CreationStoryboardService(store, configs=configs)
+
+    draft_openai = service.draft_from_script(
+        pid,
+        text='## 第一场 夜 内 办公室\n出场：沈知意、顾怀瑾\n镜头 01 · 3秒 · 特写：沈知意与顾怀瑾隔桌对视\n沈知意：你好',
+        style=DramaStyleSpec(
+            aspectRatio='9:16', stylePreset='suspense-noir', stylePrompt='悬疑暗调',
+            imageModelConfigId=UUID(openai_img['id']),
+        ),
+        session=session, locale='en-GB,en;q=0.8',
+    )
+    assert 'readback' in draft_openai['readbackVerification']['summary']
+    sb_openai = Storyboard.model_validate(draft_openai['storyboard'])
+
+    assert not any(a.name == '特写' for a in sb_openai.assets)
+    _, prev_openai = service.preview_storyboard(pid, sb_openai, mode='workbench_workflow')
+    receipt_openai, _ = service.place_storyboard(
+        pid, confirmed_version=UUID(prev_openai['version']), mode='workbench_workflow', storyboard=sb_openai,
+        session=session,
+    )
+    assert receipt_openai.status == 'applied'
+    snap_openai = store.snapshot(pid)
+    img_specs = [s for s in snap_openai.generationSpecs if s.kind == 'image']
+    assert img_specs
+
+    assert {s.parameters.aspectRatio for s in img_specs} <= {'2:3', '3:2'}
+
+    video = _router_model(configs, 'video', 'meta/muse-video-2', 'sk-fixture')
+    style = sb_openai.style.model_copy(update={
+        'imageModelConfigId': UUID(z_turbo_img['id']), 'videoModelConfigId': UUID(video['id']),
+    })
+    sb_zturbo = sb_openai.model_copy(update={'style': style})
+    batch_zturbo, framed = service.preview_storyboard(pid, sb_zturbo, mode='workbench_workflow')
+    _, direct = service.preview_storyboard(pid, sb_zturbo, mode='progressive_workflow')
+    assert len(direct['clipPlans'][0]['attachedReferenceKeys']) > 1
+    assert framed['resolvedCapabilities']['videoModel']['maxReferenceImages'] == 1
+    clip = framed['clipPlans'][0]
+    assert len(clip['attachedReferenceKeys']) == 1 and clip['droppedReferenceKeys']
+    assert framed['shots'][0]['retainedReferenceKeys'] == clip['attachedReferenceKeys']
+    assert framed['shots'][0]['droppedReferenceKeys'] == clip['droppedReferenceKeys']
+    zturbo_img_ops = [
+        op for op in batch_zturbo.payload.operations if op.type == 'canvas.createGeneration' and op.payload.spec.kind == 'image'
+    ]
+    assert zturbo_img_ops
+    assert all(len(op.payload.references) <= 1 for op in zturbo_img_ops)
+
+    sb_volc = sb_openai.model_copy(
+        update={'style': sb_openai.style.model_copy(update={'imageModelConfigId': UUID(volc_img['id'])})}
+    )
+    batch_volc, _ = service.preview_storyboard(pid, sb_volc, mode='workbench_workflow')
+    volc_img_ops = [op for op in batch_volc.payload.operations if op.type == 'canvas.createGeneration' and op.payload.spec.kind == 'image']
+    assert volc_img_ops
+    assert all(op.payload.spec.parameters.aspectRatio is None for op in volc_img_ops)
+
 
 @pytest.mark.parametrize(('first', 'second'), [
     (None, 'shot_001_01'),
@@ -66,6 +572,1056 @@ def test_shot_key_collisions_after_defaulting_or_truncation(first, second):
         ))
 
 
+def test_cold_cache_place_replay_cleared_dialogue_and_locked_subject(tmp_path):
+    from opendirector.domain.creation.editors import (
+        SubjectData,
+        SubjectDocument,
+        SubjectSpeechVoice,
+    )
+    from opendirector.domain.creation.generation import VoiceSelection
+
+    store, pid, session = make_project_case(tmp_path)
+    _, model_ids = save_mock_configs(store.local.repository)
+    script_asset = import_project_file(store, pid, session, 's.md', '第一场\n林夏：你好\n'.encode('utf-8'))
+    subj_img = import_project_file(store, pid, session, 'subj.png', png_bytes('olive'), expected_kind='image')
+
+    shared_subj_doc_id = uuid4()
+    shared_subj_item_id = uuid4()
+    assert send(
+        store,
+        pid,
+        'editor.create',
+        session=session,
+        document=SubjectDocument(
+            id=shared_subj_doc_id,
+            projectId=pid,
+            kind='subject',
+            data=SubjectData(
+                description='跨工作流共享主角',
+                category='character',
+                main=asset_ref(subj_img),
+                defaultSpeechVoice=SubjectSpeechVoice(
+                    modelConfigId=str(model_ids['audio']),
+                    voiceName='orig-voice',
+                ),
+            ),
+        ).model_dump(mode='json'),
+    ).status == 'applied'
+    assert send(
+        store,
+        pid,
+        'canvas.show',
+        session=session,
+        item={
+            'id': str(shared_subj_item_id),
+            'projectId': str(pid),
+            'kind': 'subject',
+            'title': '林夏共享主体',
+            'locked': True,
+            'binding': {'role': 'editor', 'objectRef': {'objectType': 'editor_document', 'id': str(shared_subj_doc_id), 'kind': 'subject'}},
+        },
+    ).status == 'applied'
+    orig_subj_doc = next(d for d in store.snapshot(pid).editorDocuments if d.id == shared_subj_doc_id)
+
+    lib_voice_sel = VoiceSelection(
+        connectionId='conn-voice-lib-1',
+        voiceId='v_lib_09',
+        name='磁性男声',
+        source='uploaded',
+        hasReferenceAudio=True,
+        embeddingDim=256,
+        refText='参考音频文本',
+    )
+    plan = one_scene(
+        '契约一致性', '第一场',
+        overview='核验锁定Subject保护、音色库Selection、清空台词与冷缓存重放',
+        style=DramaStyleSpec(
+            aspectRatio='9:16', stylePreset='urban-realistic', imageModelConfigId=model_ids['image'],
+            videoModelConfigId=model_ids['video'], speechModelConfigId=model_ids['audio'],
+        ),
+        assets=(
+            make_asset(
+                'char_shared', 'character', '林夏', description='共享主角',
+                existingSubjectItemId=shared_subj_item_id, defaultVoiceName='override-voice',
+            ),
+            make_asset(
+                'char_new', 'character', '陈舟', description='新建角色含音色库', existingAsset=asset_ref(subj_img),
+                defaultVoiceName='v_lib_09', defaultVoiceSelection=lib_voice_sel,
+            ),
+        ),
+        shots=(
+            make_shot(
+                '01', 3000, '林夏：用覆盖音色说话。', script_asset.id, 'L1', shotKey='sh_override_voice',
+                characterKeys=('char_shared',), speakerKey='char_shared', dialogue='用覆盖音色说话。',
+            ),
+            make_shot(
+                '02', 3000, '林夏：这句旧台词已被用户在第四步清空', script_asset.id, 'L1',
+                shotKey='sh_cleared_dialogue', characterKeys=('char_new',),
+                visualPrompt='陈舟沉默凝视窗外雨幕', speakerKey='char_new', dialogue='',
+            ),
+        ),
+    )
+
+    svc1 = CreationStoryboardService(store)
+    _, prev = svc1.preview_storyboard(pid, plan, mode='workbench_workflow')
+    place_op = uuid4()
+    rec1, extra1 = svc1.place_storyboard(
+        pid,
+        confirmed_version=UUID(prev['version']),
+        mode='workbench_workflow',
+        storyboard=plan,
+        session=session,
+        operation_id=place_op,
+    )
+    assert rec1.status == 'applied', rec1
+
+    snap = store.snapshot(pid)
+
+    subj_doc_after = next(d for d in snap.editorDocuments if d.id == shared_subj_doc_id)
+    assert subj_doc_after == orig_subj_doc
+    shared_placement = next(a for a in extra1['assetPlacements'] if a['key'] == 'char_shared')
+    assert shared_placement['subjectLocked'] is True
+    assert shared_placement['voicePolicy'] == 'per_shot_override'
+
+    sh1_meta, sh2_meta = extra1['shotPlacements']
+    sh1_aud_item = next(i for i in snap.canvasItems if i.id == UUID(sh1_meta['audioItemId']))
+    sh1_aud_spec = next(s for s in snap.generationSpecs if s.id == sh1_aud_item.binding.objectRef.id)
+    assert sh1_aud_spec.parameters.voice == 'override-voice'
+
+    new_char_placement = next(a for a in extra1['assetPlacements'] if a['key'] == 'char_new')
+    new_subj_item = next(i for i in snap.canvasItems if i.id == UUID(new_char_placement['subjectItemId']))
+    new_subj_doc = next(d for d in snap.editorDocuments if d.id == new_subj_item.binding.objectRef.id)
+    assert new_subj_doc.data.defaultSpeechVoice.voiceSelection == lib_voice_sel
+
+    assert sh2_meta['audioItemId'] is None
+    sh2_txt_item = next(i for i in snap.canvasItems if i.id == UUID(sh2_meta['textItemId']))
+    assert 'drama-dialogue:empty' in (sh2_txt_item.tags or ())
+    assert '旧台词' not in (sh2_txt_item.binding.manualText or '')
+
+    assert not snap.jobs
+    cold_svc = CreationStoryboardService(store)
+    rec_replay, extra_replay = cold_svc.place_storyboard(
+        pid,
+        confirmed_version=UUID(prev['version']),
+        mode='workbench_workflow',
+        storyboard=plan,
+        session=session,
+        operation_id=place_op,
+    )
+    assert rec_replay.commandId == place_op
+    assert extra_replay == extra1
+    assert store.snapshot(pid) == snap
+
+    with pytest.raises(ProjectError) as conflict_exc:
+        cold_svc.place_storyboard(
+            pid,
+            confirmed_version=UUID(prev['version']),
+            mode='text_only',
+            storyboard=plan,
+            session=session,
+            operation_id=place_op,
+        )
+    assert conflict_exc.value.code == 'command_conflict'
+
+
+def test_director_tsv_preserves_multiline_cues_and_reports_missing_speakers(tmp_path):
+    from opendirector.domain.creation.drama_l1_l5 import compile_shot_prompts
+    from opendirector.domain.creation.drama_script import with_derived_timecodes
+
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    table = (
+        '1-1 观星台\t1-2 校准室\n'
+        '镜号\t起始时码\t镜长（秒）\t景别与机位\t运镜\t起始画面\t动作与落点\t台词\t声音与剪辑\t画面文字\n'
+        '1-1-01\t00:00\t2\t全景·俯拍\t固定\t米洛举手\t米洛指向北方\t"米洛（轻声）\n看，"\t海浪声\t米洛·安德森，观测员\n'
+        '1-1-02\t00:02\t3\t近景·平视\t缓推\t瑞雅抬头\t瑞雅点头\t"米洛（画外续）\n北边那颗星又亮起来了。"\t风声\t延续上镜字幕\n'
+        '1-1-03\t00:05\t4\t中景·侧拍\t固定\t瑞雅拿起相机\t瑞雅按下快门\t\t快门声\t瑞雅·森田，摄影师\n'
+        '1-2-01\t00:09\t2\t特写·俯拍\t固定\t测绘员打开星图\t米洛看图\t"测绘员（认真）\n两次观测的位置恰好重合了。"\t纸声\n'
+    )
+    draft = service.draft_from_script(pid, text=table, session=session, locale='zh-CN')
+    sb = Storyboard.model_validate(draft['storyboard'])
+    platform, lab = sb.scenes
+    assert '观星台' in platform.title and '校准室' in lab.title
+    assert {a.name for a in sb.assets if a.kind == 'character'} == {'米洛', '瑞雅'}
+    first, reply, last = platform.shots
+    assert first.overlayText == reply.overlayText == '米洛·安德森，观测员'
+    assert reply.overlayContinueFromPrev and not last.overlayContinueFromPrev
+    assert reply.dialogueSpec.line == '北边那颗星又亮起来了。'
+    assert reply.dialogueSpec.deliveryMode == 'off_screen' and reply.dialogueSpec.isContinuation
+    assert reply.dialogueSpec.speakerRef == first.dialogueSpec.speakerRef == '@char_01'
+    compiled = compile_shot_prompts(sb, reply, locale='zh-CN')
+    assert '@米洛-常态' in compiled.l2Block and '@瑞雅-常态' in compiled.l2Block
+    assert '画外' in compiled.l4VideoBlock and '闭口倾听' not in compiled.l4VideoBlock
+    assert '闭唇' in compiled.l5RulesBlock and '禁 BGM、禁字幕' in compiled.l5RulesBlock
+
+    assert lab.shots[0].startTimecode == '00:09' and sb.formattedDuration == '00:11'
+    edited = first.model_copy(update={'durationMs': 5000})
+    scene = platform.model_copy(update={'shots': (edited, reply, last)})
+    updated = with_derived_timecodes(sb.model_copy(update={'scenes': (scene, lab)}))
+    assert updated.scenes[0].shots[1].startTimecode == '00:05'
+    assert updated.scenes[1].shots[0].startTimecode == '00:12' and updated.formattedDuration == '00:14'
+
+    gate = draft['l5Checklist']
+    assert gate['unregisteredCharacterNames'] == ['测绘员']
+    assert gate['speechOverflowShotIds'] == ['1-2-01']
+    assert gate['twoSecondFastCutCount'] == 2
+    issues = [item for item in gate['items'] if item['code'] == 'l2_unregistered_asset_ref']
+    assert len(issues) == 1 and issues[0]['actionParams']['shotIds'] == ['1-2-01']
+    readback = draft['readbackVerification']
+    assert not readback['passed'] and readback['checkedCounts']['shots'] == 4
+    assert any('测绘员' in d['message'] or '测绘员' in (d.get('actual') or '') for d in readback['discrepancies'])
+    _, preview = service.preview_storyboard(pid, sb, mode='progressive_workflow', locale='zh-CN')
+    with pytest.raises(ProjectError) as exc:
+        service.place_storyboard(
+            pid, confirmed_version=UUID(preview['version']), mode='progressive_workflow',
+            storyboard=sb, session=session, locale='zh-CN',
+        )
+    assert exc.value.code == 'storyboard_asset_reference'
+
+
+@pytest.mark.parametrize(('mode', 'role', 'ref_count'), [
+    ('workbench_workflow', 'reference', 1),
+    ('progressive_workflow', 'reference', 2),
+    ('workbench_workflow', 'first_frame', 1),
+])
+def test_placed_video_inputs_match_the_model_reference_slots(tmp_path, mode, role, ref_count):
+    from opendirector.application.creation.creation_canvas import (
+        current_generation_inputs,
+    )
+    from opendirector.domain.creation.generation import (
+        execution_spec,
+        validate_generation,
+    )
+    from opendirector.domain.creation.models import ModelConfigPublic
+    from opendirector.domain.input_rules import input_rules
+
+    store, pid, owner_session = make_project_case(tmp_path)
+    configs, frame_slot_ids = save_mock_configs(tmp_path / 'repo')
+    video_id = frame_slot_ids['video']
+    if role == 'reference':
+        video_id = UUID(_router_model(configs, 'video', 'meta/muse-video-2', 'sk-fixture')['id'])
+    service = CreationStoryboardService(store, configs)
+
+    src_doc = import_project_file(
+        store, pid, owner_session, 'muse_short.md', '## 第一场 霓虹天台\n出场：林夏\n林夏：起风了。\n'.encode('utf-8'),
+    )
+    plan = one_scene(
+        '霓虹天台', '第一场 霓虹天台', scene_id='1-1',
+        style=DramaStyleSpec(
+            aspectRatio='9:16', stylePreset='none', imageModelConfigId=frame_slot_ids['image'],
+            videoModelConfigId=video_id, progressivePlacement=mode == 'progressive_workflow',
+        ),
+        overview='林夏在天台迎风转身',
+        assets=(
+            make_asset('char_01', 'character', '林夏', description='短发风衣女主'),
+            make_asset('scene_01', 'scene', '霓虹天台', description='雨夜城市天台'),
+        ),
+        shots=(
+            make_shot(
+                '1-1-01', 2500, '林夏在天台转身望向镜头', src_doc.id, 'L1-L3', shotKey='s1_01',
+                characterKeys=('char_01',), sceneKey='scene_01', speakerKey='char_01',
+                visualPrompt='雨夜霓虹天台，林夏定格回眸', motionPrompt='林夏迎风转身，风衣微扬', dialogue='起风了。',
+            ),
+        ),
+    )
+
+    _, preview = service.preview_storyboard(pid, plan, mode=mode)
+    receipt, extra = service.place_storyboard(
+        pid, confirmed_version=UUID(preview['version']), mode=mode, storyboard=plan, session=owner_session,
+    )
+    assert receipt.status == 'applied'
+    snapshot = store.snapshot(pid)
+    assert not snapshot.jobs
+    items = [it for it in snapshot.canvasItems if f"drama:{extra['workflowId']}" in it.tags]
+    for tag in ('drama-role:character-anchor', 'drama-role:scene', 'drama-role:shot-image'):
+        for item in items:
+            if tag in item.tags and item.binding.role == 'generation':
+                asyncio.run(_generate_anchor(store, configs, pid, owner_session, item))
+
+    store.open(pid, owner_session)
+    snapshot = store.snapshot(pid)
+    config = configs.resolve(str(video_id), 'video')
+    model = ModelConfigPublic.from_service(config, input_rules(config))
+    video, = (item for item in items if 'drama-role:shot-video' in item.tags)
+    spec = next(sp for sp in snapshot.generationSpecs if sp.id == video.binding.objectRef.id)
+    assert spec.modelConfigId == video_id
+    assert spec.parameters.videoMode == role
+    if role == 'reference':
+        assert spec.parameters.durationSeconds >= 4
+    refs = [r for r in snapshot.references if r.active and r.targetSpecId == spec.id]
+    assert len(refs) == ref_count and all(r.role == role for r in refs)
+    effective, resolved = current_generation_inputs(snapshot, spec, model.inputRules)
+    validate_generation(execution_spec(effective, resolved, model.inputRules), model, resolved, submitting=True)
+    assert len(resolved) == ref_count
+    assert all(r.role == role and r.transmission == 'content' for r in resolved)
+
+
+@pytest.mark.parametrize('mode', ['workbench_workflow', 'progressive_workflow'])
+def test_replacement_preserves_edited_draft_and_external_references(tmp_path, mode):
+    from opendirector.domain.creation.drama_canvas_projector import confirmed_storyboard
+    from test_creation_canvas_service import image_material
+
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    draft = service.draft_from_script(pid, text='场 1-1 花圃\n△ 花瓣微微颤动。', parse_mode='rule', session=session)
+    plan = Storyboard.model_validate(draft['storyboard'])
+    _, preview = service.preview_storyboard(pid, plan, mode=mode)
+    receipt, _ = service.place_storyboard(
+        pid, confirmed_version=UUID(preview['version']), mode=mode, storyboard=plan, session=session,
+    )
+    assert receipt.status == 'applied'
+    target = next(i for i in store.snapshot(pid).canvasItems if 'drama-role:shot-image' in i.tags)
+    spec = next(s for s in store.snapshot(pid).generationSpecs if s.id == target.binding.objectRef.id)
+    assert send(
+        store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+        spec=spec.model_copy(update={'prompt': 'Keep the background in soft focus.'}),
+    ).status == 'applied'
+    source, _ = image_material((store, pid, session), 'Palette')
+    edited = next(s for s in store.snapshot(pid).generationSpecs if s.id == spec.id)
+    ref_id = uuid4()
+    added = send(
+        store, pid, 'reference.add', session=session, versions=[ver('generation_spec', edited), ver('canvas_item', target)],
+        reference=dict(
+            id=ref_id, projectId=pid, binding='follow_current', source=dict(id=source.id),
+            targetSpecId=spec.id, order=sum(r.targetSpecId == spec.id for r in store.snapshot(pid).references),
+        ),
+    )
+    assert added.status == 'applied', added.issues
+    before = store.snapshot(pid)
+    assert not before.jobs and not before.results and any(r.id == ref_id and r.active for r in before.references)
+    batch, preview = service.preview_storyboard(pid, plan, mode=mode)
+    receipt, _ = service.place_storyboard(
+        pid, confirmed_version=UUID(preview['version']), mode=mode, storyboard=plan, session=session,
+    )
+    assert receipt.status == 'applied'
+    saved = CreationProjects(store.local).snapshot(pid)
+    assert all(i in saved.canvasItems for i in before.canvasItems)
+    assert all(r in saved.references for r in before.references)
+    assert all(s in saved.generationSpecs for s in before.generationSpecs)
+    assert all(d in saved.editorDocuments for d in before.editorDocuments)
+    groups = [i for i in saved.canvasItems if i.kind == 'group']
+    assert len(groups) == 2 and groups[1].position.x > groups[0].position.x + groups[0].width
+    for operation in (
+        dict(type='canvas.hide', payload=dict(itemId=target.id)),
+        dict(type='reference.remove', payload=dict(referenceId=ref_id)),
+    ):
+        raw = batch.model_dump()
+        raw['payload']['operations'] = [operation, *raw['payload']['operations']]
+        modified = type(batch).model_validate(raw)
+        with pytest.raises(ProjectError) as exc:
+            confirmed_storyboard(modified.model_dump_json(), uuid5(pid, digest(modified)))
+        assert exc.value.code == 'storyboard_draft'
+
+
+def test_placement_preserves_previous_workflows_and_selects_available_defaults(tmp_path):
+    store, pid, owner_session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+
+    fallback_img = local_model(configs, 'image', 'MiniMax-H3-Image', 'http://127.0.0.1:12345/v1', protocol=None)
+    muse_img = _router_model(configs, 'image', 'meta/muse-image-2', 'sk-or-fixture-redacted')
+    muse_vid = _router_model(configs, 'video', 'meta/muse-video-2', 'sk-or-fixture-redacted')
+    muse_img_id = UUID(str(muse_img['id']))
+    muse_vid_id = UUID(str(muse_vid['id']))
+    assert UUID(str(fallback_img['id'])) != muse_img_id
+
+    availability = _availability(available=(muse_img_id, muse_vid_id))
+    service = CreationStoryboardService(store, configs, availability=availability)
+    user_note_id = uuid4()
+    assert (
+        send(
+            store,
+            pid,
+            'canvas.show',
+            session=owner_session,
+            item={
+                'id': str(user_note_id),
+                'projectId': str(pid),
+                'kind': 'text',
+                'title': '用户原始创意备忘',
+                'binding': {'role': 'empty', 'manualText': '保留不动'},
+            },
+        ).status
+        == 'applied'
+    )
+
+    src_doc = import_project_file(
+        store, pid, owner_session, 'ep1.md', '## 第一场 校准室\n出场：瑞雅\n瑞雅：相机调好了！\n'.encode('utf-8'),
+    )
+
+    def _plan(title: str, img_id: UUID | None = None, vid_id: UUID | None = None) -> Storyboard:
+        return one_scene(
+            title, '第一场 校准室', scene_id='1-1',
+            overview='测试批次',
+            style=DramaStyleSpec(
+                aspectRatio='9:16', stylePreset='none', imageModelConfigId=img_id, videoModelConfigId=vid_id,
+            ),
+            assets=(
+                make_asset('char_01', 'character', '瑞雅', description='蓝衣摄影师'),
+                make_asset('scene_01', 'scene', '校准室', description='带投影台的校准室'),
+            ),
+            shots=(
+                make_shot(
+                    '1-1-01', 4000, '瑞雅举起相机', src_doc.id, 'L1-L3', shotKey='s1_01',
+                    characterKeys=('char_01',), sceneKey='scene_01', speakerKey='char_01',
+                    visualPrompt='带投影台的校准室，瑞雅举起相机', dialogue='相机调好了！',
+                ),
+            ),
+        )
+
+    plan_with_output = _plan('已有产出批次', img_id=UUID(str(fallback_img['id'])))
+    _, prev_1 = service.preview_storyboard(pid, plan_with_output, mode='progressive_workflow')
+    rec_1, extra_1 = service.place_storyboard(
+        pid, confirmed_version=UUID(prev_1['version']), mode='progressive_workflow', storyboard=plan_with_output,
+        session=owner_session,
+    )
+    assert rec_1.status == 'applied'
+    wf_1 = extra_1['workflowId']
+    wf1_anchor = next(
+        it
+        for it in store.snapshot(pid).canvasItems
+        if f'drama:{wf_1}' in it.tags and 'drama-role:character-anchor' in it.tags
+    )
+    asyncio.run(_generate_anchor(store, configs, pid, owner_session, wf1_anchor))
+    store.open(pid, owner_session)
+
+    svc_no_cfg = CreationStoryboardService(store, configs=ModelConfigs(tmp_path / 'empty_repo'))
+    plan_empty = _plan('零产出旧草稿', img_id=None, vid_id=None)
+    _, prev_2 = svc_no_cfg.preview_storyboard(pid, plan_empty, mode='progressive_workflow')
+    rec_2, extra_2 = svc_no_cfg.place_storyboard(
+        pid,
+        confirmed_version=UUID(prev_2['version']),
+        mode='progressive_workflow',
+        storyboard=plan_empty,
+        session=owner_session,
+    )
+    assert rec_2.status == 'applied'
+    wf_2 = extra_2['workflowId']
+    assert any(
+        it.visible and f'drama:{wf_2}' in it.tags for it in store.snapshot(pid).canvasItems
+    )
+
+    plan_latest = _plan('最新批次', img_id=None, vid_id=uuid4())
+    batch, prev_3 = service.preview_storyboard(pid, plan_latest, mode='workbench_workflow')
+    assert prev_3['resolvedCapabilities']['imageModel']['modelConfigId'] == str(muse_img_id)
+    assert prev_3['resolvedCapabilities']['videoModel']['modelConfigId'] == str(muse_vid_id)
+    assert all(op.type in {'canvas.show', 'editor.create', 'canvas.createGeneration'} for op in batch.payload.operations)
+
+    rec_3, extra_3 = service.place_storyboard(
+        pid, confirmed_version=UUID(prev_3['version']), mode='workbench_workflow', storyboard=plan_latest,
+        session=owner_session,
+    )
+    assert rec_3.status == 'applied', rec_3
+    assert extra_3['readbackVerification']['passed'] is True
+    wf_3 = extra_3['workflowId']
+
+    snap_after = store.snapshot(pid)
+
+    user_note_now = next(it for it in snap_after.canvasItems if it.id == user_note_id)
+    assert user_note_now.visible is True
+
+    assert all(it.visible for it in snap_after.canvasItems if f'drama:{wf_1}' in it.tags)
+    wf2_items = [it for it in snap_after.canvasItems if f'drama:{wf_2}' in it.tags]
+    assert wf2_items and all(it.visible for it in wf2_items)
+    wf2_spec_ids = {
+        it.binding.objectRef.id
+        for it in wf2_items
+        if getattr(it.binding, 'role', None) == 'generation'
+    }
+    assert any(r.active for r in snap_after.references if r.targetSpecId in wf2_spec_ids)
+    assert all(sp.modelConfigId is None for sp in snap_after.generationSpecs if sp.id in wf2_spec_ids)
+    assert current_asset(snap_after, wf1_anchor) is not None
+
+    roots = [it for it in snap_after.canvasItems if it.visible and it.parentId is None]
+    old_right = max(it.position.x + it.width for it in roots if f'drama:{wf_1}' in it.tags)
+    new_left = min(it.position.x for it in roots if f'drama:{wf_2}' in it.tags)
+    assert new_left - old_right >= 1100
+
+    wf3_items = [it for it in snap_after.canvasItems if f'drama:{wf_3}' in it.tags]
+    assert wf3_items and all(it.visible for it in wf3_items)
+    for it in wf3_items:
+        if getattr(it.binding, 'role', None) == 'generation':
+            sp = next(s for s in snap_after.generationSpecs if s.id == it.binding.objectRef.id)
+            if sp.kind == 'image':
+                assert sp.modelConfigId == muse_img_id
+                assert sp.parameters.size == 'auto'
+            elif sp.kind == 'video':
+                assert sp.modelConfigId == muse_vid_id
+                assert sp.parameters.videoMode == 'reference'
+
+
+def test_natural_speech_floor_and_split_dialogue_survive_placement(tmp_path):
+    from opendirector.domain.creation.drama_l1_l5 import ShotDialogueSpec
+    from opendirector.domain.creation.drama_script import auto_optimize_storyboard_timing
+
+    store, pid, owner_session = make_project_case(tmp_path)
+    src_asset_id = import_project_file(
+        store, pid, owner_session, 'direct.md', '第一场 观星台\n瑞雅：台词测试。\n'.encode(),
+    ).id
+    configs = ModelConfigs(store.local.repository)
+    _router_model(configs, 'image', 'meta/muse-image-2', 'sk-fixture-only')
+    _router_model(configs, 'video', 'meta/muse-video-2', 'sk-fixture-only')
+    service = CreationStoryboardService(store, configs=configs)
+    long_line = (
+        '今天傍晚我们在岬湾装好了三台相机，从不同的角度记录了升起的第一颗明亮的星星。'
+        '天亮后我们要把这些照片按拍摄时间依次排好，仔细比较每张照片里的每个亮点！'
+        '也许这样就能找到那颗蓝星了。'
+    )
+    raw_shots = [
+        make_shot(
+            '1-1-01', 2000, '瑞雅提问', src_asset_id, 'L1', shotKey='s01_sh001',
+            firstFrame='观星台近景，瑞雅举起两张照片', actionAndLanding='向前一步抬头提问', characterKeys=('char_01',),
+            sceneKey='scene_01', speakerKey='char_01',
+            speech=ShotDialogueSpec(
+                speakerRef='@char_01', deliveryMode='on_screen', line='这两张照片明明是在同时拍摄的，星星怎么会移动了呢？',
+            ),
+        ),
+        make_shot(
+            '1-1-02', 4000, '瑞雅长独白', src_asset_id, 'L2', shotKey='s01_sh002', firstFrame='观星台特写，瑞雅目光坚定',
+            actionAndLanding='转身指向远处的海平面', characterKeys=('char_01',), sceneKey='scene_01',
+            speakerKey='char_01',
+            speech=ShotDialogueSpec(speakerRef='@char_01', deliveryMode='on_screen', line=long_line),
+            overlayText='八月 · 岬湾观星台',
+        ),
+        *(
+            make_shot(
+                f'1-1-0{idx}', 8000 if idx == 3 else 3000, f'平台镜头 {idx}', src_asset_id, f'L{idx}',
+                shotKey=f's01_sh00{idx}', firstFrame=f'观星台景别 {idx}', actionAndLanding=f'人物动作落点 {idx}',
+                beatGroupId='pair' if idx in {3, 4} else None, clipSceneBlocking='左右两侧' if idx == 3 else None,
+                clipAudioDirection='水滴声与钟声' if idx == 3 else None,
+                soundAndEdit={3: '水滴声', 4: '钟声'}.get(idx), characterKeys=('char_01',), sceneKey='scene_01',
+            )
+            for idx in range(3, 7)
+        ),
+    ]
+    raw_plan = one_scene(
+        '岬湾观星', '第一场 观星台', scene_id='1-1',
+        overview='1 场 6 镜',
+        style=DramaStyleSpec(aspectRatio='9:16', stylePreset='none', targetEpisodeDurationSec=15),
+        assets=(
+            make_asset('char_01', 'character', '瑞雅', description='专业摄影师', preset='three-view'),
+            make_asset('scene_01', 'scene', '观星台', description='海边圆形观星台', preset='none'),
+        ),
+        shots=tuple(raw_shots),
+    )
+
+    opt_plan, opt_summary = auto_optimize_storyboard_timing(
+        raw_plan,
+        max_clip_duration_ms=15000,
+        adapt_target_to_natural_floor=True,
+    )
+    assert opt_summary['lengthenedCount'] >= 1
+    assert opt_summary['splitShotCount'] == 1
+    assert opt_summary['createdSubshotCount'] >= 2
+    assert opt_summary['tightenedCount'] >= 1
+    assert opt_summary['adaptedToNaturalDuration'] is True
+    assert opt_plan.style.targetEpisodeDurationSec == 0
+    opt_shots = opt_plan.scenes[0].shots
+    assert len(opt_shots) == 6 + opt_summary['createdSubshotCount']
+    assert opt_shots[0].durationMs >= 6500
+    monologue_beats = [sh for sh in opt_shots if sh.number.startswith('1-1-02')]
+    assert len(monologue_beats) >= 3
+    assert all(sh.durationMs <= 6500 for sh in monologue_beats)
+    assert ''.join(sh.dialogueSpec.line for sh in monologue_beats) == long_line
+
+    _, prev = service.preview_storyboard(pid, opt_plan, mode='progressive_workflow', locale='zh-CN')
+    rec, extra = service.place_storyboard(
+        pid, confirmed_version=UUID(prev['version']), mode='progressive_workflow', storyboard=opt_plan,
+        session=owner_session, locale='zh-CN',
+    )
+    assert rec.status == 'applied'
+    assert extra['readbackVerification']['passed']
+    assert not store.snapshot(pid).jobs
+
+
+def test_clean_room_prompt_compiler_and_fallback_for_unavailable_video(tmp_path):
+    from opendirector.domain.creation.drama_l1_l5 import (
+        CLEAN_ROOM_PROMPT_META_WORDS,
+        L1Constitution,
+        ShotDialogueSpec,
+        compile_shot_prompts,
+        extract_video_capability_profile,
+    )
+    from opendirector.domain.input_rules import input_rules
+
+    store, pid, owner_session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    pika_vid = local_model(configs, 'video', 'Pika-H3', 'http://192.168.50.10:8000/v1', protocol='vllm_omni')
+    service = CreationStoryboardService(store, configs, availability=_availability(unavailable=(pika_vid['id'],)))
+    _router_model(configs, 'image', 'meta/muse-image-2', 'sk-or-test', proxy_mode='system')
+    muse_vid = _router_model(configs, 'video', 'meta/muse-video-2', 'sk-or-test', proxy_mode='system')
+    assert pika_vid['id'] != muse_vid['id']
+
+    resolved_vid = service._resolve_default_model_config('video', None)
+    assert resolved_vid is not None and resolved_vid['id'] == muse_vid['id']
+    profile = extract_video_capability_profile(input_rules(resolved_vid))
+    assert (profile.minDurationMs, profile.maxDurationMs) == (4000, 30000)
+
+    src_asset = import_project_file(store, pid, owner_session, 's.txt', '测试剧本'.encode('utf-8'))
+    sb_dirty = one_scene(
+        '清净编译核验', '第一场 校准室', scene_id='1-1',
+        overview='核验 0 元术语泄漏',
+        l1Constitution=L1Constitution(
+            aspectRatio='9:16', minClipDurationSec=4, maxClipDurationSec=30,
+            narrativeArc='3s钩子 → 冲突升级 → 反转 → 留钩；保持知情差与正反打情绪递进高潮',
+        ),
+        style=DramaStyleSpec(aspectRatio='9:16', stylePreset='none'),
+        assets=(
+            make_asset(
+                'char_01', 'character', '米洛', description='观测员', anchor='35岁观测员，短发方脸，黑色眼睛',
+                baseOutfit='灰色防风衣配蓝色长裤',
+            ),
+            make_asset(
+                'scene_01', 'scene', '校准室', description='环形星图校准室',
+                spatialTopology='南侧投影幕，中央圆台铺着星图，东侧有窗',
+            ),
+        ),
+        shots=(
+            make_shot(
+                '1-1-01', 8000, '米洛在圆台边核对坐标（3s钩子、知情差铺垫）', src_asset.id, 'L1',
+                shotSizeAndAngle='中近景平视', cameraMove='推镜头',
+                firstFrame='@scene_01 圆台边，@char_01 双手按着星图抬头看向投影幕，制造悬念与反差',
+                actionAndLanding='@char_01 举起星图指向北极星提问，反应镜头衔接正反打，推向情绪递进高潮',
+                dialogueSpec=ShotDialogueSpec(
+                    speakerRef='@char_01', emotionTone='惊讶发问', deliveryMode='on_screen',
+                    line='这颗星星也出现在照片里了！',
+                ),
+                soundAndEdit='投影仪嗡鸣声，动作顺接', characterKeys=('char_01',), sceneKey='scene_01',
+            ),
+        ),
+    )
+
+    compiled = compile_shot_prompts(sb_dirty, sb_dirty.scenes[0].shots[0])
+    for field_val in (compiled.imagePrompt, compiled.videoPrompt):
+        for meta_word in CLEAN_ROOM_PROMPT_META_WORDS:
+            assert meta_word not in field_val, f'Meta-word {meta_word!r} leaked into compiled prompt: {field_val}'
+        assert 'L1 项目宪法' not in field_val
+        assert '3s钩子' not in field_val
+
+    _, prev = service.preview_storyboard(pid, sb_dirty, mode='progressive_workflow', locale='zh-CN')
+    rec, _extra = service.place_storyboard(
+        pid, confirmed_version=UUID(prev['version']), mode='progressive_workflow', storyboard=sb_dirty,
+        session=owner_session, locale='zh-CN',
+    )
+    assert rec.status == 'applied'
+    snap = store.snapshot(pid)
+    vis = {it.id for it in snap.canvasItems if it.visible}
+    for sp in snap.generationSpecs:
+        for meta_word in CLEAN_ROOM_PROMPT_META_WORDS:
+            assert meta_word not in sp.prompt, f'Meta-word {meta_word!r} leaked into spec.prompt: {sp.prompt}'
+
+    vis_items = [it for it in snap.canvasItems if it.id in vis]
+    assert not [it for it in vis_items if 'drama-role:shot-image' in it.tags]
+    vid_items = [it for it in vis_items if 'drama-role:shot-video' in it.tags]
+    assert len(vid_items) == 1
+    vid_spec = next(s for s in snap.generationSpecs if s.id == vid_items[0].binding.objectRef.id)
+    assert vid_spec.modelConfigId == UUID(muse_vid['id'])
+    assert vid_spec.parameters.aspectRatio == '9:16'
+    assert vid_spec.parameters.durationSeconds == 8.0
+
+
+def test_packed_clip_diagnostics_anchors_and_persisted_duration_tags(tmp_path):
+    import re
+
+    from opendirector.domain.creation.drama_l1_l5 import (
+        ForeshadowingTag,
+        L3Segment,
+        ShotDialogueSpec,
+        VideoCapabilityProfile,
+        check_shot_pov_angle_consistency,
+        compile_clip_prompts,
+        lint_clean_room_prompt_leaks,
+        plan_capability_clips,
+        reconcile_clip_anchors,
+        run_l5_gate_checklist,
+    )
+
+    store, pid, session = make_project_case(tmp_path)
+    src_doc = import_project_file(
+        store, pid, session, 'multi_arch.md', '## 第一场 议事阁\n沈砚与陆昭隔案对峙。\n'.encode('utf-8'),
+    )
+
+    long_profile = VideoCapabilityProfile(
+        minDurationMs=4000, maxDurationMs=15000, targetPackWindowMs=15000, maxReferenceImages=6,
+        directReferenceVideo=True, aspectRatios=('9:16', '16:9'),
+    )
+    short_profile = VideoCapabilityProfile(
+        minDurationMs=3000, maxDurationMs=5000, targetPackWindowMs=5000, maxReferenceImages=2,
+        directReferenceVideo=False, aspectRatios=('9:16', '16:9'),
+    )
+
+    mystery_sb = one_scene(
+        '残印迷局', '1-1 议事阁', scene_id='1-1',
+        overview='沈砚在议事阁借茶盏试探陆昭，暗格虎符浮出水面。',
+        visualMotifPolarity='冷青石案硬光 → 烛火暖铜高光',
+        style=DramaStyleSpec(aspectRatio='9:16', stylePreset='none', progressivePlacement=True),
+        assets=(
+            make_asset('char_01', 'character', '沈砚', anchor='28岁清瘦文官，乌木发簪', baseOutfit='玄青暗纹直裰'),
+            make_asset('char_02', 'character', '陆昭', anchor='35岁武将，颔下短须', baseOutfit='玄铁护腕绛紫劲装'),
+            make_asset(
+                'scene_01', 'scene', '议事阁', anchor='挑高木构议事阁，青石长案居中',
+                spatialTopology='北侧雕花格门，南侧高窗，长案横置中央',
+            ),
+            make_asset('prop_01', 'prop', '残缺虎符', anchor='青铜错金半枚虎符，断口呈锯齿状', appearingScenes=('1-1',)),
+        ),
+        l3Segments=(
+            L3Segment(
+                id='1-1-seg1', sceneId='1-1', sceneTitle='议事阁', function='铺垫', segmentArchetype='establish',
+                event='沈砚踏入议事阁落座并将虎符压入袖底', emotionCurve='静谧→试探', budgetSec=10,
+            ),
+            L3Segment(
+                id='1-1-seg2', sceneId='1-1', sceneTitle='议事阁', function='反转', segmentArchetype='climax',
+                event='陆昭拍案逼问时沈砚亮出残缺虎符令全场失声', emotionCurve='紧绷→爆发', budgetSec=18,
+            ),
+        ),
+        shots=(
+
+            make_shot(
+                '1-1-01', 3500, '全景议事阁，沈砚与陆昭隔案而立', src_doc.id, 'L1', shotKey='m_sh01',
+                segmentId='1-1-seg1', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+                shotSizeAndAngle='全景·室内平视', cameraMove='固定', cameraMovementKind='static',
+                subjectRefs=(state_ref('@char_01'),), counterpartRefs=('@char_02',),
+                environmentRef=state_ref('@scene_01'),
+                firstFrame='@scene_01内，@char_01立于青石案左，@char_02立于案右。',
+                actionAndLanding='@char_01缓步入席，衣袖轻拂案沿。', overlayText='子时 · 枢密议事阁',
+                tensionIntensity=3, segmentArchetype='establish',
+            ),
+            make_shot(
+                '1-1-02', 3000, '中景沈砚整理袖口时自然掠过虎符一角', src_doc.id, 'L1', shotKey='m_sh02',
+                segmentId='1-1-seg1', characterKeys=('char_01',), sceneKey='scene_01',
+                propKeys=('prop_01',), shotSizeAndAngle='中景·侧面平视', cameraMove='固定',
+                cameraMovementKind='static', subjectRefs=(state_ref('@char_01'),),
+                environmentRef=state_ref('@scene_01'), propStateRefs=(state_ref('@prop_01'),),
+                firstFrame='@char_01的指尖搭在袖口，袖褶间隐约露出一角@prop_01。',
+                actionAndLanding='沈砚，@char_01不动声色拢袖落座，将@prop_01收入袖底。',
+                overlayText='子时 · 枢密议事阁', overlayContinueFromPrev=True,
+                foreshadowingTag=ForeshadowingTag(role='plant', pairId='tiger-tally'),
+                tensionIntensity=4, segmentArchetype='establish',
+            ),
+
+            make_shot(
+                '1-1-03', 4500, '陆昭拍案逼问，沈砚闭口倾听', src_doc.id, 'L2', shotKey='m_sh03',
+                segmentId='1-1-seg2', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+                speakerKey='char_02', dialogue='昨夜北门调兵的凭据，早随大火烧干净了！',
+                shotSizeAndAngle='近景·陆昭肩后微俯', cameraMove='固定', cameraMovementKind='static',
+                subjectRefs=(state_ref('@char_01'),), environmentRef=state_ref('@scene_01'),
+                firstFrame='左前景虚化陆昭肩廓，@char_01端坐案左抬眼平视。',
+                actionAndLanding='听到逼问，@char_01眸光微沉，指节轻叩石案。',
+                dialogueSpec=ShotDialogueSpec(
+                    speakerRef='@char_02', speakerLabel='陆昭', emotionTone='冷厉逼问',
+                    deliveryMode='off_screen', isContinuation=True,
+                    line='陆昭：昨夜北门调兵的凭据，早随大火烧干净了！',
+                ),
+                tensionIntensity=7, segmentArchetype='clash',
+            ),
+            make_shot(
+                '1-1-04', 4500, '大特写残缺虎符拍上青石案', src_doc.id, 'L2', shotKey='m_sh04',
+                segmentId='1-1-seg2', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+                propKeys=('prop_01',), speakerKey='char_01', shotSizeAndAngle='大特写·桌面低机位',
+                cameraMove='从衣袖缓推至虎符锯齿断口', cameraMovementKind='single',
+                subjectRefs=(state_ref('@char_01'),), counterpartRefs=('@char_02',),
+                environmentRef=state_ref('@scene_01'), propStateRefs=(state_ref('@prop_01'),),
+                firstFrame='@char_01手掌按在青石案心，掌下压着@prop_01。',
+                actionAndLanding='@char_01移开五指亮出@prop_01断口，对面@char_02骤然僵住。',
+                speech=ShotDialogueSpec(
+                    speakerRef='@char_01', speakerLabel='沈砚', emotionTone='平静冷冽',
+                    deliveryMode='on_screen', line='陆将军不妨看清这断口。',
+                ),
+                foreshadowingTag=ForeshadowingTag(role='payoff', pairId='tiger-tally'),
+                tensionIntensity=9, segmentArchetype='climax',
+            ),
+            make_shot(
+                '1-1-05', 4000, '近景陆昭瞳孔骤缩', src_doc.id, 'L2', shotKey='m_sh05', segmentId='1-1-seg2',
+                characterKeys=('char_02',), sceneKey='scene_01', shotSizeAndAngle='特写·正面微仰',
+                cameraMove='从护腕上移至陆昭双眼', cameraMovementKind='single',
+                subjectRefs=(state_ref('@char_02'),), environmentRef=state_ref('@scene_01'),
+                firstFrame='烛光映在@char_02紧绷的下颌与瞳孔中。',
+                actionAndLanding='@char_02呼吸一滞，按在刀柄上的拇指停在半寸处。', tensionIntensity=8,
+                segmentArchetype='suspense',
+            ),
+        ),
+    )
+
+    packed_long = plan_capability_clips(
+        mystery_sb, long_profile, available_anchor_keys={'char_01', 'char_02', 'scene_01'},
+    )
+    assert len(packed_long) == 2
+    assert packed_long[0].subShotNumbers == ('1-1-01', '1-1-02')
+    assert packed_long[1].subShotNumbers == ('1-1-03', '1-1-04', '1-1-05')
+
+    assert packed_long[0].durationMs < packed_long[1].durationMs
+
+    assert {'char_01', 'char_02', 'scene_01'} <= set(packed_long[0].attachedReferenceKeys)
+
+    recon_missing = reconcile_clip_anchors(mystery_sb, packed_long)
+    assert recon_missing.ready is False
+    assert {m.assetKey for m in recon_missing.missingAnchors} == {'char_01', 'char_02', 'scene_01'}
+
+    anchor_png = import_project_file(store, pid, session, 'ready_anchor.png', png_bytes('navy'), expected_kind='image')
+    mystery_ready = mystery_sb.model_copy(
+        update={
+            'assets': tuple(
+                a.model_copy(update={'existingAsset': asset_ref(anchor_png)})
+                for a in mystery_sb.assets
+            )
+        }
+    )
+    recon_ok = reconcile_clip_anchors(mystery_ready, packed_long)
+    assert recon_ok.ready is True and recon_ok.missingAnchors == ()
+
+    l5_ok = run_l5_gate_checklist(mystery_ready, locale='zh-CN')
+    assert l5_ok.passed is True
+    assert not [it for it in l5_ok.items if it.code.startswith('l5_')]
+
+    packed_short = plan_capability_clips(
+        mystery_sb, short_profile, available_anchor_keys={'char_01', 'char_02', 'scene_01'},
+    )
+    assert len(packed_short) == 5
+    assert all(not cp.isPackedMultiShot for cp in packed_short)
+    assert all(len(cp.attachedReferenceKeys) <= 2 for cp in packed_short)
+
+    for cp in packed_long:
+        comp = compile_clip_prompts(mystery_sb, cp, locale='zh-CN')
+        assert len(comp.videoPrompt) < 650
+        assert '【场景与落位】' in comp.videoPrompt
+        assert '【镜头序列】' in comp.videoPrompt
+        assert '【声音要求】' in comp.videoPrompt
+        assert '禁 BGM、禁字幕' in comp.videoPrompt
+        assert not re.search(r'@(?:char|scene|prop)_', comp.videoPrompt)
+        assert '沈砚，沈砚' not in comp.videoPrompt
+        assert '陆昭：“陆昭：' not in comp.videoPrompt
+        assert '人物与环境外观锚点' not in comp.videoPrompt
+        assert '禁区：不得出现' not in comp.videoPrompt
+        assert lint_clean_room_prompt_leaks(comp.videoPrompt) == ()
+
+    comp_clip2 = compile_clip_prompts(mystery_sb, packed_long[1], locale='zh-CN')
+    assert '位于画外' in comp_clip2.l2Block
+    assert '画外' in comp_clip2.l4VideoBlock and '闭口倾听反应' not in comp_clip2.l4VideoBlock
+    assert '闭唇' in comp_clip2.l5RulesBlock
+
+    bad_pov_shot = make_shot(
+        '1-1-01', 3000, '特写线索并配文字解说，瑞雅的主观视角仰拍站在台边的瑞雅', src_doc.id, 'L1', shotKey='bad_01',
+        characterKeys=('c1',), sceneKey='s1', shotSizeAndAngle='特写·瑞雅的主观视角仰拍', cameraMove='推拉摇移环绕跟拍',
+        cameraMovementKind='compound', firstFrame='站在台边的瑞雅抬头看向星空。', actionAndLanding='瑞雅架好相机。',
+        foreshadowingTag=ForeshadowingTag(role='plant', pairId='orphan-clue'), overlayText='线索特写提示',
+        tensionIntensity=5,
+    )
+    bad_extra_shots = tuple(
+        make_shot(
+            f'1-1-0{i}', 3000, f'运动镜 {i}', src_doc.id, 'L1', shotKey=f'bad_0{i}', characterKeys=('c1',),
+            sceneKey='s1', shotSizeAndAngle='中景·平视', cameraMove='横移跟拍至门口', cameraMovementKind='single',
+            firstFrame='瑞雅立于门侧。', actionAndLanding='瑞雅转身走向仪器。', tensionIntensity=5,
+        )
+        for i in (2, 3, 4)
+    )
+    bad_sb = one_scene(
+        '审计负例验证', '大厅', scene_id='1-1',
+        overview='验证三轮单焦审捕获违规项。',
+        assets=(
+            make_asset('c1', 'character', '瑞雅', anchor='女主', existingAsset=asset_ref(anchor_png)),
+            make_asset('s1', 'scene', '大厅', anchor='大厅', existingAsset=asset_ref(anchor_png)),
+        ),
+        shots=(bad_pov_shot, *bad_extra_shots),
+    )
+    pov_issues = check_shot_pov_angle_consistency(
+        bad_sb.scenes,
+        {a.key: a for a in bad_sb.assets},
+        locale='zh-CN',
+    )
+    assert len(pov_issues) >= 1 and pov_issues[0].code == 'l4_pov_angle_contradiction'
+    bad_l5 = run_l5_gate_checklist(bad_sb, locale='zh-CN')
+    bad_codes = {it.code for it in bad_l5.items}
+    assert 'l4_foreshadowing_unpaired' in bad_codes
+    assert 'l4_foreshadowing_overexposed_plant' in bad_codes
+    assert 'l4_excessive_camera_motion_ratio' in bad_codes
+    assert 'l4_compound_move_off_peak' in bad_codes
+    assert 'l4_pov_angle_contradiction' in bad_codes
+    assert 'l4_intra_clip_flat_scale' in bad_codes
+    assert {it.auditPass for it in bad_l5.items} >= {'pass1_information', 'pass2_rhythm', 'pass3_immersion'}
+
+    configs, _ = save_mock_configs(store.local.repository)
+    muse_vid = _router_model(configs, 'video', 'meta/muse-video-2', 'sk-or-fixture-redacted')
+    svc = CreationStoryboardService(store, configs=configs)
+    styled_mystery = mystery_ready.model_copy(
+        update={
+            'style': DramaStyleSpec(
+                aspectRatio='9:16', stylePreset='none', progressivePlacement=True,
+                videoModelConfigId=UUID(str(muse_vid['id'])),
+            )
+        }
+    )
+    _, prev_m = svc.preview_storyboard(pid, styled_mystery, mode='progressive_workflow', locale='zh-CN')
+    assert len(prev_m['clipPlans']) == 2
+    assert prev_m['anchorReconciliation']['ready'] is True
+    rec_m, extra_m = svc.place_storyboard(
+        pid,
+        confirmed_version=UUID(prev_m['version']),
+        mode='progressive_workflow',
+        storyboard=styled_mystery,
+        session=session,
+        locale='zh-CN',
+    )
+    assert rec_m.status == 'applied'
+    wf_m = extra_m['workflowId']
+
+    snap_m = store.snapshot(pid)
+    clip_nodes_m = sorted(
+        [it for it in snap_m.canvasItems if it.visible and f'drama:{wf_m}' in it.tags and 'drama-role:shot-video' in it.tags],
+        key=lambda x: x.position.x,
+    )
+    assert len(clip_nodes_m) == 2
+    assert not snap_m.jobs
+    for node, clip in zip(clip_nodes_m, prev_m['clipPlans'], strict=True):
+        assert f"drama-duration-ms:{clip['durationMs']}" in node.tags
+        if len(clip['subShotNumbers']) > 1:
+            durations = next(t.split(':', 1)[1] for t in node.tags if t.startswith('drama-subshot-durs:'))
+            assert sum(map(int, durations.split(','))) == clip['durationMs']
+
+
+def test_animation_placement_keeps_motion_out_of_the_first_frame(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    draft = service.draft_from_script(
+        pid, text='场 1-1 轨道舱\n△ 舱门紧闭，随后滑开。',
+        style=DramaStyleSpec(stylePreset='animation', minClipDurationMs=3000, maxClipDurationMs=5000),
+        parse_mode='rule', session=session,
+    )
+    plan = Storyboard.model_validate(draft['storyboard'])
+    scene = plan.scenes[0]
+    shot = scene.shots[0].model_copy(update={
+        'firstFrame': '舱门紧闭', 'visualPrompt': '舱门紧闭', 'actionAndLanding': '舱门滑开',
+        'shotProse': '舱门随后滑开，光束横穿。', 'clipSceneBlocking': '舱门紧闭，随后滑开。',
+        'beatGroupId': 'clip-1', 'clipAudioDirection': '锁扣声',
+    })
+    plan = plan.model_copy(update={'scenes': (scene.model_copy(update={'shots': (shot,)}),)})
+    _, preview = service.preview_storyboard(pid, plan, mode='workbench_workflow')
+    receipt, _ = service.place_storyboard(
+        pid, confirmed_version=UUID(preview['version']), mode='workbench_workflow',
+        storyboard=plan, session=session,
+    )
+    snapshot = store.snapshot(pid)
+    assert receipt.status == 'applied' and not snapshot.jobs
+    image = next(s.prompt for s in snapshot.generationSpecs if s.kind == 'image' and '舱门紧闭' in s.prompt)
+    assert '动画' in image and all(word not in image for word in ('滑开', '光束', '锁扣声', '实拍'))
+    video = next(s for s in snapshot.generationSpecs if s.kind == 'video')
+    assert video.parameters.videoMode == 'first_frame'
+    assert all(word in video.prompt for word in ('滑开', '光束', '锁扣声'))
+
+
+@pytest.mark.parametrize('mode', ['workbench_workflow', 'progressive_workflow'])
+def test_character_anchor_generation_keeps_the_ensemble_uniform(tmp_path, mode):
+    store, pid, session = make_project_case(tmp_path)
+    asset = import_project_file(store, pid, session, 'scene.txt', b'The crew crosses the deck.')
+    uniform = 'Ordinary unarmed deck uniforms, canvas shoes.'
+    board = Storyboard(
+        title='Arrival', overview='A quiet morning',
+        assets=(make_asset('crew', 'character', 'Crew', description='Three dock workers.', isEnsemble=True, baseOutfit=uniform),),
+        scenes=(Scene(title='Pier', shots=(make_shot('1-1-01', 4000, 'The crew crosses the deck.', asset.id, 'L1', characterKeys=('crew',)),)),),
+    )
+    batch, _ = prepare_storyboard(store.snapshot(pid), board, mode=mode)
+    images = [op.payload.spec.prompt for op in batch.payload.operations
+              if op.type == 'canvas.createGeneration' and 'drama-role:character-anchor' in op.payload.item.tags]
+    assert len(images) == 1 and images[0].count(uniform) == 1
+    assert 'Three dock workers. Ordinary unarmed' in images[0] and '；' not in images[0]
+
+
+def test_progressive_video_materializes_only_the_clip_reference_budget_and_persists_edges(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    script = import_project_file(store, pid, session, 'flight.txt', b'A kite and a compass.')
+    configs, _ = save_mock_configs(store.local.repository)
+    video = configs.save(
+        'video', 'https://ws-fixture.cn-beijing.maas.aliyuncs.com/api/v1', 'happywan', 'disabled',
+        protocol='happywan_video', connection_type='api', capability_auto_check=False,
+    )
+    common = dict(sources=(Citation(assetId=script.id, locator='L1'),), characterKeys=('crew',), sceneKey='pier')
+    plan = one_scene(
+        '风起', '码头', scene_id='1-1',
+        overview='海边，船员们等待风向改变。',
+        style=DramaStyleSpec(videoModelConfigId=UUID(video['id']), maxReferenceImages=3),
+        assets=(
+            make_asset('crew', 'character', '船员们', isEnsemble=True, description='三名年轻水手。', baseOutfit='蓝色棉布衫。'),
+            make_asset('pier', 'scene', '码头', anchor='青石堤岸。'),
+            make_asset('prop_1', 'prop', '风筝', isPlotCritical=True, anchor='红色菱形。'),
+            make_asset('prop_10', 'prop', '罗盘', isPlotCritical=True, anchor='黄铜外壳。'),
+            make_asset('bell', 'prop', '铜铃', isPlotCritical=True),
+            make_asset('bag', 'prop', '布袋'),
+        ),
+        shots=(
+            Shot(number='1-1-01', text='迎风', durationMs=3000, beatGroupId='a',
+                 clipAudioDirection='远处传来@bell的响声。', **common),
+            Shot(number='1-1-02', text='举起', durationMs=3000, beatGroupId='a',
+                 propTransitions=({'assetKey': '@prop_1', 'location': 'held', 'holderRef': '@crew'},), **common),
+            Shot(number='1-1-03', text='指向', durationMs=5000, beatGroupId='b',
+                 propKeys=('bag',), shotProse='@prop_10的指针慢慢转动。', **common),
+        ),
+    )
+    svc = CreationStoryboardService(store, configs=configs)
+    mode = 'progressive_workflow'
+    restricted = plan.model_copy(update={'style': plan.style.model_copy(update={'maxReferenceImages': 1})})
+    _, one = svc.preview_storyboard(pid, restricted, mode=mode)
+    assert all(c['attachedReferenceKeys'] == ['crew'] for c in one['clipPlans'])
+    assert [a['key'] for a in one['assets']] == ['crew']
+    assert [a['assetKey'] for a in one['anchorReconciliation']['missingAnchors']] == ['crew']
+    _, preview = svc.preview_storyboard(pid, plan, mode=mode)
+    assert [c['attachedReferenceKeys'] for c in preview['clipPlans']] == [
+        ['crew', 'pier', 'prop_1'], ['crew', 'pier', 'prop_10'],
+    ]
+    assert preview['clipPlans'][1]['droppedReferenceKeys'] == ['bag']
+    expected = {'crew', 'pier', 'prop_1', 'prop_10'}
+    assert {a['key'] for a in preview['assets']} == expected
+    assert {a['assetKey'] for a in preview['anchorReconciliation']['missingAnchors']} == expected
+    receipt, result = svc.place_storyboard(
+        pid, confirmed_version=UUID(preview['version']), mode=mode, storyboard=plan, session=session,
+    )
+    assert receipt.status == 'applied'
+    snapshot = store.snapshot(pid)
+    assert not snapshot.jobs
+    items = {item.id: item for item in snapshot.canvasItems}
+    specs = {spec.id: spec for spec in snapshot.generationSpecs}
+    refs = {UUID(a['referenceItemId']): a['key'] for a in result['assetPlacements']}
+    for item_id in refs:
+        prompt = specs[items[item_id].binding.objectRef.id].prompt
+        assert '。；' not in prompt
+    for shot, clip in zip(result['shotPlacements'], preview['clipPlans'], strict=True):
+        spec = specs[items[UUID(shot['videoItemId'])].binding.objectRef.id]
+        attached = sorted((r for r in snapshot.references if r.active and r.targetSpecId == spec.id),
+                          key=lambda r: r.order)
+        assert [refs[r.source.id] for r in attached] == clip['attachedReferenceKeys']
+        assert all(r.role == 'reference' for r in attached)
+        assert spec.parameters.videoMode == 'reference' and spec.parameters.generateAudio
+        blocking = spec.prompt.split('【镜头序列】', 1)[0]
+        for prop, name in (('prop_1', '风筝'), ('prop_10', '罗盘')):
+            assert (f'@{name}' in blocking) == (prop in clip['attachedReferenceKeys'])
+
+
+def test_progressive_first_frame_shows_the_packed_clip_duration_and_shot_range(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    draft = service.draft_from_script(
+        pid, text='## Scene 1 Shore\nJo: Look!\nSam: A kite!\n',
+        style=DramaStyleSpec(minClipDurationMs=4000, maxClipDurationMs=15000),
+        parse_mode='rule', session=session, locale='en-US',
+    )
+    plan = Storyboard.model_validate(draft['storyboard'])
+    _, preview = service.preview_storyboard(pid, plan, mode='progressive_workflow', locale='en-US')
+    clip, = preview['clipPlans']
+    assert len(clip['subShotNumbers']) == 2
+    _, detail = service.preview_storyboard(pid, plan, mode='progressive_workflow', shot=2, locale='zh-Hans')
+    assert detail['version'] == preview['version'] and detail['placement'] == preview['shots'][0]
+    assert detail['shot']['number'] == clip['subShotNumbers'][1]
+    receipt, extra = service.place_storyboard(
+        pid, confirmed_version=UUID(preview['version']), mode='progressive_workflow',
+        storyboard=plan, session=session, locale='zh-Hans',
+    )
+    assert receipt.status == 'applied'
+    assert extra['readbackVerification']['passed']
+    assert '画布回读' in extra['readbackVerification']['summary']
+    snapshot = store.snapshot(pid)
+    image, = (item for item in snapshot.canvasItems if 'drama-role:shot-image' in item.tags)
+    assert detail['id'] == str(image.id)
+    assert clip['clipLabel'] in image.title
+    assert image.title.endswith(f"{clip['durationMs'] / 1000:g} s")
+    assert not snapshot.jobs
+
 
 def test_packed_shot_ids_are_preserved_when_too_long_for_canvas_tags(tmp_path):
     store, pid, session = make_project_case(tmp_path)
@@ -73,9 +1629,47 @@ def test_packed_shot_ids_are_preserved_when_too_long_for_canvas_tags(tmp_path):
     keys = [str(uuid4()) for _ in range(3)]
     shots = tuple(make_shot(k, 2500, 'The tide rises.', src.id, 'L1', shotKey=k, beatGroupId='a') for k in keys)
     plan = one_scene('Tide', 'Beach', shots=shots, overview='On the shore.')
-    batch, preview = prepare_storyboard(store.snapshot(pid), plan, mode='progressive_workflow')
+    batch, preview = CreationStoryboardService(store).preview_storyboard(pid, plan, mode='progressive_workflow')
     clip, = preview['clipPlans']
     assert clip['subShotKeys'] == clip['subShotNumbers'] == keys
     image, = (op.payload.item for op in batch.payload.operations if op.type == 'canvas.createGeneration')
     assert 'drama-packed:1' in image.tags
     assert not any(tag.startswith(('drama-subshots:', 'drama-subshot-nums:')) for tag in image.tags)
+
+
+def _static_shot_plan(source_id, ids, *, blocker):
+    shot = make_shot(
+        '01', 4000, 'Day breaks.', source_id, 'L1', firstFrame='Day breaks.', actionAndLanding='Day breaks.',
+        shotProse='Day breaks.' if blocker else None,
+    )
+    style = DramaStyleSpec(imageModelConfigId=ids['image'], videoModelConfigId=ids['video'])
+    return one_scene('Dawn', 'A', overview='Dawn', shots=(shot,), style=style)
+
+
+@pytest.mark.parametrize('mode', ['progressive_workflow', 'workbench_workflow', 'text_only'])
+def test_placement_rechecks_all_l5_blockers_and_accepts_warnings(tmp_path, mode):
+    store, pid, session = make_project_case(tmp_path)
+    _, ids = save_mock_configs(store.local.repository)
+    service = CreationStoryboardService(store)
+    src = import_project_file(store, pid, session, 'source.md', b'Day breaks.')
+    for blocker in (True, False):
+        plan = _static_shot_plan(src.id, ids, blocker=blocker)
+        service._save_draft_plan(pid, [src.id], plan)
+        assert service._load_draft_plan(pid) == plan
+        batch, preview = service.preview_storyboard(pid, plan, mode=mode, locale='zh-CN,zh;q=0.9')
+        _, english = service.preview_storyboard(pid, plan, mode=mode, locale='en-GB')
+        assert preview['version'] == english['version']
+        for result, prefix in ((preview, '镜头'), (english, 'Shot')):
+            issue = next(i for i in result['l5Checklist']['items'] if i['code'] == 'l4_no_causal_progression')
+            assert issue['message'].startswith(prefix)
+        for kwargs in ({}, {'draft': batch}, {'draft': batch, 'storyboard': plan}):
+            def prepare():
+                return service.build_place_command(pid, mode=mode, confirmed_version=UUID(preview['version']), **kwargs)
+
+            if blocker:
+                with pytest.raises(ProjectError) as exc:
+                    prepare()
+                assert exc.value.code == 'storyboard_l5_blocked'
+            else:
+                assert prepare()[0].type == 'creation.batch'
+    assert not store.snapshot(pid).jobs

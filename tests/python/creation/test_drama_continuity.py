@@ -122,6 +122,19 @@ def test_suspended_subject_does_not_imply_an_installed_fixture():
     assert prop_continuity(plan) == ({}, [])
 
 
+def test_directing_fields_use_the_same_registry_as_actor_and_prop_refs():
+    from opendirector.application.creation.drama_llm_harness import _direct_shot_fields
+
+    fields = _direct_shot_fields({
+        'beatKind': 'action', 'dominantSubjectKey': 'Kay',
+        'propTransitions': [{'assetKey': 'Compass', 'holderRef': 'Kay', 'location': 'held'}],
+    }, {'Kay': 'character_2', 'Compass': 'prop_1'}.get)
+    board = _board(_shot(1, **fields), _shot(2))
+    saved = Storyboard.model_validate_json(board.model_dump_json())
+    assert saved.scenes[0].shots[0].dominantSubjectKey == '@character_2'
+    assert prop_continuity(saved)[0]['2-3-02']['prop_1'].holderRef == 'character_2'
+
+
 def test_known_position_does_not_introduce_offscreen_objects_into_an_unrelated_closeup():
     plan = _board(
         _shot(1, propTransitions=(

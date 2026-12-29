@@ -1,6 +1,346 @@
+import asyncio
+import json
+from uuid import UUID, uuid4
+
+import httpx
 import pytest
+from drama_fixtures import (
+    import_project_file,
+    llm_asset,
+    make_asset,
+    make_shot,
+    png_bytes,
+    sheet_bytes,
+)
+from opendirector.application.creation.creation_canvas import asset_ref
+from opendirector.application.creation.creation_storyboard import CreationStoryboardService
+from opendirector.domain.creation.drama_script import Storyboard
+from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.model_configs import ModelConfigs
+from test_creation_canvas_service import make_project_case
 
 pytestmark = pytest.mark.cpu
+
+
+def _agent_model(configs, model, token, url='http://127.0.0.1:19999/v1'):
+    return configs.save('agent', url, model, token, connection_type='api', protocol='openai',
+                        capability_auto_check=False)
+
+
+@pytest.fixture
+def station_script(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    narrative_script = (
+        '# 第1集 末班车对峙\n'
+        '人物：\n'
+        '林夏：25岁，穿深灰风衣，短发微湿。\n'
+        '陈舟：27岁，穿黑色夹克，神情克制。\n\n'
+        '## 第1场 夜 内 旧车站候车厅\n'
+        '出场：林夏、陈舟\n'
+        '道具：旧纸质车票\n'
+        '【暴雨敲打高窗与广播检票提示音】\n'
+        '△ 林夏把最后一张旧纸质车票推过木桌。\n'
+        '陈舟（怔住）：你找了我整整三年，就是为了把这张票塞给我？\n'
+        '林夏（低头）：三年前那趟车我没能上车，今晚你不能再错过了。\n'
+    )
+    script_asset = import_project_file(store, pid, session, 'ep01_train.md', narrative_script.encode('utf-8'))
+    return store, pid, session, ModelConfigs(store.local.repository), script_asset
+
+
+def _station_reply(request, *, broken):
+    segments = json.loads(request.messages[1]['content'].split(':\n', 1)[1])['segments']
+    action = [s['id'] for s in segments if s['kind'] != 'dialogue']
+    question, reply = [s['id'] for s in segments if s['kind'] == 'dialogue']
+    shots = [
+        dict(
+            number='01', durationMs=3000, sceneKey='scene_hall', segmentIds=action,
+            characterKeys=['char_linxia', 'char_chenzhou'], propKeys=['prop_ticket'],
+            visualPrompt='旧车站候车厅，林夏的指尖抵住木桌上的旧纸质车票。',
+            motionPrompt='镜头缓推，林夏把旧纸质车票顺着木桌推到陈舟面前后收回手。',
+            soundCue='暴雨敲打高窗与广播检票提示音',
+        ),
+        dict(
+            number='02', durationMs=5500, sceneKey='scene_hall', segmentIds=[question],
+            characterKeys=['char_chenzhou', 'char_linxia'], propKeys=['prop_ticket'],
+            visualPrompt='过肩近景，陈舟垂眼盯着桌上的旧纸质车票。',
+            motionPrompt='镜头缓慢推近，陈舟猛然抬眼直视林夏并开口质问。',
+            speakerKey='char_chenzhou', dialogue='你找了我整整三年，就是为了把这张票塞给我？',
+        ),
+        dict(
+            number='03', durationMs=5500, sceneKey='scene_hall', segmentIds=[reply],
+            characterKeys=['char_linxia'], propKeys=[], visualPrompt='特写，林夏微垂眼帘，眼眶泛红。',
+            motionPrompt='林夏低头轻声说完台词后抿紧嘴唇，抬眼凝视。',
+            speakerKey='char_linxia', dialogue='三年前那趟车我没能上车，今晚你不能再错过了。',
+        ),
+    ]
+    if broken:
+        shots[0]['segmentIds'] = ['seg_999']
+        shots.pop()
+    return json.dumps({
+        'title': '第1集 末班车对峙', 'overview': '暴雨夜，林夏把旧纸质车票推给陈舟。',
+        'assets': [
+            llm_asset('char_linxia', 'character', '林夏', description='深灰风衣，短发微湿。',
+                      voicePrompt='25岁清冷克制女声，语速偏缓，尾音微颤'),
+            llm_asset('char_chenzhou', 'character', '陈舟', description='黑色夹克，轮廓分明。', voicePrompt='低沉男声'),
+            llm_asset('scene_hall', 'scene', '旧车站候车厅', description='高窗雨影与冷白顶灯'),
+            llm_asset('prop_ticket', 'prop', '旧纸质车票', description='印有“南城 {末班}”字样的泛黄硬纸车票'),
+        ],
+        'scenes': [{'title': '第1场 夜 内 旧车站候车厅', 'shots': shots}],
+    }, ensure_ascii=False)
+
+
+def test_repair_resolves_missing_dialogue_and_invalid_citations(station_script):
+    store, pid, _, configs, script_asset = station_script
+    _agent_model(configs, 'deepseek-v4-pro', 'sk-test-pro')
+    flash_cfg = _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+    llm_calls: list[tuple[str, list[dict]]] = []
+
+    def repair_mock_completer(cfg: dict, req) -> str:
+        messages = list(req.messages)
+        llm_calls.append((cfg['modelId'], messages))
+        initial = len(llm_calls) == 1
+        payload = _station_reply(req, broken=initial)
+        if initial:
+            return '<think>initial draft with errors</think>\n```json\n' + payload + '\n```'
+        return payload
+
+    svc_repair = CreationStoryboardService(store, configs, llm_complete=repair_mock_completer)
+    draft_repaired = svc_repair.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', locale='zh-CN')
+
+    assert len(llm_calls) == 2
+    assert llm_calls[0][0] == 'deepseek-flash'
+    first_anchored = json.loads(llm_calls[0][1][1]['content'].split(':\n', 1)[1])
+    assert all('25岁，穿深灰风衣' not in s['text'] for s in first_anchored['segments'] if s['kind'] == 'dialogue')
+    repair_feedback_msg = llm_calls[1][1][-1]['content']
+    assert 'seg_999' in repair_feedback_msg
+    assert '三年前那趟车我没能上车' in repair_feedback_msg
+    meta = draft_repaired['breakdownMeta']
+    assert meta['engine'] == 'llm'
+    assert meta['modelName'] == 'deepseek-flash'
+    assert meta['modelConfigId'] == flash_cfg['id']
+    assert meta['harnessValidated'] is True
+    assert meta['repairAttempts'] == 1
+
+    sb = Storyboard.model_validate(draft_repaired['storyboard'])
+    assert len(sb.scenes) == 1 and len(sb.scenes[0].shots) == 3
+    chars_by_key = {a.key: a for a in sb.assets if a.kind == 'character'}
+    assert chars_by_key['char_linxia'].voicePrompt == '25岁清冷克制女声，语速偏缓，尾音微颤'
+    assert chars_by_key['char_linxia'].defaultVoiceName is None
+
+    for sh in sb.scenes[0].shots:
+        assert len(sh.sources) >= 1
+        for src in sh.sources:
+            assert src.assetId == script_asset.id
+            assert src.locator and src.locator.startswith('L')
+
+    _, wb_preview = svc_repair.preview_storyboard(pid, sb, mode='workbench_workflow', locale='zh-CN')
+    assert wb_preview['shotCount'] == 3
+    assert wb_preview['plannedNodes']['mediaJobsSubmitted'] == 0
+
+
+def test_explicit_model_preserves_spreadsheet_rows_and_duration_warnings(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+    pro_cfg = _agent_model(configs, 'deepseek-v4-pro', 'sk-test-pro')
+    shot_xlsx_bytes = sheet_bytes(
+        ('场次', '镜号', '时长(秒)', '画面描述', '说话人', '台词'),
+        (
+            '第一场 候车厅', 'S1-A', '2s', '特写旧车票推过桌面', '林夏',
+            '这张末班车票我替你留了整整三年，今天无论如何你都必须带着它离开这座城市！',
+        ),
+        ('第一场 候车厅', 'S1-B', '3.5s', '陈舟猛然抬头', '陈舟', '我不走。'),
+    )
+    table_asset = import_project_file(store, pid, session, 'shots.xlsx', shot_xlsx_bytes)
+
+    def table_mock_completer(cfg: dict, req) -> str:
+        return json.dumps(
+            {
+                'title': '候车厅分镜表',
+                'overview': '双镜紧凑对峙。',
+                'assets': [
+                    llm_asset(
+                        'char_linxia', 'character', '林夏', description='深灰风衣短发女青年', voicePrompt='坚定女声',
+                    ),
+                    llm_asset('char_chenzhou', 'character', '陈舟', description='黑夹克男青年', voicePrompt='低沉男声'),
+                    llm_asset('scene_1', 'scene', '候车厅', description='旧车站候车厅木桌'),
+                ],
+                'scenes': [
+                    {
+                        'title': '第一场 候车厅',
+                        'shots': [
+                            dict(
+                                number='S1-A', durationMs=9000, sceneKey='scene_1',
+                                characterKeys=['char_linxia'], propKeys=[],
+                                visualPrompt='竖屏9:16桌面特写，林夏手指按住旧车票边缘定格',
+                                motionPrompt='固定特写镜头，林夏将车票推过木桌落定', speakerKey='char_linxia',
+                                dialogue='这张末班车票我替你留了整整三年，今天无论如何你都必须带着它离开这座城市！',
+                                segmentIds=['seg_001'],
+                            ),
+                            dict(
+                                number='S1-B', durationMs=3500, sceneKey='scene_1',
+                                characterKeys=['char_chenzhou'], propKeys=[],
+                                visualPrompt='竖屏9:16近景，陈舟低头凝视桌面车票',
+                                motionPrompt='快速缓推，陈舟猛然抬头直视前方开口落定', speakerKey='char_chenzhou',
+                                dialogue='我不走。', segmentIds=['seg_002'],
+                            ),
+                        ],
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+    svc_table = CreationStoryboardService(store, configs, llm_complete=table_mock_completer)
+    table_draft = svc_table.draft_from_script(
+        pid,
+        asset_id=table_asset.id,
+        parse_mode='llm',
+        llm_model_config_id=UUID(pro_cfg['id']),
+        locale='zh-CN',
+    )
+    assert table_draft['breakdownMeta']['modelName'] == 'deepseek-v4-pro'
+    table_sb = Storyboard.model_validate(table_draft['storyboard'])
+    assert [sh.number for sh in table_sb.scenes[0].shots] == ['S1-A', 'S1-B']
+    assert table_sb.scenes[0].shots[0].durationMs == 2000
+    assert table_sb.scenes[0].shots[0].sources[0].locator == '分镜!R2'
+    assert len(table_draft['timingWarnings']) == 1
+    assert table_draft['timingWarnings'][0]['shotNumber'] == 'S1-A'
+
+
+def test_provider_failure_falls_back_only_in_auto_mode(station_script):
+    store, pid, _, configs, script_asset = station_script
+    _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+
+    def failing_completer(cfg: dict, req) -> str:
+        raise RuntimeError('upstream timeout')
+
+    svc_fail = CreationStoryboardService(store, configs, llm_complete=failing_completer)
+    fallback_res = svc_fail.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', locale='zh-CN')
+    assert fallback_res['breakdownMeta']['engine'] == 'rule_fallback'
+    assert fallback_res['breakdownMeta']['modelName'] == 'deepseek-flash'
+    assert len(fallback_res['breakdownMeta']['notes']) >= 1
+
+    with pytest.raises(ProjectError) as strict_fail_exc:
+        svc_fail.draft_from_script(pid, asset_id=script_asset.id, parse_mode='llm', locale='en-US')
+    assert strict_fail_exc.value.code == 'storyboard_llm_failed'
+    assert 'deepseek-flash' in str(strict_fail_exc.value)
+
+
+@pytest.mark.parametrize('bound', [True, False])
+def test_rebreak_targets_only_the_requested_segment_with_repeated_shot_numbers(bound):
+    from opendirector.application.creation.drama_llm_harness import rebreak_l3_segment
+    from opendirector.domain.creation.drama_script import L3Segment, Scene
+
+    def shot(key):
+        return make_shot('01', 4000, key, uuid4(), key, shotKey=key, firstFrame=key,
+                         actionAndLanding=key, segmentId=key if bound or key != 'B' else None)
+
+    plan = Storyboard(
+        title='Journey', overview='Journey', assets=(make_asset('char_01', 'character', 'Lin'),),
+        scenes=(Scene(sceneId='1-1', title='East', shots=(shot('A'),)),
+                Scene(sceneId='1-2', title='West', shots=(shot('B'), shot('C')))),
+        l3Segments=tuple(L3Segment(id=k, sceneId=sc, sceneTitle=sc, event=k, shotIds=('01',))
+                         for k, sc in [('A', '1-1'), ('B', '1-2'), ('C', '1-2')]),
+    )
+    line = 'We followed the river past the bridge and crossed the mountains. ' * 4
+
+    def complete(_, request):
+        payload = json.loads(request.messages[1]['content'])
+        assert [row['firstFrame'] for row in payload['previousShotsInThisSegment']] == ['B']
+        assert payload['precedingBoundaryShot']['actionAndLanding'] == 'A'
+        assert payload['followingBoundaryShot']['firstFrame'] == 'C'
+        return json.dumps({'shots': [{'number': '01', 'firstFrame': 'West bank', 'actionAndLanding': 'Lin speaks.',
+                                      'dialogueSpec': {'speakerRef': '@char_01', 'line': line}}]})
+
+    config = {'modelId': 'test', 'url': 'https://mock.invalid'}
+    result, _ = rebreak_l3_segment(plan, 'B', config=config, parse_mode='llm', llm_complete=complete)
+    rebuilt = result.scenes[1].shots[:-1]
+    assert len(rebuilt) > 1 and all(sh.sources == plan.scenes[1].shots[0].sources for sh in rebuilt)
+    assert [sh.shotKey for sc in result.scenes for sh in sc.shots if sh.segmentId != 'B'] == ['A', 'C']
+    assert [seg.shotIds for seg in result.l3Segments] == [('01',), tuple(sh.number for sh in rebuilt), ('01',)]
+
+
+def test_reused_scene_key_does_not_inherit_ready_media_from_another_placement(tmp_path):
+    from drama_fixtures import one_scene
+    from opendirector.domain.creation.drama_clip_planner import VideoCapabilityProfile, plan_capability_clips
+    from opendirector.domain.creation.drama_registry import reconcile_clip_anchors
+
+    store, pid, session = make_project_case(tmp_path)
+    svc = CreationStoryboardService(store, ModelConfigs(store.local.repository))
+    source = import_project_file(store, pid, session, 'scene.txt', b'Morning')
+    image = import_project_file(store, pid, session, 'room.png', png_bytes(), expected_kind='image')
+    scene = make_asset('scene_01', 'scene', 'Room')
+    plan = one_scene('Day', 'Room', overview='Morning', assets=(scene,),
+                     shots=(make_shot('01', 4000, 'Morning', source.id, '1', sceneKey=scene.key),))
+    ready = plan.model_copy(update={'assets': (scene.model_copy(update={'existingAsset': asset_ref(image)}),)})
+    _, preview = svc.preview_storyboard(pid, ready, mode='workbench_workflow')
+    svc.place_storyboard(pid, confirmed_version=UUID(preview['version']), mode='workbench_workflow',
+                         storyboard=ready, session=session)
+    snap = store.snapshot(pid)
+    clips = plan_capability_clips(plan, VideoCapabilityProfile())
+    assert reconcile_clip_anchors(ready, clips, snapshot=snap).readyAnchorKeys == (scene.key,)
+    assert not reconcile_clip_anchors(plan, clips, snapshot=snap).ready
+    assert not reconcile_clip_anchors(ready, clips, snapshot=snap.model_copy(update={'assets': (source,)})).ready
+    _, other = svc.preview_storyboard(pid, plan, mode='workbench_workflow')
+    assert not other['anchorReconciliation']['readyAnchorKeys']
+
+
+def test_streaming_clamps_and_retries_excessive_output_tokens():
+    from opendirector.application.creation.drama_llm_harness import (
+        _resolve_drama_output_max_tokens,
+        _stream_provider_sse_with_auto_clamp,
+    )
+
+    flash_raw_cfg = {
+        'id': str(uuid4()),
+        'kind': 'agent',
+        'url': 'https://api.deepseek.com/v1',
+        'modelId': 'deepseek-flash',
+        'apiKey': 'sk-test-clamp',
+        'connectionType': 'api',
+        'protocol': 'openai',
+        'maxTokens': 2048,
+    }
+    assert _resolve_drama_output_max_tokens(flash_raw_cfg) == 32768
+
+    seen_budgets: list[int] = []
+
+    async def clamp_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode('utf-8'))
+        req_max = int(body['max_tokens'])
+        seen_budgets.append(req_max)
+        if req_max > 8192:
+            return httpx.Response(
+                400,
+                json={
+                    'error': {
+                        'message': 'Invalid max_tokens value, the valid range of max_tokens is [1, 8192]',
+                        'type': 'invalid_request_error',
+                    }
+                },
+            )
+        sse_lines = (
+            'data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"},"finish_reason":null}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+            'data: [DONE]\n\n'
+        )
+        return httpx.Response(200, text=sse_lines, headers={'Content-Type': 'text/event-stream'})
+
+    async def run_clamp_probe():
+        evs = []
+        async for ev in _stream_provider_sse_with_auto_clamp(
+            flash_raw_cfg,
+            ({'role': 'user', 'content': 'ping'},),
+            transport=httpx.MockTransport(clamp_handler),
+        ):
+            evs.append(ev)
+        return evs
+
+    clamp_events = asyncio.run(run_clamp_probe())
+    assert seen_budgets == [32768, 8192]
+    assert any(ev.get('type') == 'delta' and ev.get('text') == '{"ok":true}' for ev in clamp_events)
+    assert any(ev.get('type') == 'truncated' and ev.get('finishReason') == 'length' for ev in clamp_events)
 
 
 def test_stream_scanner_separates_partial_shots_from_completed_timing():
