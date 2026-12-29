@@ -11,6 +11,7 @@ Browser-only checks are described in `docs/architecture/unified-project.md`.
 import json
 from urllib.parse import urlsplit
 
+GENERATION_IMPACT_EVIDENCE_LIMIT = 20000
 SEED_AUDIO_MODEL_PREFIX = 'doubao-seed-audio-1-5'
 SEED_AUDIO_REFERENCE_BYTES = 15 * 1024 * 1024
 SEED_AUDIO_REFERENCE_MS = (2000, 30000)

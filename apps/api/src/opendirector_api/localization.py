@@ -14,6 +14,7 @@ from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
+from opendirector.domain.creation.impact_messages import IMPACT_ERROR_EN, IMPACT_ERROR_ZH
 from opendirector.domain.creation.replacement_prompts import PICTURE_MISMATCH
 from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.providers.capabilities import Capability
@@ -25,6 +26,7 @@ from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    'impact_scope_exceeded': IMPACT_ERROR_EN['impact_scope_exceeded'],
     'folder_changed': 'Folder selection changed. Restart and try again.',
     'folder_switching': 'The folder changed or is switching. Refresh the page and try again.',
     'folder_busy': 'Finish active tasks, stop local models and close other editing windows before switching folders.',
@@ -649,6 +651,8 @@ def localized_error_for_language(
         return specific
     if not wants_english_language(language):
         return chinese
+    if chinese == IMPACT_ERROR_ZH.get(code):
+        return IMPACT_ERROR_EN[code]
     if code == 'tool_model_missing':
         return missing_tool_model_message(required_capability, english=True)
     if code == 'model_list_http_error':

@@ -15,7 +15,7 @@ from PIL import Image
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import asset_ref, resolved_inputs
 from opendirector.application.creation.creation_generation import CreationGeneration
-from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.commands import GenerationImpactQuery, parse_command
 from opendirector.domain.creation.generation import PromptText
 from opendirector.domain.media.image_presets import FOUR_VIEW_FACE_EMPHASIS, FOUR_VIEW_FACE_TEXT, FOUR_VIEW_TEXT, PRESETS
 from opendirector.domain.projects import ProjectError
@@ -694,6 +694,20 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         with stream:
             assert stream.read() == expected.data
         assert asset.kind == kind and asset.provenance.jobId == job.id
+
+        async def unexpected_probe(*args, **kwargs):
+            pytest.fail('A read-only impact query must not launch the Harness CLI')
+
+        monkeypatch.setattr(harness_generation, 'generation_environment', unexpected_probe)
+        query = GenerationImpactQuery(type='generation.impact', queryId=uuid4(), projectId=pid, rootSpecIds=(spec.id,))
+        impact = await CreationCanvas(store).query(query, generation=runner, active_harness='codex')
+        item, = impact['items']
+        assert (item['inputState'], item['reuseState']) == ('unresolved', 'unknown')
+        assert 'model_unresolved' in {reason['code'] for reason in item['reasons']}
+        if via_assistant:
+            assert await assistant.execute(pid, turn, session, 'impact', 'query',
+                dict(type=query.type, rootSpecIds=[str(spec.id)]), [], None, 'codex') == impact
+        assert store.snapshot(pid) == snapshot
         configs.save_harness_capabilities('codex', [])
         assert configs.harness_sources() == []
         assert store.snapshot(pid).jobs[0].asset == job.asset
@@ -2619,6 +2633,12 @@ async def check_image_preset_freezes_the_instructions_for_the_available_inputs(
             assert job.inputSnapshot.presetPrompt == expected
             assert after.generationSpecs[0].prompt == user_prompt
             assert after.generationSpecs[0].promptContent == content
+            from opendirector.application.creation.creation_impact import CreationImpact
+            from opendirector.domain.creation.commands import GenerationImpactQuery
+            impact = CreationImpact(store, availability=runner.availability, assets=runner.assets).query(
+                GenerationImpactQuery(type='generation.impact', queryId=uuid4(), projectId=pid, rootSpecIds=(spec.id,)))
+            item = next(item for item in impact.items if item.specId == spec.id)
+            assert (item.inputState, item.reuseState) == ('equal', 'reusable')
         assert len(provider.calls) == 2
         for call in provider.calls:
             assert len(call['referenceIds']) == int(bool(with_reference))

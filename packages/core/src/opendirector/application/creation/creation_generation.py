@@ -30,7 +30,8 @@ from opendirector.domain.creation.commands import CommandReceipt, command_finger
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
-    is_kling_draft, reference_music_seconds, validate_generation)
+    freeze_input_snapshot, is_kling_draft, transmitted_assets, reference_music_seconds, validate_generation,
+)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.harness_sources import (
     HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
@@ -40,12 +41,10 @@ from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.generation import GenerationError, GenerationFailure
-from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.providers import bailian, higgsfield, kling_models
 from opendirector.domain.providers.runninghub_models import runninghub_parameters
-from opendirector.domain.generation import GenerationFailure
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
 from opendirector.domain.providers.video_capabilities import H3_STANDARD_VIDEO_SECONDS
@@ -134,15 +133,6 @@ def new_seed():
     return secrets.randbelow(2**31)
 
 
-def transmitted_assets(references):
-    """Keep the first transmitted binding for each asset, in request order."""
-    assets = {}
-    for reference in references:
-        if reference.transmission != 'context_only':
-            assets.setdefault(reference.asset.assetId, reference)
-    return assets
-
-
 def reject_source_subtitle(snapshot, spec):
     subtitle_id = spec.parameters.subtitleAssetId
     if subtitle_id is None:
@@ -179,6 +169,19 @@ class CreationGeneration(GenerationRuntime):
     @staticmethod
     def _job_fingerprint(config):
         return sha256(f"{config['verificationFingerprint']}:{config['capabilityRevision']}".encode()).hexdigest()
+
+    @classmethod
+    def generation_model_snapshot(cls, public: ModelConfigPublic, config: dict, local_engines) -> ModelSnapshot:
+        return ModelSnapshot(
+            modelConfigId=public.id,
+            **(local_engines.job_metadata(config) if local_engines else {}),
+            inputRules=public.inputRules,
+            **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities'],
+                'harnessModelExplicit': config.get('harnessModelExplicit', False),
+                'harnessVerificationFingerprint': cls._job_fingerprint(config)}
+               if config['protocol'] == HARNESS_PROTOCOL else {}),
+            **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
+        )
 
     def pipeline_harness_proofs(self, active_harness, specs):
         sources = {harness_config_id(active_harness, kind) for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
@@ -802,25 +805,10 @@ class CreationGeneration(GenerationRuntime):
             if wrap_provider_validate:
                 raise ContractError.from_error(error, effective_spec.id) from error
             raise
-        preset = preset_prompt(
-            effective_spec.parameters.preset, effective_spec.parameters.faceEmphasis,
-            tuple(reference.sourceTitle or reference.name for reference in transmitted_assets(resolved).values()
-                  if reference.asset.kind == 'image'),
-        ) if effective_spec.kind == 'image' else None
-        input_snapshot = InputSnapshot(
-            spec=effective_spec.model_copy(update={'purpose': 'generation', 'currentResultId': None}),
-            model=ModelSnapshot(
-                modelConfigId=public.id,
-                **(self.local_engines.job_metadata(config) if self.local_engines else {}),
-                inputRules=public.inputRules,
-                **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities'],
-                    'harnessModelExplicit': config.get('harnessModelExplicit', False),
-                    'harnessVerificationFingerprint': self._job_fingerprint(config)}
-                   if config['protocol'] == HARNESS_PROTOCOL else {}),
-                **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
-            ),
+        input_snapshot = freeze_input_snapshot(
+            effective_spec,
+            model=self.generation_model_snapshot(public, config, self.local_engines),
             references=resolved,
-            presetPrompt=preset,
         )
         stub = Job(
             id=job_id,

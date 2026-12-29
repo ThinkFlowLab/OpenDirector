@@ -15,6 +15,7 @@ from opendirector.agent.context import AgentEvent, RunContext
 from opendirector.agent.tools import TASK_ACTION, TASK_TOOLS, AgentTools, parse_query, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
+from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_text
 
 REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1)])
@@ -533,6 +534,8 @@ class ToolGateway:
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
                     details['code'] = failure.code
+                elif isinstance(failure, ContractError):
+                    details['code'] = failure.issue.code
                 retryable = bool(getattr(failure, '_retryable_pre_write', False))
                 return ToolResult(
                     value=details,
