@@ -1,41 +1,82 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import { generationFailureMessage } from "../canvas/generationFailureText.ts";
 import { readEvidence, type EvidenceJob, type EvidenceRead } from "./turnEvidence.ts";
 
-export default function TraceEvidence({ project, turn, live }: { project: string; turn: string; live: boolean }) {
-  const [read, setRead] = useState<EvidenceRead | null>(null);
+export default function TraceEvidence({ project, turn, live, active = true }: {
+  project: string; turn: string; live: boolean; active?: boolean;
+}) {
+  const [snapshot, setSnapshot] = useState<{ project: string; turn: string; read: EvidenceRead } | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const last = useRef<{ project: string; turn: string; pending: Set<string>; live: boolean; uncertain: boolean } | null>(null);
   useEffect(() => {
+    if (!last.current || last.current.project !== project || last.current.turn !== turn)
+      last.current = { project, turn, pending: new Set(), live, uncertain: true };
+    const current = last.current;
+    if (current.live && !live) current.uncertain = true;
+    current.live = live;
+    if (!active) return;
     const controller = new AbortController();
     const url = `/api/creation/projects/${encodeURIComponent(project)}/assistant/turns/${encodeURIComponent(turn)}/evidence`;
     let timer: number | undefined;
+    let failures = 0;
     async function load() {
-      const result: EvidenceRead = await fetch(url, {
-        headers: { "X-OpenDirector-Request": "1" }, signal: controller.signal, cache: "no-store",
-      }).then((response) => readEvidence(response, turn), () => ({ state: "unavailable" } as const));
+      if (document.hidden || controller.signal.aborted) return;
+      let result: EvidenceRead;
+      try {
+        const response = await fetch(url, {
+          headers: { "X-OpenDirector-Request": "1" }, signal: controller.signal, cache: "no-store",
+        });
+        result = await readEvidence(response, turn);
+      } catch {
+        result = { state: "unavailable", retryable: true };
+      }
       if (controller.signal.aborted) return;
-      setRead(result);
-      const pending = (job: EvidenceJob) => job.status === "running" || job.status === "queued";
-      if (live || (result.state === "ready" && (result.data.standaloneJobs.some(pending)
-        || result.data.operations.some((op) => op.jobs.some(pending))))) {
-        timer = window.setTimeout(() => {
-          if (!document.hidden) void load();
-        }, 5000);
+      setSnapshot({ project, turn, read: result });
+      if (result.state === "ready") {
+        const pending = (job: EvidenceJob) => job.status === "running" || job.status === "queued";
+        const jobs = [...result.data.standaloneJobs, ...result.data.operations.flatMap((op) => op.jobs)];
+        const seen = new Set(jobs.map((job) => job.jobId));
+        const nextPending = new Set(jobs.filter(pending).map((job) => job.jobId));
+        let missingPending = false;
+        if (result.data.gaps.length) {
+          for (const id of current.pending) {
+            if (!seen.has(id)) {
+              nextPending.add(id);
+              missingPending = true;
+            }
+          }
+        }
+        current.pending = nextPending;
+        current.uncertain = result.data.gaps.length > 0;
+        failures = missingPending || (current.uncertain && !nextPending.size) ? failures + 1 : 0;
+      } else {
+        current.uncertain = true;
+        failures += 1;
+      }
+      if ((live || current.pending.size > 0 || current.uncertain) && (result.state !== "unavailable" || result.retryable)) {
+        const delay = Math.min(60000, 5000 * 2 ** Math.min(failures, 4));
+        timer = window.setTimeout(() => void load(), delay);
       }
     }
-    function resume() {
-      if (!document.hidden) setRefresh((n) => n + 1);
+    function visibility() {
+      if (document.hidden) {
+        window.clearTimeout(timer);
+        controller.abort();
+      } else {
+        setRefresh((n) => n + 1);
+      }
     }
-    document.addEventListener("visibilitychange", resume);
+    document.addEventListener("visibilitychange", visibility);
     void load();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", resume);
+      document.removeEventListener("visibilitychange", visibility);
     };
-  }, [project, turn, live, refresh]);
+  }, [project, turn, live, active, refresh]);
 
+  const read = snapshot?.project === project && snapshot.turn === turn ? snapshot.read : null;
   return <EvidencePanel read={read} onRefresh={() => setRefresh((n) => n + 1)} />;
 }
 

@@ -28,7 +28,8 @@ type Operation = {
 export type TurnEvidence = {
   turnId: string; head: string; coverage: "partial"; gaps: typeof gaps[number][]; operations: Operation[]; standaloneJobs: EvidenceJob[];
 };
-export type EvidenceRead = { state: "ready"; data: TurnEvidence } | { state: "unavailable" | "invalid" };
+export type EvidenceRead = { state: "ready"; data: TurnEvidence }
+  | { state: "unavailable"; retryable: boolean } | { state: "invalid" };
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -79,12 +80,14 @@ function valid(value: unknown, turn: string): value is TurnEvidence {
       : value.standaloneJobs.length === 0);
 }
 
-export async function readEvidence(response: Pick<Response, "ok" | "json">, turn: string): Promise<EvidenceRead> {
-  if (!response.ok) return { state: "unavailable" };
+export async function readEvidence(response: Pick<Response, "ok" | "status" | "json">, turn: string): Promise<EvidenceRead> {
+  if (!response.ok) return { state: "unavailable", retryable: [408, 409, 425, 429].includes(response.status)
+    || response.status >= 500 };
   try {
     const data: unknown = await response.json();
     if (valid(data, turn)) return { state: "ready", data };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) return { state: "unavailable", retryable: true };
   }
   return { state: "invalid" };
 }

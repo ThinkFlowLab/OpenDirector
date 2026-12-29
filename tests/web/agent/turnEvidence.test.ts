@@ -3,11 +3,18 @@ import test from "node:test";
 import { readEvidence } from "../../../apps/web/src/features/assistant/turnEvidence.ts";
 
 const empty = { turnId: "t", head: "h", coverage: "partial", gaps: [], operations: [], standaloneJobs: [] };
-const ok = (data: unknown) => ({ ok: true, json: async () => data });
+const ok = (data: unknown) => ({ ok: true, status: 200, json: async () => data });
 
 test("empty evidence, unavailable history and invalid replies remain distinct", async () => {
   assert.deepEqual(await readEvidence(ok(empty), "t"), { state: "ready", data: empty });
-  assert.deepEqual(await readEvidence(new Response("{}", { status: 503 }), "t"), { state: "unavailable" });
+  for (const status of [408, 409, 425, 429, 503]) {
+    assert.deepEqual(await readEvidence(new Response("{}", { status }), "t"), { state: "unavailable", retryable: true });
+  }
+  for (const status of [400, 401, 403, 404]) {
+    assert.deepEqual(await readEvidence(new Response("{}", { status }), "t"), { state: "unavailable", retryable: false });
+  }
+  assert.deepEqual(await readEvidence({ ok: true, status: 200, json: async () => { throw new TypeError("disconnected"); } }, "t"),
+    { state: "unavailable", retryable: true });
   for (const response of [new Response("{"), ok([]), ok({ ...empty, turnId: "another" }),
     ok({ ...empty, operations: [{ commandId: "c" }] })]) {
     assert.deepEqual(await readEvidence(response, "t"), { state: "invalid" });

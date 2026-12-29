@@ -205,8 +205,9 @@ const TraceEntries = memo(function TraceEntries({ traces, rawModel }: {
   });
 });
 
-function TurnTrace({ project, turn, runtime, traceEngine, live }: {
+function TurnTrace({ project, turn, runtime, traceEngine, live, evidenceLive = live, evidenceActive = true }: {
   project: string; turn: string; runtime: string; traceEngine?: "pi"; live: boolean;
+  evidenceLive?: boolean; evidenceActive?: boolean;
 }) {
   const [input, setInput] = useState<string | null>(null);
   const [traces, setTraces] = useState<readonly (TraceSnapshot | undefined)[]>([]);
@@ -300,7 +301,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           t("trace.loadFailed")}</p>
       )}
       {hasTurnAudit(audit) && <TraceAudit audit={audit} />}
-      <TraceEvidence key={`${project}:${turn}`} project={project} turn={turn} live={live} />
+      <TraceEvidence key={`${project}:${turn}`} project={project} turn={turn} live={evidenceLive} active={evidenceActive} />
     </>
   );
 }
@@ -422,7 +423,8 @@ function ConversationTrace({ project, conversationId, target, turns }: {
             </span>
           </summary>
           {loaded.has(item.id) && (
-            <TurnTrace project={project} turn={item.id} runtime={item.runtime} traceEngine={item.traceEngine} live />
+            <TurnTrace project={project} turn={item.id} runtime={item.runtime} traceEngine={item.traceEngine} live
+              evidenceLive={item.status === "streaming"} evidenceActive={open.has(item.id)} />
           )}
         </details>
       ))}
@@ -444,24 +446,45 @@ export default function AssistantTracePage({ params }: { params: URLSearchParams
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
+    let following = false;
+    let hasSnapshot = false;
+    let failures = 0;
     const base = `/api/creation/projects/${encodeURIComponent(project)}/assistant`;
     const options = { headers: { "X-OpenDirector-Request": "1" }, signal: controller.signal };
+    function retry(status?: number) {
+      if ((hasSnapshot && !following) || controller.signal.aborted || (status !== undefined
+        && ![408, 409, 425, 429].includes(status) && status < 500)) return;
+      failures += 1;
+      timer = window.setTimeout(load, Math.min(60000, 2000 * 2 ** Math.min(failures, 5)));
+    }
     async function load() {
       try {
         let id = requested;
+        let lookupStatus: number | undefined;
         if (!id && turn) {
           const found = await fetch(`${base}/traces/${encodeURIComponent(turn)}/conversation`, options);
           if (found.ok) id = ((await found.json()) as { conversationId: string }).conversationId;
+          else lookupStatus = found.status;
         }
         const response = id ? await fetch(`${base}/conversations/${encodeURIComponent(id)}/trace`, options) : null;
         if (controller.signal.aborted) return;
-        if (!response?.ok) return setConversation((previous) => previous === undefined ? null : previous);
+        if (!response?.ok) {
+          setConversation((previous) => previous === undefined ? null : previous);
+          if (response || lookupStatus !== undefined) retry(response?.status ?? lookupStatus);
+          return;
+        }
         const body = await response.json() as { conversationId: string; turns: ConversationTurn[] };
+        if (controller.signal.aborted) return;
         setConversation((previous) => JSON.stringify(previous) === JSON.stringify(body) ? previous : { id: body.conversationId, turns: body.turns });
-        if (body.turns.some((item) => item.status === "streaming"))
-          timer = window.setTimeout(load, 2000);
+        following = body.turns.some((item) => item.status === "streaming");
+        hasSnapshot = true;
+        failures = 0;
+        if (following) timer = window.setTimeout(load, 2000);
       } catch {
-        if (!controller.signal.aborted) setConversation((previous) => previous === undefined ? null : previous);
+        if (!controller.signal.aborted) {
+          setConversation((previous) => previous === undefined ? null : previous);
+          retry();
+        }
       }
     }
     void load();

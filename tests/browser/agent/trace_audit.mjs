@@ -238,6 +238,406 @@ try {
     for (const line of words.truncated)
       assert.ok(truncatedText.includes(line), `${locale} truncated audit missing ${line}\n${truncatedText}`);
     await page.close();
+
+    const single = await browser.newPage({ locale, viewport: { width: 1440, height: 1000 } });
+    single.setDefaultTimeout(5000);
+    single.on("pageerror", (error) => assert.fail(error.message));
+    await single.addInitScript(([id, current]) => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", current);
+      localStorage.setItem("opendirector.lastUnifiedFilesystemProject", id);
+    }, [projectId, locale]);
+    await single.route(/\/assistant\/traces\/[^/]+\/conversation$/, (route) => route.fulfill({ status: 404 }));
+    let evidenceRequests = 0;
+    let evidenceMode = "queued";
+    let heldRoute;
+    const failedEvidence = [];
+    single.on("requestfailed", (request) => {
+      if (request.url().endsWith("/evidence")) failedEvidence.push(request);
+    });
+    const evidence = (status, turn = turns[0], standalone = false) => {
+      const job = { jobId: "pending-job", originTurnId: turn, status,
+        phase: status === "queued" ? "queued" : status === "running" ? "poll" : "complete",
+        failure: null, evidence: null, cancelRequested: false, remoteCancellation: "not_requested",
+        adopted: false, asset: null, results: [] };
+      return { turnId: turn, head: "head", coverage: "partial", gaps: standalone ? ["history"] : [],
+        standaloneJobs: standalone ? [job] : [], operations: standalone ? [] : [{
+          commandId: "command", commandType: "generation.submit", receiptStatus: "accepted",
+          callIds: [], assetIds: [], missingJobIds: [], sources: ["job"], jobs: [job],
+        }] };
+    };
+    await single.route(/\/turns\/[^/]+\/evidence$/, (route) => {
+      evidenceRequests += 1;
+      assert.equal(route.request().method(), "GET");
+      const turn = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2));
+      if (evidenceMode === "error") return route.fulfill({ status: 503, body: "busy" });
+      if (evidenceMode === "conflict") return route.fulfill({ status: 409, body: "busy" });
+      if (evidenceMode === "missing") return route.fulfill({ status: 404, body: "missing" });
+      if (evidenceMode === "disconnect") return route.abort("failed");
+      if (evidenceMode === "invalid") return route.fulfill({ json: [] });
+      if (evidenceMode === "gap") return route.fulfill({ json: {
+        turnId: turn, head: "head", coverage: "partial", gaps: ["conversation"], standaloneJobs: [], operations: [],
+      } });
+      if (evidenceMode === "conflicting") {
+        const data = evidence("succeeded", turn);
+        data.operations[0].jobs.push({ ...data.operations[0].jobs[0], status: "queued", phase: "queued" });
+        return route.fulfill({ json: data });
+      }
+      if (evidenceMode === "replay" || evidenceMode === "replayDone") {
+        const data = evidence(evidenceMode === "replay" ? "queued" : "succeeded", turn);
+        data.operations[0].jobs[0].originTurnId = turns[1];
+        return route.fulfill({ json: data });
+      }
+      if (evidenceMode === "held") { heldRoute = route; return; }
+      if (evidenceMode === "empty") return route.fulfill({ json: {
+        turnId: turn, head: "head", coverage: "partial", gaps: [], standaloneJobs: [], operations: [],
+      } });
+      return route.fulfill({ json: evidence(evidenceMode, turn, evidenceMode === "running") });
+    });
+    const waitForRequests = async (count) => {
+      const deadline = Date.now() + 5000;
+      while (evidenceRequests < count && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(evidenceRequests, count);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    const advanceToRequest = async (ms) => {
+      const count = evidenceRequests + 1;
+      await single.clock.runFor(ms);
+      await waitForRequests(count);
+    };
+    const showQueued = async () => {
+      evidenceMode = "queued";
+      await panel.locator("button").click();
+      await panel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    };
+    const unavailable = () => panel.getByText(locale === "zh-CN" ? "暂时无法查询执行证据" : "Evidence unavailable", { exact: false });
+    const completed = () => panel.getByText(locale === "zh-CN" ? "已完成" : "Completed", { exact: true });
+    const singleUrl = (project, turn) => `${base}/?${new URLSearchParams({ traceProject: project, turn, runtime: "opencode" })}`;
+    await single.clock.install();
+    await single.goto(singleUrl(projectId, turns[0]));
+    const panel = single.locator(".cw-trace-evidence");
+    await panel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor().catch(async (error) => {
+      console.error("Evidence requests:", evidenceRequests, "Page:", await single.locator("body").innerText());
+      throw error;
+    });
+    await single.clock.pauseAt(new Date(Date.now() + 1000));
+    evidenceMode = "error";
+    const initialRequests = evidenceRequests;
+    await advanceToRequest(5000);
+    await unavailable().waitFor();
+    evidenceMode = "succeeded";
+    await advanceToRequest(11000);
+    await completed().waitFor();
+    assert.equal(evidenceRequests, initialRequests + 2);
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, initialRequests + 2);
+
+    await showQueued();
+    evidenceMode = "conflict";
+    await advanceToRequest(5000);
+    await unavailable().waitFor();
+    evidenceMode = "error";
+    let count = evidenceRequests;
+    await single.clock.runFor(9999);
+    assert.equal(evidenceRequests, count);
+    await advanceToRequest(1);
+    evidenceMode = "disconnect";
+    count = evidenceRequests;
+    await single.clock.runFor(19999);
+    assert.equal(evidenceRequests, count);
+    await advanceToRequest(1);
+    evidenceMode = "running";
+    count = evidenceRequests;
+    await single.clock.runFor(39999);
+    assert.equal(evidenceRequests, count);
+    await advanceToRequest(1);
+    await panel.getByText(locale === "zh-CN" ? "运行中" : "Running", { exact: true }).waitFor();
+    evidenceMode = "error";
+    await advanceToRequest(5000);
+    await unavailable().waitFor();
+    evidenceMode = "succeeded";
+    count = evidenceRequests;
+    await single.clock.runFor(9999);
+    assert.equal(evidenceRequests, count);
+    await advanceToRequest(1);
+    await completed().waitFor();
+
+    await showQueued();
+    count = evidenceRequests;
+    await single.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count);
+    evidenceMode = "conflict";
+    await single.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitForRequests(count + 1);
+    await unavailable().waitFor();
+    evidenceMode = "succeeded";
+    await advanceToRequest(10000);
+    await completed().waitFor();
+
+    evidenceMode = "replay";
+    await panel.locator("button").click();
+    await panel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    evidenceMode = "gap";
+    await advanceToRequest(5000);
+    await panel.getByText(locale === "zh-CN" ? "无法核实已保存的工具调用" : "Saved tool activity could not be verified", { exact: false }).waitFor();
+    evidenceMode = "replayDone";
+    await advanceToRequest(10000);
+    await completed().waitFor();
+    count = evidenceRequests;
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count);
+
+    evidenceMode = "conflicting";
+    await panel.locator("button").click();
+    await panel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    evidenceMode = "succeeded";
+    await advanceToRequest(5000);
+    await completed().waitFor();
+
+    await showQueued();
+    evidenceMode = "invalid";
+    await advanceToRequest(5000);
+    await panel.getByText(locale === "zh-CN" ? "证据响应格式异常" : "Invalid evidence response", { exact: false }).waitFor();
+    evidenceMode = "succeeded";
+    await advanceToRequest(10000);
+    await completed().waitFor();
+    await showQueued();
+    evidenceMode = "missing";
+    await advanceToRequest(5000);
+    await unavailable().waitFor();
+    count = evidenceRequests;
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count);
+    evidenceMode = "empty";
+    await panel.locator("button").click();
+    await panel.getByText(locale === "zh-CN" ? "未找到关联操作" : "No linked operations", { exact: false }).waitFor();
+    count = evidenceRequests;
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count);
+
+    await showQueued();
+    evidenceMode = "held";
+    count = evidenceRequests;
+    await panel.locator("button").click();
+    await waitForRequests(count + 1);
+    const oldRoute = heldRoute;
+    const failedBefore = failedEvidence.length;
+    evidenceMode = "succeeded";
+    await panel.locator("button").click();
+    await completed().waitFor();
+    await oldRoute.fulfill({ json: evidence("queued") }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(failedEvidence.length > failedBefore, "refresh must abort its previous in-flight read");
+    await completed().waitFor();
+    count = evidenceRequests;
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count);
+
+    await showQueued();
+    evidenceMode = "held";
+    count = evidenceRequests;
+    await panel.locator("button").click();
+    await waitForRequests(count + 1);
+    const abandonedRoute = heldRoute;
+    const failedAtNavigation = failedEvidence.length;
+    const otherProject = crypto.randomUUID();
+    evidenceMode = "error";
+    await single.goto(singleUrl(otherProject, turns[0]));
+    await unavailable().waitFor();
+    await abandonedRoute.fulfill({ json: evidence("queued") }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(failedEvidence.length > failedAtNavigation, "navigation must abort the old in-flight read");
+    evidenceMode = "empty";
+    await advanceToRequest(10000);
+    await panel.getByText(locale === "zh-CN" ? "未找到关联操作" : "No linked operations", { exact: false }).waitFor();
+    count = evidenceRequests;
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count, "another project must not inherit the old pending state");
+
+    await showQueued();
+    evidenceMode = "error";
+    await single.goto(singleUrl(otherProject, turns[1]));
+    await unavailable().waitFor();
+    evidenceMode = "empty";
+    await advanceToRequest(10000);
+    await panel.getByText(locale === "zh-CN" ? "未找到关联操作" : "No linked operations", { exact: false }).waitFor();
+    count = evidenceRequests;
+    await single.clock.runFor(60000);
+    assert.equal(evidenceRequests, count, "another turn must not inherit the old pending state");
+    await single.close();
+
+    const conversationPage = await browser.newPage({ locale, viewport: { width: 1440, height: 1000 } });
+    conversationPage.setDefaultTimeout(5000);
+    await conversationPage.addInitScript((current) => localStorage.setItem("opendirector.locale.v1", current), locale);
+    let conversationReads = 0;
+    let conversationMode = "queued";
+    await conversationPage.route(/\/turns\/[^/]+\/evidence$/, (route) => {
+      conversationReads += 1;
+      assert.equal(route.request().method(), "GET");
+      if (conversationMode === "error") return route.fulfill({ status: 503, body: "busy" });
+      return route.fulfill({ json: evidence(conversationMode) });
+    });
+    await conversationPage.clock.install();
+    await conversationPage.goto(traceUrl(turns[0]));
+    const conversationPanel = conversationPage.locator(`#turn-${turns[0]} .cw-trace-evidence`);
+    await conversationPanel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    await conversationPage.clock.pauseAt(new Date(Date.now() + 1000));
+    await conversationPage.locator(`#turn-${turns[0]} > summary`).click();
+    await conversationPage.waitForFunction((id) => !document.getElementById(`turn-${id}`).open, turns[0]);
+    await conversationPage.waitForFunction(() => document.querySelector(".cw-trace-turnnav button")?.getAttribute("aria-pressed") === "false");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const closedReads = conversationReads;
+    await conversationPage.clock.runFor(60000);
+    assert.equal(conversationReads, closedReads, "a collapsed turn must pause evidence reads");
+    await conversationPage.locator(`#turn-${turns[0]} > summary`).click();
+    const reopenedDeadline = Date.now() + 5000;
+    while (conversationReads === closedReads && Date.now() < reopenedDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(conversationReads, closedReads + 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    conversationMode = "error";
+    await conversationPage.clock.runFor(5000);
+    await conversationPanel.getByText(locale === "zh-CN" ? "暂时无法查询执行证据" : "Evidence unavailable", { exact: false }).waitFor();
+    conversationMode = "succeeded";
+    await conversationPage.clock.runFor(11000);
+    await conversationPanel.getByText(locale === "zh-CN" ? "已完成" : "Completed", { exact: true }).waitFor();
+    const settledReads = conversationReads;
+    await conversationPage.clock.runFor(60000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(conversationReads, settledReads, "a completed turn with a completed Job must stop polling");
+    await conversationPage.close();
+
+    const streamingPage = await browser.newPage({ locale, viewport: { width: 1440, height: 1000 } });
+    streamingPage.setDefaultTimeout(5000);
+    await streamingPage.addInitScript((current) => localStorage.setItem("opendirector.locale.v1", current), locale);
+    let turnStatus = "streaming";
+    let indexMode = "normal";
+    let streamEvidence = "empty";
+    let streamReads = 0;
+    let heldStreamRoute;
+    await streamingPage.route(new RegExp(`/conversations/${conversationId}/trace$`), (route) => {
+      if (indexMode === "error") return route.fulfill({ status: 503, body: "busy" });
+      if (indexMode === "disconnect") return route.abort("failed");
+      return route.fulfill({ json: {
+        ...indexed, turns: indexed.turns.map((item) => item.id === turns[0] ? { ...item, status: turnStatus } : item),
+      } });
+    });
+    await streamingPage.route(/\/turns\/[^/]+\/evidence$/, (route) => {
+      streamReads += 1;
+      if (streamEvidence === "empty") return route.fulfill({ json: {
+        turnId: turns[0], head: "head", coverage: "partial", gaps: [], standaloneJobs: [], operations: [],
+      } });
+      if (streamEvidence === "held") { heldStreamRoute = route; return; }
+      if (streamEvidence === "error") return route.fulfill({ status: 503, body: "busy" });
+      return route.fulfill({ json: evidence(streamEvidence) });
+    });
+    await streamingPage.clock.install();
+    await streamingPage.goto(traceUrl(turns[0]));
+    const streamingPanel = streamingPage.locator(`#turn-${turns[0]} .cw-trace-evidence`);
+    await streamingPanel.getByText(locale === "zh-CN" ? "未找到关联操作" : "No linked operations", { exact: false }).waitFor();
+    await streamingPage.clock.pauseAt(new Date(Date.now() + 1000));
+    streamEvidence = "queued";
+    await streamingPage.clock.runFor(5000);
+    await streamingPanel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    const readsBeforeFinish = streamReads;
+    turnStatus = "complete";
+    await streamingPage.clock.runFor(2000);
+    await streamingPage.locator(`#turn-${turns[0]} .is-turn-complete`).waitFor();
+    const deadline = Date.now() + 5000;
+    while (streamReads === readsBeforeFinish && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(streamReads, readsBeforeFinish + 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    streamEvidence = "succeeded";
+    await streamingPage.clock.runFor(5000);
+    await streamingPanel.getByText(locale === "zh-CN" ? "已完成" : "Completed", { exact: true }).waitFor();
+    const streamSettledReads = streamReads;
+    await streamingPage.clock.runFor(60000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(streamReads, streamSettledReads, "the finished turn must stop after its pending Job completes");
+
+    turnStatus = "streaming";
+    streamEvidence = "empty";
+    await streamingPage.goto(traceUrl(turns[0]));
+    await streamingPanel.getByText(locale === "zh-CN" ? "未找到关联操作" : "No linked operations", { exact: false }).waitFor();
+    streamEvidence = "held";
+    await streamingPage.clock.runFor(5000);
+    const heldDeadline = Date.now() + 5000;
+    while (!heldStreamRoute && Date.now() < heldDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(heldStreamRoute, "the queued Job read must be in flight when the turn ends");
+    turnStatus = "complete";
+    streamEvidence = "error";
+    await streamingPage.clock.runFor(2000);
+    await streamingPanel.getByText(locale === "zh-CN" ? "暂时无法查询执行证据" : "Evidence unavailable", { exact: false }).waitFor();
+    await heldStreamRoute.fulfill({ json: evidence("queued") }).catch(() => {});
+    streamEvidence = "succeeded";
+    await streamingPage.clock.runFor(10000);
+    await streamingPanel.getByText(locale === "zh-CN" ? "已完成" : "Completed", { exact: true }).waitFor();
+
+    turnStatus = "streaming";
+    streamEvidence = "queued";
+    indexMode = "normal";
+    await streamingPage.goto(traceUrl(turns[0]));
+    await streamingPanel.getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    indexMode = "error";
+    const failedIndex = streamingPage.waitForResponse((response) => response.url().endsWith(`/conversations/${conversationId}/trace`)
+      && response.status() === 503);
+    await streamingPage.clock.runFor(2000);
+    await failedIndex;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    indexMode = "disconnect";
+    const disconnectedIndex = streamingPage.waitForEvent("requestfailed", {
+      predicate: (request) => request.url().endsWith(`/conversations/${conversationId}/trace`),
+    });
+    await streamingPage.clock.runFor(4000);
+    await disconnectedIndex;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    turnStatus = "complete";
+    indexMode = "normal";
+    await streamingPage.clock.runFor(8000);
+    await streamingPage.locator(`#turn-${turns[0]} .is-turn-complete`).waitFor();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    streamEvidence = "succeeded";
+    await streamingPage.clock.runFor(5000);
+    await streamingPanel.getByText(locale === "zh-CN" ? "已完成" : "Completed", { exact: true }).waitFor();
+    const afterIndexRecovery = streamReads;
+    await streamingPage.clock.runFor(60000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(streamReads, afterIndexRecovery, "a transient index error must not keep the turn live forever");
+
+    turnStatus = "streaming";
+    streamEvidence = "queued";
+    indexMode = "error";
+    const initialIndexError = streamingPage.waitForResponse((response) => response.url().endsWith(`/conversations/${conversationId}/trace`)
+      && response.status() === 503);
+    await streamingPage.goto(`${traceUrl(turns[0])}&live=1`);
+    await initialIndexError;
+    await streamingPage.locator(".cw-trace-evidence").getByText(locale === "zh-CN" ? "排队中" : "Queued", { exact: true }).waitFor();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    indexMode = "normal";
+    await streamingPage.clock.runFor(4000);
+    await streamingPage.locator(`#turn-${turns[0]} .is-turn-streaming`).waitFor();
+    turnStatus = "complete";
+    await streamingPage.clock.runFor(2000);
+    await streamingPage.locator(`#turn-${turns[0]} .is-turn-complete`).waitFor();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    streamEvidence = "succeeded";
+    await streamingPage.clock.runFor(5000);
+    await streamingPanel.getByText(locale === "zh-CN" ? "已完成" : "Completed", { exact: true }).waitFor();
+    const afterInitialRecovery = streamReads;
+    await streamingPage.clock.runFor(60000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(streamReads, afterInitialRecovery, "the initial index failure must recover and stop after completion");
+    await streamingPage.close();
   }
 } finally {
   await browser.close();
