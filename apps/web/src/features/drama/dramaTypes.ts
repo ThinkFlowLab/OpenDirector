@@ -238,15 +238,15 @@ export interface DramaAssetSpec {
 
 export interface DramaShotSource {
   assetId: string;
-  locator?: string;
-  excerpt?: string;
+  locator: string;
+  excerpt?: string | null;
 }
 
 export interface DramaShot {
   number: string;
   durationMs: number;
   text: string;
-  sources: Array<{ assetId: string; locator?: string; excerpt?: string }>;
+  sources: DramaShotSource[];
   shotKey?: string | null;
   characterKeys?: string[];
   sceneKey?: string | null;
@@ -573,9 +573,12 @@ export interface DramaShotPlacement {
   overlayContinueFromPrev?: boolean;
   pinnedAssetRevisions?: Record<string, number>;
   textItemId: string | null;
-  imageItemId: string;
+  imageItemId: string | null;
   videoItemId: string | null;
   audioItemId?: string | null;
+  subShotKeys?: string[];
+  subShotNumbers?: string[];
+  isPackedMultiShot?: boolean;
   retainedReferenceKeys?: string[];
   droppedReferenceKeys?: string[];
   position: { x: number; y: number };
