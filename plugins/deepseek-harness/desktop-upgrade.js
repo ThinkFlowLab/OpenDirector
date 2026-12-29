@@ -1,6 +1,6 @@
 import { connect } from 'node:net'
 import { openMacDesktop, launchWindows } from './desktop-launch.js'
-import { failedSource, ranked } from './sources.js'
+import { failedSource, selectSource } from './sources.js'
 import { desktopOffer, desktopInstaller, hostPlatform, installerSources, localChecker } from './updates.js'
 import { homedir, tmpdir } from 'node:os'
 import {
@@ -111,33 +111,18 @@ export async function fetchInstaller(dir, version, platform, policy, progress, g
   const suffix = urls.at(-1).slice(official.length)
   const file = join(dir, basename(suffix))
   const sources = releasePolicy(policy)
-  const ordered = await ranked(sources, 'desktop', suffix + '.sha256', measure)
+  const base = await selectSource(sources, 'desktop', suffix + '.sha256', measure)
+  const publisher = base === atomgit ? atomgit : official
   progress('desktopDownload')
-  const publishers = ordered.filter((base) => base === atomgit || base === official)
-  const failed = new Set()
-  for (const base of publishers) {
-    try {
-      await get(base + suffix + '.sha256', file + '.sha256', 1024)
-      break
-    } catch (error) {
-      failedSource(sources, 'desktop', base)
-      failed.add(base)
-      if (base === publishers.at(-1)) throw error
-    }
-  }
-  const checksum = await readFile(file + '.sha256', 'utf8')
-  const candidates = ordered.filter((base) => !failed.has(base))
-  for (const base of candidates) {
-    try {
-      await get(base + suffix, file, 2 ** 31, (data) => progress('desktopDownload', data))
-    } catch (error) {
-      failedSource(sources, 'desktop', base)
-      if (base === candidates.at(-1)) throw error
-      continue
-    }
+  try {
+    await get(publisher + suffix + '.sha256', file + '.sha256', 1024)
+    await get(base + suffix, file, 2 ** 31, (data) => progress('desktopDownload', data))
     progress('desktopVerifyProgress')
-    await verifyImage(file, checksum)
+    await verifyImage(file, await readFile(file + '.sha256', 'utf8'))
     return file
+  } catch (error) {
+    failedSource(sources, 'desktop', base)
+    throw error
   }
 }
 
@@ -305,12 +290,7 @@ export async function desktopCli(target) {
     const cli = join(runtime, 'bin', windows ? 'opendirector.cmd' : 'opendirector')
     await fileIdentity(cli)
     const manifest = JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8'))
-    if (
-      manifest.application !== version ||
-      manifest.platform !== process.platform ||
-      manifest.arch !== process.arch
-    )
-      return
+    if (manifest.application !== version || !compatibleRuntimeManifest(manifest)) return
     if (!windows) return { cli, executable: cli, args: [] }
     const executable = resolve(runtime, manifest.python)
     if (!executable.startsWith(join(runtime, 'python') + sep) || basename(executable) !== 'python.exe') return
@@ -490,8 +470,38 @@ function checkLatest(policy, version, refresh = false) {
   return offers.check(version, refresh)
 }
 
-export function runningOffer(metadata, policy, check = checkLatest) {
+export function compatibleDesktopPlatform(platform, host = hostPlatform()) {
+  return Boolean(host && (platform === host || (host === 'Windows arm64' && platform === 'Windows x64')))
+}
+
+export function compatibleRuntimeManifest(manifest, host = hostPlatform()) {
+  return (
+    typeof manifest?.platform === 'string' &&
+    typeof manifest?.arch === 'string' &&
+    compatibleDesktopPlatform(hostPlatform(manifest.platform, manifest.arch), host)
+  )
+}
+
+export async function installedDesktopPlatform(exe, host = hostPlatform()) {
+  if (!host?.startsWith('Windows ')) return host
+  try {
+    const manifestPath = join(dirname(exe), 'resources/runtime/manifest.json')
+    await fileIdentity(manifestPath)
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    if (compatibleRuntimeManifest(manifest, host)) return hostPlatform(manifest.platform, manifest.arch)
+  } catch {}
+  throw Error('desktopVerify')
+}
+
+export function runningOffer(metadata, policy, check = checkLatest, host = hostPlatform()) {
   const published = { update: desktopOffer(metadata), installer: desktopInstaller(metadata) }
+  const targetPlatform = compatibleDesktopPlatform(metadata.platform, host) ? host : metadata.platform
+  if (targetPlatform !== metadata.platform) {
+    if (metadata.automatic === false || metadata.checking) return { update: undefined, installer: undefined }
+    const { update } = check(policy, metadata.current)
+    if (!update || metadata.skipped === update) return { update: undefined, installer: undefined }
+    return { update, installer: installerSources(update, targetPlatform)[0] }
+  }
   if (
     published.update ||
     metadata.automatic === false ||
@@ -501,7 +511,7 @@ export function runningOffer(metadata, policy, check = checkLatest) {
     return published
   const { update } = check(policy, metadata.current)
   if (!update || metadata.skipped === update) return published
-  return { update, installer: installerSources(update, metadata.platform)[0] }
+  return { update, installer: installerSources(update, targetPlatform)[0] }
 }
 
 export async function stoppedOffer(policy, refresh = false) {
@@ -521,29 +531,57 @@ export async function stoppedOffer(policy, refresh = false) {
   }
 }
 
-export async function upgradeDesktop(input, current, progress, policy) {
+export async function upgradeDesktop(
+  input,
+  current,
+  progress,
+  policy,
+  ops = {
+    nativeDesktop,
+    stoppedOffer,
+    fetchInstaller,
+    protectProjects,
+    upgradeStoppedWindows,
+    upgradeWindows,
+    installedDesktopPlatform,
+    hostPlatform,
+  },
+) {
   const stopped = input?.stopped === true
-  const inspect = stopped ? () => stoppedOffer(policy) : current
+  const inspect = stopped ? () => (ops.stoppedOffer ?? stoppedOffer)(policy) : current
   const target = await inspect()
+  const host = ops.hostPlatform()
+  const targetPlatform = compatibleDesktopPlatform(target?.platform, host) ? host : null
   if (
     !target?.installer ||
     !input ||
-    target.platform !== hostPlatform() ||
-    target.installer !== installerSources(target.update, target.platform)[0] ||
+    !targetPlatform ||
+    target.installer !== installerSources(target.update, targetPlatform)[0] ||
     (stopped && target.id !== input.id) ||
     target.url !== input?.url ||
     target.version !== input.version ||
     target.update !== input.update
   )
     throw Error('changed')
-  const prepare = (dir, version) => fetchInstaller(dir, version, target.platform, policy, progress)
-  const control = await nativeDesktop(stopped ? null : target)
+  const control = await ops.nativeDesktop(stopped ? null : target)
   if (!control || control.id !== input.id) throw Error('changed')
-  await protectProjects(windows ? dirname(control.install.exe) : control.install.exe, target.workspace)
-  if (windows)
+  const rollbackPlatform = host?.startsWith('Windows ')
+    ? await ops.installedDesktopPlatform(control.install.exe, host)
+    : targetPlatform
+  const prepare = (dir, version) =>
+    ops.fetchInstaller(
+      dir,
+      version,
+      version === control.install.version ? rollbackPlatform : targetPlatform,
+      policy,
+      progress,
+    )
+  const isWindows = windows || host?.startsWith('Windows ')
+  await ops.protectProjects(isWindows ? dirname(control.install.exe) : control.install.exe, target.workspace)
+  if (isWindows)
     return stopped
-      ? upgradeStoppedWindows(target, control.install.exe, nativeDesktop, progress, prepare)
-      : upgradeWindows(target, current, progress, prepare, undefined, control.owner)
+      ? ops.upgradeStoppedWindows(target, control.install.exe, ops.nativeDesktop, progress, prepare)
+      : ops.upgradeWindows(target, current, progress, prepare, undefined, control.owner)
   const app = control.install.exe
   await inspectBundle(app, target.version)
   const original = await lstat(app)
@@ -641,37 +679,70 @@ async function installedDesktop() {
 
 export async function latestDesktopVersion(platform, request = exec, policy, measure) {
   const sources = releasePolicy(policy)
-  const ordered = await ranked(sources, 'desktop', 'latest', measure)
-  for (const base of ordered) {
+  delete sources.selections
+  const desktop = sources.sources.desktop
+  for (;;) {
+    const base = await selectSource(sources, 'desktop', 'latest', measure)
     try {
-      const { stdout: location } = await request(
-        curl,
-        [
-          '-q',
-          '--fail',
-          '--silent',
-          '--head',
-          '--max-time',
-          '12',
-          '--output',
-          process.platform === 'win32' ? 'NUL' : '/dev/null',
-          '--write-out',
-          '%{redirect_url}',
-          base + 'latest',
-        ],
-        { timeout: 15000 },
-      )
-      const prefix = [base, official]
-        .map((url) => url + 'tag/v')
-        .find((prefix) => location?.startsWith(prefix))
-      const version = prefix && location.slice(prefix.length)
-      if (!installerSources(version, platform).length) throw Error('desktopVerify')
-      return version
+      return await releaseVersion(base, platform, request)
     } catch (error) {
-      if (error.message !== 'desktopVerify' && base !== atomgit) failedSource(sources, 'desktop', base)
-      if (base === ordered.at(-1)) throw error
+      if (base === official) throw error
+      desktop.mirrors = desktop.mirrors.filter((url) => url !== base)
     }
   }
+}
+
+async function releaseVersion(base, platform, request) {
+  const { stdout } = await request(
+    curl,
+    ['-q', '--fail', '--silent', '--head', '--retry', '2', '--max-time', '12', base + 'latest'],
+    { timeout: 41000 },
+  )
+  const headers = stdout
+    .trimEnd()
+    .split(/\r?\n\r?\n/)
+    .at(-1)
+  const locations = [...headers.matchAll(/^location:[ \t]*([^\r\n]*)/gim)]
+  if (!/^HTTP\/[\d.]+ (301|302|303|307|308)\b/.test(headers) || locations.length !== 1)
+    throw Error('desktopVerify')
+  const target = locations[0][1].trim()
+  let location
+  try {
+    location = new URL(target, base + 'latest').href
+  } catch {
+    throw Error('desktopVerify')
+  }
+  const prefix = [base, official].map((url) => url + 'tag/v').find((prefix) => location.startsWith(prefix))
+  const version = prefix && location.slice(prefix.length)
+  const urls = installerSources(version, platform)
+  if (!urls.length) throw Error('desktopVerify')
+  const suffix = urls.at(-1).slice(official.length)
+  const publisher = base === atomgit ? atomgit : official
+  for (const url of [base + suffix, publisher + suffix + '.sha256']) {
+    await request(
+      curl,
+      [
+        '-q',
+        '--fail',
+        '--silent',
+        '--head',
+        '--location',
+        '--max-redirs',
+        '4',
+        '--proto-redir',
+        '=https',
+        '--retry',
+        '2',
+        '--max-time',
+        '12',
+        url,
+      ],
+      { timeout: 41000 },
+    ).catch(() => {
+      throw Error('desktopVerify')
+    })
+  }
+  return version
 }
 
 async function installDesktop(policy, progress) {
@@ -683,6 +754,7 @@ async function installDesktop(policy, progress) {
   })
   try {
     progress('desktopDownload')
+    policy = { ...policy, selections: new Map() }
     const version = await latestDesktopVersion(platform, exec, policy)
     const file = await fetchInstaller(dir, version, platform, policy, progress)
     progress('desktopInstalling')

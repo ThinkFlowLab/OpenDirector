@@ -27,6 +27,28 @@ Both local installations can coexist. They have separate Python environments and
 
 DSH checks the workspace before starting a local instance. An existing responsive service yields `workspaceBusy`. A failed probe with a live recorded process can yield `offline`. This check applies to starts through the plugin. Opening the [desktop app](desktop.md) directly starts Electron's own Host. A shared directory alone provides no single-process guarantee.
 
+## Configuration, project data and model cache
+
+The desktop Host and background service load folder preferences at startup. General settings and model setup can switch folders while the service runs. Remote paths belong to the machine running the service.
+
+| Responsibility | Location and switching rules |
+| --- | --- |
+| App settings and model credentials | The root defaults to `~/.opendirector`. Neither folder picker changes this root. |
+| Project data folder | `projects/` contains projects and assets. `.opendirector/` holds the project catalog and other project records. Each backend manages its environments, deployment records and logs under the default runtime root `.opendirector/local-inference/` inside the project data folder. |
+| Local models folder | Holds weights and cache files. A manual choice uses its `hub/` subfolder. Clearing it restores [cache path precedence](../guides/local-models.md). |
+
+When settings open or a folder choice is saved, the service reports available and total bytes on the volume containing each displayed folder. Each folder row shows its own storage bar, even when both paths use the same volume. After a successful switch, the row updates its active path and capacity together. For a default folder that has yet to be created, the service uses the nearest existing parent. If a selected volume is unavailable, the UI reports that capacity is unknown. No directory scan is needed. The bar shows the used fraction of the volume, including other applications. It turns amber at 20% free and red at 10% free. These indicators do not determine whether a model fits.
+
+### Switching folders at runtime
+
+The desktop app, Host process and HTTP listener stay up. The configuration root stays fixed. Projects, assets, weights and partially downloaded files stay in their original locations. Choose trusted private folders.
+
+- **Local models folder**. The service updates the weight cache and inference backends together, keeping the project catalog, editing session and runtimes. MOSS setup refreshes the model inventory and checks space on the new volume before enabling deployment. Before publishing the change, the service checks stopped deployments against the selected cache. A complete set of pinned weights supplies the new launch path. Missing files clear the installed flag and download metadata. The deployment file records the cache path used for its inventory. If the Host exits after saving a folder preference but before saving the inventory, startup detects the path change and checks every deployment against the selected cache, including previously uninstalled models.
+- **Project data folder**. The canvas saves the project and chat draft. The service opens the target catalog and prepares its default runtime managers before committing the preference, switching incoming requests and releasing the old edit lease. The workspace refreshes and rejects writes from the retired page. When switching from MOSS setup, the app restores the model choice and rechecks space. The user starts any downloads. A new folder may require setup. When both projects explicitly share a runtime directory, the same Host keeps its exclusive manager lock across the handoff.
+- **Failure and concurrency**. One switch can run at a time. Conflicting editors, active jobs, downloads and running local models block the switch. Wait for tasks to finish, stop local models or close other editing windows and retry. An unwritable destination or a busy runtime lock leaves the original folder active. The recovery screen for a missing startup folder still requires a restart to initialize the service.
+
+An explicit `OPENDIRECTOR_LOCAL_MODELS_ROOT` overrides the managed runtime root. H3 retains its explicit and saved installer location precedence. ComfyUI follows the shared folder rules without a separate global preference.
+
 ## Starting and stopping
 
 **Which process starts which? Platform wrappers are omitted.**

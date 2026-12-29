@@ -85,6 +85,7 @@ export interface MotionWebDoc {
   css: string;
   script?: string;
   overrides?: Record<string, MotionWebClipOverride>;
+  transparentBackground?: boolean;
 }
 
 export interface MotionWebClipComputedStyle {
@@ -339,6 +340,14 @@ export function copyMotionWebOverride(raw: MotionWebClipOverride): MotionWebClip
   return out;
 }
 
+export function rewriteMotionMedia(web: MotionWebDoc, replacements: ReadonlyMap<string, string>) {
+  for (const [source, target] of replacements) {
+    web.html = web.html.split(source).join(target);
+    web.css = web.css.split(source).join(target);
+    if (web.script) web.script = web.script.split(source).join(target);
+  }
+}
+
 export function copyMotionWebDoc(web: MotionWebDoc): MotionWebDoc {
   const overrides: Record<string, MotionWebClipOverride> = {};
   if (web.overrides && typeof web.overrides === "object") {
@@ -387,6 +396,7 @@ export function copyMotionWebDoc(web: MotionWebDoc): MotionWebDoc {
       ? { script: web.script.slice(0, 65536) }
       : {}),
     ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+    ...(web.transparentBackground ? { transparentBackground: true } : {}),
   };
 }
 

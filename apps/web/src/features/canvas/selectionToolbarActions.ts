@@ -1,4 +1,5 @@
 import type { CanvasNode, CanvasNodeKind } from "../providers/model";
+import { hasWebMotionContent } from "../motion/motionWebDoc.ts";
 import type { GroupLayout } from "./operations";
 import type { CanvasToolId } from "../media-tools/toolCatalog";
 import type { ToolGlyphName } from "../media-tools/toolGlyphs";
@@ -72,6 +73,7 @@ export type SelectionToolbarTranslator = (
 export interface SelectionToolbarActionInput {
   node: CanvasNode;
   locked?: boolean;
+  canRequestEdit?: boolean;
   compactVideo?: boolean;
   t: SelectionToolbarTranslator;
   onTool?: (tool: CanvasToolId) => void;
@@ -168,6 +170,7 @@ export function buildSelectionToolbarModel(
   const {
     node,
     locked = false,
+    canRequestEdit = false,
     compactVideo = false,
     t,
     onTool,
@@ -600,7 +603,7 @@ export function buildSelectionToolbarModel(
           lockedDisabled: Boolean(onEdit && locked),
         },
       ],
-      { lockMenu: true },
+      { lockMenu: true, iconOnly: compactVideo },
     );
 
     const subjects: ToolbarMenuOption[] = [];
@@ -683,7 +686,7 @@ export function buildSelectionToolbarModel(
       t("canvas.selection.video.enhanceAndAudio"),
       "sliders",
       enhanceOptions,
-      { lockMenu: true },
+      { lockMenu: true, iconOnly: compactVideo },
     );
 
     if (onAssistant) {
@@ -752,6 +755,47 @@ export function buildSelectionToolbarModel(
       });
     }
     pushMoreMenu(buildStandardMoreOptions(true));
+  } else if (node.type === "motion") {
+    const hasMotionWeb = hasWebMotionContent(node.data.motion?.web);
+    if (onEdit) {
+      primary.push({
+        id: "edit",
+        label: t("canvas.selection.edit.motion"),
+        icon: "motion",
+        run: () => onEdit("default"),
+        disabled: locked && !canRequestEdit,
+        lockedDisabled: locked && !canRequestEdit,
+      });
+    }
+    if (onOutput) {
+      primary.push({
+        id: "output",
+        label: t("motion.toolbar.exportVideo"),
+        icon: "arrowUp",
+        run: onOutput,
+        disabled: locked || outputBusy || !hasMotionWeb,
+        lockedDisabled: Boolean(!outputBusy && hasMotionWeb && locked),
+      });
+    }
+    if (onAssistant) {
+      primary.push({
+        id: "assistant",
+        label: t("canvas.selection.assistant"),
+        icon: "sparkle",
+        glyph: "assistant",
+        run: onAssistant,
+      });
+    }
+    if (onPreview && (hasMotionWeb || hasMedia)) {
+      outputs.push({
+        id: "preview",
+        label: t("canvas.selection.previewFullscreen"),
+        icon: "fullscreen",
+        run: onPreview,
+        iconOnly: true,
+      });
+    }
+    pushMoreMenu(buildStandardMoreOptions((hasMotionWeb || hasMedia) && !outputBusy));
   } else {
     if (node.type === "timeline" && onOutput) {
       primary.push({
@@ -770,8 +814,8 @@ export function buildSelectionToolbarModel(
         label: t(editLabel),
         icon: node.type,
         run: () => onEdit("default"),
-        disabled: locked,
-        lockedDisabled: locked,
+        disabled: locked && !canRequestEdit,
+        lockedDisabled: locked && !canRequestEdit,
       });
     }
     if (onAssistant) {

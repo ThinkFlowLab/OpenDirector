@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { readdirSync } from 'node:fs'
-import { ranked, failedSource } from './sources.js'
+import { selectSource, failedSource } from './sources.js'
 import { homedir } from 'node:os'
 import { layout } from './local-runtime.js'
 
@@ -54,16 +54,13 @@ export function uvEnvironment(path, home, source = process.env) {
 }
 
 export async function resolveWheel(root, path, uv, policy, timeout = 15000) {
-  const sources = await ranked(policy, 'pip', '/opendirector/')
-  const budget = Math.ceil(timeout / sources.length)
-  for (const index of sources) {
-    try {
-      return await queryIndex(root, path, uv, index, budget)
-    } catch {
-      failedSource(policy, 'pip', index)
-    }
+  const index = await selectSource(policy, 'pip', '/opendirector/')
+  try {
+    return await queryIndex(root, path, uv, index, timeout)
+  } catch {
+    failedSource(policy, 'pip', index)
+    throw Error('unavailable')
   }
-  throw Error('unavailable')
 }
 
 function queryIndex(root, path, uv, index, timeout) {
@@ -137,6 +134,7 @@ const atomgit = 'https://atomgit.com/Allen23333/OpenDirector/releases/download/'
 export function hostPlatform(os = process.platform, arch = process.arch) {
   if (os === 'darwin' && arch === 'arm64') return 'macOS arm64'
   if (os === 'win32' && arch === 'x64') return 'Windows x64'
+  if (os === 'win32' && arch === 'arm64') return 'Windows arm64'
 }
 
 export function installerSources(version, platform, policy) {
@@ -146,7 +144,9 @@ export function installerSources(version, platform, policy) {
       ? 'mac-arm64-adhoc.dmg'
       : platform === 'Windows x64'
         ? 'win-x64-unsigned.exe'
-        : null
+        : platform === 'Windows arm64'
+          ? 'win-arm64-unsigned.exe'
+          : null
   if (!suffix) return []
   const asset = 'v' + version + '/OpenDirector-v' + version + '-' + suffix
   return (policy?.atomgit ? [atomgit, github] : [github]).map((base) => base + asset)

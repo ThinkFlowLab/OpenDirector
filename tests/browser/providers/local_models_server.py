@@ -1,15 +1,21 @@
 """Isolated deployment UI fixture. Never installs a runtime or downloads weights."""
 import argparse
+import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import sys
+from types import SimpleNamespace
 
 import uvicorn
 from fastapi import File, Form
-from opendirector import local_hardware
+from opendirector import installation, local_hardware
 from opendirector.domain.providers.local_models import load_catalog
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.local_comfyui import catalog, hardware, installer as comfy_installer, modelscope
+from opendirector.local_comfyui.models import h3_lite
+from opendirector.local_model_paths import huggingface_paths
 from opendirector_api.main import create_app
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'python' / 'providers'))
 from test_local_models import FakeBackend, FixtureEngine
@@ -20,12 +26,18 @@ parser.add_argument('--port', type=int, default=8042)
 args = parser.parse_args()
 root = Path(tempfile.mkdtemp(prefix='opendirector-local-models-'))
 os.environ['LOCALAPPDATA'] = str(root)
+os.environ['APPDATA'] = str(root / 'appdata')
+os.environ['XDG_CONFIG_HOME'] = str(root / 'xdg-config')
+os.environ['XDG_CACHE_HOME'] = str(root / 'xdg-cache')
 os.environ['OPENDIRECTOR_DESKTOP_DATA'] = str(root)
 os.environ['OPENDIRECTOR_ROOT'] = str(root)
-os.environ['OPENDIRECTOR_LOCAL_MODELS_ROOT'] = str(root / 'engines')
+os.environ.pop('OPENDIRECTOR_PROJECT_HOME', None)
+os.environ.pop('OPENDIRECTOR_LOCAL_MODELS_ROOT', None)
 os.environ['HF_HOME'] = str(root / 'weights')
 os.environ.pop('HF_HUB_CACHE', None)
-for folder in ('engines', 'weights'):
+installation._host_folders = None
+installation.startup_choice.cache_clear()
+for folder in ('.', 'weights'):
     (root / folder / 'New disk').mkdir(parents=True)
 os.environ['OPENDIRECTOR_LOCAL_H3_ROOT'] = str(root / 'h3')
 
@@ -47,11 +59,17 @@ class MeterBackend(FakeBackend):
 
 
 backend = MeterBackend(root)
-backend.cache = root / 'hub'
+backend.cache = root / 'weights' / 'hub'
 backend.gateway_url = f'http://127.0.0.1:{args.port}/fixture'
 adapters = {}
 for model in load_catalog()['models']:
-    if model['id'] in ('moss-tts-nano', 'moss-image-sft'):
+    if model['id'] == 'moss-tts-nano':
+        for item in (model, *model['dependencies']):
+            snapshot = backend.snapshot_directory(item)
+            snapshot.mkdir(parents=True)
+            with (snapshot / 'weights').open('wb') as file:
+                file.truncate(item['downloadBytes'] - sum(dep['downloadBytes'] for dep in item.get('dependencies', [])))
+    if model['id'] == 'moss-image-sft':
         snapshot = backend.cache / ('models--' + model['modelId'].replace('/', '--')) / 'snapshots' / model['revision']
         snapshot.mkdir(parents=True)
         (snapshot / 'weights').write_bytes(b'fixture')
@@ -64,6 +82,23 @@ for model in load_catalog()['models']:
             file.truncate(adapter['bytes'])
 app = create_app(LocalProjects(root), local_inference_backend=backend)
 original_engines = app.state.local_engines.engines
+original_existing_parent = local_hardware.existing_parent
+original_modelscope_verify = modelscope.verify
+sparse_runtime_files: set[str] = set()
+
+
+def fixture_verify(path: Path, size: int, sha256: str, *, cancel=None) -> bool:
+    try:
+        resolved = str(Path(path).resolve())
+        if (resolved in sparse_runtime_files and Path(path).is_file()
+                and Path(path).stat().st_size == size):
+            return True
+    except OSError:
+        pass
+    return original_modelscope_verify(path, size, sha256, cancel=cancel)
+
+
+modelscope.verify = fixture_verify
 
 
 @app.post('/fixture/{deployment_id}/v1/audio/transcriptions')
@@ -94,15 +129,54 @@ async def extra() -> dict[str, bool]:
 
 
 @app.post('/api/local-model-test/windows')
-async def windows(low: bool = False) -> dict[str, str]:
+async def windows(low: bool = False, distinct: bool = False) -> dict[str, str]:
     app.state.local_engines.engines = original_engines
     app.state.local_models.device.update(platform='Windows', arch='AMD64', supported=False)
     local_hardware.host = lambda: local_hardware.Host(system='Windows', arch='AMD64', memory_bytes=64 << 30)
     card = local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA RTX 4090', vram_mb=24576, driver='590.2')
-    local_hardware.disk_free_bytes = lambda _: round(19.1 * (1 << 30)) if low else 80 << 30
+    free_bytes = round(19.1 * (1 << 30)) if low else 80 << 30
+    local_hardware.disk_free_bytes = lambda _: free_bytes
+    local_hardware.existing_parent = original_existing_parent
+    models_root = (root / 'weights').resolve()
+
+    def is_models(path: Path) -> bool:
+        resolved = Path(path).resolve()
+        return resolved == models_root or models_root in resolved.parents
+
+    if distinct:
+        local_hardware.existing_parent = lambda path: SimpleNamespace(
+            stat=lambda: SimpleNamespace(st_dev=2 if is_models(path) else 1))
+        hardware.volume_label = lambda path: 'D:\\' if is_models(path) else 'C:\\'
+    else:
+        hardware.volume_label = lambda path: 'C:\\'
     if low:
         card = local_hardware.NvidiaGpu(uuid='GPU-B', name='NVIDIA RTX 3060 Laptop GPU', vram_mb=6144, driver='590.2')
     local_hardware.nvidia_gpus = lambda: (card,)
+    target_shared = comfy_installer.shared_runtime()
+    assert target_shared.resolve().is_relative_to(root.resolve()), target_shared
+    for engine in app.state.local_engines.engines:
+        layout = getattr(getattr(getattr(engine, 'manager', None), 'installer', None), 'layout', None)
+        if layout is not None and layout.shared is not None:
+            layout.shared = target_shared
+    moss_engine = next((engine for engine in app.state.local_engines.engines
+                        if getattr(engine, 'directory_key', None) == 'moss-image-sft-comfyui'), None)
+    if moss_engine is not None:
+        installer = moss_engine.manager.installer
+        installer.fixture_windows_distinct = distinct
+        current = installer.space_plan
+        if not getattr(current, '__fixture_windows_volume__', False):
+            def space_plan_windows(files, *args, **kwargs):
+                result = current(files, *args, **kwargs)
+                if isinstance(result, list):
+                    distinct_now = getattr(installer, 'fixture_windows_distinct', False)
+                    labels = (['C:\\', 'D:\\']
+                              if distinct_now and len(result) > 1
+                              else ['C:\\'] * len(result))
+                    return [{**row, 'volume': labels[index] if index < len(labels) else labels[-1]}
+                            for index, row in enumerate(result)]
+                return result
+            space_plan_windows.__fixture_windows_volume__ = True
+            installer.space_plan = space_plan_windows
     return {'platform': 'Windows'}
 
 
@@ -110,6 +184,52 @@ async def windows(low: bool = False) -> dict[str, str]:
 async def free_space():
     local_hardware.disk_free_bytes = lambda _: 80 << 30
     return {'ok': True}
+
+
+@app.post('/api/local-model-test/moss-runtime')
+async def moss_runtime(state: str = 'missing') -> dict[str, object]:
+    engine = next(engine for engine in app.state.local_engines.engines
+                  if getattr(engine, 'directory_key', None) == 'moss-image-sft-comfyui')
+    runtime_dir = engine.manager.installer.layout.runtime
+    if not runtime_dir.resolve().is_relative_to(root.resolve()):
+        raise RuntimeError(runtime_dir)
+    if runtime_dir.exists():
+        shutil.rmtree(runtime_dir)
+    sparse_runtime_files.clear()
+    artifacts = catalog.runtime_artifacts(local_hardware.host().arch)
+    if state in ('full', 'partial') and artifacts:
+        runtime_dir.mkdir(parents=True)
+        if state == 'full':
+            for item in artifacts:
+                target = runtime_dir / item.filename
+                with target.open('wb') as handle:
+                    handle.truncate(item.size)
+                sparse_runtime_files.add(str(target.resolve()))
+        else:
+            portable = artifacts[0]
+            chunk = modelscope.CHUNK_BYTES
+            cached_chunks = min(32, (portable.size + chunk - 1) // chunk)
+            part = runtime_dir / (portable.filename + '.part')
+            with part.open('wb') as handle:
+                handle.truncate(portable.size)
+            done = [[index, start, min(start + chunk, portable.size) - 1]
+                    for index, start in enumerate(range(0, cached_chunks * chunk, chunk))]
+            part.with_name(part.name + '.json').write_text(json.dumps({
+                'size': portable.size, 'sha256': portable.sha256,
+                'done': done}), encoding='utf-8')
+    return {'state': state}
+
+
+@app.post('/api/local-model-test/verified-weights')
+async def verified_weights() -> dict[str, int]:
+    _, models = huggingface_paths()
+    count = 0
+    for artifact in h3_lite.artifacts_for(h3_lite.CAPABILITY_IDS):
+        path = models / artifact.path
+        if path.is_file() and path.stat().st_size == artifact.size:
+            hardware.remember_verified_weight(path, artifact)
+            count += 1
+    return {'verified': count}
 
 
 @app.post('/api/local-model-test/linux')

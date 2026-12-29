@@ -11,7 +11,7 @@ const endpoint = "/settings/folders/unavailable";
 
 export default function FolderRecovery() {
   const { t } = useI18n();
-  const [issues, setIssues] = useState<Partial<Record<FolderKey, string>>>({});
+  const [issues, setIssues] = useState<Partial<Record<FolderKey | "APP_CONFIG", string>>>({});
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<FolderKey | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,11 +36,21 @@ export default function FolderRecovery() {
     }
   }
 
+  if (issues.APP_CONFIG) {
+    return (
+      <main className="cw-folder-recovery cw-model-editor">
+        <h2>{t("settings.configurationUnavailable")}</h2>
+        <p>{t("settings.configurationRecovery")}</p>
+        <code style={{ overflowWrap: "anywhere" }}>{issues.APP_CONFIG}</code>
+      </main>
+    );
+  }
+
   return (
     <main className="cw-folder-recovery cw-model-editor">
       <h2>{t("settings.folderUnavailable")}</h2>
       <p>{t("settings.folderRecovery")}</p>
-      {(["OPENDIRECTOR_ROOT", "HF_HOME", "COMFY_RUNTIME_ROOT"] as const).map(key => {
+      {(["OPENDIRECTOR_ROOT", "HF_HOME"] as const).map(key => {
         const token = issues[key];
         return token !== undefined && (
           <div className="cw-workspace-field" key={key}>

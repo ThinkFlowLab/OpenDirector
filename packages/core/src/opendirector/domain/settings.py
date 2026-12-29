@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 VideoLimit = Annotated[int, Field(strict=True, ge=1, le=1024)]
 DEFAULT_VIDEO_LIMIT_MIB = 256
+DEFAULT_CREATION_UPLOAD_RETENTION_DAYS = 7
+MAX_CREATION_UPLOAD_RETENTION_DAYS = 3650
+DEFAULT_TIMELINE_PACKAGE_IMPORT_TTL_DAYS = 7
 
 
 class GeneralSettings(BaseModel):
@@ -36,11 +39,11 @@ class SettingsRecord(BaseModel):
 
 class FolderBrowse(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    key: Literal['OPENDIRECTOR_ROOT', 'HF_HOME', 'COMFY_RUNTIME_ROOT']
+    key: Literal['OPENDIRECTOR_ROOT', 'HF_HOME']
     path: Annotated[str, Field(min_length=1, max_length=32767)] | None = None
 
 
 class FolderSelection(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    key: Literal['OPENDIRECTOR_ROOT', 'HF_HOME', 'COMFY_RUNTIME_ROOT']
+    key: Literal['OPENDIRECTOR_ROOT', 'HF_HOME']
     path: Annotated[str, Field(min_length=1, max_length=32767)] | None

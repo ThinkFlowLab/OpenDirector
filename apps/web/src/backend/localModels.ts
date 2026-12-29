@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
 
+export function localRecipePath(id: string) {
+  return `/local-models/recipes/${encodeURIComponent(id)}`;
+}
+
 export type LocalAction = "deploy" | "start" | "stop" | "restart" | "remove";
 export type DeploymentState =
   | "preparing"
@@ -55,10 +59,13 @@ export interface LocalDeployment {
   revision: string | null;
   totalBytes: number | null;
   progress: {
+    step?: string;
     percent?: number;
     phase?: string;
     phaseStartedAt?: number;
     artifact?: string;
+    sourceHost?: string;
+    fileHost?: string;
     completedBytes?: number;
     totalBytes?: number;
     bytesPerSecond?: number | null;
@@ -67,6 +74,21 @@ export interface LocalDeployment {
     total?: number;
     unit?: string;
   } | null;
+}
+export interface LocalFramework {
+  id: string;
+  engine: string;
+  backend: string;
+  name: string;
+  version?: string | null;
+  requirement: string;
+  supported: boolean;
+  installed: boolean;
+  installing: boolean;
+  state: string;
+  progress?: LocalDeployment["progress"];
+  error?: string | null;
+  directory?: string | null;
 }
 interface DeviceMemory {
   gpuName: string | null;
@@ -117,6 +139,7 @@ export interface LocalModelsSnapshot {
     supported: boolean;
     platform: string;
     arch: string;
+    os?: string;
     memoryBytes: number | null;
     gpuName?: string;
     vramBytes?: number;
@@ -125,7 +148,14 @@ export interface LocalModelsSnapshot {
   };
   directory: string;
   modelCacheDirectory: string;
-  runtime: { id: string; state: string; shared: boolean };
+  runtime: {
+    id: string;
+    state: string;
+    shared: boolean;
+    progress?: LocalDeployment["progress"];
+    error?: string | null;
+    directory?: string | null;
+  };
   library?: LibraryModel[];
   directories?: Record<
     string,
@@ -133,6 +163,7 @@ export interface LocalModelsSnapshot {
   >;
   recipes: LocalRecipe[];
   deployments: LocalDeployment[];
+  frameworks?: LocalFramework[];
 }
 export function deploymentBusy(state: DeploymentState) {
   return ["preparing", "downloading", "starting", "stopping"].includes(state);
@@ -176,7 +207,7 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
           poll,
           current.current?.deployments.some((item) =>
             deploymentBusy(item.state),
-          )
+          ) || current.current?.frameworks?.some((item) => item.installing)
             ? 1000
             : 5000,
         );
@@ -215,14 +246,23 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
       action: LocalAction,
       deploymentId?: string,
       accelerated?: boolean,
+      acceptLicense?: boolean,
     ) =>
       act(
-        "/local-models/recipes/" + encodeURIComponent(recipe) + "/actions",
-        json("POST", { action, deploymentId, accelerated }),
+        `${localRecipePath(recipe)}/actions`,
+        json("POST", { action, deploymentId, accelerated, acceptLicense }),
       ),
     error,
     refresh,
     start: (id: string) => act(`/local-models/${id}/start`, { method: "POST" }),
+    installFramework: (id: string) =>
+      act(`/local-models/frameworks/${encodeURIComponent(id)}/install`, {
+        method: "POST",
+      }),
+    removeFramework: (id: string) =>
+      act(`/local-models/frameworks/${encodeURIComponent(id)}/remove`, {
+        method: "POST",
+      }),
   };
 }
 
@@ -250,18 +290,44 @@ export function deleteWeights({ modelId, revision }: CachedWeight) {
   );
 }
 
-interface SpaceVolume {
+export interface InstallationSpaceVolume {
   volume: string;
-  runtimeBytes: number;
-  weightsBytes: number;
   freeBytes: number;
-  requiredBytes: number;
+  newDownloadBytes: number;
+  longTermBytes: number;
+  installPeakBytes: number;
+  cachedBytes: number;
   deficitBytes: number;
+}
+
+export interface InstallationSpaceRuntime {
+  ready: boolean;
+  state: "ready" | "partial" | "missing";
+  cachedBytes: number;
+  remainingDownloadBytes: number;
+  reserveBytes: number;
+  longTermBytes: number;
+}
+
+export interface InstallationSpace {
+  capabilities: string[];
+  installedCapabilities: string[];
+  verifiedArtifacts: string[];
+  runtime: InstallationSpaceRuntime;
+  volumes: InstallationSpaceVolume[];
+  totals: {
+    newDownloadBytes: number;
+    longTermBytes: number;
+    installPeakBytes: number;
+    cachedBytes: number;
+    deficitBytes: number;
+  };
+  ok: boolean;
 }
 
 export function useInstallationSpace(id: string | undefined, accelerated: boolean) {
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ key: string; rows: SpaceVolume[] | null }>();
+  const [result, setResult] = useState<{ key: string; plan: InstallationSpace | null }>();
   const key = id ? [id, accelerated, revision].join(":") : "";
   useEffect(() => {
     if (!id) {
@@ -270,17 +336,17 @@ export function useInstallationSpace(id: string | undefined, accelerated: boolea
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void request<SpaceVolume[]>(`/local-models/recipes/${encodeURIComponent(id)}/space?accelerated=${accelerated}`, {
+    void request<InstallationSpace>(`${localRecipePath(id)}/space?accelerated=${accelerated}`, {
       signal, cache: "no-store",
-    }).catch(() => null).then(rows => {
-      if (!signal.aborted) setResult({ key, rows });
+    }).catch(() => null).then(plan => {
+      if (!signal.aborted) setResult({ key, plan });
     });
     return () => controller.abort();
   }, [key, id, accelerated]);
-  const rows = result?.key === key ? result.rows : undefined;
+  const plan = result?.key === key ? result.plan : undefined;
   return {
-    rows,
-    blocked: Boolean(id && (!rows || rows.some(row => row.deficitBytes > 0))),
+    plan,
+    blocked: Boolean(id && (!plan || !plan.ok)),
     recheck: () => setRevision(value => value + 1),
   };
 }

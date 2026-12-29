@@ -39,6 +39,18 @@ CONTRACT_MESSAGES = {
         '分镜节点超过单次批量操作上限，请按场次拆分。',
         'Too many nodes for one batch. Split the storyboard by scene.',
     ),
+    'csv_page_input': (
+        '请在项目中选择逗号分隔文件，或移除分页参数后重试。',
+        'Paging requires a CSV project asset. Choose a CSV file or remove the paging option.',
+    ),
+    'csv_cursor': (
+        '分页游标无效或文件版本已变化。请从第一页重新读取当前文件。',
+        'Invalid cursor or changed file version. Restart the current CSV from the first page.',
+    ),
+    'csv_record_limit': (
+        '单条记录超出分页容量。请拆分过长的记录后重试。',
+        'A single CSV record exceeds the page limit. Split the long record and retry.',
+    ),
     'csv_encoding': (
         '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
         'Cannot decode this CSV. Save it as UTF-8 and try again.',
@@ -66,6 +78,10 @@ CONTRACT_MESSAGES = {
     'xlsx_limit': (
         '工作簿超出读取限制。请拆分工作表或缩小数据范围后重试。',
         'Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.',
+    ),
+    'document_incomplete': (
+        '无法完整放入画布。请简化或拆分表格，保存公式计算结果后重试。',
+        'Cannot place the entire document. Simplify or split tables and save formula results before retrying.',
     ),
     'asset_not_readable': (
         '无法读取该素材。请选择支持的文档、工作簿、逗号分隔文件或不超过 65,536 字节的文本素材。',
@@ -114,6 +130,18 @@ CONTRACT_MESSAGES = {
         '动效编辑未通过校验，请检查片段、样式或脚本参数后重试。',
         'Motion edit did not pass validation. Check the clip, stylesheet, or script parameters and retry.',
     ),
+    'motion_contract_violation': (
+        '动效内容未通过结构化契约校验（{codes}），请按诊断提示修复后重试。',
+        'Motion composition failed structural contract checks ({codes}). Fix the reported diagnostics and retry.',
+    ),
+    'motion_repair_no_progress': (
+        '动效自动修复未取得进展，已停止继续重试并保留最近正常版本。',
+        'Motion repair made no progress; stopped retrying and preserved the last clean checkpoint.',
+    ),
+    'motion_budget_exhausted': (
+        '本轮动效修复或检查预算已用尽，请基于当前已保存版本继续调整。',
+        'Motion repair or inspection budget exhausted for this turn; continue from the current checkpoint.',
+    ),
     'role_restricted': (
         '动效片段已锁定，无法修改、重排或删除：{clips}。如需修改请显式启用解锁。',
         'Locked motion clip(s) cannot be modified, reordered, or removed: {clips}. Pass unlock=true to edit locked clips.',
@@ -125,6 +153,10 @@ CONTRACT_MESSAGES = {
     'motion_script_invalid': (
         '动效脚本未通过语法或安全校验，请检查脚本后重试。',
         'Motion script failed syntax or safety validation. Check script and retry.',
+    ),
+    'motion_frame_format': (
+        '动效渲染帧格式或尺寸无效，请重试。',
+        'Motion PNG frame dimensions or color format mismatch.',
     ),
     'motion_patches_empty': (
         '补丁列表不能为空。',
@@ -221,6 +253,10 @@ CONTRACT_MESSAGES = {
     'result_not_adoptable': (
         '附加产物（音轨、字幕）不能替代主结果采用。',
         'A side artifact (audio track or subtitle) cannot replace the adopted result.',
+    ),
+    'result_not_rejectable': (
+        '附加产物（音轨、字幕）不能单独否决。',
+        'A side artifact (audio track or subtitle) cannot be rejected on its own.',
     ),
     'help_field_invalid': (
         '字段路径 {requested} 无效。最近的合法路径：{nearest}；{level} 层可用字段：{fields}；示例：{example}',

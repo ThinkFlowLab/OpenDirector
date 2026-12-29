@@ -1,8 +1,9 @@
 import { withLease, withOperation, operationState } from './operations.js'
-import { downloadPolicy, ranked, failedSource } from './sources.js'
-import { findTool, privateTool } from './runtime-tools.js'
+import { availableMirrors, downloadPolicy, selectSource, failedSource } from './sources.js'
+import { findTool, hasManagedTools, privateTool } from './runtime-tools.js'
 import { layout, servicePath, launchWindowsService, windowsService } from './local-runtime.js'
 import {
+  compatibleDesktopPlatform,
   desktopCli,
   protectProjects,
   stoppedOffer,
@@ -45,6 +46,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'node:net'
 
 const home = homedir()
+const pluginVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const root = join(process.env.DSH_HOME || join(home, '.dsh'), 'opendirector-connector')
 const expand = (path) => resolve(path.replace(/^~(?=[\\/]|$)/, () => home))
 const workspace = process.env.OPENDIRECTOR_ROOT
@@ -177,9 +179,9 @@ async function probe(target, includeUpdates = false) {
     if (target.kind === 'desktop') {
       if (metadata.installation !== 'desktop' || !metadata.current) return null
       const desktop = { ...target, version: metadata.current }
-      if (includeUpdates && metadata.platform && metadata.platform === hostPlatform()) {
+      if (includeUpdates && metadata.platform && compatibleDesktopPlatform(metadata.platform, hostPlatform())) {
         Object.assign(desktop, runningOffer(metadata, downloadPolicy(config)))
-        desktop.platform = metadata.platform
+        desktop.platform = hostPlatform()
       }
       return desktop
     }
@@ -292,6 +294,7 @@ export async function status(refresh = false) {
   const version = installed && !active ? installedVersion(runtimeRoot()) : undefined
   return {
     revision: before.revision,
+    pluginVersion,
     interrupted: before.interrupted,
     autoConnect: !before.interrupted && !before.installFailed && saved !== null,
     workspaceOwner: record ? 'local' : desktop ? 'desktop' : undefined,
@@ -305,7 +308,7 @@ export async function status(refresh = false) {
     desktopInstaller:
       available?.installer &&
       installerSources(available.update, available.platform, downloadPolicy(config))[0],
-    managedTools: Boolean(hostPlatform()),
+    managedTools: hasManagedTools(),
     desktopManualQuit: Boolean(controls?.desktopCanUpgrade && process.platform === 'win32'),
     installed,
     uninstallId: installed && !active && !record && version ? runtimeId(runtimeRoot(), version) : undefined,
@@ -487,7 +490,7 @@ async function prepareRuntime(dir, requestedVersion, progress) {
   phase = 'preparing'
   progress?.(phase)
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const policy = downloadPolicy(config)
+  const policy = { ...downloadPolicy(config), selections: new Map() }
   const uv = await toolCommand('uv', policy, progress)
   const dirs = []
   for (const tool of ['uv', 'ffmpeg', 'ffprobe']) {
@@ -504,44 +507,37 @@ async function prepareRuntime(dir, requestedVersion, progress) {
   options.env.PATH = [...new Set(dirs), env.PATH].join(delimiter)
   phase = 'creatingRuntime'
   progress?.(phase, installingVersion)
-  const pythonSources = await ranked(policy, 'python', '/')
-  for (const source of pythonSources) {
-    const child = { ...options.env }
-    if (source !== policy.sources.python.official) child.UV_PYTHON_INSTALL_MIRROR = source
-    try {
-      await run(uv, ['venv', '--no-config', '--allow-existing', '--python', '3.12', join(dir, 'runtime')], {
-        ...options,
-        env: child,
-        timeout: Math.ceil(240000 / pythonSources.length),
-      })
-      break
-    } catch (error) {
-      failedSource(policy, 'python', source)
-      if (source === pythonSources.at(-1)) throw error
-    }
+  const source = await selectSource(policy, 'python', '/')
+  const child = { ...options.env, UV_PYTHON_INSTALL_MIRROR: source }
+  try {
+    await run(uv, ['venv', '--no-config', '--allow-existing', '--python', '3.12', join(dir, 'runtime')], {
+      ...options,
+      env: child,
+      timeout: 240000,
+    })
+  } catch (error) {
+    failedSource(policy, 'python', source)
+    throw error
   }
   phase = 'downloading'
   progress?.(phase, installingVersion)
   const version = requestedVersion ?? (await resolveWheel(dir, env.PATH, uv, policy, 120000))
   installingVersion = version
   progress?.(phase, version)
-  const indexes = await ranked(policy, 'pip', '/opendirector/')
-  await run(
-    layout(dir).python,
-    [
-      '-I',
-      fileURLToPath(new URL('./install.py', import.meta.url)),
-      version,
-      config,
-      root,
-      uv,
-      JSON.stringify(indexes),
-    ],
-    {
-      ...options,
-      timeout: 600000,
-    },
-  )
+  const index = await selectSource(policy, 'pip', '/opendirector/')
+  const mirrors = availableMirrors(policy, 'pypi')
+  try {
+    await run(
+      layout(dir).python,
+      ['-I', fileURLToPath(new URL('./install.py', import.meta.url)), version, config, uv, index, ...mirrors],
+      { ...options, timeout: 600000 },
+    )
+  } catch (error) {
+    failedSource(policy, 'pip', index)
+    const prefix = error.stdout?.trim()
+    if (mirrors.includes(prefix)) failedSource(policy, 'pypi', prefix)
+    throw error
+  }
   phase = 'checkingRuntime'
   progress?.(phase, installingVersion)
   if (installedVersion(dir) !== version) throw Error('installFailed')
