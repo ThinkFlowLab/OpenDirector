@@ -11,6 +11,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+_WIN_NATIVE_ARCH = {0xAA64: 'ARM64', 0x8664: 'AMD64'}
+
 
 @dataclass(frozen=True, kw_only=True)
 class Host:
@@ -38,13 +40,36 @@ class MemoryStatus(ctypes.Structure):
     ]
 
 
+def _windows_native_arch() -> str | None:
+    if not hasattr(ctypes, 'windll'):
+        return None
+    try:
+        kernel32 = ctypes.windll.kernel32
+        query = getattr(kernel32, 'IsWow64Process2', None)
+        if query is None:
+            return None
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
+        query.restype = ctypes.c_int
+        process_machine = ctypes.c_ushort(0)
+        native_machine = ctypes.c_ushort(0)
+        if not query(kernel32.GetCurrentProcess(), ctypes.byref(process_machine), ctypes.byref(native_machine)):
+            return None
+        return _WIN_NATIVE_ARCH.get(native_machine.value)
+    except (AttributeError, OSError):
+        return None
+
+
 def host() -> Host:
     system = platform.system()
     if system == 'Windows':
-        status = MemoryStatus()
-        status.length = ctypes.sizeof(status)
-        has_status = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
-        memory = status.total_phys if has_status else None
+        if hasattr(ctypes, 'windll'):
+            status = MemoryStatus()
+            status.length = ctypes.sizeof(status)
+            has_status = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+            memory = status.total_phys if has_status else None
+        else:
+            memory = None
     elif system == 'Linux':
         try:
             pages = os.sysconf('SC_PHYS_PAGES')
@@ -60,7 +85,41 @@ def host() -> Host:
             memory = None
     else:
         memory = None
-    return Host(system=system, arch=platform.machine(), memory_bytes=memory)
+    arch = (_windows_native_arch() if system == 'Windows' else None) or platform.machine()
+    return Host(system=system, arch=arch, memory_bytes=memory)
+
+
+def os_name(system: str | None = None) -> str:
+    """Return the visible OS version, separate from the compatibility platform key."""
+    system = system or platform.system()
+    if system == 'Windows':
+        release = platform.release().strip()
+        try:
+            build = int(platform.version().split('.')[2])
+        except (ValueError, IndexError):
+            build = 0
+        if release == '11' or (release == '10' and build >= 22000):
+            return 'Windows 11'
+        if release and release.isdigit():
+            return f'Windows {release}'
+        return 'Windows'
+    if system == 'Darwin':
+        version = platform.mac_ver()[0]
+        return f'macOS {version.split(".")[0]}' if version else 'macOS'
+    if system == 'Linux':
+        try:
+            fields = {}
+            for line in Path('/etc/os-release').read_text(encoding='utf-8').splitlines():
+                if '=' in line:
+                    key, value = line.split('=', 1)
+                    fields[key] = value.strip().strip('"').strip("'")
+            label = ' '.join(part for part in (fields.get('NAME'), fields.get('VERSION_ID')) if part)
+            if label:
+                return label
+        except OSError:
+            pass
+        return 'Linux'
+    return system or 'Unknown'
 
 
 def nvidia_gpus(*, usage: bool = False) -> tuple[NvidiaGpu, ...] | None:
@@ -82,6 +141,8 @@ def nvidia_gpus(*, usage: bool = False) -> tuple[NvidiaGpu, ...] | None:
             uuid, name, memory, driver = (field.strip() for field in row)
             if not uuid or not name or not driver:
                 return None
+            if uuid.startswith('DLA-'):
+                continue
             devices.append(NvidiaGpu(
                 uuid=uuid, name=name, vram_mb=int(memory), driver=driver,
                 used_mb=int(used) if used.isdecimal() else None,

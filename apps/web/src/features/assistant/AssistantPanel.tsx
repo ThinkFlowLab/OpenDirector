@@ -1,5 +1,5 @@
 import { chatDocumentFormat, XLSX_MIME } from "../library/chatDocuments.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import openDirectorLogo from "../../assets/open_director_logo.png";
 import {
   runtimeModels,
@@ -8,8 +8,10 @@ import {
   type ChatAsset,
   type ChatCanvasLink,
   type ChatMessage,
-  type RuntimeInfo,
+  type DecisionRecord,
+  type LogicalTaskRecord,
   type ModelSelections,
+  type RuntimeInfo,
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
 import type { CanvasNodeState } from "./assistantCanvasLink";
@@ -19,6 +21,7 @@ import { fingerprint } from "../../backend/generation.ts";
 import type { BackendModels } from "../../backend/models";
 import type { Asset } from "../../contracts/generated.ts";
 import { loadReferenceCatalog } from "../../backend/referenceCatalog.ts";
+import { shouldShowPlanConfirmation } from "./assistantActivity.ts";
 import "./assistant-panel.css";
 import "./assistant-experience.css";
 import "./assistant-workspace.css";
@@ -30,10 +33,21 @@ import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "..
 import type { ProjectEditorTarget } from "./assistantResultEditors.ts";
 import { AssistantResultCard, AssistantTimelineResultCard } from "./AssistantResultCard";
 import { useAssistantResults } from "./useAssistantResults.ts";
+import { assistantTurnId } from "./assistantResults.ts";
 import { CreationAssetList } from "../library/CreationAssetList.tsx";
 import { AssistantConversations } from "./AssistantConversations";
 import { AgentPicker, type AgentPickerHandle } from "./AgentPicker";
-import { ModelPicker } from "./AssistantPickers";
+import { ModePicker, ModelPicker } from "./AssistantPickers";
+import { QuestionAnswerPanel } from "./QuestionAnswerPanel.tsx";
+import {
+  applyComposerAnswerInput,
+  isQuestionAnswered,
+  readQuestionDraft,
+  resolveNextAnswerAction,
+  writeQuestionDraft,
+  type QuestionAnswerDraftItem,
+  type QuestionGroupDraft,
+} from "./questionAnswerDrafts.ts";
 import { editingText } from "./chatReferenceDOM.ts";
 import { SkillPicker, useSkillCatalog } from "./SkillPicker";
 import { CanvasIcon } from "../canvas/CanvasIcon";
@@ -94,6 +108,7 @@ function submittedJobs(message: ChatMessage) {
 export function AssistantPanel({
   documentId,
   readOnly = false,
+  firstEdit,
   documentTitle,
   catalog,
   nodes,
@@ -118,6 +133,7 @@ export function AssistantPanel({
   onPreviewResult,
   onViewResultOnCanvas,
   onLocateCanvasItem,
+  onPlaceDocument,
   onEditResult,
   onFocusCanvasNode,
   onRevealCanvasNode,
@@ -128,6 +144,7 @@ export function AssistantPanel({
 }: {
   documentId: string;
   readOnly?: boolean;
+  firstEdit?: import("../canvas/workspace/firstEdit.ts").FirstEdit;
   documentTitle: string;
   catalog: BackendModels;
   nodes: CanvasNode[];
@@ -155,6 +172,7 @@ export function AssistantPanel({
   onOpenProjectTimeline: (itemId: string) => Promise<void>;
   onPreviewResult: (asset: Asset) => void;
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
+  onPlaceDocument: (asset: ChatAsset) => Promise<void>;
   onLocateCanvasItem: (itemId: string) => void;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
   onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
@@ -166,11 +184,11 @@ export function AssistantPanel({
 }) {
   const t = useT();
   const navigationSequence = useRef(0);
-  const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
+  const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly, firstEdit);
   const { value } = chat;
   const browsing = chat.browsingWhileRunning;
   const displayed = chat.browsingConversation ?? value;
-  const { results, timelines, snapshot } = useAssistantResults(documentId, open && !collapsible, value.messages);
+  const { results, timelines, snapshot } = useAssistantResults(documentId, open && !collapsible, displayed.messages);
   const [headingCatalogs, setHeadingCatalogs] = useState<RuntimeCatalogs>({});
   const unusable = chat.runtimes.filter((item) => UNUSABLE_RUNTIME.has(item.status)).map((item) => item.id);
   const catalogRuntimes = headingCatalogRuntimes(value.messages)
@@ -199,6 +217,14 @@ export function AssistantPanel({
   const skillCatalog = useSkillCatalog(documentId);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
+  const [placing, setPlacing] = useState<string | null>(null);
+  const placementError = useRef<string | null>(null);
+  const [dismissedDecisionIds, setDismissedDecisionIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [questionDraftState, setQuestionDraft] = useState<{
+    scope: string;
+    answers: QuestionGroupDraft;
+  } | null>(null);
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const [mediaPreview, setMediaPreview] = useState<{assetId: string; anchor: DOMRect} | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -249,22 +275,42 @@ export function AssistantPanel({
     onAgentModel?.(documentId, chat.loaded && !chat.changing ? assistantModelSelection(value, chat.agent?.id) : null);
   }, [documentId, chat.loaded, chat.changing, chat.agent?.id, value.runtime, value.runtimeModel,
     value.thinking, value.builtinModelThinking, onAgentModel]);
+  const waitingDecisions = (value.decisions ?? []).filter((item) => item.status === "waiting_input").reverse();
+  const activeExpandedDecision = readOnly || browsing || chat.adding || checkingReferences ? null
+    : waitingDecisions.find((item) => !dismissedDecisionIds.has(item.requestId));
+  const selectDecision = (requestId?: string) => {
+    setDismissedDecisionIds((ids) => {
+      const next = new Set(ids);
+      for (const item of waitingDecisions) {
+        if (item.requestId === requestId) next.delete(item.requestId);
+        else next.add(item.requestId);
+      }
+      return next;
+    });
+  };
+  const answerScope = activeExpandedDecision
+    ? `${documentId}:${activeExpandedDecision.taskId}:${activeExpandedDecision.requestId}`
+    : null;
   const locked =
     readOnly ||
+    !!chat.draftConflict ||
     browsing ||
     !chat.loaded ||
     chat.adding ||
     checkingReferences ||
+    (Boolean(answerScope) && chat.submittingDecision) ||
     (chat.sending && !chat.started);
+  const canStage = (firstEdit && chat.loaded || chat.staging) && !chat.draftConflict &&
+    !browsing && !chat.adding && !checkingReferences && !answerScope;
   const latestReply = displayed.messages.at(-1);
-  const showSuggestions = open && !locked && !chat.changing && !chat.sending &&
+  const showSuggestions = open && !answerScope && !locked && !chat.changing && !chat.sending &&
     chat.canSend && !pending && latestReply?.status === "complete";
-  const latest = useRef({ value, selectedNodes, open, showSuggestions, lockedIds });
-  latest.current = { value, selectedNodes, open, showSuggestions, lockedIds };
+  const latest = useRef({ value, selectedNodes, open, showSuggestions, lockedIds, answerScope });
+  latest.current = { value, selectedNodes, open, showSuggestions, lockedIds, answerScope };
   const currentRuntime = chat.runtimes.find((item) => item.id === (value.runtime ?? "default"));
   const missingAgentModel = needsAgentModel(chat.loaded, currentRuntime, !!chat.agent);
-  const referenceDisabled =
-    readOnly || !chat.loaded || chat.adding || checkingReferences || chat.sending;
+  const documents = value.assets.filter(asset => chatDocumentFormat(asset.name));
+  const referenceDisabled = locked || chat.changing || chat.sending || Boolean(answerScope);
   const sessionDisabledReason = readOnly ? t("canvas.workspace.preview.mode") : chat.changing
     ? t("assistant.sessions.disabled.switching")
     : !chat.loaded
@@ -398,6 +444,7 @@ export function AssistantPanel({
     const unchanged = () =>
       !abort.signal.aborted &&
       latest.current.open &&
+      !latest.current.answerScope &&
       pendingReferences.isCurrent(batch.id) &&
       latest.current.value.draft === before.draft &&
       latest.current.value.draftContent === before.draftContent &&
@@ -480,12 +527,12 @@ export function AssistantPanel({
     chat.upload(
       files,
       uploads.prepare,
-      (assets) => editor.current?.insert(assets) ?? false,
+      (assets) => !latest.current.answerScope && (editor.current?.insert(assets) ?? false),
     );
 
   function referenceResult(asset: Asset) {
     const input = editor.current;
-    if (!input || referenceDisabled || chat.changing) return;
+    if (!input || referenceDisabled) return;
     if (value.draftContent?.some((part) =>
       part.type === "reference" && part.binding === "asset" &&
       part.assetId === asset.id && part.fingerprint === asset.fingerprint
@@ -526,16 +573,108 @@ export function AssistantPanel({
     </span>
   );
 
-  const latestUser = value.messages.at(-2);
-  const latestTrace = latestReply?.role === "assistant" && latestUser?.role === "user" &&
+  const latestTurnId = assistantTurnId(latestReply, displayed.messages.at(-2));
+  const latestTrace = latestReply?.role === "assistant" && latestTurnId &&
     new URLSearchParams({
       traceProject: documentId,
-      ...(value.conversationId ? { conversation: value.conversationId } : {}),
-      turn: latestUser.id,
+      ...(displayed.conversationId ? { conversation: displayed.conversationId } : {}),
+      turn: latestTurnId,
       runtime: latestReply.runtime ?? "default",
       ...(latestReply.traceEngine ? { traceEngine: latestReply.traceEngine } : {}),
       ...(latestReply.status === "streaming" ? { live: "1" } : {}),
     });
+  const segmentTurns = new Set(displayed.messages.map((message) => message.turnId));
+  const { decisionsById, decisionsByMessage, tasksByTurn } = useMemo(() => {
+    const decisionsById = new Map<string, DecisionRecord>();
+    const decisionsByMessage = new Map<string, DecisionRecord>();
+    for (const decision of displayed.decisions ?? []) {
+      decisionsById.set(decision.requestId, decision);
+      if (!decisionsByMessage.has(decision.messageId)) decisionsByMessage.set(decision.messageId, decision);
+    }
+    const tasksByTurn = new Map<string, LogicalTaskRecord>();
+    for (const task of displayed.tasks ?? []) {
+      tasksByTurn.set(task.taskId, task);
+      for (const id of task.segmentTurnIds) tasksByTurn.set(id, task);
+    }
+    return { decisionsById, decisionsByMessage, tasksByTurn };
+  }, [displayed.decisions, displayed.tasks]);
+  const questionDraft = questionDraftState?.scope === answerScope
+    ? questionDraftState.answers
+    : {};
+
+  useLayoutEffect(() => {
+    if (!activeExpandedDecision || !answerScope) {
+      setQuestionDraft(null);
+      setActiveQuestionIndex(0);
+      return;
+    }
+    setSlashQuery(null);
+    const saved = readQuestionDraft(
+      documentId,
+      activeExpandedDecision.taskId,
+      activeExpandedDecision.requestId,
+    );
+    setQuestionDraft({ scope: answerScope, answers: saved });
+    const firstUnanswered = activeExpandedDecision.questions.findIndex(
+      (q) => !isQuestionAnswered(q, saved[q.id]),
+    );
+    setActiveQuestionIndex(firstUnanswered >= 0 ? firstUnanswered : 0);
+  }, [answerScope]);
+
+  const updateQuestionDraft = (
+    questionId: string,
+    updater: (
+      current: QuestionAnswerDraftItem | undefined,
+    ) => QuestionAnswerDraftItem,
+  ): QuestionGroupDraft => {
+    if (!activeExpandedDecision || !answerScope) return questionDraft;
+    const next: QuestionGroupDraft = {
+      ...questionDraft,
+      [questionId]: updater(questionDraft[questionId]),
+    };
+    writeQuestionDraft(
+      documentId,
+      activeExpandedDecision.taskId,
+      activeExpandedDecision.requestId,
+      next,
+    );
+    setQuestionDraft({ scope: answerScope, answers: next });
+    return next;
+  };
+
+  const safeQuestionIndex = activeExpandedDecision
+    ? Math.min(
+        activeQuestionIndex,
+        Math.max(0, activeExpandedDecision.questions.length - 1),
+      )
+    : 0;
+  const activeQuestion =
+    activeExpandedDecision?.questions[safeQuestionIndex] ?? null;
+  const answerText = activeQuestion ? questionDraft[activeQuestion.id]?.composerText ?? "" : "";
+  const typedAnswerText = answerText.trim();
+  const composerPlaceholder = activeQuestion
+    ? activeExpandedDecision!.questions.length > 1
+      ? t("assistant.question.composerPlaceholderStep", {
+          current: safeQuestionIndex + 1,
+          total: activeExpandedDecision!.questions.length,
+        })
+      : t("assistant.question.composerPlaceholder")
+    : undefined;
+
+  const submitComposer = () => {
+    if (locked) return;
+    nearBottom.current = true;
+    if (activeExpandedDecision && activeQuestion) {
+      if (locked || chat.changing || !typedAnswerText) return;
+      const action = resolveNextAnswerAction(activeExpandedDecision.questions, questionDraft, safeQuestionIndex);
+      if (!action) return;
+      if ("nextIndex" in action) setActiveQuestionIndex(action.nextIndex);
+      else void chat.answerDecision(activeExpandedDecision.requestId, action.answers);
+      return;
+    }
+    pendingReferences.cancel();
+    void chat.send();
+  };
 
   return (
     <aside
@@ -556,6 +695,7 @@ export function AssistantPanel({
           event.preventDefault();
           event.stopPropagation();
           if (mediaPreview) setMediaPreview(null);
+          else if (activeExpandedDecision) selectDecision();
           else if (collapsible) onClose();
         }
       }}
@@ -563,7 +703,7 @@ export function AssistantPanel({
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
           event.stopPropagation();
-          if (!readOnly && !browsing) setDragOver(true);
+          if (!readOnly && !browsing && !answerScope) setDragOver(true);
         }
       }}
       onDragLeave={(event) => {
@@ -575,7 +715,7 @@ export function AssistantPanel({
           event.preventDefault();
           event.stopPropagation();
           setDragOver(false);
-          if (!browsing) void upload([...event.dataTransfer.files]);
+          if (!browsing && !answerScope) void upload([...event.dataTransfer.files]);
         }
       }}
     >
@@ -643,24 +783,38 @@ export function AssistantPanel({
         )}
         {displayed.messages.map((message, index) => {
           const previous = displayed.messages[index - 1];
+          const messageTurnId = assistantTurnId(message, previous);
           const next = displayed.messages[index + 1];
-          const editable = message.role === "user" &&
+          const editable = !answerScope && !readOnly && chat.loaded && !chat.changing && message.role === "user" &&
             next?.role === "assistant" &&
             (next.status === "stopped" || next.status === "interrupted") &&
             index === displayed.messages.length - 2 &&
-            !chat.sending &&
+            !chat.sending && !chat.submittingDecision &&
             !browsing;
           const recovery = message.role === "assistant" && codexFailure(message);
           const trace = message.role === "assistant" && (message !== latestReply || recovery) && message.status !== "streaming" &&
-            previous?.role === "user" && new URLSearchParams({
+            messageTurnId && new URLSearchParams({
               traceProject: documentId,
               ...(displayed.conversationId ? { conversation: displayed.conversationId } : {}),
-              turn: previous.id,
+              turn: messageTurnId,
               runtime: message.runtime ?? "default",
               ...(message.traceEngine ? { traceEngine: message.traceEngine } : {}),
             });
           const hidesSecret = message.role === "user" && !!message.text && maskSecrets(message.text) !== message.text;
           const masked = hidesSecret && !revealed.has(message.id);
+          const messageDecision = message.role === "assistant"
+            ? decisionsById.get(message.decisionRequestId ?? "") ?? decisionsByMessage.get(message.id)
+            : null;
+          const messageTask = message.role === "assistant"
+            ? tasksByTurn.get(message.taskId ?? "") ?? tasksByTurn.get(messageTurnId ?? "")
+            : null;
+          const showPlanConfirmation = shouldShowPlanConfirmation(
+            messageTask,
+            messageDecision?.continuationId && !segmentTurns.has(messageDecision.continuationId) &&
+              messageTask?.plan?.updatedAtTurnId === messageDecision.continuationId
+              ? messageDecision.continuationId : messageTurnId,
+            messageDecision?.status,
+          );
           return (
           <article
             key={message.id}
@@ -686,6 +840,45 @@ export function AssistantPanel({
                   } : undefined}
                   compacting={!browsing && chat.compactingNow}
                   t={t}
+                  decision={messageDecision}
+                  task={messageTask}
+                  showPlanConfirmation={showPlanConfirmation}
+                  planInputMissing={showPlanConfirmation && !!messageTask && chat.stalePlan(messageTask)}
+                  planDrafts={readOnly || browsing ? undefined : chat.planDrafts}
+                  decisionExpanded={
+                    Boolean(messageDecision) &&
+                    activeExpandedDecision?.requestId ===
+                      messageDecision?.requestId
+                  }
+                  busy={locked || !!chat.editing || chat.changing || chat.sending || chat.peerRunning || chat.submittingDecision}
+                  confirming={
+                    Boolean(messageTask) &&
+                    chat.confirmingTaskId === messageTask?.taskId
+                  }
+                  conflictNotice={
+                    Boolean(messageDecision) &&
+                    chat.conflictDecisionIds.includes(
+                      messageDecision!.requestId,
+                    )
+                  }
+                  onToggleDecision={readOnly || browsing ? undefined : selectDecision}
+                  onContinueDecision={
+                    readOnly || browsing
+                      ? undefined
+                      : (continuationId) => {
+                          nearBottom.current = true;
+                          void chat.continueDecision(continuationId);
+                        }
+                  }
+                  onConfirmPlan={
+                    readOnly || browsing
+                      ? undefined
+                      : (taskId, planRevision) => {
+                          nearBottom.current = true;
+                          void chat.confirmPlan(taskId, planRevision);
+                        }
+                  }
+                  onAdjustPlan={readOnly || browsing || chat.peerRunning ? undefined : chat.adjustPlan}
                   onFocusCanvasNode={onFocusCanvasNode}
                   onRevealCanvasNode={onRevealCanvasNode}
                   onMaterializeCanvasAsset={onMaterializeCanvasAsset}
@@ -759,15 +952,15 @@ export function AssistantPanel({
                 <CanvasIcon name={masked ? "preview" : "previewOff"} size={15} />
               </button>
             )}
-            {!collapsible && message.role === "assistant" && previous?.role === "user" &&
-              results.get(previous.id)?.map((result) => (
+            {!collapsible && messageTurnId &&
+              results.get(messageTurnId)?.map((result) => (
                 <AssistantResultCard
                   key={result.resultId ?? result.assetId}
                   projectId={documentId}
                   result={result}
                   readOnly={readOnly}
                   locateDisabled={readOnly && !visibleNodes.some(node => node.id === result.itemId)}
-                  referenceDisabled={referenceDisabled || chat.changing}
+                  referenceDisabled={referenceDisabled}
                   onPreview={onPreviewResult}
                   onReference={referenceResult}
                   onViewOnCanvas={onViewResultOnCanvas}
@@ -844,6 +1037,38 @@ export function AssistantPanel({
           </div>
         )}
         {readOnly && projectAssetsButton}
+        {chat.unapplied && (
+          <div className="cw-assistant-error cw-assistant-draft-conflict" role="alert" data-unapplied-chat>
+            <span>{t("assistant.draft.unapplied")}</span>
+            <textarea readOnly aria-label={t("assistant.draft.local")} value={chat.unapplied} />
+            <button type="button" onClick={chat.dismissUnapplied}>{t("common.close")}</button>
+          </div>
+        )}
+        {chat.draftConflict && (
+          <div className="cw-assistant-error cw-assistant-draft-conflict" role="alert" data-chat-draft-conflict>
+            <span>{t(chat.draftConflictMessage)}</span>
+            <textarea readOnly rows={2} aria-label={t("assistant.draft.local")} value={chat.draftConflict.draft} />
+            {!readOnly && <>
+              <button type="button" data-chat-draft-restore onClick={() => chat.resolveDraft(true)}>
+                {t("assistant.draft.restore")}
+              </button>
+              <button type="button" data-chat-draft-discard onClick={() => chat.resolveDraft(false)}>
+                {t("assistant.draft.discard")}
+              </button>
+            </>}
+          </div>
+        )}
+        {(chat.draftError || chat.memoryOnly) && (
+          <div className="cw-assistant-error" role="alert" data-chat-draft-storage-error={chat.memoryOnly || undefined}>
+            <span>
+              {chat.draftError && t("assistant.error.draft", { detail: chat.draftError })}
+              {chat.memoryOnly && <>{chat.draftError && <br />}{t("assistant.draft.memoryOnly")}</>}
+            </span>
+            {!readOnly && !chat.draftConflict && (
+              <button type="button" onClick={() => void chat.saveDraft()}>{t("assistant.sessions.retry")}</button>
+            )}
+          </div>
+        )}
         {chat.error && (
           <div className="cw-assistant-error" role="alert">
             <span>{chat.error}</span>
@@ -869,18 +1094,64 @@ export function AssistantPanel({
             </button>
           </div>
         )}
+        {activeExpandedDecision &&
+          questionDraftState?.scope === answerScope && (
+            <QuestionAnswerPanel
+              decision={activeExpandedDecision}
+              draft={questionDraft}
+              activeIndex={safeQuestionIndex}
+              submitting={chat.submittingDecision}
+              disabled={readOnly || !chat.loaded || chat.changing}
+              onChangeIndex={setActiveQuestionIndex}
+              onUpdateDraft={updateQuestionDraft}
+              onDefer={() => selectDecision()}
+              onEditCustomInComposer={(_questionId, text) => {
+                editor.current?.replaceText(text);
+                editor.current?.focus();
+              }}
+              onSubmit={async (requestId, answers) => {
+                nearBottom.current = true;
+                await chat.answerDecision(requestId, answers);
+              }}
+              t={t}
+            />
+          )}
         <form
-          className="cw-assistant-composer"
+          className={`cw-assistant-composer${activeExpandedDecision ? " is-answering-question" : ""}`}
           aria-label={t("assistant.panel.composer")}
-          inert={readOnly}
+          inert={(readOnly && !firstEdit) || !!chat.draftConflict}
           onSubmit={(event) => {
             event.preventDefault();
-            pendingReferences.cancel();
-            nearBottom.current = true;
-            void chat.send();
+            submitComposer();
           }}
         >
-          {staged && (stagedCount > 0 || scriptSource) && (
+          {!answerScope && documents.length > 0 && (
+            <div className="cw-document-actions">
+              {documents.map(asset => (
+                <button key={asset.id} type="button" title={asset.name}
+                  disabled={referenceDisabled || !!placing}
+                  onClick={async event => {
+                    if (event.detail > 1) return;
+                    if (chat.error === placementError.current) chat.setError("");
+                    placementError.current = null;
+                    setPlacing(asset.id);
+                    try {
+                      await onPlaceDocument(asset);
+                    } catch (error) {
+                      placementError.current = error instanceof Error ? error.message : t("assistant.panel.insertReferenceFailed");
+                      chat.setError(placementError.current);
+                    } finally {
+                      setPlacing(null);
+                    }
+                  }}>
+                  <CanvasIcon name="text" size={15} />
+                  <span>{asset.name}</span>
+                  {t(placing === asset.id ? "assistant.reference.loading" : "assistant.panel.placeDocument")}
+                </button>
+              ))}
+            </div>
+          )}
+          {staged && !answerScope && (stagedCount > 0 || scriptSource) && (
             <div
               className="cw-pending-references"
               data-pending-references
@@ -911,7 +1182,7 @@ export function AssistantPanel({
                         <button
                           type="button"
                           className="cw-script-update"
-                          disabled={referenceDisabled || chat.changing}
+                          disabled={referenceDisabled}
                           onClick={() => void confirmPending(editingText(content).length, update.task)}
                         >
                           {t("script.updateReference")}
@@ -925,7 +1196,7 @@ export function AssistantPanel({
                         <button
                           type="button"
                           key={task}
-                          disabled={referenceDisabled || chat.changing}
+                          disabled={referenceDisabled}
                           title={t(`script.${task}Prompt`)}
                           onClick={() => void confirmPending(editingText(content).length, task)}
                         >
@@ -965,19 +1236,20 @@ export function AssistantPanel({
             </div>
           )}
           <ChatReferenceEditor
-            key={`${documentId}:${value.conversationId}`}
+            key={activeQuestion ? `${answerScope}:${activeQuestion.id}` : `${documentId}:${value.conversationId}`}
             ref={editor}
-            onSlashChange={setSlashQuery}
-            skillsEnabled={chat.runtimes.find((item) => item.id === value.runtime)?.supportsSkills !== false}
-            scope={documentId}
-            value={content}
+            placeholder={composerPlaceholder}
+            onSlashChange={answerScope ? undefined : setSlashQuery}
+            skillsEnabled={!readOnly && !answerScope && currentRuntime?.supportsSkills !== false}
+            scope={answerScope ?? documentId}
+            value={answerScope ? (answerText ? [{ type: "text", text: answerText }] : []) : content}
             assets={chat.referenceAssets}
             previews={assetPreviews}
             options={mentionOptions}
             referencesDisabled={!open || referenceDisabled}
-            disabled={locked}
+            disabled={locked && !canStage}
             onChoose={chooseMention}
-            onPasteReference={async (part, signal) => {
+            onPasteReference={answerScope ? undefined : async (part, signal) => {
               if (part.binding === "asset") {
                 const asset =
                   projectReferences.assets.find(
@@ -1047,17 +1319,18 @@ export function AssistantPanel({
             loading={false}
             loadError=""
             onConfirmPending={
-              stagedCount > 0 ? (at) => void confirmPending(at.end) : undefined
+              stagedCount > 0 && !answerScope ? (at) => void confirmPending(at.end) : undefined
             }
-            onChange={chat.setContent}
-            onPasteFiles={(files) => void upload(files)}
-            onSubmit={() => {
-              nearBottom.current = true;
-              pendingReferences.cancel();
-              void chat.send();
-            }}
+            onChange={activeQuestion ? (content) => {
+              const text = content.map((part) => part.type === "text" ? part.text : "").join("");
+              updateQuestionDraft(activeQuestion.id, (item) =>
+                applyComposerAnswerInput(item, text),
+              );
+            } : chat.editContent}
+            onPasteFiles={(files) => { if (!answerScope && !locked) void upload(files); }}
+            onSubmit={submitComposer}
           />
-          <div className="cw-assistant-toolbar">
+          <div className="cw-assistant-toolbar" inert={readOnly}>
             {!readOnly && projectAssetsButton}
             <button
               type="button"
@@ -1105,7 +1378,7 @@ export function AssistantPanel({
               catalog={skillCatalog}
               selected={value.skills ?? []}
               slashQuery={slashQuery}
-              disabled={locked || chat.runtimes.find((item) => item.id === value.runtime)?.supportsSkills === false}
+              disabled={locked || Boolean(answerScope) || currentRuntime?.supportsSkills === false}
               onChange={(skills, fromSlash) => editor.current?.setSkill(skills[0] ?? null, fromSlash)}
             />
             <ModelPicker
@@ -1119,13 +1392,19 @@ export function AssistantPanel({
               onConfigure={onOpenSettings}
             />
             <div className="cw-assistant-toolbar-spacer" />
+            <ModePicker
+              value={chat.taskMode}
+              askSupported={chat.askModeSupported}
+              disabled={readOnly || !chat.loaded || chat.sending}
+              onChange={chat.setTaskMode}
+            />
             {chat.sending ? (
               <button
                 type="button"
                 className="cw-assistant-send"
                 aria-label={t("assistant.panel.stop")}
                 title={t("assistant.panel.stop")}
-                disabled={!chat.started || chat.stopping}
+                disabled={readOnly || !chat.started || chat.stopping}
                 onClick={() => void chat.stop()}
               >
                 <CanvasIcon name="stop" size={16} />
@@ -1136,7 +1415,11 @@ export function AssistantPanel({
                 className="cw-assistant-send"
                 aria-label={t("assistant.panel.send")}
                 title={t("assistant.panel.send")}
-                disabled={!chat.canSend || locked || !value.draft.trim()}
+                disabled={
+                  activeExpandedDecision
+                    ? locked || chat.changing || !typedAnswerText
+                    : !chat.canSend || locked || !value.draft.trim()
+                }
               >
                 <CanvasIcon name="arrow" size={19} />
               </button>
@@ -1193,12 +1476,12 @@ export function AssistantPanel({
         ref={fileInput}
         className="sr-only"
         type="file"
-        disabled={readOnly}
+        disabled={referenceDisabled}
         multiple
         accept={`image/*,.heic,.heif,video/*,.mkv,audio/*,text/*,.md,.markdown,.txt,.docx,.xlsx,.csv,${XLSX_MIME},application/vnd.openxmlformats-officedocument.wordprocessingml.document`}
         aria-label={t("assistant.panel.selectFiles")}
         onChange={(event) => {
-          if (event.target.files?.length) void upload([...event.target.files]);
+          if (!answerScope && event.target.files?.length) void upload([...event.target.files]);
           event.target.value = "";
         }}
       />
@@ -1215,7 +1498,7 @@ export function AssistantPanel({
         onClose={() => setProjectAssetsOpen(false)}
         actions={readOnly ? { kind: "preview", onPreview: onPreviewResult } : {
           kind: "chat",
-          referenceDisabled: referenceDisabled || chat.changing,
+          referenceDisabled,
           onReference: referenceResult,
           onCreateTimeline: onCreateProjectTimeline,
           onOpenTimeline: onOpenProjectTimeline,

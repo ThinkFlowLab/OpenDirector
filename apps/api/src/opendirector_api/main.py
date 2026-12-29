@@ -3,6 +3,7 @@ from dataclasses import replace
 from contextlib import asynccontextmanager
 import logging
 import sqlite3
+import time
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from filelock import Timeout
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message
 from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, capability_fingerprint
 from opendirector.domain.generation import GenerationError
-from opendirector.installation import Location, folders as startup_folders, web_root
+from opendirector.installation import Location, folder_scope, folders as startup_folders, web_root
 from opendirector.infrastructure.folder_settings import FolderSettings
 from opendirector.wiring import configure_runtime
 from opendirector.domain.projects import ProjectError, identifier
@@ -26,7 +27,9 @@ from opendirector.application.creation.creation_generation import CreationGenera
 from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.application.providers.model_catalog import ModelCatalog
 from opendirector.application.providers.model_availability import ModelAvailability
-from opendirector.application.providers.local_engines import ComfyEngine, LocalEngines, MossEngine, OmniEngine
+from opendirector.application.providers.local_engines import (
+    H3LiteEngine, H3ImageEngine, LocalEngines, MossEngine, OmniEngine, QwenImageEngine,
+)
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.application.preferences import Preferences
 from opendirector.application.prompt_optimization import PromptOptimization
@@ -35,8 +38,9 @@ from opendirector.application.motion.motion_web_render import motion_web_render_
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.infrastructure.agent_work import prune_all
+from opendirector.infrastructure.timeline_package_imports import TimelinePackageImports
 from opendirector.infrastructure.local_projects import LocalProjects, is_transient_sqlite_error
-from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.creation_projects import CreationProjects, request_session
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.infrastructure.cuda_inference import inference_backend
 from opendirector.integrations.chat_completions import ChatCompletions
@@ -46,10 +50,10 @@ from opendirector_api.agent import agent_routes
 from opendirector_api.memory import memory_routes
 from opendirector_api.motion import motion_routes
 from opendirector_api.library import library_routes
+from opendirector_api.skills import skill_routes
 from opendirector_api.voices import voice_routes
-from opendirector_api.local_h3 import local_h3_routes
-from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import MossManager
+from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.domain.providers.local_models import local_error
 from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
@@ -109,78 +113,109 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         FolderSettings(startup).opened()
     elif store.repository != startup.repository:
         startup = replace(startup, active=replace(startup.active, workspace=Location(store.repository, 'user')))
-    model_configs = ModelConfigs(store.repository)
-    harness_configuration = asyncio.Lock()
-    preferences = Preferences(store.repository)
-    creation_projects = CreationProjects(store)
-    if desktop_media is not None:
-        from opendirector.infrastructure.linked_bindings import MediaBindings
-        creation_projects.media_bindings = MediaBindings(creation_projects, desktop_media[0])
-    linked_imports = None
-    availability = ModelAvailability(model_configs, capability_probe)
-    creation_generation = CreationGeneration(creation_projects, model_configs, generation_provider, availability=availability)
-    pipelines = PipelineExecutor(creation_projects, creation_generation, model_configs)
-    creation_generation.pipelines = pipelines
-    from opendirector.agent import prompt_rewrite
-    from opendirector.application.character_workshop import CharacterWorkshop
-    from opendirector.application.prompt_optimization import PromptOptimization
-    prompt_optimization = PromptOptimization(creation_projects, model_configs,
-        chat_provider or ChatCompletions(), cli_rewrite=_cli_prompt_rewrite)
-    character_workshop = CharacterWorkshop(creation_projects, creation_generation,
-        prompt_optimization=prompt_optimization, cli_rewrite=_cli_prompt_rewrite,
-        cli_prepare=prompt_rewrite.prepare_model)
-    creation_generation.character_workshop = character_workshop
-    creation_tools = ToolTasks(store, model_configs, CreationToolAssets(creation_projects), projects=creation_projects, availability=availability)
-    creation_generation.tool_tasks = creation_tools
-    catalog = ModelCatalog(model_configs, chat_provider or ChatCompletions(), availability)
-    motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
-    local_h3 = LocalH3Manager()
-    local_moss = creation_generation.provider.comfy_moss.manager if generation_provider is None else MossManager()
+    with folder_scope(startup):
+        model_configs = ModelConfigs(store.repository)
+        harness_configuration = asyncio.Lock()
+        preferences = Preferences(store.repository)
+        creation_projects = CreationProjects(store)
+        if desktop_media is not None:
+            from opendirector.infrastructure.linked_bindings import MediaBindings
+            creation_projects.media_bindings = MediaBindings(creation_projects, desktop_media[0])
+        linked_imports = None
+        availability = ModelAvailability(model_configs, capability_probe)
+        creation_generation = CreationGeneration(creation_projects, model_configs, generation_provider, availability=availability)
+        pipelines = PipelineExecutor(creation_projects, creation_generation, model_configs)
+        creation_generation.pipelines = pipelines
+        from opendirector.agent import prompt_rewrite
+        from opendirector.application.character_workshop import CharacterWorkshop
+        from opendirector.application.prompt_optimization import PromptOptimization
+        prompt_optimization = PromptOptimization(creation_projects, model_configs,
+            chat_provider or ChatCompletions(), cli_rewrite=_cli_prompt_rewrite)
+        character_workshop = CharacterWorkshop(creation_projects, creation_generation,
+            prompt_optimization=prompt_optimization, cli_rewrite=_cli_prompt_rewrite,
+            cli_prepare=prompt_rewrite.prepare_model)
+        creation_generation.character_workshop = character_workshop
+        creation_tools = ToolTasks(store, model_configs, CreationToolAssets(creation_projects), projects=creation_projects, availability=availability)
+        creation_generation.tool_tasks = creation_tools
+        catalog = ModelCatalog(model_configs, chat_provider or ChatCompletions(), availability)
+        motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
+        h3_lite = creation_generation.provider.comfyui.manager if generation_provider is None else H3LiteManager()
+        local_image = creation_generation.provider.comfy_image.manager if generation_provider is None else H3ImageManager()
+        local_qwen = creation_generation.provider.comfy_qwen.manager if generation_provider is None else QwenImageManager()
+        local_moss = creation_generation.provider.comfy_moss.manager if generation_provider is None else MossManager()
 
-    def local_runtime_state(item: dict) -> dict:
-        if item.get('protocol') == 'comfyui':
-            try:
-                runtime = local_moss if item['kind'] == 'image' else local_h3
-                port = urlparse(item['url']).port or runtime.supervisor.port
-                item['localRuntimeRunning'] = runtime.supervisor.healthy(port)
-            except (ValueError, TypeError):
-                item['localRuntimeRunning'] = False
-        return item
+        def local_runtime_state(item: dict) -> dict:
+            if item.get('protocol') == 'comfyui':
+                try:
+                    runtime = image_managers.get(item['modelId'], h3_lite)
+                    port = urlparse(item['url']).port or runtime.supervisor.port
+                    if any(engine.recipe_for_config(item) for engine in (comfy, *images)):
+                        current = runtime.supervisor.running()
+                        item['localRuntimeRunning'] = current is not None
+                        if current is not None:
+                            item['url'] = f'http://127.0.0.1:{current.port}'
+                    else:
+                        item['localRuntimeRunning'] = runtime.supervisor.healthy(port)
+                except (ValueError, TypeError):
+                    item['localRuntimeRunning'] = False
+            return item
 
-    def require_unmanaged(config_id):
-        local_models.unmanaged(config_id)
-        if moss.recipes() and any(item['id'] == config_id for item in moss.connections()):
-            raise local_error('local_model_managed')
+        def require_unmanaged(config_id):
+            local_models.unmanaged(config_id)
+            if any(item['id'] == config_id for engine in images for item in engine.connections()):
+                raise local_error('local_model_managed')
 
-    def local_model_busy(config_id):
-        return (bool(creation_generation.accepting) or bool(creation_tools.accepting)
-                or any(not job.future.done() and job.model_config_id == config_id for job in creation_generation.jobs.values())
-                or any(config_id in ids for ids in creation_tools.model_jobs.values()))
-    backend = local_inference_backend or inference_backend(startup.active.workspace.path)
-    local_models = LocalModels(model_configs, backend, catalog=getattr(backend, 'catalog', None), busy=local_model_busy)
+        def local_model_busy(config_id):
+            return (bool(creation_generation.accepting) or bool(creation_tools.accepting)
+                    or any(not job.future.done() and job.model_config_id == config_id for job in creation_generation.jobs.values())
+                    or any(config_id in ids for ids in creation_tools.model_jobs.values()))
+        backend = local_inference_backend or inference_backend(startup.active.workspace.path)
+        local_models = LocalModels(model_configs, backend, catalog=getattr(backend, 'catalog', None), busy=local_model_busy)
 
-    comfy = ComfyEngine(local_h3, local_models)
-    moss = MossEngine(local_moss, local_models)
-    engines = LocalEngines(comfy, OmniEngine(local_models), moss)
-    creation_generation.local_engines = engines
+        comfy = H3LiteEngine(h3_lite, local_models)
+        moss = MossEngine(local_moss, local_models)
+        images = (moss, H3ImageEngine(local_image, local_models), QwenImageEngine(local_qwen, local_models))
+        image_managers = {engine.model.MODEL_ID: engine.manager for engine in images}
+        engines = LocalEngines(comfy, OmniEngine(local_models), *images)
+        creation_generation.local_engines = engines
     active_agents = {}
     creation_projects.register_activity_checker(active_agents.__contains__)
+
+    comfy_shutdown = None
+
+    def begin_comfy_shutdown():
+        nonlocal comfy_shutdown
+        if comfy_shutdown is None:
+            deadline = time.monotonic() + 15
+            deployments = [engine for engine in (comfy, *images) if engine.recipes()]
+            for engine in deployments:
+                engine.manager.installer.cancel.set()
+            comfy_shutdown = asyncio.gather(
+                *(asyncio.to_thread(engine.shutdown, deadline=deadline) for engine in deployments),
+                return_exceptions=True,
+            )
 
     @asynccontextmanager
     async def lifespan(app):
         if creation_projects.media_bindings is not None:
             await asyncio.to_thread(creation_projects.media_bindings.recover)
         await local_models.start()
+        app.state.begin_comfy_shutdown = begin_comfy_shutdown
         try:
             await asyncio.to_thread(prune_all, store.root, store.state_dir / 'agent-work')
         except Exception:
             logger.exception('agent.work.prune.failed')
+        try:
+            await asyncio.to_thread(TimelinePackageImports(creation_projects).sweep)
+        except Exception:
+            logger.exception('timeline.package.imports.prune.failed')
         try:
             await creation_generation.start(workshop=character_workshop)
             await creation_tools.start()
             await pipelines.start()
             yield
         finally:
+            begin_comfy_shutdown()
             if linked_imports:
                 await asyncio.to_thread(linked_imports.close)
             agents = [entry.task for runs in list(active_agents.values()) for entry in list(runs.values()) if entry.task is not None]
@@ -198,37 +233,38 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                     availability.probe.close()
                 finally:
                     try:
-                        await local_models.close()
+                        for result in await comfy_shutdown:
+                            if isinstance(result, BaseException):
+                                raise result
                     finally:
-                        await asyncio.to_thread(local_h3.shutdown)
-                        if moss.recipes():
-                            await asyncio.to_thread(local_moss.shutdown)
+                        await local_models.close()
 
-    app = FastAPI(title="OpenDirector Local API", version="0.1.10", lifespan=lifespan)
+    app = FastAPI(title="OpenDirector Local API", version="0.1.11", lifespan=lifespan)
     event_hub = ProjectEventHub()
     if desktop_media is not None:
         from opendirector.application.library.linked_imports import LinkedImports
         from opendirector_api.linked_media import linked_routes
         linked_imports = LinkedImports(creation_projects, event_hub.publish_commit, pick=pick_media)
         creation_generation.linked_imports = linked_imports
-        app.include_router(linked_routes(linked_imports, desktop_media[1]))
+        app.include_router(linked_routes(linked_imports, desktop_media[1], creation_generation))
     app.state.event_hub = event_hub
     creation_generation.publish_phase = event_hub.publish_job_phase
     creation_generation.publish_activity = event_hub.publish_job_activity
     app.include_router(update_routes(store.state_dir, desktop_updates))
     app.include_router(creation_routes(creation_projects, creation_generation,
-        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports))
+        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports,
+        local_web=lan_access is None and desktop_updates is None and desktop_media is None))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents, event_hub=event_hub))
     app.include_router(memory_routes(creation_projects))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
+    app.include_router(skill_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
-    app.include_router(local_h3_routes(comfy))
-    app.include_router(local_model_routes(local_models, engines, moss))
+    app.include_router(local_model_routes(local_models, engines, *images))
     app.include_router(example_routes)
     app.state.desktop_activity = lambda: dict(
         agents=sum(map(len, active_agents.values())), generations=sum(not job.future.done() for job in creation_generation.jobs.values()),
-        tools=sum(not job.done() for job in creation_tools.jobs.values()) + motion_web_render_manager.active_job_count() + len(local_models.tasks) + int(comfy.installing) + int(moss.installing),
+        tools=sum(not job.done() for job in creation_tools.jobs.values()) + motion_web_render_manager.active_job_count() + len(local_models.tasks) + int(comfy.installing) + sum(engine.installing for engine in images),
         **({'imports': linked_imports.preparing_count()} if linked_imports else {}))
     app.state.local_engines = engines
     app.state.local_models = local_models
@@ -424,13 +460,13 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
 
     def check_runtimes():
         from .live_folders import busy
-        for manager in (local_h3, local_moss):
+        for manager in (h3_lite, *image_managers.values()):
             if manager.supervisor.running():
                 raise busy()
 
     def bind_cache(paths, updates):
         local_models.bind_cache(paths.home.path, paths.hub.path, updates)
-        for engine in (comfy, moss):
+        for engine in (comfy, *images):
             engine.manager.layout.models = paths.hub.path
             engine.catalog_revision += 1
 
@@ -438,7 +474,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         creation_generation.accepting or creation_tools.accepting or pipelines.accepting or pipelines.workers
         or local_models.processes or any(local_models.requests.values()) or local_models.runtime_lock.locked()
         or any(lock.locked() for lock in local_models.lifecycle_locks.values())
-        or comfy.lock.locked() or moss.lock.locked())
+        or comfy.lock.locked() or any(engine.lock.locked() for engine in images))
     app.state.check_runtimes = check_runtimes
     app.state.bind_cache = bind_cache
 
@@ -601,9 +637,13 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
 def register_access(app, lan_access):
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
+        skill_api = request.url.path.startswith("/api/library/skills")
+        skill_headers = {"Cache-Control": "no-store"} if skill_api else {}
         if lan_access is not None:
             rejection = lan_access.reject(request)
             if rejection is not None:
+                if skill_api:
+                    rejection.headers["Cache-Control"] = "no-store"
                 return rejection
         if request.url.path.startswith("/api/"):
             if lan_access is None and request.url.hostname not in {"localhost", "127.0.0.1", "::1", "testserver"}:
@@ -615,6 +655,7 @@ def register_access(app, lan_access):
                         )
                     },
                     status_code=403,
+                    headers=skill_headers,
                 )
             origin = request.headers.get("origin")
             if lan_access is None and origin and urlparse(origin).hostname not in {"localhost", "127.0.0.1", "::1"}:
@@ -629,6 +670,7 @@ def register_access(app, lan_access):
                         )
                     },
                     status_code=403,
+                    headers=skill_headers,
                 )
             if request.headers.get("x-opendirector-request") != "1":
                 chinese = "无效的本地应用请求。"
@@ -642,12 +684,25 @@ def register_access(app, lan_access):
                         )
                     },
                     status_code=403,
+                    headers=skill_headers,
                 )
-        response = await call_next(request)
+        session = request.headers.get('x-opendirector-session', '')
+        if session:
+            try:
+                session = str(UUID(session))
+            except ValueError:
+                pass
+        token = request_session.set((session, request.headers.get('x-opendirector-page', '')))
+        try:
+            response = await call_next(request)
+        finally:
+            request_session.reset(token)
         if lan_access is not None:
             response.headers['X-Frame-Options'] = 'DENY'
             response.headers['Cache-Control'] = 'no-store'
             response.headers['Referrer-Policy'] = 'no-referrer'
+        if skill_api:
+            response.headers['Cache-Control'] = 'no-store'
         return response
 
     @app.get("/api/health")
