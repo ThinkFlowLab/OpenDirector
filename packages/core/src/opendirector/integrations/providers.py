@@ -14,6 +14,7 @@ from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_heade
 from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers import bailian
+from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.video_capabilities import validate_video_duration
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.projects import ProjectError
@@ -25,17 +26,20 @@ from opendirector.integrations.runninghub import RunningHubGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
-from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
+from opendirector.integrations.opendev_magi import OpenDevMagiGeneration, SandMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.openrouter import OpenRouterGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, download_omni_video, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
-from opendirector.integrations.comfyui import ComfyLocalGeneration, ComfyMossGeneration
+from opendirector.integrations.comfyui import (
+    ComfyH3ImageGeneration, ComfyLocalGeneration, ComfyMossGeneration, ComfyQwenImageGeneration,
+)
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
 from opendirector.integrations.model_adapters import (BailianImages, BailianSpeech, BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech,
                                                     VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
 from opendirector.domain.providers.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
 from opendirector.media.probe import require_ffprobe
+from opendirector.ports.execution import report_generation_activity
 
 
 class GeneratedArtifact(NamedTuple):
@@ -68,10 +72,13 @@ class GenerationProviders(VolcengineGeneration):
         self.runninghub = RunningHubGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
+        self.sandai_magi = SandMagiGeneration(store, transport, 10, (10, 10))
         self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval, retry_delays)
         self.comfyui = ComfyLocalGeneration(store, transport, poll_interval)
+        self.comfy_image = ComfyH3ImageGeneration(store, poll_interval)
         self.comfy_moss = ComfyMossGeneration(store, poll_interval)
+        self.comfy_qwen = ComfyQwenImageGeneration(store, poll_interval)
         self.vllm_omni_image = VllmOmniImageGeneration(store, transport, poll_interval)
         self.minimax_image = MinimaxH3Images(transport, poll_interval)
         self.moss_image = MossImages(transport, poll_interval)
@@ -85,10 +92,17 @@ class GenerationProviders(VolcengineGeneration):
     def _profile_adapter(self, config):
         if config and config.get('protocol') == 'openrouter':
             return self.openrouter
+        if config and config.get('protocol') == 'sandai_magi':
+            return self.sandai_magi
         if config and config.get('protocol') == 'opendev_magi':
             return self.opendev_magi
         if config and config.get('protocol') == 'comfyui':
-            return self.comfy_moss if config['kind'] == 'image' else self.comfyui
+            if config['kind'] == 'image':
+                for adapter in (self.comfy_image, self.comfy_moss, self.comfy_qwen):
+                    if config['modelId'] == adapter.model_id:
+                        return adapter
+                raise local_error('local_model_recipe')
+            return self.comfyui
         if config and config.get('protocol') == 'happywan_video':
             return self.happywan_video
         if config and config.get('protocol') == 'higgsfield_open':
@@ -242,8 +256,8 @@ class GenerationProviders(VolcengineGeneration):
             return result.suffix, result.data
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
-        if config.get('protocol') == 'opendev_magi':
-            return await self.opendev_magi.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
+        if config.get('protocol') in {'opendev_magi', 'sandai_magi'}:
+            return await self._profile_adapter(config).generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
             width, height = map(int, task['parameters']['size'].split('x'))
@@ -356,6 +370,7 @@ class GenerationProviders(VolcengineGeneration):
                             raise provider_failure(value, stage='poll', http_status=200, secrets=secrets)
                         if value.get('status') not in {'queued', 'in_progress', 'running'}:
                             raise protocol_failure('poll')
+                        report_generation_activity(stage='queued' if value['status'] == 'queued' else 'running')
                         await asyncio.sleep(self.poll_interval)
                 if kind == 'audio' and task['parameters'].get('creation_type') == 'music':
                     params = task['parameters']
@@ -425,8 +440,8 @@ class GenerationProviders(VolcengineGeneration):
             data, meta['name'], melody_only=params['score_mode'] == 'melody'))
 
     async def cancel(self, config, external_id, *, recovery_cache=None):
-        if config.get('protocol') == 'opendev_magi':
-            return await self.opendev_magi.cancel(config, external_id)
+        if config.get('protocol') in {'opendev_magi', 'sandai_magi'}:
+            return await self._profile_adapter(config).cancel(config, external_id)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.cancel(config, external_id, recovery_cache=recovery_cache)
         adapter = self._profile_adapter(config)

@@ -1,10 +1,12 @@
-import { installEditingState, parseEditingState } from "./editSession.ts";
+import type { AgentRuntime } from "./chat.ts";
+import { type EditingState, type EditHandoffNotice, idleClaimHeaders, installEditingState, parseEditHandoffNotice, parseEditingState } from "./editSession.ts";
 import type {
   Asset,
   AssetRef,
   BatchPayloadInput,
   CanvasItem,
   CharacterWorkshopDocument,
+  CommandBaseInput,
   CommandInput,
   CommandReceipt,
   GenerationSpec,
@@ -23,6 +25,7 @@ import {
   reloadedTab,
   request,
   responseError,
+  sessionId,
   storageRequest,
 } from "./api.ts";
 import { tNow } from "../i18n/messages.ts";
@@ -31,6 +34,7 @@ import { PriorityLimiter } from "./priorityLimiter.ts";
 import { abortable, resilientRead, type ReadOptions } from "./resilientRead.ts";
 
 export type CreationOperation = BatchPayloadInput["operations"][number];
+type LiveJobActivity = { stage?: "queued" | "running"; confirmedAt?: number };
 export interface VideoConversionTask {
   id: string;
   projectId: string;
@@ -55,6 +59,10 @@ export const assetReference = (asset: Asset): AssetRef => ({
   kind: asset.kind,
 });
 export const creationPath = (id: string) => `/creation/projects/${id}`;
+const commandIntent = (type: CommandInput["type"], payload: CommandInput["payload"]) =>
+  JSON.stringify({ type, payload });
+const uploadPayload = (uploadHandle: string, name: string, expectedKind: Asset["kind"]) =>
+  ({ uploadHandle, name, expectedKind });
 
 /** Leaves browser connections free for saves, opening a canvas and live events. */
 export const MEDIA_PRIORITY = { action: 0, visible: 1 } as const;
@@ -97,6 +105,8 @@ type ReferenceEdgeEvidence = {
 /** One server snapshot and one command queue per open project. No writable
  * business graph, browser result ownership or generation history is persisted. */
 export class CreationClient {
+  activeHarness: AgentRuntime | null = null;
+  activeHarnessModel: string | null = null;
   snapshot!: ProjectSnapshot;
   referenceStates = new Map<
     string,
@@ -118,7 +128,8 @@ export class CreationClient {
   private workshopReceipts = new Map<string, CharacterWorkshopDocument>();
   private subscription: AbortController | undefined;
   private textRead?: AbortController;
-  private deferredTexts?: { cursor: number; contents?: Record<string, string> };
+  private deferredTexts?: { cursor: number; contents?: Record<string, string>; failedCursor?: number };
+  private deferredTextsRead?: { cursor: number; controller: AbortController; promise: Promise<void> };
   private referenceCheck: AbortController | undefined;
   private media = new Map<string, Promise<string>>();
   private sourceAssets = new Map<string, string>();
@@ -140,21 +151,84 @@ export class CreationClient {
     this.activity.add(listener);
     return () => this.activity.delete(listener);
   }
-  private deliveries = new Map<string, Record<string, unknown>>();
+  private deliveries = new Map<string, CommandBaseInput>();
   private viewState: ViewState | undefined;
   private viewPersisted = false;
   private viewRead: Promise<ViewState> | undefined;
-  private lastEditingState?: { mode: "edit" | "preview" };
-  private editSessionListeners = new Set<(state: { mode: "edit" | "preview" }) => void>();
+  private lastEditingState?: EditingState;
+  private editSessionListeners = new Set<(state: EditingState) => void>();
+  private editHandoffListeners = new Set<(notice: EditHandoffNotice) => void>();
+  private pendingHandoff?: EditHandoffNotice;
   private assistantRunsListeners = new Set<(runs: unknown) => void>();
   private livePhases = new Map<string, string>();
   private jobPhaseListeners = new Set<(jobId: string, phase: string | null) => void>();
+  private liveActivities = new Map<string, LiveJobActivity>();
+  private jobActivityListeners = new Set<(jobId: string, activity: LiveJobActivity | null) => void>();
+  private liveRevision = 0;
   readonly id: string;
-  listenEditSession(listener: (state: { mode: "edit" | "preview" }) => void) {
+  generationRevision() {
+    return this.liveRevision;
+  }
+  private resetLiveOverlay() {
+    const phases = [...this.livePhases.keys()];
+    const activities = [...this.liveActivities.keys()];
+    if (!phases.length && !activities.length) return;
+    this.livePhases.clear();
+    this.liveActivities.clear();
+    this.liveRevision += 1;
+    for (const id of phases) {
+      for (const listener of this.jobPhaseListeners) listener(id, null);
+    }
+    for (const id of activities) {
+      for (const listener of this.jobActivityListeners) listener(id, null);
+    }
+  }
+  private replaceLiveOverlay(
+    phases: Record<string, string | null>,
+    activities: Record<string, LiveJobActivity | null>,
+  ) {
+    const nextPhases = new Map(
+      Object.entries(phases).filter(([, phase]) => phase !== null),
+    ) as Map<string, string>;
+    const nextActivities = new Map(
+      Object.entries(activities).filter(
+        ([, activity]) => activity !== null && activity !== undefined,
+      ),
+    ) as Map<string, LiveJobActivity>;
+    const oldPhases = [...this.livePhases.keys()];
+    const oldActivities = [...this.liveActivities.keys()];
+    this.livePhases = nextPhases;
+    this.liveActivities = nextActivities;
+    this.liveRevision += 1;
+    for (const id of oldPhases) {
+      if (!nextPhases.has(id)) {
+        for (const listener of this.jobPhaseListeners) listener(id, null);
+      }
+    }
+    for (const [id, phase] of nextPhases) {
+      for (const listener of this.jobPhaseListeners) listener(id, phase);
+    }
+    for (const id of oldActivities) {
+      if (!nextActivities.has(id)) {
+        for (const listener of this.jobActivityListeners) listener(id, null);
+      }
+    }
+    for (const [id, activity] of nextActivities) {
+      for (const listener of this.jobActivityListeners) listener(id, activity);
+    }
+  }
+  listenEditSession(listener: (state: EditingState) => void) {
     this.editSessionListeners.add(listener);
     if (this.lastEditingState) listener(this.lastEditingState);
     return () => {
       this.editSessionListeners.delete(listener);
+    };
+  }
+  listenEditHandoff(listener: (notice: EditHandoffNotice) => void) {
+    this.editHandoffListeners.add(listener);
+    if (this.pendingHandoff) listener(this.pendingHandoff);
+    return () => {
+      this.editHandoffListeners.delete(listener);
     };
   }
   listenAssistantRuns(listener: (runs: unknown) => void) {
@@ -165,11 +239,31 @@ export class CreationClient {
   }
   generationSnapshot() {
     const snapshot = this.snapshot;
-    if (!snapshot || !this.livePhases.size) return snapshot;
+    if (!snapshot) return snapshot;
+    const hasOverlay = this.livePhases.size > 0 || this.liveActivities.size > 0;
+    const hasSnapshotLive = snapshot.jobs.some(
+      (job) => job.liveStage !== undefined || job.liveConfirmedAt !== undefined,
+    );
+    if (!hasOverlay && !hasSnapshotLive) return snapshot;
     const jobs = snapshot.jobs.map((job) => {
+      const {
+        liveStage: _liveStage,
+        liveConfirmedAt: _liveConfirmedAt,
+        ...base
+      } = job;
+      let next: Job = base;
+      if (job.status !== "running") return next;
       const phase = this.livePhases.get(job.id);
-      if (job.status !== "running" || (phase !== "download" && phase !== "save")) return job;
-      return { ...job, phase } satisfies Job;
+      if (phase === "download" || phase === "save")
+        next = { ...next, phase } satisfies Job;
+      const activity = this.liveActivities.get(job.id);
+      if (activity) {
+        if (activity.stage)
+          next = { ...next, liveStage: activity.stage } satisfies Job;
+        if (typeof activity.confirmedAt === "number")
+          next = { ...next, liveConfirmedAt: activity.confirmedAt } satisfies Job;
+      }
+      return next;
     });
     return { ...snapshot, jobs };
   }
@@ -179,12 +273,20 @@ export class CreationClient {
       this.jobPhaseListeners.delete(listener);
     };
   }
+  listenJobActivity(
+    listener: (jobId: string, activity: LiveJobActivity | null) => void,
+  ) {
+    this.jobActivityListeners.add(listener);
+    return () => {
+      this.jobActivityListeners.delete(listener);
+    };
+  }
   constructor(id: string) {
     this.id = id;
     // This is a transport outbox, not a second job store. A page reload must
     // retain the original command ID when a paid submission's reply is lost.
     try {
-      const pending: [string, Record<string, unknown>][] = JSON.parse(
+      const pending: [string, CommandBaseInput][] = JSON.parse(
         sessionStorage.getItem(this.deliveryKey()) ?? "[]",
       );
       for (const [intent, body] of pending)
@@ -213,10 +315,16 @@ export class CreationClient {
       /* Transport state is never required for reading project facts. */
     }
   }
+  private retireDelivery(intent: string, body: CommandBaseInput) {
+    if (this.deliveries.get(intent) !== body) return;
+    this.deliveries.delete(intent);
+    this.saveDeliveries();
+  }
   async open() {
     // The view belongs to this project and browser tab across switches.
     this.historyRead = undefined;
     this.textRead?.abort();
+    this.deferredTextsRead = undefined;
     this.referenceCheck?.abort();
     this.referenceStates = new Map();
     let canvas:
@@ -246,6 +354,7 @@ export class CreationClient {
           method: "POST",
           priority: "high",
           headers: {
+            ...idleClaimHeaders,
             "X-OpenDirector-Allow-Preview": "true",
             "X-OpenDirector-Defer-Texts": "true",
             "X-OpenDirector-View-Client": viewClientId,
@@ -275,6 +384,7 @@ export class CreationClient {
         } else {
           void this.view().catch(() => {});
         }
+        this.deferredTextsRead = undefined;
         this.deferredTexts = canvas?.textsDeferred ? { cursor: canvas.snapshot.eventCursor } : undefined;
         this.install(canvas ? canvas.snapshot : (opened as ProjectSnapshot));
         break;
@@ -297,7 +407,7 @@ export class CreationClient {
       }
     }
     if (!canvas) await this.refresh();
-    if (canvas?.textsDeferred) this.readDeferredTexts();
+    if (canvas?.textsDeferred) void this.readDeferredTexts().catch(() => {});
     if (canvas?.referenceChecksDeferred) this.checkReferences(canvas.snapshot);
     this.subscribe();
     return this.snapshot;
@@ -309,7 +419,8 @@ export class CreationClient {
       return;
     const changed = this.snapshot && this.snapshot.eventCursor !== snapshot.eventCursor;
     this.snapshot = snapshot;
-    if (changed && this.deferredTexts && !this.deferredTexts.contents) this.readDeferredTexts();
+    if (changed && this.deferredTexts && (!this.deferredTexts.contents || this.deferredTextsRead))
+      void this.readDeferredTexts().catch(() => {});
     for (const [id, receipt] of this.workshopReceipts) {
       const current = snapshot.editorDocuments.find((doc) => doc.id === id);
       if (current && current.revision >= receipt.revision)
@@ -319,36 +430,82 @@ export class CreationClient {
   }
   projectedText(assetId: string) {
     if (!this.deferredTexts) return;
-    const { contents } = this.deferredTexts;
-    if (!contents) return { state: "loading" as const };
+    const { contents, failedCursor } = this.deferredTexts;
+    if (!contents) {
+      if (failedCursor !== undefined)
+        return failedCursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
+      return { state: "loading" as const };
+    }
     const text = contents[assetId];
     if (text === undefined)
       return this.deferredTexts.cursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
     return { state: "ready" as const, text };
   }
-  private readDeferredTexts() {
+  retryDeferredTexts() {
+    return this.readDeferredTexts();
+  }
+  private readDeferredTexts(): Promise<void> {
     const pending = this.deferredTexts;
-    if (!pending || pending.contents) return;
-    this.textRead?.abort();
+    if (!pending) return Promise.resolve();
+    const target = this.snapshot.eventCursor;
+    if (pending.contents && pending.cursor === target) return Promise.resolve();
+    if (this.deferredTextsRead?.cursor === target) return this.deferredTextsRead.promise;
+    this.deferredTextsRead?.controller.abort();
+    if (pending.failedCursor !== undefined) {
+      pending.failedCursor = undefined;
+      for (const listener of this.mediaListeners) listener();
+    }
     const controller = new AbortController();
     this.textRead = controller;
-    const cursor = this.snapshot.eventCursor;
-    void storageRequest<{ cursor: number; texts: Record<string, string> }>(
-      `${creationPath(this.id)}/canvas-texts?cursor=${cursor}`,
+    const promise = storageRequest<{ cursor: number; texts: Record<string, string> }>(
+      `${creationPath(this.id)}/canvas-texts?cursor=${target}`,
       { signal: controller.signal },
-    ).then((result) => {
+    ).then(async (result) => {
       if (controller.signal.aborted || this.deferredTexts !== pending) return;
-      if (result.cursor !== cursor || this.snapshot.eventCursor !== cursor) return;
-      pending.cursor = cursor;
+      if (result.cursor !== target) {
+        if (result.cursor > this.snapshot.eventCursor) await this.refresh(result.cursor);
+        else throw new Error(tNow("errors.backend.mediaReadFailed"));
+        return;
+      }
+      if (this.snapshot.eventCursor !== target) return;
+      pending.cursor = target;
       pending.contents = result.texts;
+      pending.failedCursor = undefined;
       for (const [id, text] of Object.entries(result.texts))
         this.text.set(id, Promise.resolve(text));
       for (const listener of this.mediaListeners) listener();
-    }).catch(() => {
-      if (controller.signal.aborted || this.deferredTexts !== pending) return;
-      pending.contents = {};
-      for (const listener of this.mediaListeners) listener();
+    }).catch((error) => {
+      if (controller.signal.aborted) return;
+      if (this.deferredTextsRead?.controller === controller) this.deferredTextsRead = undefined;
+      if (this.deferredTexts === pending) {
+        pending.failedCursor = target;
+        for (const listener of this.mediaListeners) listener();
+      }
+      throw error;
+    }).finally(() => {
+      if (this.deferredTextsRead?.controller === controller) this.deferredTextsRead = undefined;
     });
+    this.deferredTextsRead = { cursor: target, controller, promise };
+    return promise;
+  }
+  hasPendingDeferredTexts() {
+    return Boolean(this.deferredTexts &&
+      (!this.deferredTexts.contents || this.deferredTexts.cursor !== this.snapshot.eventCursor));
+  }
+  async whenTextsReady(): Promise<void> {
+    for (;;) {
+      const pending = this.deferredTexts;
+      if (!pending) return;
+      const target = this.snapshot.eventCursor;
+      if (pending.contents && pending.cursor === target) return;
+      await this.readDeferredTexts();
+      const current = this.deferredTexts;
+      if (!current) return;
+      if (current.contents && current.cursor === this.snapshot.eventCursor) return;
+      if (this.snapshot.eventCursor !== target) continue;
+      if (this.deferredTextsRead) continue;
+      throw new Error(tNow("errors.backend.mediaReadFailed"));
+    }
   }
   private checkReferences(snapshot: ProjectSnapshot) {
     this.referenceCheck?.abort();
@@ -404,7 +561,7 @@ export class CreationClient {
       if (this.pendingRefresh.get(deferReferenceChecks) === pending) this.pendingRefresh.delete(deferReferenceChecks);
     }
   }
-  private async readSnapshotForVersion() {
+  async readSnapshotForVersion() {
     const snapshot = await storageRequest<ProjectSnapshot>(creationPath(this.id));
     if (!this.snapshot || snapshot.eventCursor > this.snapshot.eventCursor) {
       const previous = this.snapshot && referenceKeys(this.snapshot);
@@ -450,6 +607,25 @@ export class CreationClient {
     if (type === "job.cancel" || type === "job.recover") return perform();
     return this.enqueue(perform);
   }
+  renameProject(previousName: string, name: string) {
+    return this.enqueue(async () => {
+      const intent = commandIntent("project.rename", { name });
+      const pending = this.deliveries.get(intent);
+      const receipt = pending && await this.pendingReceipt(pending.commandId);
+      const { project } = await request<ProjectSnapshot>(creationPath(this.id));
+      if (pending) {
+        const sameVersion = pending.expectedVersions?.[0]?.revision === project.revision;
+        if (receipt || !sameVersion) this.retireDelivery(intent, pending);
+        if (receipt?.status === "rejected" && sameVersion) throw new CreationCommandError(receipt);
+        if (receipt?.status === "applied" && project.name === name &&
+            receipt.changed.some(v => v.objectType === "project" && v.id === this.id && v.revision === project.revision)) {
+          return receipt;
+        }
+      }
+      if (project.name !== previousName) throw new Error(tNow("canvas.project.nameChanged"));
+      return this.prepareCommand("project.rename", { name }, [objectVersion("project", project)])();
+    });
+  }
   private enqueue<T>(perform: () => Promise<T>) {
     const pending = this.queue.then(perform, perform);
     this.queue = pending;
@@ -474,12 +650,18 @@ export class CreationClient {
               ? `${type}:${p.specId}:${p.batchId ?? ""}:${p.adoptionPolicy ?? ""}${slot}`
               : `${type}:${p.specId}`;
           })()
-        : JSON.stringify({ type, payload });
+        : commandIntent(type, payload);
     // Archive provenance is delivered as a header, not a payload field: the
     // backend only accepts it on asset.import from a trusted entrypoint.
     const extra: Record<string, string> = importedFrom
       ? { "X-Canvas-Import": importedFrom }
       : {};
+    if (type === "generation.submit" || type === "pipeline.start" || type === "pipeline.retry") {
+      extra["X-OpenDirector-Harness"] = this.activeHarness ?? (type === "generation.submit" ? "default" : "pending");
+      if (this.activeHarness === "codex" || this.activeHarness === "claude") {
+        payload = { ...payload, harnessModelId: this.activeHarnessModel ?? undefined };
+      }
+    }
     const body = (!commandId && this.deliveries.get(intent)) || {
       commandId: commandId ?? crypto.randomUUID(),
       projectId: this.id,
@@ -490,31 +672,36 @@ export class CreationClient {
     };
     this.deliveries.set(intent, body);
     this.saveDeliveries();
-    const clearDelivery = () => {
-      if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
-      this.saveDeliveries();
-    };
     const confirmation = type === "generation.submit" ? (payload as GenerationSubmitInput).confirmedUnknownJobId : undefined;
     const perform = async () => {
       let receipt: CommandReceipt;
       try {
-        receipt = await storageRequest<CommandReceipt>(
+        const submit = () => storageRequest<CommandReceipt>(
           confirmation ? `${creationPath(this.id)}/jobs/${confirmation}/confirm-finalization` : `${creationPath(this.id)}/commands`,
           json("POST", body, extra),
         );
+        try {
+          receipt = await submit();
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.code !== "media_consent_required") throw error;
+          const session = sessionId;
+          const confirmed = await globalThis.window?.opendirectorDesktop?.confirmMedia?.({
+            project: this.id, session, command: body,
+          });
+          if (!confirmed || sessionId !== session) throw error;
+          receipt = await submit();
+        }
       } catch (error) {
         // A lost HTTP response is not permission to mint another paid request.
         try {
-          receipt = await storageRequest<CommandReceipt>(
-            `${creationPath(this.id)}/receipts/${body.commandId}`,
-          );
+          receipt = await this.readReceipt(body.commandId);
         } catch {
           if (
             error instanceof ApiError &&
             ([400, 401, 403, 413, 422].includes(error.status ?? 0) ||
               (error.status === 409 && error.code !== "storage_busy"))
           ) {
-            clearDelivery();
+            this.retireDelivery(intent, body);
           }
           throw error;
         }
@@ -522,23 +709,35 @@ export class CreationClient {
       if (receipt.status === "rejected") {
         // A definitive rejection created no job. Retire it before a
         // failed refresh or reload can replay it as the next submission.
-        clearDelivery();
+        this.retireDelivery(intent, body);
         await this.refresh().catch(() => {});
         throw new CreationCommandError(receipt);
       }
-      const cursor = committedEventCursor(receipt);
-      if ((type === "asset.writeText" || type === "asset.import") && cursor != null &&
-          receipt.changed.every((change) => change.objectType === "asset")) {
-        const previous = this.assetEvents;
-        if (!previous || cursor > previous.last)
-          this.assetEvents = { first: previous?.last === cursor - 1 ? previous.first : cursor, last: cursor };
-      }
-      await this.refresh(receipt.eventCursor ?? undefined,
-        receipt.eventCursor != null && deferredCommands.has(type));
-      clearDelivery();
+      if (type !== "project.rename") await this.refreshAfterCommand(type, receipt);
+      this.retireDelivery(intent, body);
       return receipt;
     };
     return perform;
+  }
+  private readReceipt(commandId: string) {
+    return storageRequest<CommandReceipt>(`${creationPath(this.id)}/receipts/${commandId}`);
+  }
+  private pendingReceipt(commandId: string) {
+    return this.readReceipt(commandId).catch((error) => {
+      if (error instanceof ApiError && error.status === 404 && error.code === "missing_receipt") return;
+      throw error;
+    });
+  }
+  private async refreshAfterCommand(type: CommandInput["type"], receipt: CommandReceipt) {
+    const cursor = committedEventCursor(receipt);
+    if ((type === "asset.writeText" || type === "asset.import") && cursor != null &&
+        receipt.changed.every((change) => change.objectType === "asset")) {
+      const previous = this.assetEvents;
+      if (!previous || cursor > previous.last)
+        this.assetEvents = { first: previous?.last === cursor - 1 ? previous.first : cursor, last: cursor };
+    }
+    await this.refresh(receipt.eventCursor ?? undefined,
+      receipt.eventCursor != null && deferredCommands.has(type));
   }
   batch(operations: CreationOperation[], versions: readonly ObjectVersion[]) {
     return operations.length
@@ -547,13 +746,16 @@ export class CreationClient {
   }
   stopSubscription() {
     this.subscription?.abort();
+    this.resetLiveOverlay();
   }
   restartSubscription() {
     if (this.snapshot && this.subscription) this.subscribe();
   }
   private subscribe() {
     this.lastEditingState = undefined;
+    this.pendingHandoff = undefined;
     this.subscription?.abort();
+    this.resetLiveOverlay();
     const controller = new AbortController();
     this.subscription = controller;
     void (async () => {
@@ -562,7 +764,7 @@ export class CreationClient {
         try {
           const response = await fetch(
             `/api${creationPath(this.id)}/subscribe?after=${this.snapshot.eventCursor}&protocol=2`,
-            { headers, signal: AbortSignal.any([controller.signal, attempt.signal]) },
+            { headers: { ...headers, ...idleClaimHeaders }, signal: AbortSignal.any([controller.signal, attempt.signal]) },
           );
           if (!response.ok || !response.body)
             throw new Error(tNow("errors.backend.subscribeFailed"));
@@ -593,11 +795,13 @@ export class CreationClient {
         } catch {
           attempt.abort();
           if (controller.signal.aborted) return;
+          this.resetLiveOverlay();
           // Cursor rejection/server replacement falls back to an authoritative
           // snapshot; an interrupted stream resumes from that snapshot's cursor.
           await this.refreshSubscription().catch(() => {});
         }
         if (controller.signal.aborted) return;
+        this.resetLiveOverlay();
         await new Promise<void>((resolve) => {
           const finish = () => {
             clearTimeout(timer);
@@ -632,30 +836,26 @@ export class CreationClient {
       case "bootstrap": {
         const payload = data as {
           eventCursor?: number;
-          editSession?: { mode: "edit" | "preview" } | null;
+          editSession?: EditingState | null;
+          editHandoff?: unknown;
           assistantRuns?: unknown;
           jobPhases?: Record<string, string | null>;
+          jobActivity?: Record<string, LiveJobActivity | null>;
         };
         if (payload.editSession) {
           this.lastEditingState = parseEditingState(payload.editSession);
           for (const listener of this.editSessionListeners) listener(this.lastEditingState);
         }
+        const handoff = parseEditHandoffNotice(payload.editHandoff);
+        this.pendingHandoff = handoff?.status === "pending" ? handoff : undefined;
+        if (handoff) for (const listener of this.editHandoffListeners) listener(handoff);
         if (payload.assistantRuns !== undefined) {
           for (const listener of this.assistantRunsListeners) listener(payload.assistantRuns);
         }
-        if (payload.jobPhases) {
-          const oldIds = [...this.livePhases.keys()];
-          this.livePhases.clear();
-          for (const id of oldIds) {
-            if (!Object.hasOwn(payload.jobPhases, id)) {
-              for (const listener of this.jobPhaseListeners) listener(id, null);
-            }
-          }
-          for (const [jobId, phase] of Object.entries(payload.jobPhases)) {
-            if (phase !== null) this.livePhases.set(jobId, phase);
-            for (const listener of this.jobPhaseListeners) listener(jobId, phase);
-          }
-        }
+        this.replaceLiveOverlay(
+          payload.jobPhases ?? {},
+          payload.jobActivity ?? {},
+        );
         if (typeof payload.eventCursor === "number" && payload.eventCursor > this.snapshot.eventCursor) {
           await this.refreshSubscription(payload.eventCursor);
         }
@@ -665,6 +865,12 @@ export class CreationClient {
         this.lastEditingState = parseEditingState(data);
         for (const listener of this.editSessionListeners) listener(this.lastEditingState);
         break;
+      case "edit_handoff": {
+        const notice = parseEditHandoffNotice(data);
+        this.pendingHandoff = notice?.status === "pending" ? notice : undefined;
+        if (notice) for (const listener of this.editHandoffListeners) listener(notice);
+        break;
+      }
       case "assistant_runs":
         for (const listener of this.assistantRunsListeners) listener(data);
         break;
@@ -672,11 +878,24 @@ export class CreationClient {
         const payload = data as { jobId: string; phase: string | null };
         if (payload.phase === null) this.livePhases.delete(payload.jobId);
         else this.livePhases.set(payload.jobId, payload.phase);
+        this.liveRevision += 1;
         for (const listener of this.jobPhaseListeners) listener(payload.jobId, payload.phase);
         break;
       }
+      case "job_activity": {
+        const payload = data as {
+          jobId: string;
+          activity: LiveJobActivity | null;
+        };
+        if (payload.activity === null) this.liveActivities.delete(payload.jobId);
+        else this.liveActivities.set(payload.jobId, payload.activity);
+        this.liveRevision += 1;
+        for (const listener of this.jobActivityListeners)
+          listener(payload.jobId, payload.activity);
+        break;
+      }
       case "project_deleted":
-        this.subscription?.abort();
+        this.stopSubscription();
         break;
       default:
         break;
@@ -912,8 +1131,21 @@ export class CreationClient {
     signal?: AbortSignal,
     purpose?: "chat-document",
   ) {
+    const upload = await this.stageBlob(blob, name, kind, signal, handle, purpose);
+    return upload.register(importedFrom);
+  }
+  async stageBlob(
+    blob: Blob,
+    name: string,
+    kind: Asset["kind"],
+    signal?: AbortSignal,
+    handle: string = crypto.randomUUID(),
+    purpose?: "chat-document",
+  ) {
     signal?.throwIfAborted();
+    const owner = sessionId;
     const path = `${creationPath(this.id)}/uploads/${handle}`;
+    const cancel = () => storageRequest(path, { method: "DELETE" }).catch(() => undefined);
     try {
       // Through request(): an upload after a long local render can meet a
       // lease that lapsed while the page was busy; it is renewed and resent.
@@ -929,13 +1161,16 @@ export class CreationClient {
       });
       signal?.throwIfAborted();
     } catch (error) {
-      if (signal?.aborted) {
-        // A cancelled client may race a completed staging write.
-        await storageRequest(path, { method: "DELETE" }).catch(() => undefined);
-      }
+      if (signal?.aborted) await cancel();
       throw error;
     }
-    return this.registerUpload(handle, name, kind, importedFrom);
+    return {
+      name,
+      isCurrent: () => owner === sessionId,
+      recover: () => this.recoverUpload(handle, name, kind),
+      cancel,
+      register: (origin?: "generated" | "edited") => this.registerUpload(handle, name, kind, origin),
+    };
   }
   /** Copies another project's asset on the server; no bytes pass through the page. */
   async copyAsset(
@@ -978,6 +1213,26 @@ export class CreationClient {
     );
     return this.registerUpload(handle, info.name || name, info.kind || "video");
   }
+  private async recoverUpload(handle: string, name: string, kind: Asset["kind"]) {
+    const intent = commandIntent("asset.import", uploadPayload(handle, name, kind));
+    const body = this.deliveries.get(intent);
+    if (!body) return;
+    const receipt = await this.pendingReceipt(body.commandId);
+    if (receipt?.status === "rejected") {
+      this.retireDelivery(intent, body);
+      throw new CreationCommandError(receipt);
+    }
+    if (receipt) await this.refreshAfterCommand("asset.import", receipt);
+    const asset = receipt && this.uploadedAsset(receipt);
+    this.retireDelivery(intent, body);
+    return asset;
+  }
+  async importArchiveEntry(operation: string, token: string, handle: string,
+    name: string, kind: Asset["kind"], importedFrom?: "generated" | "edited") {
+    await storageRequest(`${creationPath(this.id)}/canvas-archives/${operation}/uploads/${handle}`,
+      json("PUT", { token, name, kind }));
+    return this.registerUpload(handle, name, kind, importedFrom);
+  }
   private async registerUpload(
     handle: string,
     name: string,
@@ -986,16 +1241,15 @@ export class CreationClient {
   ) {
     const receipt = await this.command(
       "asset.import",
-      {
-        uploadHandle: handle,
-        name,
-        expectedKind: kind,
-      },
+      uploadPayload(handle, name, kind),
       [],
       undefined,
       undefined,
       importedFrom,
     );
+    return this.uploadedAsset(receipt);
+  }
+  private uploadedAsset(receipt: CommandReceipt) {
     const asset = this.snapshot.assets.find((asset) =>
       receipt.changed.some(
         (v) => v.objectType === "asset" && v.id === asset.id,
@@ -1017,7 +1271,7 @@ export class CreationClient {
     }
     return pending;
   }
-  async writeText(name: string, text: string, previous?: AssetRef) {
+  async writeText(name: string, text: string, previous?: AssetRef, commandId?: string) {
     const receipt = await this.command(
       "asset.writeText",
       {
@@ -1033,6 +1287,8 @@ export class CreationClient {
             ),
           ]
         : [],
+      undefined,
+      commandId,
     );
     return assetReference(
       this.snapshot.assets.find((a) =>
@@ -1198,16 +1454,19 @@ export class CreationClient {
     this.historyRead = { cursor, promise };
     return promise;
   }
-  undo(redo = false) {
+  undo(redo = false, expectedCursor?: number) {
     // Resolve the target and versions inside the same queue as writes. Two
     // rapid undo gestures must not both choose the same pre-write history.
     return this.enqueue(async () => {
       // Replay only needs object versions and the cursor. The full canvas
       // projection also checks media and model readiness for every node.
+      const requested = expectedCursor === undefined ? undefined : await this.history();
       const latest = await storageRequest<ProjectSnapshot>(creationPath(this.id));
       if (!this.snapshot || latest.eventCursor > this.snapshot.eventCursor)
         this.install(latest);
-      const entries = await this.history();
+      if (expectedCursor !== undefined && this.snapshot.eventCursor !== expectedCursor)
+        throw new Error(tNow("canvas.workspace.handoff.changed"));
+      const entries = requested ?? await this.history();
       const entry = entries.find(
         (item) => item.state === (redo ? "undone" : "applied"),
       );
@@ -1222,6 +1481,7 @@ export class CreationClient {
         ...snapshot.editorDocuments.map((o) =>
           objectVersion("editor_document", o),
         ),
+        ...snapshot.results.map((o) => objectVersion("result", o)),
       ];
       await this.prepareCommand(
         redo ? "history.redo" : "history.undo",
@@ -1284,7 +1544,8 @@ export class CreationClient {
   pauseDisplayReads() {
     this.referenceCheck?.abort();
     this.textRead?.abort();
-    this.subscription?.abort();
+    this.deferredTextsRead = undefined;
+    this.stopSubscription();
     for (const read of this.mediaReads.values()) {
       if (!read.retained) read.controller.abort();
     }
@@ -1292,15 +1553,15 @@ export class CreationClient {
   resumeDisplayReads() {
     if (this.snapshot) {
       this.subscribe();
-      this.readDeferredTexts();
+      void this.readDeferredTexts().catch(() => {});
       if ([...this.referenceStates.values()].includes("unknown")) this.checkReferences(this.snapshot);
     }
   }
   close() {
     this.stopSubscription();
     this.subscription = undefined;
-    this.livePhases.clear();
     this.textRead?.abort();
+    this.deferredTextsRead = undefined;
     this.deferredTexts = undefined;
     this.referenceCheck?.abort();
     for (const read of this.mediaReads.values()) read.controller.abort();

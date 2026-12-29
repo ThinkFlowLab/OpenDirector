@@ -1,18 +1,21 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Streamdown, defaultRehypePlugins } from "streamdown";
 import type { Components, ExtraProps, LinkSafetyModalProps, StreamdownProps } from "streamdown";
-import type { ChatCanvasLink, ChatMessage, ChatTool } from "../../backend/chat";
+import type { ChatCanvasLink, ChatMessage, ChatTool, DecisionRecord, LogicalTaskRecord } from "../../backend/chat";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import type { CanvasNode } from "../providers/model";
 import { canvasTargets, parseCanvasLinks } from "./canvasLinks.ts";
 import { AssistantLinkInfo } from "./AssistantLinkInfo";
-import { activityProgress, activitySegments, replySections, toolDisplayStatus, toolLabel } from "./assistantActivity.ts";
+import { activityProgress, activitySegments, replySections, requestKey, requestLabel, toolDisplayStatus, toolLabel } from "./assistantActivity.ts";
+import { commandRows, type CommandRow } from "./commandRows.ts";
 import { ExecutionHistory, ToolIcon, useDisclosure } from "./AssistantExecutionHistory.tsx";
+import { PlanConfirmationCard, QuestionSummaryCard, type AdjustPlan } from "./QuestionSummaryCard.tsx";
 import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
+import type { PlanDrafts } from "./planDrafts.ts";
 import { assistantFailureText } from "./assistantFailure";
 import { beginCanvasNavigation, canvasCandidateAction, canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNavigationSequence, type CanvasNodeState } from "./assistantCanvasLink";
 import { prepareCanvasReferences, renderCanvasReferences } from "./canvasReferences.ts";
@@ -30,12 +33,35 @@ const STATUS: Record<ToolDisplayStatus, MessageKey> = {
   interrupted: "assistant.reply.status.interrupted",
 };
 
-function ToolActivity({ tool, streaming, t, open, onOpenChange }: {
-  tool: ChatTool;
+function ToolData({ tool, t }: { tool: ChatTool; t: Translate }) {
+  return (
+    <>
+      {tool.arguments && <details className="cw-chat-tool-data">
+        <summary><CanvasIcon name="chevronRight" size={12} />{t("assistant.reply.arguments")}</summary>
+        <pre>{JSON.stringify(tool.arguments, null, 2)}</pre>
+      </details>}
+      {tool.result !== undefined && <details className="cw-chat-tool-data">
+        <summary><CanvasIcon name="chevronRight" size={12} />{t("assistant.reply.result")}{tool.resultTruncated ? t("assistant.reply.truncated") : ""}</summary>
+        <pre>{tool.result}</pre>
+        {tool.resultTruncated && <p>{t("assistant.reply.truncatedDetail")}</p>}
+      </details>}
+      {tool.taskId && (
+        <p>
+          {t("assistant.reply.task")}<code>{tool.taskId}</code>
+        </p>
+      )}
+    </>
+  );
+}
+
+function ToolActivity({ tool, label, streaming, t, open, onOpenChange, renderTool }: {
+  tool: CommandRow;
+  label: string;
   streaming: boolean;
   t: Translate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  renderTool: (tool: CommandRow, label?: string) => ReactNode;
 }) {
   const status = toolDisplayStatus(tool, streaming);
   const statusClass = status === "jobsRunning" ? "jobs-running" : status;
@@ -47,7 +73,7 @@ function ToolActivity({ tool, streaming, t, open, onOpenChange }: {
     >
       <summary>
         <ToolIcon tool={tool} />
-        <span>{toolLabel(tool, t)}</span>
+        <span>{label}</span>
         <small>{t(STATUS[status])}</small>
         <CanvasIcon name="chevronRight" size={14} />
       </summary>
@@ -55,20 +81,11 @@ function ToolActivity({ tool, streaming, t, open, onOpenChange }: {
         {(tool.error || tool.message) && (
           <p>{assistantToolText(tool.error || tool.message!, t, tool.code)}</p>
         )}
-        {tool.arguments && <details className="cw-chat-tool-data">
-          <summary><CanvasIcon name="chevronRight" size={12} />{t("assistant.reply.arguments")}</summary>
-          <pre>{JSON.stringify(tool.arguments, null, 2)}</pre>
+        {tool.calls ? open && tool.calls.map((call) => renderTool(call, requestLabel(call, t))) : <ToolData tool={tool} t={t} />}
+        {tool.terminal && <details className="cw-chat-tool-data">
+          <summary><CanvasIcon name="chevronRight" size={12} />{t("assistant.reply.terminal")}</summary>
+          <ToolData tool={tool.terminal} t={t} />
         </details>}
-        {tool.result !== undefined && <details className="cw-chat-tool-data">
-          <summary><CanvasIcon name="chevronRight" size={12} />{t("assistant.reply.result")}{tool.resultTruncated ? t("assistant.reply.truncated") : ""}</summary>
-          <pre>{tool.result}</pre>
-          {tool.resultTruncated && <p>{t("assistant.reply.truncatedDetail")}</p>}
-        </details>}
-        {tool.taskId && (
-          <p>
-            {t("assistant.reply.task")}<code>{tool.taskId}</code>
-          </p>
-        )}
       </div>
     </details>
   );
@@ -79,6 +96,19 @@ export const AssistantReply = memo(function AssistantReply({
   thinking,
   compacting = false,
   onSuggestion,
+  decision = null,
+  task = null,
+  showPlanConfirmation = false,
+  planInputMissing = false,
+  planDrafts,
+  decisionExpanded = false,
+  busy = false,
+  confirming = false,
+  conflictNotice = false,
+  onToggleDecision,
+  onContinueDecision,
+  onConfirmPlan,
+  onAdjustPlan,
   canvas,
   onFocusCanvasNode,
   onRevealCanvasNode,
@@ -94,6 +124,19 @@ export const AssistantReply = memo(function AssistantReply({
   compacting?: boolean;
   canvas?: { projectId: string; visibleNodes: CanvasNode[]; locate: (id: string) => void };
   onSuggestion?: (text: string) => void;
+  decision?: DecisionRecord | null;
+  task?: LogicalTaskRecord | null;
+  showPlanConfirmation?: boolean;
+  planInputMissing?: boolean;
+  planDrafts?: PlanDrafts;
+  decisionExpanded?: boolean;
+  busy?: boolean;
+  confirming?: boolean;
+  conflictNotice?: boolean;
+  onToggleDecision?: (requestId: string) => void;
+  onContinueDecision?: (continuationId: string) => void;
+  onConfirmPlan?: (taskId: string, planRevision: number) => void;
+  onAdjustPlan?: AdjustPlan;
   onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
@@ -233,8 +276,11 @@ export const AssistantReply = memo(function AssistantReply({
       </Streamdown>
     );
   const timing = chatTurnTiming(message, t);
+  const rows = useMemo(() => message.tools && commandRows(message.tools, message.status === "streaming"),
+    [message.tools, message.status]);
+  const activity = useMemo(() => ({ ...message, tools: rows }), [message, rows]);
   const sections = useMemo(() => replySections(message), [message]);
-  const { segments, liveTail } = useMemo(() => activitySegments(message), [message]);
+  const { segments, liveTail } = useMemo(() => activitySegments(message, rows), [message, rows]);
   const streaming = message.status === "streaming";
   const disclosure = useDisclosure();
   const previousStatus = useRef(message.status);
@@ -258,24 +304,32 @@ export const AssistantReply = memo(function AssistantReply({
   const suggestionBlock = useMemo(() => parseSuggestedReplies(prose), [prose]);
   const parsed = suggestionBlock?.suggestions;
   const suggestions = parsed && parsed.options.length >= 3 ? parsed : null;
-  const suggest = message.status === "complete" ? onSuggestion : undefined;
+  const hideSuggestionsForDecision = decision?.status === "waiting_input";
+  const emptyReply = !message.text && !message.tools?.length && !message.plan?.length &&
+    !decision && !task?.plan;
+  const suggest =
+    message.status === "complete" && !hideSuggestionsForDecision
+      ? onSuggestion
+      : undefined;
   const copyTail = suggestions?.prefix || (suggestionBlock?.textWithoutMarker ?? hidePartialSuggestionMarker(prose));
   const tailText = suggestions && suggest ? suggestions.prefix : parsed === null ? prose : copyTail;
   const renderPart = (part: ReturnType<typeof replySections>["reply"][number]) => part.type === "text"
     ? markdown(part.id === "tail" ? tailText : part.text, part.id)
     : null;
-  const renderTool = (tool: ChatTool) => (
+  const renderTool = (tool: CommandRow, label = toolLabel(tool, t)): ReactNode => (
     <ToolActivity
-      key={tool.id}
+      key={requestKey(tool)}
       tool={tool}
+      label={label}
       streaming={streaming}
       t={t}
-      open={disclosure.isOpen(`tool:${tool.id}`)}
-      onOpenChange={(open) => disclosure.set(`tool:${tool.id}`, open)}
+      open={disclosure.isOpen(`tool:${requestKey(tool)}`)}
+      onOpenChange={(open) => disclosure.set(`tool:${requestKey(tool)}`, open)}
+      renderTool={renderTool}
     />
   );
   const body = liveTail === null ? sections.reply : [{ type: "text" as const, id: "tail", text: liveTail }];
-  const runningTool = [...(message.tools ?? [])].reverse().find((tool) => tool.status === "running");
+  const runningTool = [...(rows ?? [])].reverse().find((tool) => tool.status === "running");
   const runningCall = runningTool !== undefined;
   return (
     <>
@@ -287,11 +341,12 @@ export const AssistantReply = memo(function AssistantReply({
           <CanvasIcon name="chevronRight" size={14} />
         </summary>
         <ol>{message.plan.map((step, index) => <li key={index} data-status={step.status}>
-          {step.content}
+          <span>{step.content}</span>
+          <span className="cw-chat-visually-hidden"> {t(`assistant.plan.stepStatus.${step.status}`)}</span>
         </li>)}</ol>
       </details>}
       {(message.tools?.length ?? 0) > 0 && (
-        <ExecutionHistory message={message} segments={segments} disclosure={disclosure} renderTool={renderTool} t={t} />
+        <ExecutionHistory message={activity} segments={segments} disclosure={disclosure} renderTool={renderTool} t={t} />
       )}
       {liveTail !== null && !compacting && (
         <div className="cw-chat-progress cw-chat-replying" role="status">
@@ -300,6 +355,30 @@ export const AssistantReply = memo(function AssistantReply({
         </div>
       )}
       {body.map(renderPart)}
+      {decision && (
+        <QuestionSummaryCard
+          decision={decision}
+          expanded={decisionExpanded}
+          busy={busy}
+          conflictNotice={conflictNotice}
+          onToggleExpand={onToggleDecision}
+          onContinue={onContinueDecision}
+          t={t}
+        />
+      )}
+      {showPlanConfirmation && task && (
+        <PlanConfirmationCard
+          key={`${task.taskId}:${task.planRevision}:${task.stage}:${task.latestTurnId}`}
+          task={task}
+          drafts={planDrafts}
+          busy={busy}
+          inputMissing={planInputMissing}
+          confirming={confirming}
+          onConfirm={onConfirmPlan}
+          onAdjust={onAdjustPlan}
+          t={t}
+        />
+      )}
       {links && canvas && targets.length > 0 && (
         <div className="cw-chat-suggestions" role="group" aria-label={t("assistant.reply.locate")}>
           {targets.map((node, index) => (
@@ -372,12 +451,11 @@ export const AssistantReply = memo(function AssistantReply({
         <div className="cw-chat-progress" role="status" aria-live="polite">
           <span className="cw-chat-waiting" aria-hidden="true"><i /><i /><i /></span>
           {runningTool && <ToolIcon tool={runningTool} />}
-          {activityProgress(message, thinking, t, compacting)}
+          {activityProgress(activity, thinking, t, compacting)}
         </div>
       )}
       {timing && <small className="cw-assistant-message-status cw-assistant-turn-timing">{timing}</small>}
-      {(!message.text || message.errorCode === "agent_cli_cleanup_failed" || !!message.error) &&
-        (!message.tools?.length || !!message.error) &&
+      {(emptyReply || !!message.error || message.errorCode === "agent_cli_cleanup_failed") &&
         message.status !== "streaming" && (
           <p className={message.error ? "cw-chat-progress is-failed" : "cw-chat-progress"}>
             {assistantFailureText(message, t) || t("assistant.reply.empty")}

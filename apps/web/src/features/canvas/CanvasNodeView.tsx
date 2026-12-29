@@ -1,4 +1,4 @@
-import { memo, useContext, type MouseEvent } from "react";
+import { memo, useContext, useState, type MouseEvent } from "react";
 import { NodeResizeControl, type Node, type NodeProps } from "@xyflow/react";
 import { TEXT_NODE_MIN_SIZE } from "../providers/model";
 import { TextNodeEditor } from "./TextNodeEditor";
@@ -13,6 +13,7 @@ import { CanvasIcon } from "./CanvasIcon";
 import { AssetMediaActive, useAssetMedia, useInViewport } from "../library/useAssetMedia.tsx";
 import { TooltipButton } from "./TooltipButton";
 import { GeneratingOverlay } from "./GeneratingOverlay";
+import { generationTaskActions, type GenerationJob } from "./generationHistory";
 import { TimelinePendingVideo } from "../timeline/TimelineOutput";
 import { CanvasVideoPreview } from "./CanvasMediaPreview";
 import { parseAssetSource } from "../../backend/assetSource.ts";
@@ -69,6 +70,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   const activity = ["text", "image", "video", "audio", "motion"].includes(kind)
     ? actions?.generationActivity(id)
     : undefined;
+  const issueJob = kind === "video" && !activity ? actions?.videoIssue(id) : undefined;
   const selectMedia = (event: MouseEvent) => {
     event.stopPropagation();
     // Media controls keep their native playback behavior. Their nodrag surface
@@ -100,6 +102,13 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
         className="cw-node-viewport-probe"
         aria-hidden="true"
       />
+      {issueJob && (
+        <VideoGenerationNotice
+          key={issueJob.id}
+          job={issueJob}
+          recover={locked ? undefined : actions?.recoverVideo}
+        />
+      )}
       {kind === "group" ? (
         <div className="cw-group-interior" />
       ) : kind === "subject" ? (
@@ -363,6 +372,51 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   );
 }
 
+function VideoGenerationNotice({
+  job,
+  recover,
+}: {
+  job: GenerationJob;
+  recover: CanvasActions["recoverVideo"];
+}) {
+  const { t } = useI18n();
+  const [pending, setPending] = useState(false);
+  const issue = job.videoIssue;
+  if (!issue) return null;
+  return (
+    <div className="cw-generation-issue nowheel" data-issue-kind={issue.kind}>
+      <span className="cw-generation-issue-icon" aria-hidden="true">!</span>
+      <div role="status">
+        <strong>{issue.title}</strong>
+        <div>{issue.detail}</div>
+      </div>
+      {recover && generationTaskActions(job, true).recover && (
+        <button
+          type="button"
+          className="nodrag nopan"
+          disabled={pending}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={async (event) => {
+            event.stopPropagation();
+            setPending(true);
+            try {
+              await recover(job);
+            } finally {
+              setPending(false);
+            }
+          }}
+        >
+          {t(pending ? "generation.videoIssue.resuming"
+            : issue.kind === "download" ? "generation.videoIssue.resumeDownload"
+            : issue.kind === "waiting" ? "generation.videoIssue.resumeQuery"
+            : "generation.videoIssue.resume")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 // React Flow moves the wrapper; position-only props do not change card contents.
 export const CanvasNodeView = memo(
   CanvasNodeContents,
@@ -505,6 +559,9 @@ function DomainCard({
         <div className="cw-card-motion-meta">
           <span>
             {data.motion.width} × {data.motion.height}
+            {data.motion.web?.transparentBackground
+              ? ` · ${t("motion.card.transparentBadge")}`
+              : ""}
             {data.motion.inputs?.length
               ? ` · ${t("motion.editor.refsBadge", { count: data.motion.inputs.length })}`
               : ""}

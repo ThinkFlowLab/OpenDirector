@@ -72,7 +72,7 @@ def new_assistant(tmp_path, monkeypatch, tool_emitted):
     from opendirector.infrastructure.model_configs import ModelConfigs
     config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
               'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: dict(config))
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True: dict(config))
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
@@ -322,6 +322,26 @@ def check_revision_resolves_legacy_non_job_cli_receipt_for_inherited_jobs(assist
         'commandId': legacy, 'callId': call_id,
         'name': 'opendirector asset write-text', 'jobId': None,
     }]
+
+
+def test_a_repeated_operation_id_keeps_the_row_of_each_command_run(assistant, monkeypatch):
+    client, path, _, _ = assistant
+    active, turn = conversation(client, path)['conversationId'], str(uuid4())
+    call = {'type': 'tool', 'id': f'cli:{uuid4()}', 'name': 'opendirector asset import'}
+
+    async def stream(self, run):
+        for invocation, status in (('first', 'failed'), ('second', 'complete')):
+            yield {**call, 'invocationId': invocation, 'status': 'running'}
+            yield {**call, 'invocationId': invocation, 'status': status}
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    sent = client.post(path + '/turns', json={'id': turn, 'runtime': 'default', 'conversationId': active, 'text': 'Import'})
+    assert error_of(sent) is None, error_of(sent)
+    messages = conversation(client, path)['messages']
+    assert [(tool['invocationId'], tool['status']) for tool in messages[-1]['tools']] == [
+        ('first', 'failed'), ('second', 'complete')]
+    assert [job['callId'] for job in agent.inherited_jobs(messages, turn)] == [call['id']]
 
 
 def check_inherited_jobs_cli_operation_id_uses_the_operation_uuid():

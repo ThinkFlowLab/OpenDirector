@@ -38,7 +38,7 @@ const expected = {
     terminalSummary: "5/5 complete",
     unsettled: "Not finished",
     jobsRunning: "Jobs running",
-    done: "Complete",
+    done: "Completed",
   },
   "zh-CN": {
     streamingSummary: "5/5 已完成 · 1 次等待未结束 · 2 次返回时仍有任务运行",

@@ -173,7 +173,12 @@ export async function importWorkspaceDocument(document: CanvasDocument) {
     suffix = 2;
   while (occupied.has(name.toLocaleLowerCase())) name = `${base} (${suffix++})`;
   const project = await createWorkspaceProject(name, crypto.randomUUID());
-  return populateWorkspaceProject(project, document);
+  try {
+    return await populateWorkspaceProject(project, document);
+  } catch (error) {
+    await trashWorkspaceProject(project).catch(() => {});
+    throw error;
+  }
 }
 
 const exampleOpenings = new Map<string, Promise<CanvasDocument>>();
@@ -260,17 +265,17 @@ export function primeRoutedWorkspace() {
   return routedOpening;
 }
 
+export function lastWorkspaceProjectId() {
+  try { return localStorage.getItem(lastKey) ?? undefined; }
+  catch { return undefined; }
+}
+
 async function loadInitialWorkspace(): Promise<CanvasDocument> {
   const opened = primeRoutedWorkspace();
   routedOpening = undefined;
   if (opened) return opened;
   let { projects } = await listWorkspaceProjects();
-  let selected: string | undefined;
-  try {
-    selected = localStorage.getItem(lastKey) ?? undefined;
-  } catch {
-    /* Optional hint. */
-  }
+  const selected = lastWorkspaceProjectId();
   if (!projects.length) {
     const id = crypto.randomUUID();
     try {
@@ -305,9 +310,9 @@ async function loadInitialWorkspace(): Promise<CanvasDocument> {
   return document;
 }
 
-export function primeInitialWorkspace() {
+export function primeInitialWorkspace(initial?: CanvasDocument) {
   if (primedOpening) return primedOpening;
-  primedOpening = loadInitialWorkspace();
+  primedOpening = initial ? Promise.resolve(initial) : loadInitialWorkspace();
   void primedOpening.catch(() => {});
   return primedOpening;
 }
@@ -333,14 +338,15 @@ export async function renameWorkspaceProject(
   project: WorkspaceProject,
   name: string,
 ) {
-  const snapshot = await request<ProjectSnapshot>(creationPath(project.id));
-  await creationClient(project.id).command("project.rename", { name }, [
-    objectVersion("project", snapshot.project),
-  ]);
-  invalidateWorkspaceProjects();
-  return (await listWorkspaceProjects()).projects.find(
-    (item) => item.id === project.id,
-  )!;
+  const client = creationClient(project.id);
+  try {
+    const receipt = await client.renameProject(project.name, name);
+    if (activeBackendProjectId() === project.id)
+      await client.refresh(receipt.eventCursor ?? undefined).catch(() => {});
+    return { name, defaultNameIndex: undefined };
+  } finally {
+    invalidateWorkspaceProjects();
+  }
 }
 
 /** Removes a closed project from the list; the directory goes to the operating

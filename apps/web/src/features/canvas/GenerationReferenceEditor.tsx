@@ -33,6 +33,7 @@ import type { PinnedReferenceAsset } from "../library/pinnedReferenceAssets.ts";
 type FrameField = "firstFrameNodeId" | "lastFrameNodeId";
 
 export interface GenerationReferenceControls {
+  uploadDisabled?: boolean;
   onFrame?: (source: CanvasNode, field: FrameField) => void;
   projectId: string;
   /** All logical sources remain available for resolving existing references. */
@@ -54,7 +55,7 @@ export interface GenerationReferenceControls {
 export interface GenerationReferenceHandle {
   promptContent: () => ReferenceContent | null;
   replacePrompt: (content: ReferenceContent) => boolean;
-  focusPrompt: () => void;
+  focusPrompt: () => boolean;
   addFrame: (option: MentionOption, field: FrameField) => void;
   openPicker: () => void;
   openUpload: () => void;
@@ -123,6 +124,7 @@ export function GenerationReferenceEditor({
   const latestContent = useRef<ReferenceContent>([]);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState("");
+  useEffect(() => setNotice(""), [node.id, controls?.uploadDisabled]);
   const runningRef = useRef(running);
   runningRef.current = running;
   const uploadingRef = useRef(uploading);
@@ -388,7 +390,7 @@ export function GenerationReferenceEditor({
   useImperativeHandle(pickerRef, () => ({
     promptContent: () => uploading ? null : latestContent.current,
     replacePrompt: (content) => editor.current?.replace(content) ?? false,
-    focusPrompt: () => editor.current?.focus(),
+    focusPrompt: () => editor.current?.focus() ?? false,
     addFrame: (option, field) => {
       if (runningRef.current || uploadingRef.current) return;
       framePick.current[field]?.abort();
@@ -440,6 +442,7 @@ export function GenerationReferenceEditor({
   }));
   const uploadFiles = async (files: File[]) => {
     if (running || upload.current || !files.length) return;
+    if (controls?.uploadDisabled) return setNotice(t("generation.reference.editBeforeUpload"));
     let registered = false;
     const startingData = generationEditIdentity(node, value);
     const abort = new AbortController();
@@ -565,7 +568,7 @@ export function GenerationReferenceEditor({
       <input
         ref={file}
         type="file"
-        disabled={running || uploading}
+        disabled={running || uploading || controls?.uploadDisabled}
         hidden
         multiple
         accept={

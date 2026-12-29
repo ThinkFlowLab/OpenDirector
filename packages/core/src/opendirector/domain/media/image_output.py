@@ -19,11 +19,18 @@ def image_outputs(config, profile):
         return [dict(aspectRatio='1:1', size='2048x2048')]
     if profile == 'vllm-omni-moss-image':
         return [dict(aspectRatio='1:1', size=size) for size in ('512x512', '1024x1024')]
+    if profile == 'harness':
+        return [dict(aspectRatio='auto', size='auto')]
     if profile == OPENROUTER_IMAGE_PROFILE:
         return [dict(aspectRatio=ratio, size=size) for ratio, size in OPENROUTER_IMAGE_OUTPUTS]
     if profile == 'bigmodel-glm-image':
         return [dict(aspectRatio=ratio, size=size) for ratio, size in BIGMODEL_IMAGE_OUTPUTS]
-    if profile == 'minimax-h3-image':
+    if profile == 'comfyui-qwen-image':
+        return [dict(aspectRatio=ratio, size=size) for ratio, size in [
+            ('1:1', '1024x1024'), ('1:1', '2048x2048'), ('4:3', '2400x1792'), ('3:4', '1792x2400'),
+            ('3:2', '2528x1696'), ('2:3', '1696x2528'), ('16:9', '2752x1536'), ('9:16', '1536x2752'),
+        ]]
+    if profile in {'minimax-h3-image', 'comfyui-h3-image'}:
         return [dict(aspectRatio=ratio, size=size) for ratio, size in [
             ('1:1', '2048x2048'), ('4:3', '2368x1760'), ('3:4', '1760x2368'),
             ('16:9', '2720x1536'), ('9:16', '1536x2720'), ('3:2', '2496x1664'),
