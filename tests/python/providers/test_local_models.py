@@ -788,6 +788,58 @@ def test_failed_moss_deployment_restart_advances_revision_and_clears_stale_snaps
         assert reopened['revision'] > revision_before
 
 
+def test_library_snapshot_retries_concurrent_replacement_with_consistent_revision(tmp_path):
+    with application(tmp_path) as (client, service, _):
+        first = deploy(client)
+        registry = client.app.state.local_engines
+        _, recipe = registry.resolve('moss-image-base')
+        blocker = FixtureEngine(recipe)
+        entered = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        async def blocked_deployment(recipe_id):
+            calls.append(recipe_id)
+            if len(calls) == 1:
+                entered.set()
+                while not release.is_set():
+                    await asyncio.sleep(0.01)
+            return None
+
+        blocker.deployment = blocked_deployment
+        registry.engines += (blocker,)
+        snapshot_url = '/api/local-models?library=true'
+        previous_revision = client.get('/api/local-models').json()['revision']
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(client.get, snapshot_url)
+            try:
+                assert entered.wait(3)
+                assert client.delete(f"/api/local-models/{first['id']}").status_code == 204
+                response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+                assert response.status_code == 202, response.text
+                replacement = wait_state(client, response.json()['id'], 'ready')
+                latest = client.get('/api/local-models').json()
+                revision = latest['revision']
+                catalog_revision = latest['catalogRevision']
+                assert revision > previous_revision
+            finally:
+                release.set()
+            pending_response = pending.result(timeout=10)
+        assert pending_response.status_code == 200, pending_response.text
+        payload = pending_response.json()
+        assert payload['revision'] == revision
+        assert payload['catalogRevision'] == catalog_revision
+        deployments = {item['id']: item for item in payload['deployments'] if item['recipeId'] == 'moss-image-base'}
+        assert first['id'] not in deployments
+        assert deployments[replacement['id']]['state'] == 'ready'
+        assert len(calls) >= 2
+        settled = client.get(snapshot_url).json()
+        assert settled['revision'] == payload['revision']
+        assert settled['catalogRevision'] == payload['catalogRevision']
+        settled_deployments = {item['id'] for item in settled['deployments'] if item['recipeId'] == 'moss-image-base'}
+        assert settled_deployments == {replacement['id']}
+
+
 def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
     backend = FakeBackend(tmp_path)
     backend.hold_download.clear()
