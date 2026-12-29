@@ -1255,6 +1255,191 @@ def test_registration_failure_keeps_preexisting_running_service(
     assert engine.failure_code() is None
 
 
+@pytest.mark.parametrize('engine_kind', ['moss', 'comfy'])
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_start_phase_write_failure_resets_starting_and_recovers(
+        tmp_path, monkeypatch, engine_kind, action):
+    engine, recipe, state, save = registration_start_engine(tmp_path, monkeypatch, engine_kind)
+    save['fail'] = False
+    installer = engine.manager.installer
+    original_write = installer._write_state
+    fail = {'state': True}
+
+    def guarded_write(state_value):
+        if fail['state']:
+            raise OSError(errno.ENOSPC, 'disk full')
+        return original_write(state_value)
+
+    monkeypatch.setattr(installer, '_write_state', guarded_write)
+    with pytest.raises(ProjectError) as raised:
+        asyncio.run(registration_action(engine, recipe, engine_kind, action))
+    assert raised.value.code == 'local_model_disk'
+    assert not engine.starting
+    assert engine.failure == 'local_model_disk'
+    assert engine.failure_stage == 'launching_process'
+    assert installer.failure_info() == (None, None)
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'failed'
+    assert record['errorCode'] == 'local_model_disk'
+    assert record['failureStage'] == 'launching_process'
+    logs = asyncio.run(LocalEngines(engine).logs(recipe.id, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_disk'
+    assert logs['options'][0]['finished'] is not None
+    fail['state'] = False
+    asyncio.run(registration_action(engine, recipe, engine_kind, action))
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == ('ready' if engine_kind == 'moss' else 'running')
+    assert record.get('errorCode') is None
+    assert record.get('failureStage') is None
+    assert engine.failure_code() is None
+    assert installer.failure_info() == (None, None)
+
+
+@pytest.mark.parametrize('engine_kind', ['moss', 'comfy'])
+@pytest.mark.parametrize('action', ['start', 'restart'])
+@pytest.mark.parametrize(('failed_phase', 'expected_stage'), [
+    ('checking_service', 'launching_process'),
+    ('registering_model', 'checking_service'),
+])
+def test_post_start_phase_write_failure_stops_new_service_and_recovers(
+        tmp_path, monkeypatch, engine_kind, action, failed_phase, expected_stage):
+    engine, recipe, state, save = registration_start_engine(tmp_path, monkeypatch, engine_kind)
+    save['fail'] = False
+    installer = engine.manager.installer
+    original_phase = installer.record_phase
+    fail = {'phase': failed_phase}
+
+    def guarded_phase(phase, *args, **kwargs):
+        if fail['phase'] and phase == fail['phase']:
+            raise OSError(errno.ENOSPC, 'disk full')
+        return original_phase(phase, *args, **kwargs)
+
+    monkeypatch.setattr(installer, 'record_phase', guarded_phase)
+    with pytest.raises(ProjectError) as raised:
+        asyncio.run(registration_action(engine, recipe, engine_kind, action))
+    assert raised.value.code == 'local_model_disk'
+    assert state['stops'] == (2 if action == 'restart' else 1)
+    assert state['running'] is False
+    assert not engine.starting
+    assert engine.failure == 'local_model_disk'
+    assert engine.failure_stage == expected_stage
+    assert installer.failure_info() == ('local_model_disk', expected_stage)
+    logs = asyncio.run(LocalEngines(engine).logs(recipe.id, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_disk'
+    assert logs['parts']
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'failed'
+    assert record['errorCode'] == 'local_model_disk'
+    assert record['failureStage'] == expected_stage
+    fail['phase'] = None
+    stops_before = state['stops']
+    asyncio.run(registration_action(engine, recipe, engine_kind, action))
+    assert state['stops'] == stops_before + (1 if action == 'restart' else 0)
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == ('ready' if engine_kind == 'moss' else 'running')
+    assert record.get('errorCode') is None
+    assert record.get('failureStage') is None
+    assert engine.failure_code() is None
+    assert installer.failure_info() == (None, None)
+
+
+@pytest.mark.parametrize('engine_kind', ['moss', 'comfy'])
+@pytest.mark.parametrize('reuse_mode', ['prior', 'flag'])
+def test_post_start_phase_write_failure_keeps_reused_service(
+        tmp_path, monkeypatch, engine_kind, reuse_mode):
+    engine, recipe, state, save = registration_start_engine(tmp_path, monkeypatch, engine_kind)
+    save['fail'] = False
+    if reuse_mode == 'prior':
+        state['running'] = True
+    else:
+        def start_reused(*args, **kwargs):
+            state['running'] = True
+            return Running(11, 18288, 0, reused=True)
+        monkeypatch.setattr(engine.manager, 'start', start_reused)
+    installer = engine.manager.installer
+    original_phase = installer.record_phase
+    fail = {'phase': 'registering_model'}
+
+    def guarded_phase(phase, *args, **kwargs):
+        if fail['phase'] and phase == fail['phase']:
+            raise OSError(errno.ENOSPC, 'disk full')
+        return original_phase(phase, *args, **kwargs)
+
+    monkeypatch.setattr(installer, 'record_phase', guarded_phase)
+    with pytest.raises(ProjectError) as raised:
+        asyncio.run(registration_action(engine, recipe, engine_kind, 'start'))
+    assert raised.value.code == 'local_model_disk'
+    assert state['stops'] == 0
+    assert state['running'] is True
+    assert not engine.starting
+    assert engine.failure == 'local_model_disk'
+    assert engine.failure_stage == 'checking_service'
+    assert installer.failure_info() == ('local_model_disk', 'checking_service')
+    logs = asyncio.run(LocalEngines(engine).logs(recipe.id, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_disk'
+    assert logs['parts']
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'failed'
+    assert record['errorCode'] == 'local_model_disk'
+    assert record['failureStage'] == 'checking_service'
+    fail['phase'] = None
+    asyncio.run(registration_action(engine, recipe, engine_kind, 'start'))
+    assert state['stops'] == 0
+    assert state['running'] is True
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == ('ready' if engine_kind == 'moss' else 'running')
+    assert record.get('errorCode') is None
+    assert record.get('failureStage') is None
+    assert engine.failure_code() is None
+    assert installer.failure_info() == (None, None)
+
+
+@pytest.mark.parametrize('engine_kind', ['moss', 'comfy'])
+def test_failure_marking_survives_unavailable_state(tmp_path, monkeypatch, engine_kind):
+    engine, recipe, state, save = registration_start_engine(tmp_path, monkeypatch, engine_kind)
+    installer = engine.manager.installer
+    original_current = installer.current_phase
+    original_failure = installer.record_failure
+    fail = {'state': True}
+
+    def guarded_current():
+        if fail['state']:
+            raise OSError(errno.EIO, 'state unavailable')
+        return original_current()
+
+    def guarded_failure(*args, **kwargs):
+        if fail['state']:
+            raise OSError(errno.ENOSPC, 'disk full')
+        return original_failure(*args, **kwargs)
+
+    monkeypatch.setattr(installer, 'current_phase', guarded_current)
+    monkeypatch.setattr(installer, 'record_failure', guarded_failure)
+    with pytest.raises(ProjectError) as raised:
+        asyncio.run(registration_action(engine, recipe, engine_kind, 'start'))
+    assert raised.value.code == 'local_model_register'
+    assert state['stops'] == 1
+    assert state['running'] is False
+    assert not engine.starting
+    assert engine.failure == 'local_model_register'
+    assert engine.failure_stage == 'registering_model'
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'failed'
+    assert record['errorCode'] == 'local_model_register'
+    assert record['failureStage'] == 'registering_model'
+    logs = asyncio.run(LocalEngines(engine).logs(recipe.id, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_register'
+    assert logs['parts']
+    fail['state'] = False
+    save['fail'] = False
+    asyncio.run(registration_action(engine, recipe, engine_kind, 'start'))
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == ('ready' if engine_kind == 'moss' else 'running')
+    assert record.get('errorCode') is None
+    assert record.get('failureStage') is None
+    assert engine.failure_code() is None
+    assert installer.failure_info() == (None, None)
+
+
 def test_moss_busy_start_does_not_poison_running_deployment(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
     installer = engine.manager.installer

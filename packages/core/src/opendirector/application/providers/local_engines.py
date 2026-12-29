@@ -409,8 +409,15 @@ class ComfyEngine:
     def failure_code(self) -> str | None:
         return self._failure_values()[0]
 
-    def _mark_failure(self, error: Exception, *, fallback: str = 'checking_environment') -> str:
-        current = self.manager.installer.current_phase()
+    def _mark_failure(self, error: Exception, *, fallback: str = 'checking_environment',
+                      phase: str | None = None) -> str:
+        current = phase
+        if not current:
+            try:
+                current = self.manager.installer.current_phase()
+            except Exception:
+                logger.exception('failed to read local model deployment phase')
+                current = None
         if not current:
             current = fallback
         code = classify_local_failure(error, current)
@@ -418,7 +425,10 @@ class ComfyEngine:
             return code
         self.failure = code
         self.failure_stage = current
-        self.manager.installer.record_failure(code, current)
+        try:
+            self.manager.installer.record_failure(code, current)
+        except Exception:
+            logger.exception('failed to persist local model failure state')
         return code
 
     def _clear_failure(self) -> None:
@@ -781,36 +791,42 @@ class H3LiteEngine(ComfyEngine):
                     return self.begin_install(command.accept_license, capabilities)
                 if command.action in ('start', 'restart'):
                     prior = (False, None)
-                    if command.action == 'restart':
-                        await asyncio.to_thread(self.manager.stop)
-                        self.catalog_revision += 1
-                    else:
+                    if command.action == 'start':
                         prior = await asyncio.to_thread(self._prior_running)
-                    self._clear_failure()
-                    self.logs.mark('start', begin=True)
-                    self._phase('launching_process', milestone='launching_process', reset=True)
                     self.starting = True
                     try:
                         try:
+                            self.logs.mark('start', begin=True)
+                            self._clear_failure()
+                            self._phase('launching_process', milestone='launching_process', reset=True)
+                        except Exception as error:
+                            code = self._mark_failure(error, fallback='launching_process',
+                                                      phase='launching_process')
+                            self.logs.mark('failed', error=code)
+                            raise local_error(code) from error
+                        try:
+                            if command.action == 'restart':
+                                await asyncio.to_thread(self.manager.stop)
+                                self.catalog_revision += 1
                             running = await asyncio.to_thread(self.manager.start)
                         except Exception as error:
                             code = self._mark_failure(error, fallback='launching_process')
                             self.logs.mark('failed', error=code)
                             raise local_error(code) from error
-                        self._phase('checking_service', milestone='service_ready')
-                        self._phase('registering_model', milestone='registering_model')
                         try:
+                            self._phase('checking_service', milestone='service_ready')
+                            self._phase('registering_model', milestone='registering_model')
                             self.check_idle()
                             await asyncio.to_thread(self.register_connection, None, False)
+                            self._phase('registering_model', milestone='model_registered')
+                            self._clear_failure()
+                            self.logs.mark('service')
+                            return
                         except Exception as error:
                             await asyncio.to_thread(self._stop_started_service, prior, running)
                             code = self._mark_failure(error, fallback='registering_model')
                             self.logs.mark('failed', error=code)
                             raise local_error(code) from error
-                        self._phase('registering_model', milestone='model_registered')
-                        self._clear_failure()
-                        self.logs.mark('service')
-                        return
                     finally:
                         self.starting = False
                 if command.action != 'remove' or not (capabilities or command.models or command.framework):
@@ -922,6 +938,9 @@ class ComfyImageEngine(ComfyEngine):
             self.logs.mark('start')
             self.start_and_connect(accelerated)
         except Exception as error:
+            if (isinstance(error, ProjectError) and self.failure is not None
+                    and self.failure == getattr(error, 'code', None)):
+                return
             logger.exception('%s installation or startup failed', self.directory_key)
             code = self._mark_failure(error)
             self.logs.mark('failed', error=code)
@@ -931,16 +950,18 @@ class ComfyImageEngine(ComfyEngine):
             prior = self._prior_running()
         self._phase('launching_process', milestone='launching_process')
         running = self.manager.start(accelerated)
-        self.logs.mark('service')
-        self._phase('checking_service', milestone='service_ready')
-        self._phase('registering_model', milestone='registering_model')
         try:
+            self.logs.mark('service')
+            self._phase('checking_service', milestone='service_ready')
+            self._phase('registering_model', milestone='registering_model')
             self.register_connection(None, False)
-        except Exception:
+            self._phase('registering_model', milestone='model_registered')
+            self._clear_failure()
+        except Exception as error:
             self._stop_started_service(prior, running)
-            raise
-        self._phase('registering_model', milestone='model_registered')
-        self._clear_failure()
+            code = self._mark_failure(error, fallback='registering_model')
+            self.logs.mark('failed', error=code)
+            raise local_error(code) from error
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
@@ -973,16 +994,25 @@ class ComfyImageEngine(ComfyEngine):
                     self.worker.start()
                 return
             prior = (False, None) if command.action == 'restart' else None
-            self._clear_failure()
             self.starting = True
-            self.logs.mark('start', begin=True)
-            self._phase('launching_process', milestone='launching_process', reset=True)
             try:
-                if command.action == 'restart':
-                    await asyncio.to_thread(self.manager.stop)
                 try:
+                    self.logs.mark('start', begin=True)
+                    self._clear_failure()
+                    self._phase('launching_process', milestone='launching_process', reset=True)
+                except Exception as error:
+                    code = self._mark_failure(error, fallback='launching_process',
+                                              phase='launching_process')
+                    self.logs.mark('failed', error=code)
+                    raise local_error(code) from error
+                try:
+                    if command.action == 'restart':
+                        await asyncio.to_thread(self.manager.stop)
                     await asyncio.to_thread(self.start_and_connect, command.accelerated, prior)
                 except Exception as error:
+                    if (isinstance(error, ProjectError) and self.failure is not None
+                            and self.failure == getattr(error, 'code', None)):
+                        raise
                     code = self._mark_failure(error, fallback='launching_process')
                     self.logs.mark('failed', error=code)
                     raise local_error(code) from error
