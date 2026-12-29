@@ -131,7 +131,7 @@ def test_unbroken_turn_preserves_author_framing_for_identical_successive_views()
     assert [s.dialogueSpec for s in (first, second)] == [s.dialogueSpec for s in board.scenes[0].shots]
 
 
-def test_clip_planner_splits_or_flags_oversized_single_shots_against_max_duration():
+def test_clip_planner_flags_oversized_or_tier_incompatible_single_shots_explicitly():
     caps = VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, targetPackWindowMs=15000)
 
     unsplittable = _board(_shot(1, 18000, actionAndLanding='Continuous 18-second crane ascent over the tower.'))
@@ -155,7 +155,11 @@ def test_clip_planner_splits_or_flags_oversized_single_shots_against_max_duratio
             shotProse=f'Mira checks the console. Mira points to the map. "{splittable_line}"',
         )
     )
-    split_clips = plan_capability_clips(splittable, caps)
+    raw_over_clip, = plan_capability_clips(splittable, caps)
+    assert raw_over_clip.feasible is False
+    assert raw_over_clip.infeasibleReason == 'duration_exceeds_max'
+    fitted_splittable, _ = auto_optimize_storyboard_timing(splittable, max_clip_duration_ms=15000)
+    split_clips = plan_capability_clips(fitted_splittable, caps)
     assert all(c.feasible is True and c.durationMs <= 15000 and not c.exceedsMaxDuration for c in split_clips)
     assert sum(len(c.shots) for c in split_clips) >= 2
 
