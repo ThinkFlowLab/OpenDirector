@@ -70,7 +70,7 @@ function canonicalNode(node: CanvasNode) {
       promptContent: (node.data.promptContent ?? []).map(part =>
         part.type === "reference" && part.nodeId && part.binding !== "asset"
           ? { type: part.type, assetId: part.assetId, nodeId: part.nodeId,
-              referenceId: part.referenceId, name: "", fingerprint: null }
+              referenceId: part.referenceId, sourceRole: part.sourceRole, name: "", fingerprint: null }
           : part),
       promptMentions: node.data.promptMentions ?? [],
     },

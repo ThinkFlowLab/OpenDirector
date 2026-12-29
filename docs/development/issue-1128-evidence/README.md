@@ -103,10 +103,10 @@ is requested. Chromium 156 and the bundled CJK font were used for capture.
 
 The draft-recovery regression fails against the previous `canvasRebase.ts` and
 passes with the fix. Negative controls retain conflicts for changed source or
-reference IDs, prompts, locks, pinned fingerprints and edge bindings. The Python
+reference IDs, subject source roles, prompts, locks, pinned fingerprints and edge bindings. The Python
 save/delete regression separately pauses the actual write boundary and rejects
 a removed save lock; it changes test coordination, not production behavior.
 
 草稿恢复回归用例在旧 `canvasRebase.ts` 上失败，在修复后通过。反例仍保护来源、
-引用 ID、提示词、锁、固定指纹和连线绑定变化。Python 保存/删除测试另行暂停真实
+引用 ID、主体来源槽位、提示词、锁、固定指纹和连线绑定变化。Python 保存/删除测试另行暂停真实
 写入边界，并验证移除保存锁时失败；该部分只修改测试协调，不改变产品行为。

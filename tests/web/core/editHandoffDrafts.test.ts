@@ -989,11 +989,11 @@ test("a committed new reference survives reload before its save acknowledgement"
   const source = createNode("text");
   const image = createNode("image");
   const reference = { type: "reference" as const, assetId: `node:${source.id}`,
-    referenceId: "reference-1", nodeId: source.id, name: "Script", fingerprint: "source-preview" };
+    referenceId: "reference-1", sourceRole: "front", nodeId: source.id, name: "Script", fingerprint: "source-preview" };
   const local = { ...image, data: { ...image.data, prompt: "@Script", promptContent: [reference] } };
   const remote = { ...local, zIndex: 0, data: { ...local.data, promptContent: [{
     type: "reference" as const, assetId: reference.assetId, nodeId: source.id,
-    referenceId: reference.referenceId, name: "Script", fingerprint: null,
+    referenceId: reference.referenceId, sourceRole: reference.sourceRole, name: "Script", fingerprint: null,
   }] } };
   const edge = { id: reference.referenceId, source: source.id, target: image.id, intent: "generation_input" as const };
   const base = { ...document(id), nodes: [source] };
@@ -1007,6 +1007,7 @@ test("a committed new reference survives reload before its save acknowledgement"
     assert.deepEqual((recovered?.merged ?? server).edges, server.edges);
     for (const changed of [
       { ...remote, locked: true },
+      { ...remote, data: { ...remote.data, promptContent: [{ ...reference, sourceRole: "back" }] } },
       { ...remote, data: { ...remote.data, prompt: "Different instruction" } },
       { ...remote, data: { ...remote.data, promptContent: [{ ...reference, nodeId: "another-source" }] } },
       { ...remote, data: { ...remote.data, promptContent: [{ ...reference, referenceId: "another-reference" }] } },
