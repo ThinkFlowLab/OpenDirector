@@ -51,6 +51,74 @@ CONTRACT_MESSAGES = {
         '单条记录超出分页容量。请拆分过长的记录后重试。',
         'A single CSV record exceeds the page limit. Split the long record and retry.',
     ),
+    'storyboard_asset_reference': (
+        '分镜引用的角色、场景或道具键未在素材清单中定义，或关联的工程素材无效。',
+        'A character, scene, or prop key referenced by a shot is missing from the asset manifest, or its linked project asset is invalid.',
+    ),
+    'storyboard_script_empty': (
+        '请提供已上传的剧本文档素材 ID 或非空的剧本文本。',
+        'Supply an uploaded script asset ID or nonblank script text.',
+    ),
+    'storyboard_timeline_missing': (
+        '未找到可同步的短剧分镜节点或指定的时间线节点。请先将短剧工作流放入画布。',
+        'No placed short-drama storyboard workflow or target timeline item was found. Place the drama workflow on the canvas first.',
+    ),
+    'storyboard_timeline_invalid': (
+        '指定的时间线节点不是可见的短剧粗剪时间线，或该时间线已被隐藏，不能覆盖普通时间线。',
+        'The target timeline item is hidden or is not a short-drama rough-cut timeline. Ordinary timelines cannot be overwritten.',
+    ),
+    'storyboard_timeline_mismatch': (
+        '指定的粗剪时间线不属于所选短剧工作流，请核对工作流和时间线节点的标识。',
+        'The target rough-cut timeline belongs to a different drama workflow. Check workflowId and timelineItemId.',
+    ),
+    'storyboard_workflow_ambiguous': (
+        '画布上存在多个短剧工作流或粗剪时间线，请指定工作流或时间线节点的标识。',
+        'Multiple short-drama workflows or rough-cut timelines exist on the canvas. Specify workflowId or timelineItemId explicitly.',
+    ),
+    'storyboard_timeline_empty': (
+        '当前短剧工作流没有可见镜头或已就绪的画面素材，拒绝清空或创建空粗剪时间线。',
+        'No visible shots with ready visual media were found for this drama workflow. Refusing to create or wipe the rough-cut timeline.',
+    ),
+    'storyboard_timeline_locked': (
+        '目标粗剪时间线或其所属分组已锁定，请解锁后再同步。',
+        'The target rough-cut timeline or an ancestor group is locked. Unlock it before syncing.',
+    ),
+    'storyboard_shot_key_duplicate': (
+        '分镜方案中存在重复或截断后冲突的镜头标识，请确保每镜标识唯一。',
+        'Duplicate or colliding effective shotKey values were found in the storyboard. Ensure every shot key is unique.',
+    ),
+    'storyboard_llm_unconfigured': (
+        '未找到已配置的语言模型。请先在设置中配置对话/文本模型，或切换为规则快速拆镜。',
+        'No configured language model was found. Configure a chat/text model in Settings or switch to rule-based breakdown.',
+    ),
+    'storyboard_llm_invalid_model': (
+        '所选拆镜语言模型不存在或不是对话/文本模型，请重新选择可用的语言模型。',
+        'The selected breakdown language model does not exist or is not a chat/text model. Choose an available language model.',
+    ),
+    'storyboard_llm_failed': (
+        '导演模型（{model}）拆镜调用或连戏与溯源校验未通过：{reason}。请重试、切换其他语言模型或改用规则快速拆镜。',
+        'AI director model ({model}) failed to complete or pass continuity and source validation: {reason}. Retry, choose another language model, or switch to rule-based breakdown.',
+    ),
+    'storyboard_render_ffmpeg_missing': (
+        '本机未找到 {tools}，无法自动合成成片。可编辑粗剪时间线节点已保留在画布上，可在浏览器时间线中直接预览或导出。',
+        'Automatic MP4 rendering requires the missing local tools {tools}. The editable rough-cut Timeline node has been preserved on the canvas for preview or export.',
+    ),
+    'storyboard_render_empty': (
+        '当前短剧批次尚无已生成的画面或视频片段，无法合成成片。',
+        'The current short-drama workflow does not yet have any generated frame or video clips to assemble into a final cut.',
+    ),
+    'storyboard_render_failed': (
+        '合成成片失败：{reason}。可编辑粗剪时间线节点已保留在画布上。',
+        'Failed to render the final cut MP4: {reason}. The editable rough-cut Timeline node has been preserved on the canvas.',
+    ),
+    'storyboard_clip_not_packed': (
+        '所选镜头节点不是多镜打包视频片段，无需再次拆分为单镜。',
+        'The selected clip node is not a packed multi-shot video clip and does not need to be unpacked.',
+    ),
+    'command_conflict': (
+        '同一操作 ID 不能用于不同参数的请求，请使用新的操作 ID。',
+        'The same operationId cannot be reused with different request parameters. Supply a new operationId.',
+    ),
     'csv_encoding': (
         '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
         'Cannot decode this CSV. Save it as UTF-8 and try again.',

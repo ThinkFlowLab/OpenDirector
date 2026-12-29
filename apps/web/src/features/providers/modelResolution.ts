@@ -29,25 +29,159 @@ export type ModelResolution =
   | { status: "orphaned"; modelConfigId: string }
   | { status: "unconfigured" };
 
+const UNAVAILABLE_AVAILABILITY_REASONS = new Set([
+  "connection_failed",
+  "authentication_failed",
+  "quota_exceeded",
+  "access_denied",
+  "endpoint_not_found",
+]);
+
 /**
- * The API does not promise an order, so sort by model name first. Ties fall back
- * to the configuration id, which keeps the default stable across reloads.
+ * Provider-agnostic health tier:
+ *   `0`: confirmed `available`
+ *   `1`: `unknown` / unchecked
+ *   `2`: confirmed `unavailable` (or probe/runtime transport/auth/quota failure)
  */
+export function modelAvailabilityTier(
+  model: Pick<ModelConfig, "availability">,
+): 0 | 1 | 2 {
+  const status = model.availability?.status;
+  const reason = model.availability?.reasonCode ?? "";
+  if (
+    status === "unavailable" ||
+    UNAVAILABLE_AVAILABILITY_REASONS.has(reason)
+  ) {
+    return 2;
+  }
+  if (status === "available") {
+    return 0;
+  }
+  return 1;
+}
+
+export interface ProjectBoundNodeLike {
+  readonly type?: string;
+  readonly data?: {
+    readonly settings?: {
+      readonly modelConfigId?: string | null;
+    };
+  };
+}
+
+export function inferProjectBoundModelId(
+  mode: GenerationKind,
+  nodes: readonly ProjectBoundNodeLike[] | undefined,
+  models: readonly ModelConfig[],
+  filter?: (model: ModelConfig) => boolean,
+): string | null {
+  if (!nodes?.length) return null;
+  const validById = new Map(
+    models
+      .filter(
+        (m) =>
+          m.kind === mode &&
+          isGenerationModel(m) &&
+          m.connectionType !== "harness" &&
+          (!filter || filter(m)) &&
+          modelAvailabilityTier(m) < 2,
+      )
+      .map((m) => [m.id, m]),
+  );
+  if (validById.size === 0) return null;
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i];
+    if (!node || node.type !== mode) continue;
+    const cid = node.data?.settings?.modelConfigId;
+    if (cid && validById.has(cid)) {
+      return cid;
+    }
+  }
+  return null;
+}
+
+export interface ResolveDefaultModelOptions {
+  readonly explicitId?: string | null;
+  readonly projectNodes?: readonly ProjectBoundNodeLike[];
+  readonly projectModelId?: string | null;
+  readonly preferredModels?: PreferredModels;
+  readonly filter?: (model: ModelConfig) => boolean;
+}
+
+export function resolveDefaultModelConfigId(
+  mode: GenerationKind,
+  models: readonly ModelConfig[],
+  options: ResolveDefaultModelOptions = {},
+): string | null {
+  const eligible = models.filter(
+    (m) =>
+      m.kind === mode &&
+      isGenerationModel(m) &&
+      (!options.filter || options.filter(m)),
+  );
+  if (eligible.length === 0) return null;
+
+  if (options.explicitId) {
+    const explicit = eligible.find((m) => m.id === options.explicitId);
+    if (explicit) return explicit.id;
+  }
+
+  const nonHarness = eligible.filter((m) => m.connectionType !== "harness");
+  const bestTier =
+    nonHarness.length > 0
+      ? Math.min(...nonHarness.map((m) => modelAvailabilityTier(m)))
+      : 2;
+
+  const continuityId =
+    options.projectModelId ??
+    inferProjectBoundModelId(mode, options.projectNodes, eligible);
+  if (continuityId) {
+    const bound = eligible.find((m) => {
+      if (m.id !== continuityId || m.connectionType === "harness") return false;
+      const tier = modelAvailabilityTier(m);
+      return tier < 2 && tier <= bestTier;
+    });
+    if (bound) return bound.id;
+  }
+
+  const preferredId = options.preferredModels?.[mode];
+  if (preferredId) {
+    const pref = eligible.find(
+      (m) => m.id === preferredId && modelAvailabilityTier(m) < 2,
+    );
+    if (pref) return pref.id;
+  }
+
+  const ranked = eligible
+    .map((model, index) => ({ model, index }))
+    .sort(
+      (a, b) =>
+        Number(a.model.connectionType === "harness") -
+          Number(b.model.connectionType === "harness") ||
+        modelAvailabilityTier(a.model) - modelAvailabilityTier(b.model) ||
+        a.index - b.index,
+    );
+  return ranked[0]?.model.id ?? null;
+}
+
 function candidates(mode: GenerationKind, models: readonly ModelConfig[]) {
   return models
     .filter((model) => model.kind === mode && isGenerationModel(model))
     .sort(
-      (a, b) => Number(a.connectionType === "harness") - Number(b.connectionType === "harness")
-        || a.modelId.localeCompare(b.modelId) || a.id.localeCompare(b.id),
+      (a, b) =>
+        Number(a.connectionType === "harness") -
+          Number(b.connectionType === "harness") ||
+        modelAvailabilityTier(a) - modelAvailabilityTier(b) ||
+        a.modelId.localeCompare(b.modelId) ||
+        a.id.localeCompare(b.id),
     );
 }
 
 /**
  * Resolve only; persisting the outcome is the caller's decision.
  *
- * `preferred` carries the model the assistant picker is using for this kind.
- * A node without its own model follows it, so creating a node and opening the
- * chat never disagree about which model will run.
+ * `preferred` carries the model the assistant picker or project continuity is
+ * using for this kind unless that configuration is currently `unavailable`.
  */
 export function resolveGenerationModel(
   settings: Pick<GenerationSettings, "modelConfigId">,
@@ -67,7 +201,9 @@ export function resolveGenerationModel(
         }
       : { status: "orphaned", modelConfigId: id };
   }
-  const chosen = available.find((model) => model.id === preferred?.[mode]);
+  const rawChosen = available.find((model) => model.id === preferred?.[mode]);
+  const chosen =
+    rawChosen && modelAvailabilityTier(rawChosen) < 2 ? rawChosen : undefined;
   const fallback = chosen ?? available[0];
   return fallback
     ? {

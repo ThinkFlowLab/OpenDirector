@@ -90,6 +90,14 @@ export const availability = {
     "Cannot connect. Check the service URL.",
   "availability.reason.authentication_failed":
     "Authentication failed. Check the API key.",
+  "availability.reason.quota_exceeded":
+    "Insufficient quota or account credits.",
+  "availability.reason.access_denied":
+    "Account or regional access denied.",
+  "availability.reason.endpoint_not_found":
+    "Model or endpoint not found.",
+  "availability.reason.execution_verified":
+    "Verified by recent execution.",
   "availability.reason.protocol_unavailable":
     "No capability declaration from this service",
   "availability.reason.invalid_response":

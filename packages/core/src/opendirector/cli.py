@@ -1975,12 +1975,50 @@ def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Regist
     emit(value, compact=True)
 
 
-@group("canvas").command("storyboard-preview", help="Preview grouped text shots without editing the project.",
+@group("canvas").command("storyboard-draft", help="Extract a structured short-drama storyboard draft from an uploaded script asset or text file.")
+def storyboard_draft_command(
+    ctx: typer.Context,
+    asset_id: Annotated[UUID | None, typer.Option(help="Registered script/shot-list project asset ID (TXT/MD/DOCX/XLSX/CSV).")] = None,
+    file: Annotated[Path | None, typer.Option(help="Optional local UTF-8 script text file when no asset is uploaded yet.")] = None,
+    title: Annotated[str | None, typer.Option(help="Optional short-drama title override.")] = None,
+    aspect_ratio: Annotated[Literal['9:16', '16:9', '1:1', '4:3', '3:4'], typer.Option(help="Global drama aspect ratio.")] = '9:16',
+    style_preset: Annotated[str, typer.Option(help="Visual style preset key.")] = 'cinematic-realistic',
+    style_prompt: Annotated[str, typer.Option(help="Shared visual style prompt prefix.")] = '',
+    parse_mode: Annotated[Literal['auto', 'llm', 'rule'], typer.Option(help="Breakdown mode: auto (prefer configured LLM), llm (strict LLM), or rule (deterministic parser).")] = 'auto',
+    llm_model_config_id: Annotated[UUID | None, typer.Option(help="Optional configured chat/text model UUID for LLM breakdown.")] = None,
+):
+    from opendirector.domain.creation.storyboard import DramaStyleSpec, storyboard_error
+
+    client = ctx.obj
+    client.command = ctx.command_path
+    raw_text = _read_cli_text_source(file, max_bytes=1024 * 1024) if file is not None else None
+    if asset_id is None and not (raw_text or '').strip():
+        raise storyboard_error('storyboard_script_empty')
+    style = DramaStyleSpec(aspectRatio=aspect_ratio, stylePreset=style_preset, stylePrompt=style_prompt)
+    payload = dict(
+        **({'assetId': str(asset_id)} if asset_id is not None else {}),
+        **({'text': raw_text} if raw_text is not None else {}),
+        **({'title': title} if title is not None else {}),
+        style=style.model_dump(mode='json'),
+        parseMode=parse_mode,
+        **({'llmModelConfigId': str(llm_model_config_id)} if llm_model_config_id is not None else {}),
+        **({'operationId': str(client.operation_id)} if getattr(client, 'operation_id', None) else {}),
+    )
+    if client.live:
+        emit(_call_with_identity(client.call, "storyboard_draft", payload, identity=getattr(client, "operation_id", None)))
+        return
+    if asset_id is None:
+        client.open()
+    emit(client.request("POST", client.path("/storyboard/draft"), json=payload))
+
+
+@group("canvas").command("storyboard-preview", help="Preview a storyboard without editing the project.",
     epilog='JSON: {"title":"Film","overview":"Night","scenes":[{"title":"Shop","shots":[{"number":"01",'
            '"durationMs":4000,"text":"Door opens","sources":[{"assetId":"UUID","locator":"P4"}]}]}]}')
 def storyboard_preview(ctx: typer.Context,
                        file: Annotated[Path, typer.Option(help="UTF-8 JSON up to 512 KiB. Use - for stdin.")],
                        shot: Annotated[int | None, typer.Option(help="One-based position across all scenes.")] = None,
+                       mode: Annotated[Literal['text_only', 'workbench_workflow', 'progressive_workflow'], typer.Option(help="Preview text cards only or full short-drama workbench workflow.")] = 'text_only',
                        save: Annotated[Path | None, typer.Option(help="Save the full draft to a new file.")] = None):
     from opendirector.domain.creation.project import ProjectSnapshot
     from opendirector.domain.creation.storyboard import Storyboard, prepare_storyboard, storyboard_error
@@ -1991,10 +2029,35 @@ def storyboard_preview(ctx: typer.Context,
         plan = Storyboard.model_validate_json(_read_cli_text_source(file))
     except ValueError as error:
         raise storyboard_error('storyboard_input') from error
-    batch, result = prepare_storyboard(ProjectSnapshot.model_validate(client.snapshot()), plan, shot)
+    if save is not None and shot is not None:
+        raise storyboard_error('storyboard_save')
+
+    if mode != 'text_only':
+        req_payload = {
+            'storyboard': plan.model_dump(mode='json'),
+            **({'shot': shot} if shot is not None else {}),
+            'mode': mode,
+            'includeDraft': save is not None,
+        }
+        result = (
+            client.call('storyboard_preview', req_payload)
+            if client.live
+            else client.request('POST', client.path('/storyboard/preview'), json=req_payload)
+        )
+        draft_obj = result.pop('draft', None) if isinstance(result, dict) else None
+        if save is not None:
+            if draft_obj is None:
+                raise storyboard_error('storyboard_save')
+            try:
+                with open(save, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+                    output.write(json.dumps(draft_obj, ensure_ascii=False, separators=(',', ':')))
+            except OSError as error:
+                raise storyboard_error('storyboard_save') from error
+        emit(result)
+        return
+
+    batch, result = prepare_storyboard(ProjectSnapshot.model_validate(client.snapshot()), plan, shot, mode=mode)
     if save is not None:
-        if shot is not None:
-            raise storyboard_error('storyboard_save')
         try:
             with open(save, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
                 output.write(batch.model_dump_json())
@@ -2045,15 +2108,60 @@ def storyboard_diff_command(
     emit(storyboard_diff(snapshot, payload, revision, read_text), compact=True)
 
 
-@group("canvas").command("storyboard-place", help="Place a saved text storyboard after explicit confirmation.")
+@group("canvas").command("storyboard-place", help="Place a saved storyboard after explicit confirmation.")
 def storyboard_place(ctx: typer.Context,
                      file: Annotated[Path, typer.Option(help="Draft from storyboard-preview --save.")],
                      confirmed_version: Annotated[UUID, typer.Option(help="Version the user approved for placement.")]):
     client = ctx.obj
     client.command = ctx.command_path
+    from opendirector.domain.creation.storyboard import extract_placement_metadata
+
     batch, fingerprint = _storyboard_draft(file, confirmed_version)
+    mode = extract_placement_metadata(batch)['mode']
+    if mode != 'text_only':
+        op_id = client.operation_id or confirmed_version
+        payload = dict(confirmedVersion=str(confirmed_version), mode=mode, operationId=str(op_id))
+        if client.live:
+            result = _call_with_identity(client.call, 'storyboard_place', payload, identity=op_id)
+        else:
+            client.open()
+            result = client.request('POST', client.path('/storyboard/place'), json=payload)
+        emit(result, compact=True)
+        return
     emit(client.execute('creation.batch', batch.model_dump(mode='json'), preview=fingerprint,
                         identity=client.operation_id or confirmed_version, read_geometry=False), compact=True)
+
+
+@group("canvas").command("storyboard-sync-timeline", help="Create or incrementally sync a rough-cut timeline from placed drama storyboard shots.")
+def storyboard_sync_timeline_command(
+    ctx: typer.Context,
+    timeline_item_id: Annotated[UUID | None, typer.Option(help="Optional existing rough-cut timeline canvas item ID.")] = None,
+    workflow_id: Annotated[str | None, typer.Option(help="Optional drama workflow ID tag to target.")] = None,
+    aspect_ratio: Annotated[Literal['9:16', '16:9', '1:1', '4:3', '3:4'] | None, typer.Option(help="Optional output aspect ratio override.")] = None,
+    title: Annotated[str | None, typer.Option(help="Optional rough-cut timeline node title.")] = None,
+):
+    client = ctx.obj
+    client.command = ctx.command_path
+    op_id = getattr(client, 'operation_id', None) or uuid4()
+    payload = dict(
+        **({'timelineItemId': str(timeline_item_id)} if timeline_item_id is not None else {}),
+        **({'workflowId': workflow_id} if workflow_id is not None else {}),
+        **({'aspectRatio': aspect_ratio} if aspect_ratio is not None else {}),
+        **({'title': title} if title is not None else {}),
+        operationId=str(op_id),
+    )
+    if client.live:
+        emit(_call_with_identity(client.call, "storyboard_sync_timeline", payload,
+                                 identity=getattr(client, "operation_id", None)), compact=True)
+        return
+    try:
+        emit(client.request("POST", client.path("/storyboard/sync-timeline"), json=payload), compact=True)
+    except ProjectError as error:
+        if error.status == 409 and (error.code == 'session_expired' or not client.opened):
+            client.open()
+            emit(client.request("POST", client.path("/storyboard/sync-timeline"), json=payload), compact=True)
+        else:
+            raise
 
 
 @group("asset").command("download", help="Download the original bytes of an exact project asset revision to a new file.")

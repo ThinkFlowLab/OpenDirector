@@ -1518,6 +1518,62 @@ class CreationGeneration(GenerationRuntime):
             claim.release()
 
 
+    @staticmethod
+    def _classify_availability_failure(error_details: GenerationFailure | None) -> tuple[str, float] | None:
+        if error_details is None:
+            return None
+        cat = error_details.category
+        http_status = error_details.httpStatus
+        pcode = (error_details.providerCode or '').lower()
+        stage = error_details.stage
+        if cat == 'quota' or http_status == 402:
+            return ('quota_exceeded', 14400.0)
+        if cat == 'authentication' or http_status == 401:
+            return ('authentication_failed', 14400.0)
+        if cat == 'permission' or http_status == 403:
+            return ('access_denied', 14400.0)
+        if http_status == 404 and stage in {'prepare', 'submit', 'check'}:
+            return ('endpoint_not_found', 14400.0)
+        if pcode in {'submission_not_sent', 'chat_connect'}:
+            return ('connection_failed', 300.0)
+        return None
+
+    def _record_job_availability(
+        self,
+        model_config_id: str | None,
+        status: str,
+        error_details: GenerationFailure | None,
+        *,
+        checked_at: float | None = None,
+        ttl_override: float | None = None,
+    ) -> None:
+        if self.availability is None or not model_config_id:
+            return
+        if status == 'succeeded':
+            ttl = 1800.0 if ttl_override is None else ttl_override
+            if ttl > 0:
+                self.availability.record_execution_outcome(
+                    str(model_config_id),
+                    status='available',
+                    reason_code='execution_verified',
+                    ttl_seconds=ttl,
+                    checked_at=checked_at,
+                )
+            return
+        if status in {'failed', 'interrupted'}:
+            classified = self._classify_availability_failure(error_details)
+            if classified is not None:
+                reason_code, default_ttl = classified
+                ttl = default_ttl if ttl_override is None else ttl_override
+                if ttl > 0:
+                    self.availability.record_execution_outcome(
+                        str(model_config_id),
+                        status='unavailable',
+                        reason_code=reason_code,
+                        ttl_seconds=ttl,
+                        checked_at=checked_at,
+                    )
+
     def checkpoint(self, project_id, task, pinned):
         before = self.projects.snapshot(project_id)
         job = next(j for j in before.jobs if str(j.id) == task['id'])
@@ -1553,6 +1609,12 @@ class CreationGeneration(GenerationRuntime):
                 if current and current.cancelRequested:
                     raise SubmissionCancelled(current.phase)
             raise ProjectError('任务状态发生并发修改，请重新读取原任务。', 409, code=code)
+        if updated.status in {'failed', 'interrupted'} and updated.errorDetails is not None:
+            self._record_job_availability(
+                str(updated.inputSnapshot.model.modelConfigId),
+                updated.status,
+                updated.errorDetails,
+            )
 
     def _result_asset(self, task, directory):
         job = self.get_job(task['projectId'], task['id'])
@@ -1706,6 +1768,7 @@ class CreationGeneration(GenerationRuntime):
                 code='revision_conflict' if conflict else 'operation_rejected')
         result = self._result_asset(task, pinned)
         task['adopted'] = self.get_job(job.projectId, job.id).adopted
+        self._record_job_availability(str(job.inputSnapshot.model.modelConfigId), 'succeeded', None)
         return result
 
     @staticmethod
@@ -1889,11 +1952,20 @@ class CreationGeneration(GenerationRuntime):
 
     async def start(self, *, workshop=None):
         await asyncio.to_thread(self.media_inputs.reconcile, self._dispatch_claim)
+        latest_by_config: dict[str, Job] = {}
         for project in self.projects.list_projects()['projects']:
             snapshot = self.projects.snapshot(project['id'])
             if workshop and snapshot.editorDocuments:
                 await asyncio.to_thread(workshop.recover_interrupted_runs, snapshot.editorDocuments)
             for job in snapshot.jobs:
+                mc_id = str(job.inputSnapshot.model.modelConfigId or '')
+                if mc_id and (
+                    job.status == 'succeeded'
+                    or (job.status in {'failed', 'interrupted'} and self._classify_availability_failure(job.errorDetails) is not None)
+                ):
+                    prev = latest_by_config.get(mc_id)
+                    if prev is None or job.createdAt >= prev.createdAt:
+                        latest_by_config[mc_id] = job
                 if job.status in {'queued', 'running', 'interrupted'} or job.status == 'failed' and job.resumeAllowed:
                     if job.cancelRequested:
                         await self.cancel(project['id'], str(job.id), None)
@@ -1901,6 +1973,25 @@ class CreationGeneration(GenerationRuntime):
                         await self._resume_accepted_job(project['id'], str(job.id))
                     else:
                         await self.recover(project['id'], str(job.id))
+        now_utc = datetime.now(timezone.utc)
+        for mc_id, job in latest_by_config.items():
+            age_sec = max(0.0, (now_utc - job.createdAt).total_seconds())
+            if job.status == 'succeeded':
+                base_ttl = 1800.0
+            else:
+                classified = self._classify_availability_failure(job.errorDetails)
+                if classified is None:
+                    continue
+                _, base_ttl = classified
+            remaining = base_ttl - age_sec
+            if remaining > 0:
+                self._record_job_availability(
+                    mc_id,
+                    job.status,
+                    job.errorDetails,
+                    checked_at=job.createdAt.timestamp(),
+                    ttl_override=remaining,
+                )
 
     async def close(self):
         await asyncio.gather(*(task for _, task in self.accepting.values()), return_exceptions=True)

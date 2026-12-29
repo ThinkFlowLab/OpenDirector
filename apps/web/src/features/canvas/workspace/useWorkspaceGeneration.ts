@@ -904,6 +904,7 @@ export function useWorkspaceGeneration(
   const startPipeline = async (
     scope: PipelineExecution["scope"],
     cachePolicy: PipelineCachePolicy = "reuse",
+    onAccepted?: (executionId: string) => void,
   ) => {
     const document = historyRef.current.present;
     const projectId = document.id;
@@ -919,6 +920,7 @@ export function useWorkspaceGeneration(
       );
       if (!onRunCanvas(projectId)) return;
       const resolvedId = receipt.pipelineExecutionId ?? executionId;
+      onAccepted?.(resolvedId);
       notify(t("canvas.workspace.pipeline.started"));
       await observePipeline(projectId, resolvedId);
     } catch (error) {
@@ -930,6 +932,21 @@ export function useWorkspaceGeneration(
 
   const runGroupWorkflow = async (groupId: string, cachePolicy: PipelineCachePolicy = "reuse") =>
     startPipeline({ kind: "group", groupId }, cachePolicy);
+
+  const runSelectionPipeline = async (
+    itemIds: readonly string[],
+    cachePolicy: PipelineCachePolicy = "reuse",
+    onAccepted?: (executionId: string) => void,
+  ) => {
+    const distinct = [...new Set(itemIds)];
+    if (!distinct.length) return;
+    const targetProjectId = historyRef.current.present.id;
+    const saved = await persist(historyRef.current.present, false).catch(
+      () => false,
+    );
+    if (!saved || !onRunCanvas(targetProjectId)) return;
+    return startPipeline({ kind: "selection", itemIds: distinct }, cachePolicy, onAccepted);
+  };
 
   const runFromNodePipeline = async (itemId: string, groupId?: string) =>
     startPipeline({ kind: "from_node", itemId, ...(groupId ? { groupId } : {}) }, "force_all");
@@ -1052,6 +1069,7 @@ export function useWorkspaceGeneration(
   rt.cancelServiceRuns = cancelServiceRuns;
   rt.prepareGeneration = prepareGeneration;
   rt.runGroupWorkflow = runGroupWorkflow;
+  rt.runSelectionPipeline = runSelectionPipeline;
   rt.runFromNodePipeline = runFromNodePipeline;
   rt.controlPipeline = controlPipeline;
   rt.activePipeline = activePipeline;

@@ -1,6 +1,7 @@
 """Typed domain contracts, state machine, and deterministic DAG compiler for Pipelines."""
 
 from collections import defaultdict
+from collections.abc import Callable
 import hashlib
 import json
 from typing import Annotated, Literal
@@ -148,23 +149,71 @@ def _is_generation_step(item: CanvasItem, specs: dict[UUID, GenerationSpec], act
     return has_prompt or spec.id in active_target_specs
 
 
-def _current_item_asset_fingerprint(snapshot: ProjectSnapshot, item: CanvasItem) -> str | None:
+def _current_item_reference_fingerprints(
+    snapshot: ProjectSnapshot,
+    item: CanvasItem,
+    *,
+    asset_available: Callable[[UUID], bool] | None = None,
+) -> list[tuple[str | None, str]] | None:
+    """Resolve current deterministic `(subject_role, asset_fingerprint)` pairs for a canvas source item."""
     assets = {asset.id: asset for asset in snapshot.assets}
     binding = item.binding
+
+    def _ok(aid: UUID) -> bool:
+        return True if asset_available is None else bool(asset_available(aid))
+
     if getattr(binding, 'materialOverride', None) is not None:
-        asset = assets.get(binding.materialOverride.assetId)
-        return asset.fingerprint if asset else None
+        ref = binding.materialOverride
+        asset = assets.get(ref.assetId)
+        if asset is None or asset.fingerprint != ref.fingerprint or not _ok(asset.id):
+            return None
+        return [(None, asset.fingerprint)]
     if binding.role == 'material':
-        asset = assets.get(binding.asset.assetId)
-        return asset.fingerprint if asset else None
+        ref = getattr(binding, 'objectRef', None) or getattr(binding, 'asset', None)
+        if ref is None:
+            return None
+        target_id = getattr(ref, 'assetId', None) or getattr(ref, 'id', None)
+        asset = assets.get(target_id)
+        if asset is None or (getattr(ref, 'fingerprint', None) and asset.fingerprint != ref.fingerprint) or not _ok(asset.id):
+            return None
+        return [(None, asset.fingerprint)]
+    if binding.role == 'editor' and item.kind == 'subject':
+        doc = next(
+            (candidate for candidate in snapshot.editorDocuments if candidate.id == binding.objectRef.id and candidate.kind == 'subject'),
+            None,
+        )
+        if doc is None or doc.data.main is None:
+            return None
+        entries: list[tuple[str | None, str]] = []
+        raw_sources = [
+            (doc.data.main, 'main'),
+            *((aux, 'auxiliary') for aux in doc.data.auxiliaries),
+            *(([(doc.data.voice, 'voice')]) if doc.data.voice else []),
+        ]
+        for ref, role in raw_sources:
+            asset = assets.get(ref.assetId)
+            if asset is None or asset.fingerprint != ref.fingerprint or not _ok(asset.id):
+                return None
+            entries.append((role, asset.fingerprint))
+        return entries
     if isinstance(binding, GenerationBinding):
         spec = next((candidate for candidate in snapshot.generationSpecs if candidate.id == binding.objectRef.id), None)
         if spec and spec.currentResultId:
             result = next((candidate for candidate in snapshot.results if candidate.id == spec.currentResultId), None)
             if result:
                 asset = assets.get(result.asset.assetId)
-                return asset.fingerprint if asset else None
+                if asset is not None and asset.fingerprint == result.asset.fingerprint and _ok(asset.id):
+                    return [(None, asset.fingerprint)]
     return None
+
+
+def _current_item_asset_fingerprint(snapshot: ProjectSnapshot, item: CanvasItem) -> str | None:
+    resolved = _current_item_reference_fingerprints(snapshot, item)
+    if not resolved:
+        return None
+    if len(resolved) == 1:
+        return resolved[0][1]
+    return _sha256_json([{'role': role, 'fingerprint': fp} for role, fp in resolved])
 
 
 def _build_reference_graph(snapshot: ProjectSnapshot, items: dict[UUID, CanvasItem], specs: dict[UUID, GenerationSpec]):
@@ -352,16 +401,20 @@ def _matching_cached_job(
     for ref in active_refs:
         resolved_list = job_refs_by_id[ref.id]
         if isinstance(ref, PinnedReference):
+            asset = assets.get(ref.source.assetId)
+            if asset is None or asset.fingerprint != ref.source.fingerprint:
+                return None
             if len(resolved_list) != 1 or resolved_list[0].asset.fingerprint != ref.source.fingerprint:
                 return None
         elif isinstance(ref, FollowingReference):
             source_item = items.get(ref.source.id)
             if source_item is None:
                 return None
-            current_fp = _current_item_asset_fingerprint(snapshot, source_item)
-            if current_fp is None:
+            expected_entries = _current_item_reference_fingerprints(snapshot, source_item)
+            if not expected_entries:
                 return None
-            if len(resolved_list) != 1 or resolved_list[0].asset.fingerprint != current_fp:
+            actual_entries = [(entry.subjectRole, entry.asset.fingerprint) for entry in resolved_list]
+            if actual_entries != expected_entries:
                 return None
     return job, result.asset.assetId
 
@@ -374,6 +427,7 @@ def compile_pipeline(
     force_from_item_id: UUID | None = None,
     model_fingerprints: dict[UUID, str] | None = None,
     harness_models: dict[UUID, str] | None = None,
+    asset_available: Callable[[UUID], bool] | None = None,
 ) -> CompiledPipelineGraph:
     """Compile a deterministic, validated DAG from a ProjectSnapshot."""
     items = {item.id: item for item in snapshot.canvasItems}
@@ -507,6 +561,36 @@ def compile_pipeline(
                 message='流水线包含已锁定的待运行节点，请先解锁后再运行。',
                 itemId=item_id,
             ))
+
+        assets_by_id = {asset.id: asset for asset in snapshot.assets}
+        for ref in snapshot.references:
+            if not ref.active or ref.targetSpecId != spec.id:
+                continue
+            if isinstance(ref, PinnedReference):
+                pinned_asset = assets_by_id.get(ref.source.assetId)
+                if (
+                    pinned_asset is None
+                    or pinned_asset.fingerprint != ref.source.fingerprint
+                    or (asset_available is not None and not asset_available(pinned_asset.id))
+                ):
+                    issues.append(PipelineStepIssue(
+                        code='reference_invalid',
+                        message='参考素材不存在或内容已变化。',
+                        itemId=item_id,
+                    ))
+                    break
+            elif isinstance(ref, FollowingReference):
+                src_id = ref.source.id
+                if src_id in step_id_set:
+                    continue
+                src_item = items.get(src_id)
+                if src_item is None or _current_item_reference_fingerprints(snapshot, src_item, asset_available=asset_available) is None:
+                    issues.append(PipelineStepIssue(
+                        code='reference_invalid',
+                        message='空白节点或缺失素材不能作为参考。',
+                        itemId=item_id,
+                    ))
+                    break
 
         compiled_steps.append(CompiledPipelineStep(
             itemId=item_id,

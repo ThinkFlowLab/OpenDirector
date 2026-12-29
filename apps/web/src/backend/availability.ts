@@ -194,11 +194,40 @@ export function currentOperation(
     : value;
 }
 
+const RUNTIME_HEALTH_REASONS = new Set([
+  "quota_exceeded",
+  "access_denied",
+  "endpoint_not_found",
+  "execution_verified",
+]);
+
 export function currentAvailability(
   value: ModelAvailability,
   timing: AvailabilityClock = clock,
 ): ModelAvailability {
   receiveAvailability(value, timing);
+  if (
+    RUNTIME_HEALTH_REASONS.has(value.reasonCode) ||
+    (value.status === "unavailable" &&
+      (value.reasonCode === "authentication_failed" ||
+        value.reasonCode === "connection_failed"))
+  ) {
+    const topDeadline = deadline(value, timing);
+    if (topDeadline === null || topDeadline > timing.monotonicNow()) {
+      return value;
+    }
+    const operations = value.operations.map((item) =>
+      currentOperation(item, timing),
+    );
+    const states = new Set(operations.map((item) => item.status));
+    return {
+      ...value,
+      operations,
+      status: states.size === 1 ? operations[0].status : "unknown",
+      reasonCode: "observation_expired",
+      expiresAt: null,
+    };
+  }
   const operations = value.operations.map((item) =>
     currentOperation(item, timing),
   );

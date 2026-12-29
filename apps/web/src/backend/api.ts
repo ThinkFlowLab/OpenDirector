@@ -69,7 +69,7 @@ export async function rotateSession() {
   installSession(id);
 }
 
-const sessionReady = (async () => {
+export const sessionReady = (async () => {
   if (await claimSession(sessionId).catch(() => true)) installSession(sessionId);
   else await rotateSession();
 })();

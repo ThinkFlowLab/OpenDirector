@@ -11,15 +11,19 @@ const nodeTools = CANVAS_CREATION_TOOLS.filter((tool) => !tool.unavailable);
 export function CanvasToolRail({
   readOnly,
   libraryOpen,
+  dramaStudioOpen = false,
   onCreate,
   onAssets,
   onUpload,
+  onDramaStudio,
 }: {
   readOnly: boolean;
   libraryOpen: boolean;
+  dramaStudioOpen?: boolean;
   onCreate: (kind: CanvasNodeKind) => void;
   onAssets: () => void;
   onUpload: () => void;
+  onDramaStudio?: () => void;
 }) {
   const t = useT();
   const [tabStop, setTabStop] = useState(0);
@@ -77,14 +81,38 @@ export function CanvasToolRail({
           <span className="cw-rail-label">{t(tool.railLabelKey ?? tool.labelKey)}</span>
         </TooltipButton>
       ))}
+      {onDramaStudio && (
+        <TooltipButton
+          className="cw-rail-button"
+          data-testid="rail-open-drama-studio"
+          label={t("drama.entry.button")}
+          tooltipSide="right"
+          aria-haspopup="dialog"
+          aria-expanded={dramaStudioOpen}
+          disabled={readOnly}
+          tabIndex={tabStop === nodeTools.length ? 0 : -1}
+          onFocus={() => setTabStop(nodeTools.length)}
+          onClick={onDramaStudio}
+        >
+          <CanvasIcon name="clapperboard" size={18} />
+          <span className="cw-rail-label">{t("drama.entry.rail")}</span>
+        </TooltipButton>
+      )}
       <span className="cw-divider" aria-hidden="true" />
       <button
         type="button"
         className="cw-rail-button"
         aria-haspopup="dialog"
         aria-expanded={libraryOpen}
-        tabIndex={readOnly || tabStop === nodeTools.length ? 0 : -1}
-        onFocus={() => setTabStop(nodeTools.length)}
+        tabIndex={
+          readOnly ||
+          tabStop === nodeTools.length + (onDramaStudio ? 1 : 0)
+            ? 0
+            : -1
+        }
+        onFocus={() =>
+          setTabStop(nodeTools.length + (onDramaStudio ? 1 : 0))
+        }
         onClick={onAssets}
       >
         <CanvasIcon name="rail-folder" size={18} />
@@ -96,8 +124,12 @@ export function CanvasToolRail({
         aria-label={t("canvas.rail.uploadLocal")}
         aria-keyshortcuts={shortcutAriaKeys("upload")}
         disabled={readOnly}
-        tabIndex={tabStop === nodeTools.length + 1 ? 0 : -1}
-        onFocus={() => setTabStop(nodeTools.length + 1)}
+        tabIndex={
+          tabStop === nodeTools.length + (onDramaStudio ? 2 : 1) ? 0 : -1
+        }
+        onFocus={() =>
+          setTabStop(nodeTools.length + (onDramaStudio ? 2 : 1))
+        }
         onClick={onUpload}
       >
         <CanvasIcon name="rail-upload" size={18} />

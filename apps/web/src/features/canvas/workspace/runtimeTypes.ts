@@ -71,6 +71,11 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   pipelineStepByNode: ReadonlyMap<string, PipelineStep>;
   pipelineControlBusy?: boolean;
   runFromNodePipeline: (itemId: string, groupId?: string) => Promise<void>;
+  runSelectionPipeline: (
+    itemIds: readonly string[],
+    cachePolicy?: PipelineCachePolicy,
+    onAccepted?: (executionId: string) => void,
+  ) => Promise<void>;
   controlPipeline: (executionId: string, action: PipelineControlAction) => Promise<boolean>;
   command: (value: CanvasCommand) => void;
   commitCanvasCommand: (value: CanvasCommand, failureMessage: string) => Promise<void>;

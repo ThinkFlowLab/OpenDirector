@@ -23,6 +23,8 @@ import "@xyflow/react/dist/style.css";
 import { videoOrigins, videoSelection, type CompositeBinding } from "../../media-tools/videoSelection";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { type CanvasConflictChoices, checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
+import { rebaseCanvasDocument } from "../../../backend/canvasRebase.ts";
+import { sameCanvasContent } from "../history";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
 import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
 import { settleChatDraft } from "../../../backend/chatDrafts.ts";
@@ -56,6 +58,11 @@ import { CanvasPlaybackProvider } from "../CanvasMediaPreview";
 import { CanvasNotifications } from "../CanvasNotifications";
 
 import { CanvasToolRail } from "../CanvasToolRail";
+import {
+  DramaDirectorBar,
+  type DramaDirectorBarProps,
+} from "../../drama/DramaDirectorBar";
+import { useViewport } from "@xyflow/react";
 import { canStartReference, connectedCreationKinds } from "../connectionPolicy";
 import { REFERENCE_PORT_ICON_SIZE, REFERENCE_PORT_SIZE, referencePortDirection, referencePortIcon } from "../connectionPorts";
 import { batchCreationKinds, SELECTION_PADDING, SELECTION_PORT_SIZE } from "../selectionReferences";
@@ -66,7 +73,7 @@ import { canvasDotGrid } from "../creationRipples.ts";
 import "../node-reference-ports.css";
 import "../control-theme.css";
 import { CANVAS_CREATION_TOOLS } from "../../media-tools/creationTools";
-import { absolutePosition, arrangeNodes } from "../geometry";
+import { absolutePosition, arrangeNodes, boundsOfNodes } from "../geometry";
 
 import "../../library/library.css";
 
@@ -116,6 +123,11 @@ import { IconButton, nodeKindKeys, nodeTypes, edgeTypes, referenceSideKeys } fro
 const PipelineDrawer = lazy(() => import("../PipelineDrawer").then((m) => ({ default: m.PipelineDrawer })));
 const VideoLinkDialog = lazy(() => import("../../media-tools/VideoLinkDialog").then((m) => ({ default: m.VideoLinkDialog })));
 const NodeVersionHistory = lazy(() => import("../NodeVersionHistory").then((m) => ({ default: m.NodeVersionHistory })));
+const ShortDramaStudioModal = lazy(() =>
+  import("../../drama/ShortDramaStudioModal").then((m) => ({
+    default: m.ShortDramaStudioModal,
+  })),
+);
 
 
 
@@ -318,6 +330,208 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
   } = rt;
 
   const [focusVideoLimit, setFocusVideoLimit] = useState(false);
+  const [dramaStudioOpen, setDramaStudioOpen] = useState(false);
+  const [dramaAutopilotRequest, setDramaAutopilotRequest] = useState<{
+    workflowId: string;
+    nonce: number;
+    initialGenerationItemIds?: readonly string[];
+  } | null>(null);
+  const [liveSnapshotVersion, setLiveSnapshotVersion] = useState(0);
+  useEffect(() => {
+    setDramaStudioOpen(false);
+    setDramaAutopilotRequest(null);
+  }, [doc.id]);
+  useEffect(() => {
+    if (!ready) return;
+    const client = creationClient(doc.id);
+    setLiveSnapshotVersion(client.snapshot?.eventCursor ?? 0);
+    return client.listen((snap) => {
+      setLiveSnapshotVersion(snap.eventCursor);
+    });
+  }, [doc.id, ready]);
+  const refreshCanvasFromBackend = useCallback(
+    async (focusIds?: readonly string[], minEventCursor?: number) => {
+      const targetProjectId = doc.id;
+      const capturedInstallVersion = rt.projectInstallVersion.current;
+      invalidateScheduledAutosave();
+      await saveQueue.current?.wait().catch(() => {});
+      if (
+        !rt.mounted.current ||
+        rt.switchPending.current ||
+        rt.projectInstallVersion.current !== capturedInstallVersion ||
+        historyRef.current.present.id !== targetProjectId
+      ) {
+        return;
+      }
+      const client = creationClient(targetProjectId);
+      const projection = workspaceProjection(targetProjectId);
+      await client.refresh();
+      if (
+        minEventCursor !== undefined &&
+        (client.snapshot?.eventCursor ?? 0) < minEventCursor
+      ) {
+        await client.refresh();
+      }
+      await syncServiceResults().catch(() => {});
+      const targetSnapshot = client.snapshot;
+      if (
+        !targetSnapshot ||
+        !rt.mounted.current ||
+        rt.switchPending.current ||
+        rt.projectInstallVersion.current !== capturedInstallVersion ||
+        historyRef.current.present.id !== targetProjectId
+      ) {
+        return;
+      }
+      let mergedDoc = historyRef.current.present;
+      if (
+        !projection.basis ||
+        targetSnapshot.eventCursor > projection.basis.eventCursor
+      ) {
+        const next = await projection.read(targetSnapshot);
+        if (
+          !rt.mounted.current ||
+          rt.switchPending.current ||
+          rt.projectInstallVersion.current !== capturedInstallVersion ||
+          historyRef.current.present.id !== targetProjectId
+        ) {
+          return;
+        }
+        if (
+          projection.basis &&
+          targetSnapshot.eventCursor <= projection.basis.eventCursor
+        ) {
+          mergedDoc = historyRef.current.present;
+        } else {
+          const currentNow = historyRef.current.present;
+          const activeBaseline = projection.baseline;
+          mergedDoc = {
+            ...next,
+            viewport: currentNow.viewport,
+            settings: currentNow.settings,
+          };
+          if (
+            activeBaseline &&
+            activeBaseline.id === targetProjectId &&
+            !sameCanvasContent(activeBaseline, currentNow)
+          ) {
+            const rebased = rebaseCanvasDocument(
+              activeBaseline,
+              currentNow,
+              next,
+            );
+            mergedDoc = {
+              ...rebased.merged,
+              viewport: currentNow.viewport,
+              settings: currentNow.settings,
+            };
+            if (rebased.conflicts.length > 0) {
+              const partial = sameCanvasContent(rebased.merged, next)
+                ? undefined
+                : persist(rebased.merged, false);
+              setPendingRebase({
+                projectId: targetProjectId,
+                rebased,
+                partial,
+              });
+            }
+          }
+          projection.baseline = next;
+          projection.basis = targetSnapshot;
+          setHistory((history) =>
+            history.present.id === targetProjectId
+              ? { ...history, present: mergedDoc }
+              : history,
+          );
+          client.install(targetSnapshot);
+        }
+      }
+      if (focusIds?.length) {
+        const visibleIds = focusIds.filter((id) =>
+          mergedDoc.nodes.some((node) => node.id === id),
+        );
+        if (visibleIds.length > 0) {
+          if (visibleIds.length === 1) {
+            setSelected(visibleIds);
+          } else {
+            setSelected([]);
+            setSelectedEdges([]);
+          }
+          requestAnimationFrame(() => {
+            if (
+              rt.mounted.current &&
+              !rt.switchPending.current &&
+              rt.projectInstallVersion.current === capturedInstallVersion &&
+              historyRef.current.present.id === targetProjectId
+            ) {
+              if (visibleIds.length === 1) {
+                focusSelection(visibleIds);
+              } else {
+                selectionPresentation.userNavigation();
+                const focusNodes = mergedDoc.nodes.filter((n) =>
+                  visibleIds.includes(n.id),
+                );
+                const rawBounds = boundsOfNodes(focusNodes, mergedDoc.nodes);
+                if (rawBounds) {
+                  void flow.fitBounds(
+                    {
+                      x: rawBounds.x,
+                      y: rawBounds.y - 165,
+                      width: rawBounds.width,
+                      height: rawBounds.height + 165,
+                    },
+                    { padding: 0.16, duration: 250 },
+                  );
+                } else {
+                  void flow.fitView({
+                    nodes: visibleIds.map((id) => ({ id })),
+                    padding: 0.22,
+                    maxZoom: 1.1,
+                    duration: 250,
+                  });
+                }
+              }
+            }
+          });
+        }
+      }
+    },
+    [
+      doc.id,
+      flow,
+      focusSelection,
+      historyRef,
+      invalidateScheduledAutosave,
+      persist,
+      rt,
+      saveQueue,
+      selectionPresentation,
+      setHistory,
+      setSelected,
+      setSelectedEdges,
+      syncServiceResults,
+    ],
+  );
+  const openDramaStudio = useCallback(() => {
+    if (readOnly) return;
+    const targetProjectId = historyRef.current.present.id;
+    const capturedInstallVersion = rt.projectInstallVersion.current;
+    void (async () => {
+      const saved = await persist(historyRef.current.present, false).catch(
+        () => false,
+      );
+      if (
+        !saved ||
+        !rt.mounted.current ||
+        rt.switchPending.current ||
+        rt.projectInstallVersion.current !== capturedInstallVersion ||
+        historyRef.current.present.id !== targetProjectId
+      ) {
+        return;
+      }
+      setDramaStudioOpen(true);
+    })();
+  }, [historyRef, persist, readOnly, rt]);
   const singleMotionBg = useMotionNodeBackgroundStatus(
     single?.id ?? "",
     single?.type === "motion",
@@ -1166,7 +1380,8 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
             activeAction ||
             menu ||
             libraryOpen ||
-            subjectImport,
+            subjectImport ||
+            dramaStudioOpen,
           )
         }
       >
@@ -1566,10 +1781,102 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
         <CanvasToolRail
           readOnly={readOnly}
           libraryOpen={libraryOpen}
+          dramaStudioOpen={dramaStudioOpen}
           onCreate={(kind) => addNode(kind)}
           onAssets={() => setLibraryOpen(true)}
           onUpload={() => openFilePicker()}
+          onDramaStudio={openDramaStudio}
         />
+        {ready && canvasVisible && (
+          <ViewportDramaDirectorBar
+            key={doc.id}
+            projectId={doc.id}
+            projectInstallVersion={rt.projectInstallVersion.current}
+            snapshot={creationClient(doc.id).snapshot}
+            snapshotVersion={liveSnapshotVersion}
+            liveNodes={doc.nodes}
+            selectedNodeIds={selected}
+            models={backendCatalog.models}
+            readOnly={readOnly}
+            viewportMoving={Boolean(viewportMoving)}
+            autopilotRequest={dramaAutopilotRequest}
+            activePipeline={activePipeline}
+            pipelineControlBusy={Boolean(pipelineControlBusy)}
+            onRunSelectionPipeline={rt.runSelectionPipeline}
+            onControlPipeline={controlPipeline}
+            onOpenPipelineDrawer={
+              activePipeline
+                ? () => setPipelineDrawerOpen((open) => !open)
+                : undefined
+            }
+            onSelectAndFocus={(ids) => {
+              const targetIds = ids.filter((id) =>
+                doc.nodes.some((n) => n.id === id),
+              );
+              if (targetIds.length > 0) {
+                setSelected(targetIds);
+                if (targetIds.length === 1) {
+                  focusSelection(targetIds);
+                } else {
+                  selectionPresentation.userNavigation();
+                  void flow.fitView({
+                    nodes: targetIds.map((id) => ({ id })),
+                    padding: 0.24,
+                    maxZoom: 1.1,
+                    duration: 250,
+                  });
+                }
+              }
+            }}
+            onFocusItems={(ids) => {
+              const targetIds = ids.filter((id) =>
+                doc.nodes.some((n) => n.id === id),
+              );
+              if (targetIds.length > 0) {
+                selectionPresentation.userNavigation();
+                const focusNodes = doc.nodes.filter((n) =>
+                  targetIds.includes(n.id),
+                );
+                const rawBounds = boundsOfNodes(focusNodes, doc.nodes);
+                if (rawBounds) {
+                  void flow.fitBounds(
+                    {
+                      x: rawBounds.x,
+                      y: rawBounds.y - 165,
+                      width: rawBounds.width,
+                      height: rawBounds.height + 165,
+                    },
+                    { padding: 0.16, duration: 250 },
+                  );
+                } else {
+                  void flow.fitView({
+                    nodes: targetIds.map((id) => ({ id })),
+                    padding: 0.22,
+                    maxZoom: 1.1,
+                    duration: 250,
+                  });
+                }
+              }
+            }}
+            onPersistCanvas={() => persist(historyRef.current.present, false)}
+            onRefreshCanvasFromBackend={(focusId, minCursor) =>
+              refreshCanvasFromBackend(
+                focusId ? [focusId] : undefined,
+                minCursor,
+              )
+            }
+            onOpenTimelineEditor={(tl) =>
+              rt.openProjectEditor({
+                kind: "timeline",
+                projectId: doc.id,
+                itemId: tl.itemId,
+                editorId: tl.editorId,
+                revision: tl.revision,
+              })
+            }
+            onNotify={notify}
+          />
+        )}
         {!doc.nodes.length && ready && (
           <div className="cw-empty">
             <h1>{t("canvas.workspace.empty.title")}</h1>
@@ -2534,6 +2841,40 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
           } else rt.revealCreatedNodes.current(nodes, [...current.nodes, ...missing]);
         }}
       />}
+      {dramaStudioOpen && (
+        <Suspense fallback={null}>
+          <ShortDramaStudioModal
+            key={doc.id}
+            projectId={doc.id}
+            projectInstallVersion={rt.projectInstallVersion.current}
+            projectTitle={projectDisplayName(t, doc.title, doc.defaultNameIndex)}
+            readOnly={readOnly}
+            canvasNodes={doc.nodes}
+            lockedNodeIds={lockedIds}
+            models={backendCatalog.models}
+            preferredModels={rt.assistantModels}
+            getPlacementOrigin={center}
+            onOpenModelSettings={(kind) => {
+              setSettingsModelKind(kind);
+              setSettingsOpen(true);
+            }}
+            onBackendPlaced={async (createdIds, _wfId, minEventCursor) => {
+              if (workspaceMode === "agent") changeWorkspaceMode("canvas");
+              await refreshCanvasFromBackend(createdIds, minEventCursor);
+            }}
+            onRunSelectionPipeline={rt.runSelectionPipeline}
+            onLaunchDirectFilmAutopilot={(workflowId, initialGenerationItemIds) =>
+              setDramaAutopilotRequest({
+                workflowId,
+                nonce: Date.now(),
+                initialGenerationItemIds,
+              })
+            }
+            onNotify={notify}
+            onClose={() => setDramaStudioOpen(false)}
+          />
+        </Suspense>
+      )}
       <WorkspaceModalDialogs
         rt={rt}
         settingsModelKind={settingsModelKind}
@@ -2584,4 +2925,10 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
       )}
 
     </>
-  );}
+  );
+}
+
+function ViewportDramaDirectorBar(props: Omit<DramaDirectorBarProps, "viewport">) {
+  const viewport = useViewport();
+  return <DramaDirectorBar {...props} viewport={viewport} />;
+}

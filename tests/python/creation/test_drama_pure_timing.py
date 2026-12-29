@@ -1,0 +1,131 @@
+"""Zero-edit fitting of directed speech, reactions and forced clip boundaries."""
+from uuid import uuid4
+
+import pytest
+
+from opendirector.domain.creation.drama_clip_planner import (
+    VideoCapabilityProfile,
+    cross_clip_cut_defect,
+    plan_capability_clips,
+)
+from opendirector.domain.creation.drama_diagnostics import run_l5_gate_checklist
+from opendirector.domain.creation.drama_script import (
+    Citation,
+    DramaAssetSpec,
+    Scene,
+    Shot,
+    Storyboard,
+    auto_optimize_storyboard_timing,
+    check_storyboard_dialogue_timing,
+    framing_scale_rank,
+)
+
+
+pytestmark = pytest.mark.cpu
+
+
+def _shot(index, duration, *, subject='char_01', opening='Mira at the console.', **fields):
+    return Shot(
+        number=f'1-1-{index:02}', text='A signal.', durationMs=duration,
+        subjectRefs=({'assetKey': f'@{subject}'},), dominantSubjectKey=subject, firstFrame=opening,
+        sources=(Citation(assetId=uuid4(), locator=f'L{index}'),), **fields,
+    )
+
+
+def _board(*shots, title='The signal'):
+    return Storyboard(
+        title=title, overview=title,
+        assets=(DramaAssetSpec(key='char_01', kind='character', name='Mira'),
+                DramaAssetSpec(key='char_02', kind='character', name='Sol')),
+        scenes=(Scene(title=title, sceneId='1-1', shots=shots),),
+    )
+
+
+@pytest.mark.parametrize('limits_only', [True, False])
+@pytest.mark.parametrize(('line', 'first', 'last'), [
+    ('The signal from the lunar station went silent after midnight...  '
+     'Only the receiver on the ridge recorded the last transmission.',
+     'Mira looks through the glass.', 'Her hand slides across the console.'),
+    ('最后一缕霞光消失在山脊背后，星光已经点亮了天河。  再过一会儿我们就能看到那颗星星了……',
+     '她说到“天河”时抬起头。', '手指沿着窗框慢慢抬高。'),
+])
+def test_long_direct_turn_that_fits_one_clip_keeps_ordered_action_and_verbatim_words(line, first, last, limits_only):
+    shot = _shot(
+        1, 14000, beatGroupId='A', shotSizeAndAngle='Close-up', clipSceneBlocking='Mira by the window.',
+        clipAudioDirection='Static.', shotProse=f'{first} {last} “{line}”',
+        dialogueSpec={'speakerRef': '@char_01', 'line': line}, speakerKey='char_01',
+    )
+    board = _board(shot, title='山脊' if '星' in line else 'The ridge')
+    fitted, summary = auto_optimize_storyboard_timing(board, enforce_limits_only=limits_only)
+    assert summary['splitShotCount'] == 1
+    opening, continuation = fitted.scenes[0].shots
+    assert opening.dialogueSpec.line + continuation.dialogueSpec.line == line
+    assert all(s.dialogueSpec.speakerRef == '@char_01' for s in (opening, continuation))
+    assert opening.shotProse.rstrip('。.') == first.rstrip('。.')
+    assert continuation.shotProse.rstrip('。.') == last.rstrip('。.')
+    assert opening.firstFrame == shot.firstFrame and line not in continuation.firstFrame
+    assert continuation.dialogueSpec.isContinuation
+    assert continuation.clipSceneBlocking is continuation.clipAudioDirection is None
+    assert opening.clipSceneBlocking == shot.clipSceneBlocking and opening.clipAudioDirection == shot.clipAudioDirection
+    assert not check_storyboard_dialogue_timing(fitted)
+    assert not cross_clip_cut_defect(opening, continuation)
+    clip, = plan_capability_clips(fitted, VideoCapabilityProfile())
+    assert clip.durationMs <= 15000 and clip.shots == (opening, continuation)
+
+
+@pytest.mark.parametrize('limits_only', [True, False])
+@pytest.mark.parametrize('speaking', [True, False])
+def test_move_orphan_to_turn_before_fitting_the_remaining_clip_budget(limits_only, speaking):
+    previous = _shot(1, 8000, subject='char_02', beatGroupId='A', clipAudioDirection='Old sounds.')
+    prep = _shot(2, 4200, beatGroupId='A', beatKind='reaction', shotProse='Mira glances up.')
+    line = 'The signal is faint, but it is coming from the ridge above the city.'
+    turn = _shot(
+        3, 15000, beatGroupId='B', beatKind='action', clipSceneBlocking='A blue light above Mira.',
+        clipAudioDirection='The receiver crackles.', shotProse='Mira runs outside.',
+        dialogueSpec={'speakerRef': '@char_01', 'line': line} if speaking else None,
+    )
+    fitted, _ = auto_optimize_storyboard_timing(_board(previous, prep, turn), enforce_limits_only=limits_only)
+    first, gesture, main = fitted.scenes[0].shots
+    assert first.clipAudioDirection is None
+    assert gesture.beatGroupId == main.beatGroupId == 'B'
+    assert gesture.clipSceneBlocking == turn.clipSceneBlocking and gesture.clipAudioDirection == turn.clipAudioDirection
+    assert main.clipSceneBlocking is main.clipAudioDirection is None
+    assert 1200 <= gesture.durationMs <= 2000
+    assert gesture.durationMs + main.durationMs <= 15000
+    assert not check_storyboard_dialogue_timing(fitted)
+    clips = plan_capability_clips(fitted, VideoCapabilityProfile())
+    assert any(gesture.number in c.subShotNumbers and main.number in c.subShotNumbers for c in clips)
+    assert not any(i.code.startswith('l5_cross_clip_') for i in run_l5_gate_checklist(fitted).items)
+
+
+@pytest.mark.parametrize(('title', 'framing', 'opening', 'angle', 'subject'), [
+    ('The signal', 'Close-up', 'Close-up of Mira at the console.', ', high angle', 'Mira at the console'),
+    ('山脊', '中近景', '中近景，人物在山脊上。', '·平视', '人物在山脊上'),
+])
+def test_only_reframe_forced_jump_cut_preserving_angle_and_static_composition(title, framing, opening, angle, subject):
+    a = _shot(1, 8000, shotSizeAndAngle=framing, beatGroupId='A')
+    b = _shot(2, 8000, shotSizeAndAngle=framing + angle, opening=opening, beatGroupId='B', shotProse='A signal fades.')
+    board = _board(a, b, title=title)
+    fitted, _ = auto_optimize_storyboard_timing(board, enforce_limits_only=True)
+    first, second = fitted.scenes[0].shots
+    assert cross_clip_cut_defect(a, b) == 'l5_cross_clip_jump_cut'
+    assert cross_clip_cut_defect(first, second) is None
+    assert abs(framing_scale_rank(first) - framing_scale_rank(second)) >= 2
+    assert second.shotSizeAndAngle.endswith(angle)
+    assert second.firstFrame.startswith(second.shotSize) and subject in second.firstFrame
+    assert second.shotProse == b.shotProse and b.shotSizeAndAngle == framing + angle
+    for change in ({'durationMs': 4000}, {'firstFrame': None}, {'continuityFromPrev': 'Years later'}):
+        keep, _ = auto_optimize_storyboard_timing(_board(a, b.model_copy(update=change)), enforce_limits_only=True)
+        assert keep.scenes[0].shots[1].shotSizeAndAngle == b.shotSizeAndAngle
+
+
+def test_unbroken_turn_changes_framing_on_identical_successive_views():
+    board = _board(*(
+        _shot(i, 4000, beatGroupId='a', shotSizeAndAngle='Close-up', speakerKey='char_01',
+              dialogueSpec={'speakerRef': '@char_01', 'line': line, 'isContinuation': i > 1})
+        for i, line in enumerate(('The receiver went silent.', 'The light is still on.'), 1)
+    ))
+    fitted, _ = auto_optimize_storyboard_timing(board, enforce_limits_only=True)
+    first, second = fitted.scenes[0].shots
+    assert framing_scale_rank(first) != framing_scale_rank(second)
+    assert [s.dialogueSpec for s in (first, second)] == [s.dialogueSpec for s in board.scenes[0].shots]

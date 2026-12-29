@@ -76,6 +76,8 @@ class ModelCatalog:
 
     async def check_availability(self, kind, url, model_id, api_key, config_id=None, *, connection_type='api',
                                  protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, capability_auto_check=None):
+        if config_id:
+            self.availability.clear_runtime_health(str(config_id))
         config = _draft(kind, url, model_id, api_key, connection_type, protocol, auth_mode, proxy_mode,
                         videoAdapter=video_adapter or 'auto', _capability_namespace='draft')
         if capability_auto_check is not None:
@@ -85,13 +87,25 @@ class ModelCatalog:
         return self.availability.model(config)
 
     def save(self, kind, url, model_id, api_key, config_id=None, **options):
-        return self.configs.save(kind, url, model_id, api_key, config_id, **options)
+        saved = self.configs.save(kind, url, model_id, api_key, config_id, **options)
+        for cid in (config_id, saved.get('id') if isinstance(saved, dict) else getattr(saved, 'id', None)):
+            if cid:
+                self.availability.clear_runtime_health(str(cid))
+        return saved
 
     def save_many(self, kind, url, model_ids, api_key, config_id=None, **options):
-        return self.configs.save_many(kind, url, model_ids, api_key, config_id, **options)
+        saved_items = self.configs.save_many(kind, url, model_ids, api_key, config_id, **options)
+        if config_id:
+            self.availability.clear_runtime_health(str(config_id))
+        for item in saved_items or ():
+            cid = item.get('id') if isinstance(item, dict) else getattr(item, 'id', None)
+            if cid:
+                self.availability.clear_runtime_health(str(cid))
+        return saved_items
 
     def delete(self, config_id):
         self.configs.delete(config_id)
+        self.availability.clear_runtime_health(str(config_id))
 
     async def discover_many(self, kinds, url, api_key, *, connection_type='api', auth_mode=None, proxy_mode=None):
         outcomes = await asyncio.gather(*(
@@ -116,13 +130,16 @@ class ModelCatalog:
 
     def save_connection(self, entries, url, api_key, *, connection_type='api', auth_mode=None, proxy_mode=None,
                         capability_auto_check=None, provider_id=None, request_id=None, previous_request_id=None):
-        return self.configs.save_connection(url, api_key, entries, connection_type=connection_type,
-                                            auth_mode=auth_mode, proxy_mode=proxy_mode,
-                                            capability_auto_check=capability_auto_check, provider_id=provider_id,
-                                            request_id=request_id, previous_request_id=previous_request_id)
+        saved = self.configs.save_connection(url, api_key, entries, connection_type=connection_type,
+                                             auth_mode=auth_mode, proxy_mode=proxy_mode,
+                                             capability_auto_check=capability_auto_check, provider_id=provider_id,
+                                             request_id=request_id, previous_request_id=previous_request_id)
+        self.availability.clear_runtime_health()
+        return saved
 
     def delete_service(self, config_id):
         self.configs.delete_service(config_id)
+        self.availability.clear_runtime_health()
 
     async def _existing(self, config_id, kind, *, threaded):
         if not config_id:
