@@ -67,6 +67,10 @@ CONTRACT_MESSAGES = {
         '每次只能导入一张 10 列导演分镜表。请将其他剧本文本、表格或工作表分开导入。',
         'Import one 10-column director storyboard table at a time. Submit other script text, tables or worksheets separately.',
     ),
+    'storyboard_sound_cue_ambiguous': (
+        '音效表中的镜号“{shot}”同时匹配多个场次，请补充场次列或使用“场次-镜号”消歧后重试。',
+        'Sound cue shot "{shot}" matches multiple scenes. Add a scene column or a scene-prefixed shot ID to disambiguate.',
+    ),
     'storyboard_source_conflict': (
         '请选择一种剧本来源，使用已登记的素材或直接提供剧本文本。',
         'Choose one script source, either registered assets or script text.',
@@ -90,6 +94,22 @@ CONTRACT_MESSAGES = {
     'storyboard_llm_failed': (
         '导演模型（{model}）拆镜调用或连戏与溯源校验未通过：{reason}。请重试、切换其他语言模型或改用规则快速拆镜。',
         'AI director model ({model}) failed to complete or pass continuity and source validation: {reason}. Retry, choose another language model, or switch to rule-based breakdown.',
+    ),
+    'chat_thinking_length_limit': (
+        '模型思考内容达到最大输出长度上限，未能输出正文，请调低思考强度后重试。',
+        'Model reasoning reached the output token limit before producing a reply. Lower reasoning effort and retry.',
+    ),
+    'chat_content_filtered': (
+        '模型回复被内容安全规则拦截，请调整描述后重试。',
+        'Model output was blocked by content safety filtering. Adjust the script description and retry.',
+    ),
+    'chat_stream_incomplete': (
+        '模型连接意外结束，未收到有效拆镜输出。',
+        'Model stream ended unexpectedly before returning valid breakdown output.',
+    ),
+    'chat_stream_invalid_payload': (
+        '模型返回了无法识别的流式数据，请检查 Chat Completions 兼容性。',
+        'Model returned unrecognized streaming data. Check Chat Completions compatibility.',
     ),
     'command_conflict': (
         '同一操作 ID 不能用于不同参数的请求，请使用新的操作 ID。',

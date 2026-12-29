@@ -135,18 +135,46 @@ def split_entity_names(raw: str) -> list[str]:
     return result
 
 
+def _header_keyword_score(norm: str, kw: str) -> int:
+    trimmed = norm.rstrip('.:：#')
+    kw_clean = kw.rstrip('.:：#')
+    if norm == kw or trimmed == kw_clean:
+        return 3
+    if kw.isascii():
+        if len(kw_clean) >= 2 and re.search(rf'(?<![A-Za-z0-9]){re.escape(kw_clean)}(?![A-Za-z0-9])', norm):
+            return 2
+        return 0
+    if len(kw) >= 2 and kw in norm:
+        return 2
+    return 0
+
+
 def _match_table_headers(cells: list[str]) -> dict[str, int]:
-    mapping: dict[str, int] = {}
-    for idx, raw in enumerate(cells):
+    candidates: list[tuple[int, int, int, str, int]] = []
+    role_order = list(_TABLE_HEADER_SYNONYMS.keys())
+    for col_idx, raw in enumerate(cells):
         norm = re.sub(r'\s+', ' ', raw.strip().lower())
         if not norm:
             continue
-        for role, keywords in _TABLE_HEADER_SYNONYMS.items():
-            if role in mapping:
-                continue
-            if any(norm == kw or (len(kw) >= 2 and kw in norm) for kw in keywords):
-                mapping[role] = idx
-                break
+        for r_pos, (role, keywords) in enumerate(_TABLE_HEADER_SYNONYMS.items()):
+            best_score = 0
+            best_len = 0
+            for kw in keywords:
+                sc = _header_keyword_score(norm, kw)
+                if sc > best_score or (sc == best_score and sc > 0 and len(kw) > best_len):
+                    best_score = sc
+                    best_len = len(kw)
+            if best_score > 0:
+                candidates.append((-best_score, -best_len, col_idx, role, r_pos))
+    candidates.sort(key=lambda item: (item[0], item[1], item[4], item[2]))
+    mapping: dict[str, int] = {}
+    used_cols: set[int] = set()
+    for _, _, col_idx, role, _ in candidates:
+        if role in mapping or col_idx in used_cols:
+            continue
+        mapping[role] = col_idx
+        used_cols.add(col_idx)
+    _ = role_order
     return mapping
 
 
@@ -842,6 +870,7 @@ def build_rule_draft_storyboard(
 
     raw_scene_segments: list[tuple[str, list[Shot] | list[tuple[UUID, str, str]], str]] = []
     sound_cues_by_shot: dict[str, list[tuple[str, Citation]]] = {}
+    pending_sound_cues: list[tuple[str, str, str, str, Citation]] = []
     inferred_title: str | None = None
 
     for aid, _, content in documents:
@@ -857,16 +886,28 @@ def build_rule_draft_storyboard(
             if 'sound' in col_map and 'visual' not in col_map and 'dialogue' not in col_map:
                 parsed_sound_table = True
                 shot_col_idx = col_map.get('shot')
+                scene_col_idx = col_map.get('scene')
+                current_sound_scene = ''
                 for locator, cells in rows[header_idx + 1:]:
                     if is_total_row(cells):
                         continue
+                    if scene_col_idx is not None and scene_col_idx < len(cells) and cells[scene_col_idx].strip():
+                        current_sound_scene = cells[scene_col_idx].strip()
                     cue_text = ' · '.join(
-                        c.strip() for idx, c in enumerate(cells) if idx != shot_col_idx and c.strip()
+                        c.strip()
+                        for idx, c in enumerate(cells)
+                        if idx not in {shot_col_idx, scene_col_idx} and c.strip()
                     )
                     shot_ref = cells[shot_col_idx].strip() if shot_col_idx is not None and shot_col_idx < len(cells) else ''
                     if cue_text:
-                        sound_cues_by_shot.setdefault(shot_ref or '*', []).append(
-                            (cue_text, Citation(assetId=aid, locator=locator))
+                        pending_sound_cues.append(
+                            (
+                                current_sound_scene if scene_col_idx is not None else '',
+                                table_label.strip(),
+                                shot_ref or '*',
+                                cue_text,
+                                Citation(assetId=aid, locator=locator),
+                            )
                         )
                 continue
 
@@ -1081,6 +1122,109 @@ def build_rule_draft_storyboard(
             for ns in narr_scenes:
                 global_idx += len(ns.shots)
                 scenes_out.append(ns)
+
+    if pending_sound_cues and scenes_out:
+        def _norm_sc_label(val: str) -> str:
+            return re.sub(r'[\s·\-—:：()（）]+', '', val.strip().lower())
+
+        def _matches_scene(query: str, sc_idx: int, sc: Scene) -> bool:
+            q_norm = _norm_sc_label(query)
+            if not q_norm:
+                return False
+            t_norm = _norm_sc_label(sc.title)
+            sid_norm = _norm_sc_label(sc.sceneId or f'1-{sc_idx}')
+            if q_norm in {t_norm, sid_norm, str(sc_idx), f'1{sc_idx}' if False else f'1-{sc_idx}'.replace('-', '')}:
+                return True
+            if q_norm in {f'scene{sc_idx}', f'场{sc_idx}', f'第{sc_idx}场'}:
+                return True
+            if t_norm and (q_norm == t_norm or t_norm.endswith(q_norm)):
+                return True
+            return False
+
+        per_shot_cues: dict[tuple[int, int], list[tuple[str, Citation]]] = {}
+        for explicit_sc, tbl_hint, shot_ref, cue_text, cit in pending_sound_cues:
+            cand_scene_indices: list[int]
+            target_shot = shot_ref
+            if explicit_sc:
+                cand_scene_indices = [
+                    i for i, sc in enumerate(scenes_out) if _matches_scene(explicit_sc, i + 1, sc)
+                ]
+                if not cand_scene_indices:
+                    raise storyboard_error('storyboard_sound_cue_ambiguous', shot=f'{explicit_sc}:{shot_ref}')
+            elif tbl_hint and any(_matches_scene(tbl_hint, i + 1, sc) for i, sc in enumerate(scenes_out)):
+                cand_scene_indices = [
+                    i for i, sc in enumerate(scenes_out) if _matches_scene(tbl_hint, i + 1, sc)
+                ]
+            else:
+                cand_scene_indices = list(range(len(scenes_out)))
+
+            matched_targets: list[tuple[int, int]] = []
+            if target_shot == '*':
+                for s_i in cand_scene_indices:
+                    for sh_i in range(len(scenes_out[s_i].shots)):
+                        matched_targets.append((s_i, sh_i))
+            else:
+                for s_i in cand_scene_indices:
+                    for sh_i, sh in enumerate(scenes_out[s_i].shots):
+                        if sh.number == target_shot:
+                            matched_targets.append((s_i, sh_i))
+                if not matched_targets and not explicit_sc:
+                    m_pref = re.match(r'^(?:(\d+)-)?(\d+)-(.+)$', target_shot)
+                    if m_pref:
+                        pref_sc_idx = int(m_pref.group(2)) - 1
+                        local_num = m_pref.group(3).strip()
+                        if 0 <= pref_sc_idx < len(scenes_out):
+                            for sh_i, sh in enumerate(scenes_out[pref_sc_idx].shots):
+                                if sh.number == local_num:
+                                    matched_targets.append((pref_sc_idx, sh_i))
+                if len(matched_targets) > 1:
+                    raise storyboard_error('storyboard_sound_cue_ambiguous', shot=target_shot)
+
+            for pos in matched_targets:
+                per_shot_cues.setdefault(pos, []).append((cue_text, cit))
+
+        if per_shot_cues:
+            rebuilt_scenes: list[Scene] = []
+            for s_i, sc in enumerate(scenes_out):
+                sc_shots_updated: list[Shot] = []
+                changed = False
+                for sh_i, sh in enumerate(sc.shots):
+                    cues = per_shot_cues.get((s_i, sh_i))
+                    if not cues:
+                        sc_shots_updated.append(sh)
+                        continue
+                    changed = True
+                    cue_texts = [c[0] for c in cues]
+                    sound_val = '；'.join([*([sh.soundCue] if sh.soundCue else []), *cue_texts])
+                    extra_sources = list(sh.sources)
+                    for _, cit in cues:
+                        if cit not in extra_sources:
+                            extra_sources.append(cit)
+                    text_lines = sh.text.splitlines()
+                    sound_line = copy['sound_prefix'].format(value=sound_val)
+                    sound_head = copy['sound_prefix'].format(value='').rstrip()
+                    replaced_line = False
+                    if sound_head:
+                        for ln_i, ln in enumerate(text_lines):
+                            if ln.startswith(sound_head):
+                                text_lines[ln_i] = sound_line
+                                replaced_line = True
+                                break
+                    if not replaced_line:
+                        text_lines.append(sound_line)
+                    sc_shots_updated.append(
+                        sh.model_copy(
+                            update={
+                                'soundCue': sound_val,
+                                'sources': tuple(extra_sources),
+                                'text': '\n'.join(text_lines),
+                            }
+                        )
+                    )
+                rebuilt_scenes.append(
+                    sc.model_copy(update={'shots': tuple(sc_shots_updated)}) if changed else sc
+                )
+            scenes_out = rebuilt_scenes
 
     if not scenes_out:
         fallback_scene_key = ensure_scene_asset(copy['main_scene_name'])

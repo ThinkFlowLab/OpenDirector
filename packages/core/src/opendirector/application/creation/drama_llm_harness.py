@@ -20,7 +20,7 @@ from uuid import UUID
 
 import httpx
 
-from opendirector.domain.creation.contract_messages import contract_text
+from opendirector.domain.creation.contract_messages import contract_message, contract_text
 from opendirector.domain.creation.drama_continuity import PropTransition, scope_directed_openings
 from opendirector.domain.creation.drama_l1_l5 import (
     ForeshadowingTag,
@@ -401,7 +401,21 @@ def _localize_harness_issue(msg: str, locale: str) -> str:
     if not cleaned:
         return '拆镜结果校验未通过' if locale == 'zh-CN' else 'Storyboard verification failed'
     if locale != 'zh-CN':
-        return cleaned
+        if not re.search(r'[\u4e00-\u9fff]', cleaned):
+            return cleaned
+        if '提交结果不明' in cleaned:
+            return 'The model request ended with an unknown submission state; check the provider before retrying.'
+        if '鉴权失败' in cleaned:
+            return 'Model authentication failed; check the configured API key.'
+        if '余额' in cleaned or '额度不足' in cleaned:
+            return 'Insufficient model account quota or balance.'
+        if '繁忙' in cleaned or '受限' in cleaned:
+            return 'Model service is rate-limited or busy; retry shortly.'
+        if '暂时不可用' in cleaned:
+            return 'Model service is temporarily unavailable.'
+        if '敏感信息' in cleaned or '安全规则' in cleaned or '拒绝' in cleaned:
+            return 'Model provider rejected the request or blocked content under safety rules.'
+        return 'Upstream language model request failed.'
 
     if cleaned == 'Empty LLM output; expected a JSON object.' or 'returned empty output' in cleaned:
         return '模型返回内容为空，未生成有效的分镜 JSON'
@@ -432,6 +446,15 @@ def _localize_harness_issue(msg: str, locale: str) -> str:
         return f'镜头 {m_seg.group(1)} 缺少有效的剧本段落归属'
     if 'Duplicate effective shotKey' in cleaned:
         return '分镜方案中存在重复的镜头编号'
+    for code in (
+        'chat_thinking_length_limit',
+        'chat_content_filtered',
+        'chat_stream_incomplete',
+        'chat_stream_invalid_payload',
+    ):
+        translated = contract_message(code, 'zh-CN', cleaned)
+        if translated:
+            return translated
     if 'timeout' in cleaned.lower():
         return '上游语言模型请求超时'
     if 'socket' in cleaned.lower() or 'connection' in cleaned.lower() or 'connect' in cleaned.lower():
@@ -1722,8 +1745,18 @@ def _compile_llm_storyboard_with_diagnostics(
             if isinstance(raw_ftag, dict):
                 f_role = str(raw_ftag.get('role') or '').strip().lower()
                 f_pair = str(raw_ftag.get('pairId') or '').strip()[:80]
+                raw_f_ak = str(raw_ftag.get('assetKey') or '').strip()
+                resolved_f_ak: str | None = None
+                if raw_f_ak and raw_f_ak.lower() not in {'null', 'none'}:
+                    cand_f_pk = resolve_asset_ref(raw_f_ak, 'prop', num_str)
+                    if cand_f_pk:
+                        resolved_f_ak = ensure_at_prefix(cand_f_pk)
+                        if cand_f_pk not in resolved_props:
+                            resolved_props.append(cand_f_pk)
+                    elif allow_unresolved:
+                        resolved_f_ak = f'@unregistered:{strip_at_prefix(raw_f_ak)}'
                 if f_role in {'plant', 'payoff'} and f_pair:
-                    ftag_val = ForeshadowingTag(role=f_role, pairId=f_pair)  # type: ignore[arg-type]
+                    ftag_val = ForeshadowingTag(role=f_role, pairId=f_pair, assetKey=resolved_f_ak)  # type: ignore[arg-type]
 
             compiled_shots.append(
                 Shot(
@@ -2362,28 +2395,36 @@ async def _stream_provider_sse_with_auto_clamp(
                                 )
                                 if content_chars == 0 and thinking_sent:
                                     raise ProjectError(
-                                        '模型思考内容达到最大输出长度上限，未能输出正文，请调低思考强度后重试。',
+                                        contract_text('chat_thinking_length_limit'),
                                         502,
                                         code='chat_thinking_length_limit',
                                     )
                                 yield {'type': 'truncated', 'finishReason': 'length', 'budget': active_budget}
                             elif reason == 'content_filter':
                                 raise ProjectError(
-                                    '模型回复被内容安全规则拦截，请调整描述后重试。',
+                                    contract_text('chat_content_filtered'),
                                     502,
                                     code='chat_content_filtered',
                                 )
                             elif reason != 'stop':
                                 yield {'type': 'truncated', 'finishReason': str(reason), 'budget': active_budget}
                     if not finished and content_chars == 0:
-                        raise ProjectError('模型连接意外结束，未收到有效拆镜输出。', 502)
+                        raise ProjectError(
+                            contract_text('chat_stream_incomplete'),
+                            502,
+                            code='chat_stream_incomplete',
+                        )
                     return
         except httpx.TimeoutException:
             raise transport_failure('submit', timeout=True) from None
         except httpx.HTTPError:
             raise transport_failure('submit', status=502) from None
         except (ValueError, TypeError, KeyError, AttributeError):
-            raise ProjectError('模型返回了无法识别的流式数据，请检查 Chat Completions 兼容性。', 502) from None
+            raise ProjectError(
+                contract_text('chat_stream_invalid_payload'),
+                502,
+                code='chat_stream_invalid_payload',
+            ) from None
 
 
 async def _stream_chat_completion(
@@ -2898,6 +2939,8 @@ def _diagnose_scene_l4_output(
     scene_shots: list[dict[str, Any]],
     scene_source_segments: tuple[SourceSegment, ...],
     l2_assets: list[dict[str, Any]],
+    *,
+    valid_segment_ids: set[str] | None = None,
 ) -> list[str]:
     """General, script-agnostic single-scene structural, dialogue-coverage & no-duplication diagnostic check."""
     issues: list[str] = []
@@ -2917,6 +2960,19 @@ def _diagnose_scene_l4_output(
             issues.append(f"Shot '{num}' is missing a non-empty `firstFrame` or `visualPrompt` (static composition only).")
         if not act:
             issues.append(f"Shot '{num}' is missing a non-empty `actionAndLanding`.")
+
+        if valid_segment_ids is not None:
+            raw_seg_ids = sh.get('segmentIds')
+            if not isinstance(raw_seg_ids, list) or not raw_seg_ids:
+                issues.append(f"Shot '{num}' must supply non-empty `segmentIds`.")
+            else:
+                bad_sids = [
+                    str(sid).strip()
+                    for sid in raw_seg_ids
+                    if str(sid).strip() and str(sid).strip() not in valid_segment_ids
+                ]
+                if bad_sids:
+                    issues.append(f"Shot '{num}' cited unknown/hallucinated `segmentIds` {bad_sids}.")
 
         env_raw = sh.get('environmentRef')
         env_tok = strip_at_prefix(
@@ -3016,7 +3072,12 @@ async def _repair_single_scene_via_llm(
     if not isinstance(repaired_shots, list) or not repaired_shots:
         return None
     candidate = [_normalize_raw_shot_aliases(s) for s in repaired_shots if isinstance(s, dict)]
-    if _diagnose_scene_l4_output(candidate, source_segments, l2_assets):
+    if _diagnose_scene_l4_output(
+        candidate,
+        source_segments,
+        l2_assets,
+        valid_segment_ids={s.segment_id for s in plan.segments},
+    ):
         return None
     return candidate
 
@@ -3095,6 +3156,7 @@ async def _stream_multipass_storyboard_harness(
         p1_chunks: list[str] = []
         p1_finish_reason = 'stop'
         last_emit_time = 0.0
+        last_p1_scan_time = 0.0
         last_p1_sig: tuple[str, int, int] = ('', -1, -1)
 
         async for chunk_ev in _stream_chat_completion(
@@ -3134,13 +3196,16 @@ async def _stream_multipass_storyboard_harness(
             cumulative_chars += len(piece)
             cumulative_tokens += 1 if len(piece) <= 12 else max(1, round(len(piece) / 3.2))
 
+            now = time.monotonic()
+            if last_p1_scan_time > 0.0 and (now - last_p1_scan_time) < 0.07:
+                continue
+            last_p1_scan_time = now
             scanned_p1 = pass1_scanner.scan(''.join(p1_chunks))
             sig_p1 = (
                 str(scanned_p1['currentPhase']),
                 len(scanned_p1['latestAssets']),
                 len(scanned_p1['latestL3Segments']),
             )
-            now = time.monotonic()
             if sig_p1 != last_p1_sig or (now - last_emit_time) >= 0.07:
                 last_p1_sig = sig_p1
                 last_emit_time = now
@@ -3166,6 +3231,33 @@ async def _stream_multipass_storyboard_harness(
         p1_raw = ''.join(p1_chunks)
         if not p1_raw.strip():
             raise HarnessValidationError(['Pass 1 (L2+L3) returned empty output.'])
+
+        scanned_p1_final = pass1_scanner.scan(p1_raw)
+        sig_p1_final = (
+            str(scanned_p1_final['currentPhase']),
+            len(scanned_p1_final['latestAssets']),
+            len(scanned_p1_final['latestL3Segments']),
+        )
+        if sig_p1_final != last_p1_sig:
+            last_p1_sig = sig_p1_final
+            yield {
+                'type': 'llm_delta',
+                'attempt': 1,
+                'currentPhase': (
+                    scanned_p1_final['currentPhase']
+                    if scanned_p1_final['currentPhase'] in {'thinking', 'initializing', 'extracting_assets', 'planning_l3'}
+                    else 'planning_l3'
+                ),
+                'receivedChars': cumulative_chars,
+                'receivedTokens': cumulative_tokens,
+                'totalSegments': total_segments,
+                'coveredSegmentIndex': 0,
+                'activeSegmentId': plan.segments[0].segment_id if plan.segments else None,
+                'latestAssets': scanned_p1_final['latestAssets'],
+                'latestL3Segments': scanned_p1_final['latestL3Segments'],
+                'latestShots': [],
+                'streamingPreview': scanned_p1_final.get('streamingPreview'),
+            }
 
         p1_closed = _salvage_pass1_l2_l3(p1_raw, plan, style, explicit_title)
         pass_telemetry.append(
@@ -3300,6 +3392,7 @@ async def _stream_multipass_storyboard_harness(
                 prior_salvaged_len = len(batch_salvaged_shots)
                 last_b_sig: tuple[int, int, str] = (-1, -1, '')
                 last_b_emit = 0.0
+                last_b_scan = 0.0
                 first_pending_sid = pending_source_segments[0].segment_id
 
                 async for chunk_ev in _stream_chat_completion(
@@ -3322,6 +3415,10 @@ async def _stream_multipass_storyboard_harness(
                     cumulative_chars += len(piece)
                     cumulative_tokens += 1 if len(piece) <= 12 else max(1, round(len(piece) / 3.2))
 
+                    now = time.monotonic()
+                    if last_b_scan > 0.0 and (now - last_b_scan) < 0.07:
+                        continue
+                    last_b_scan = now
                     _, live_sub_previews, live_sub_segs, live_card = _scan_batch_shots_stream(
                         ''.join(b_chunks),
                         scene_title=sc_title,
@@ -3336,7 +3433,6 @@ async def _stream_multipass_storyboard_harness(
 
                     live_preview_sig = str((live_card or {}).get('visualText') or (live_card or {}).get('dialogueText') or '')[:24]
                     sig_b = (len(combined_previews), live_cov_idx, live_preview_sig)
-                    now = time.monotonic()
                     if sig_b != last_b_sig or (now - last_b_emit) >= 0.07:
                         last_b_sig = sig_b
                         last_b_emit = now
@@ -3373,14 +3469,15 @@ async def _stream_multipass_storyboard_harness(
                 for idx_s, sh_d in enumerate(sub_raw_shots):
                     sh_copy = _normalize_raw_shot_aliases(sh_d)
                     sh_copy.setdefault('number', f'{sc_id}-{next_shot_idx + idx_s:02d}')
-                    raw_sids = [
+                    all_sids = [
                         str(sid).strip()
                         for sid in (sh_copy.get('segmentIds') or ())
-                        if str(sid).strip() in seg_index_by_id
+                        if str(sid).strip()
                     ]
-                    sh_copy['segmentIds'] = raw_sids
+                    valid_sids = [sid for sid in all_sids if sid in seg_index_by_id]
+                    sh_copy['segmentIds'] = all_sids
                     inferred_l3 = next(
-                        (l3_owner_by_src_sid[sid] for sid in raw_sids if sid in l3_owner_by_src_sid),
+                        (l3_owner_by_src_sid[sid] for sid in valid_sids if sid in l3_owner_by_src_sid),
                         None,
                     )
                     if inferred_l3:
@@ -3391,10 +3488,12 @@ async def _stream_multipass_storyboard_harness(
 
                 batch_salvaged_shots.extend(cleaned_sub_shots)
                 for sid in sub_cov_segs:
-                    global_covered_seg_ids.add(sid)
+                    if sid in seg_index_by_id:
+                        global_covered_seg_ids.add(sid)
                 for sh_c in cleaned_sub_shots:
                     for sid in sh_c['segmentIds']:
-                        global_covered_seg_ids.add(sid)
+                        if sid in seg_index_by_id:
+                            global_covered_seg_ids.add(sid)
 
                 rebuilt_sub_previews = [
                     _shot_dict_to_preview(
@@ -3456,6 +3555,7 @@ async def _stream_multipass_storyboard_harness(
                 batch_salvaged_shots,
                 batch.source_segments,
                 l2_assets,
+                valid_segment_ids=set(seg_index_by_id),
             )
             if scene_diag_issues:
                 continuation_rescues += 1
@@ -3495,7 +3595,7 @@ async def _stream_multipass_storyboard_harness(
                         r_sids = [
                             str(sid).strip()
                             for sid in (r_copy.get('segmentIds') or ())
-                            if str(sid).strip() in seg_index_by_id
+                            if str(sid).strip()
                         ]
                         r_copy['segmentIds'] = r_sids
                         if not r_copy.get('segmentId'):
@@ -3519,7 +3619,9 @@ async def _stream_multipass_storyboard_harness(
 
             scene_shot_list.extend(batch_salvaged_shots)
             global_covered_seg_ids.difference_update(s.segment_id for s in batch.source_segments)
-            global_covered_seg_ids.update(sid for sh in batch_salvaged_shots for sid in sh['segmentIds'])
+            global_covered_seg_ids.update(
+                sid for sh in batch_salvaged_shots for sid in sh['segmentIds'] if sid in seg_index_by_id
+            )
             for b_l3 in batch.l3_segments:
                 if all(sid in global_covered_seg_ids for sid in b_l3['segmentIds']
                        if plan.segment_map[sid].kind in {'action', 'dialogue'}):
@@ -3737,6 +3839,7 @@ async def stream_llm_storyboard_harness(
         received_chars = 0
         received_tokens = 0
         last_emit_time = 0.0
+        last_scan_time = 0.0
         last_structural_sig: tuple[str, int, int, int, int, str] = ('', -1, -1, -1, -1, '')
         emitted_l2_ready = False
         emitted_l3_ready = False
@@ -3779,6 +3882,10 @@ async def stream_llm_storyboard_harness(
                 received_chars += len(piece)
                 received_tokens += 1 if len(piece) <= 12 else max(1, round(len(piece) / 3.2))
 
+                now = time.monotonic()
+                if last_scan_time > 0.0 and (now - last_scan_time) < 0.07:
+                    continue
+                last_scan_time = now
                 full_so_far = ''.join(accumulated_chunks)
                 scanned = scanner.scan(full_so_far)
 
@@ -3819,7 +3926,6 @@ async def stream_llm_storyboard_harness(
                     int(scanned['coveredSegmentIndex']),
                     preview_sig,
                 )
-                now = time.monotonic()
                 if sig != last_structural_sig or (now - last_emit_time) >= 0.08:
                     last_structural_sig = sig
                     last_emit_time = now
@@ -3839,6 +3945,60 @@ async def stream_llm_storyboard_harness(
                     }
 
             raw_reply = ''.join(accumulated_chunks)
+            if raw_reply:
+                scanned_final = scanner.scan(raw_reply)
+                if scanned_final['l2Closed'] and not emitted_l2_ready:
+                    emitted_l2_ready = True
+                    yield {
+                        'type': 'l2_assets_ready',
+                        'attempt': attempt + 1,
+                        'assets': scanned_final['latestAssets'],
+                    }
+                if scanned_final['l3Closed'] and not emitted_l3_ready:
+                    emitted_l3_ready = True
+                    yield {
+                        'type': 'l3_segments_ready',
+                        'attempt': attempt + 1,
+                        'segments': scanned_final['latestL3Segments'],
+                    }
+                if (
+                    scanned_final['completedL3Count'] > last_emitted_l4_seg_count
+                    and len(scanned_final['latestL3Segments']) > 0
+                ):
+                    last_emitted_l4_seg_count = scanned_final['completedL3Count']
+                    yield {
+                        'type': 'l4_segment_progress',
+                        'attempt': 1 + attempt,
+                        'completedSegments': last_emitted_l4_seg_count,
+                        'totalL3Segments': len(scanned_final['latestL3Segments']),
+                        'currentSegmentId': scanned_final['latestShots'][-1]['segmentId'] if scanned_final['latestShots'] else None,
+                        'shotsReady': len(scanned_final['latestShots']),
+                    }
+                final_preview_sig = str((scanned_final.get('streamingPreview') or {}).get('visualText') or '')[:24]
+                final_sig = (
+                    str(scanned_final['currentPhase']),
+                    len(scanned_final['latestAssets']),
+                    len(scanned_final['latestL3Segments']),
+                    len(scanned_final['latestShots']),
+                    int(scanned_final['coveredSegmentIndex']),
+                    final_preview_sig,
+                )
+                if final_sig != last_structural_sig:
+                    last_structural_sig = final_sig
+                    yield {
+                        'type': 'llm_delta',
+                        'attempt': attempt + 1,
+                        'currentPhase': scanned_final['currentPhase'],
+                        'receivedChars': received_chars,
+                        'receivedTokens': received_tokens,
+                        'totalSegments': scanner.total_segments,
+                        'coveredSegmentIndex': scanned_final['coveredSegmentIndex'],
+                        'activeSegmentId': scanned_final['activeSegmentId'],
+                        'latestAssets': scanned_final['latestAssets'],
+                        'latestL3Segments': scanned_final['latestL3Segments'],
+                        'latestShots': scanned_final['latestShots'],
+                        'streamingPreview': scanned_final.get('streamingPreview'),
+                    }
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -4149,69 +4309,20 @@ def rebreak_l3_segment(
                 else None
             ),
         }
-        messages = (
+        messages: tuple[dict[str, str], ...] = (
             {'role': 'system', 'content': sys_msg},
             {'role': 'user', 'content': json.dumps(usr_payload, ensure_ascii=False, indent=2)},
         )
-        try:
-            reply_raw = asyncio.run(_invoke_chat_completion(config, messages, llm_complete=llm_complete))
-            parsed_obj = _extract_json_object(reply_raw)
-            cand_shots = parsed_obj.get('shots')
-            if not cand_shots and isinstance(parsed_obj.get('clips'), list):
-                cand_shots = _flatten_clip_objects_to_shots(
-                    parsed_obj['clips'], scene_id=target_seg.sceneId, next_shot_index=1,
-                )
-            if not isinstance(cand_shots, list) or not cand_shots:
-                raise HarnessValidationError(['`shots` must be a non-empty array.'])
-            candidates = [s for s in cand_shots if isinstance(s, dict)]
-            if not candidates:
-                raise HarnessValidationError(['`shots` contained no valid shot objects.'])
-            for candidate in candidates:
-                _prop_moves(candidate)
-            raw_new_shots = candidates
-            engine_used = 'llm'
-        except Exception as exc:
-            if parse_mode == 'llm':
-                if isinstance(exc, ProjectError):
-                    raise
-                raise ProjectError(
-                    contract_text(
-                        'storyboard_llm_failed',
-                        model=model_name or 'LLM',
-                        reason=_localize_harness_reason(str(exc), content_loc)[:240],
-                    ),
-                    502,
-                    code='storyboard_llm_failed',
-                ) from exc
-            engine_used = 'rule_fallback'
-            notes_out.append(str(exc)[:180])
-
-    sc_id_str = target_seg.sceneId
-    rebuilt_seg_shots: list[Shot] = []
-    if raw_new_shots is None:
-        scales = (
-            ('Medium Shot · Eye Level', 'Close-Up · Slight Low Angle', 'Wide Shot · High Angle')
-            if content_loc == 'en-US' else ('中景·平视', '近景·微仰', '全景·俯视')
-        )
-        for idx, shot in enumerate(old_seg_shots):
-            framing = scales[idx % len(scales)]
-            size, _, angle = framing.partition('·')
-            opening = static_opening_frame(shot.firstFrame or shot.visualPrompt, shot.shotProse) or target_scene.title
-            rebuilt_seg_shots.append(shot.model_copy(update={
-                'shotSizeAndAngle': framing, 'shotSize': size.strip(), 'cameraAngle': angle.strip(),
-                'firstFrame': opening, 'visualPrompt': opening, 'segmentId': segment_id,
-            }))
-        raw_new_shots = [] if rebuilt_seg_shots else [{
-            'firstFrame': target_scene.title, 'actionAndLanding': target_seg.event, 'shotSizeAndAngle': scales[0],
-        }]
+    else:
+        messages = ()
 
     def _resolve_rebreak_asset_key(raw_tok: str, expected_kind: str | None = None) -> str | None:
-        cand = strip_at_prefix(raw_tok)
+        cand = strip_at_prefix(raw_tok, assets_by_key)
         if not cand:
             return None
         if cand in assets_by_key and (expected_kind is None or assets_by_key[cand].kind == expected_kind):
             return cand
-        short = re.fullmatch(r'(char|scene)_(\d{2}|[1-9]\d{2,5})', cand)
+        short = re.fullmatch(r'(char|scene|prop)_(\d{2}|[1-9]\d{2,5})', cand)
         pref_matches = [
             k for k, a in assets_by_key.items()
             if (expected_kind is None or a.kind == expected_kind)
@@ -4243,6 +4354,184 @@ def rebreak_l3_segment(
     def _ref_list(raw: Any) -> list[Any]:
         return raw if isinstance(raw, list) else []
 
+    def _extract_rebreak_ref_token(raw_val: Any) -> str:
+        if isinstance(raw_val, dict):
+            raw_val = raw_val.get('assetKey') or raw_val.get('key') or raw_val.get('name') or ''
+        if not isinstance(raw_val, str):
+            return ''
+        trimmed = raw_val.strip()
+        if not trimmed or trimmed.lower() in {'null', 'none'}:
+            return ''
+        base_key, _, _ = parse_entity_token(trimmed, assets_by_key)
+        return base_key.strip()
+
+    def _diagnose_rebreak_candidates(candidates: list[dict[str, Any]]) -> list[str]:
+        issues: list[str] = []
+        prior_by_num = {shot.number: shot for shot in old_seg_shots}
+        for idx_c, raw_cand in enumerate(candidates, 1):
+            rsh_c = _normalize_raw_shot_aliases(raw_cand)
+            label = str(rsh_c.get('number') or f'#{idx_c}').strip() or f'#{idx_c}'
+            prior_c = prior_by_num.get(str(rsh_c.get('number') or '').strip())
+            prose = str(rsh_c.get('shotProse') or '').strip()
+            ff_raw = str(rsh_c.get('firstFrame') or '').strip()
+            ff_static = static_opening_frame(ff_raw, prose)
+            act_raw = str(rsh_c.get('actionAndLanding') or prose).strip()
+            has_split_temporal_motion = bool(ff_raw and ff_static and ff_raw != ff_static)
+            prior_had_no_motion = bool(
+                prior_c is not None and not (prior_c.actionAndLanding or prior_c.motionPrompt or prior_c.shotProse)
+            )
+            if not ff_static or (prose and not ff_raw and ff_static == act_raw):
+                issues.append(
+                    f"Shot '{label}' is missing a non-empty `firstFrame` or `visualPrompt` (static composition only)."
+                )
+            if not act_raw and not has_split_temporal_motion and not prior_had_no_motion:
+                issues.append(f"Shot '{label}' is missing a non-empty `actionAndLanding`.")
+
+            for field_name in ('subjectRefs', 'characterKeys', 'counterpartRefs'):
+                raw_val = rsh_c.get(field_name)
+                if raw_val is not None and not isinstance(raw_val, list):
+                    issues.append(f"Shot '{label}' `{field_name}` must be an array.")
+                    continue
+                for item in _ref_list(raw_val):
+                    tok = _extract_rebreak_ref_token(item)
+                    if tok and _resolve_rebreak_asset_key(tok, 'character') is None:
+                        issues.append(f"Shot '{label}' references undefined character key '{tok}'.")
+
+            for field_name in ('propStateRefs', 'propKeys'):
+                raw_val = rsh_c.get(field_name)
+                if raw_val is not None and not isinstance(raw_val, list):
+                    issues.append(f"Shot '{label}' `{field_name}` must be an array.")
+                    continue
+                for item in _ref_list(raw_val):
+                    tok = _extract_rebreak_ref_token(item)
+                    if tok and _resolve_rebreak_asset_key(tok, 'prop') is None:
+                        issues.append(f"Shot '{label}' references undefined prop key '{tok}'.")
+
+            for env_field in ('environmentRef', 'sceneKey'):
+                env_val = rsh_c.get(env_field)
+                if env_val is not None:
+                    tok = _extract_rebreak_ref_token(env_val)
+                    if tok and _resolve_rebreak_asset_key(tok, 'scene') is None:
+                        issues.append(f"Shot '{label}' references undefined scene key '{tok}'.")
+
+            dom_tok = _extract_rebreak_ref_token(rsh_c.get('dominantSubjectKey'))
+            if dom_tok and _resolve_rebreak_asset_key(dom_tok) is None:
+                issues.append(f"Shot '{label}' references undefined asset key '{dom_tok}'.")
+
+            raw_ds_c = rsh_c.get('dialogueSpec')
+            sp_candidates = [rsh_c.get('speakerKey')]
+            if isinstance(raw_ds_c, dict):
+                sp_candidates.append(raw_ds_c.get('speakerRef'))
+            for sp_val in sp_candidates:
+                sp_tok = _extract_rebreak_ref_token(sp_val)
+                if sp_tok and _resolve_rebreak_asset_key(sp_tok, 'character') is None:
+                    issues.append(f"Shot '{label}' references undefined character key '{sp_tok}'.")
+
+            raw_ft_c = rsh_c.get('foreshadowingTag')
+            if isinstance(raw_ft_c, dict) and raw_ft_c.get('assetKey') is not None:
+                ft_tok = _extract_rebreak_ref_token(raw_ft_c.get('assetKey'))
+                if ft_tok and _resolve_rebreak_asset_key(ft_tok, 'prop') is None:
+                    issues.append(f"Shot '{label}' references undefined prop key '{ft_tok}'.")
+
+            try:
+                moves = _prop_moves(rsh_c)
+            except HarnessValidationError as exc:
+                issues.extend(exc.issues)
+                moves = []
+            for move in moves:
+                move_ak = _extract_rebreak_ref_token(move.assetKey)
+                if not move_ak or _resolve_rebreak_asset_key(move_ak, 'prop') is None:
+                    issues.append(f"Shot '{label}' references undefined prop key '{move_ak or move.assetKey}'.")
+                holder_tok = _extract_rebreak_ref_token(move.holderRef) if move.holderRef else ''
+                if (move.location == 'held') != bool(holder_tok) or (
+                    holder_tok and _resolve_rebreak_asset_key(holder_tok, 'character') is None
+                ):
+                    issues.append(f"Shot '{label}' needs a registered character as holderRef only for held props.")
+        return issues
+
+    rebreak_repair_attempts = 0
+    if config is not None and parse_mode in {'auto', 'llm'}:
+        active_messages = messages
+        try:
+            for attempt_idx in range(2):
+                reply_raw = asyncio.run(_invoke_chat_completion(config, active_messages, llm_complete=llm_complete))
+                parsed_obj = _extract_json_object(reply_raw)
+                cand_shots = parsed_obj.get('shots')
+                if not cand_shots and isinstance(parsed_obj.get('clips'), list):
+                    cand_shots = _flatten_clip_objects_to_shots(
+                        parsed_obj['clips'], scene_id=target_seg.sceneId, next_shot_index=1,
+                    )
+                if not isinstance(cand_shots, list) or not cand_shots:
+                    diag_errors = ['`shots` must be a non-empty array.']
+                    candidates = []
+                else:
+                    candidates = [s for s in cand_shots if isinstance(s, dict)]
+                    if not candidates:
+                        diag_errors = ['`shots` contained no valid shot objects.']
+                    else:
+                        diag_errors = _diagnose_rebreak_candidates(candidates)
+                if not diag_errors:
+                    raw_new_shots = candidates
+                    engine_used = 'llm'
+                    break
+                if attempt_idx == 0:
+                    rebreak_repair_attempts = 1
+                    formatted_diag = '\n'.join(f'{i}. {msg}' for i, msg in enumerate(diag_errors, 1))
+                    active_messages = (
+                        *messages,
+                        {'role': 'assistant', 'content': reply_raw[:12000]},
+                        {
+                            'role': 'user',
+                            'content': (
+                                'Fix EVERY listed validation defect using ONLY registered L2 asset keys '
+                                'and non-empty static `firstFrame` + `actionAndLanding`. Return ONLY valid JSON `{"shots": [...]}`:\n'
+                                f'{formatted_diag}'
+                            ),
+                        },
+                    )
+                    continue
+                raise HarnessValidationError(diag_errors)
+        except Exception as exc:
+            reason_msg = (
+                _localize_harness_reason(exc.issues, content_loc)
+                if isinstance(exc, HarnessValidationError)
+                else _localize_harness_reason(str(exc), content_loc)
+            )
+            if parse_mode == 'llm':
+                if isinstance(exc, ProjectError):
+                    raise
+                status_code = 422 if isinstance(exc, HarnessValidationError) else 502
+                raise ProjectError(
+                    contract_text(
+                        'storyboard_llm_failed',
+                        model=model_name or 'LLM',
+                        reason=reason_msg[:240],
+                    ),
+                    status_code,
+                    code='storyboard_llm_failed',
+                ) from exc
+            engine_used = 'rule_fallback'
+            notes_out.append(reason_msg[:180])
+
+    sc_id_str = target_seg.sceneId
+    rebuilt_seg_shots: list[Shot] = []
+    if raw_new_shots is None:
+        scales = (
+            ('Medium Shot · Eye Level', 'Close-Up · Slight Low Angle', 'Wide Shot · High Angle')
+            if content_loc == 'en-US' else ('中景·平视', '近景·微仰', '全景·俯视')
+        )
+        for idx, shot in enumerate(old_seg_shots):
+            framing = scales[idx % len(scales)]
+            size, _, angle = framing.partition('·')
+            opening = static_opening_frame(shot.firstFrame or shot.visualPrompt, shot.shotProse) or target_scene.title
+            rebuilt_seg_shots.append(shot.model_copy(update={
+                'shotSizeAndAngle': framing, 'shotSize': size.strip(), 'cameraAngle': angle.strip(),
+                'firstFrame': opening, 'visualPrompt': opening, 'segmentId': segment_id,
+            }))
+        raw_new_shots = [] if rebuilt_seg_shots else [{
+            'firstFrame': target_scene.title, 'actionAndLanding': target_seg.event, 'shotSizeAndAngle': scales[0],
+        }]
+
     used_ids = {shot.number for shot in target_scene.shots}
     old_by_number = {shot.number: shot for shot in old_seg_shots}
     retained = {str(raw.get('number') or '') for raw in raw_new_shots} & old_by_number.keys()
@@ -4262,9 +4551,12 @@ def rebreak_l3_segment(
         for field in ('shotProse', 'blockingPosition', 'facingDirection', 'clipSceneBlocking', 'clipAudioDirection'):
             if direct_fields[field]:
                 direct_fields[field] = _canonicalize_inline_refs(direct_fields[field])
-        ff = static_opening_frame(str(rsh.get('firstFrame') or ''), direct_fields['shotProse'])
+        raw_ff_str = str(rsh.get('firstFrame') or '').strip()
+        ff = static_opening_frame(raw_ff_str, direct_fields['shotProse'])
         ff = _canonicalize_inline_refs(ff or target_scene.title)
-        act = _canonicalize_inline_refs(str(rsh.get('actionAndLanding') or direct_fields['shotProse'] or ff).strip())
+        act = _canonicalize_inline_refs(
+            str(rsh.get('actionAndLanding') or direct_fields['shotProse'] or raw_ff_str or ff).strip()
+        )
         framing, sz_p, ang_p = _shot_framing(rsh.get('shotSizeAndAngle'))
         cmove = str(rsh.get('cameraMove') or ('Fixed' if content_loc == 'en-US' else '固定')).strip()
 
@@ -4313,6 +4605,22 @@ def rebreak_l3_segment(
                 line=dlg_line,
             )
 
+        raw_ft_rebreak = rsh.get('foreshadowingTag')
+        ftag_rebreak: ForeshadowingTag | None = None
+        if isinstance(raw_ft_rebreak, dict):
+            ft_role = str(raw_ft_rebreak.get('role') or '').strip().lower()
+            ft_pair = str(raw_ft_rebreak.get('pairId') or '').strip()[:80]
+            ft_ak_tok = _extract_rebreak_ref_token(raw_ft_rebreak.get('assetKey'))
+            ft_resolved_pk = _resolve_rebreak_asset_key(ft_ak_tok, 'prop') if ft_ak_tok else None
+            if ft_resolved_pk and ft_resolved_pk not in p_keys:
+                p_keys = (*p_keys, ft_resolved_pk)
+            if ft_role in {'plant', 'payoff'} and ft_pair:
+                ftag_rebreak = ForeshadowingTag(
+                    role=ft_role,  # type: ignore[arg-type]
+                    pairId=ft_pair,
+                    assetKey=f'@{ft_resolved_pk}' if ft_resolved_pk else None,
+                )
+
         snd = str(rsh.get('soundAndEdit') or rsh.get('soundCue') or '').strip() or None
         pinned = {
             ak: assets_by_key[ak].revision
@@ -4359,6 +4667,7 @@ def rebreak_l3_segment(
                 continuityFromPrev=str(rsh.get('continuityFromPrev') or '').strip() or None,
                 overlayText=str(rsh.get('overlayText') or '').strip() or None if rsh.get('overlayText') else None,
                 overlayContinueFromPrev=bool(rsh.get('overlayContinueFromPrev', False)),
+                foreshadowingTag=ftag_rebreak,
                 pinnedAssetRevisions=pinned,
                 **direct_fields,
             )
@@ -4383,12 +4692,22 @@ def rebreak_l3_segment(
         storyboard.model_copy(update={'scenes': new_scenes, 'l3Segments': new_l3}),
         enforce_limits_only=True, segment_id=segment_id, max_dialogue_subshot_ms=6500,
     )
+    l5_rebreak = run_l5_gate_checklist(updated_sb, locale=content_loc)
+    honest_rebreak_valid = bool(
+        engine_used != 'rule_fallback'
+        and l5_rebreak.passed
+        and l5_rebreak.missingDialogueCount == 0
+        and not any(
+            it.code in {'l4_missing_first_frame', 'l4_missing_action_landing'}
+            for it in l5_rebreak.items
+        )
+    )
     meta = StoryboardBreakdownMeta(
         engine=engine_used,
         modelConfigId=cfg_uuid,
         modelName=model_name,
-        harnessValidated=run_l5_gate_checklist(updated_sb, locale=content_loc).passed,
-        repairAttempts=0,
+        harnessValidated=honest_rebreak_valid,
+        repairAttempts=rebreak_repair_attempts,
         notes=tuple(notes_out),
     )
     return updated_sb, meta

@@ -1,6 +1,6 @@
 export const drama = {
   "drama.entry.button": "短剧工作室",
-  "drama.entry.rail": "短剧",
+  "drama.entry.rail": "短剧工作室",
 
   "drama.modal.title": "短剧工作室",
   "drama.step.aria": "短剧工作室步骤导航",

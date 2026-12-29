@@ -572,12 +572,7 @@ class CreationStoryboardService:
         honest_verified = bool(
             breakdown_meta.harnessValidated
             and draft_readback.passed
-            and l5_final.passed
-            and l5_final.missingDialogueCount == 0
-            and not any(
-                it.code in {'l4_missing_first_frame', 'l4_missing_action_landing'}
-                for it in l5_final.items
-            )
+            and self._is_l5_gate_honestly_verified(l5_final)
         )
         if breakdown_meta.harnessValidated != honest_verified:
             breakdown_meta = breakdown_meta.model_copy(update={'harnessValidated': honest_verified})
@@ -598,6 +593,31 @@ class CreationStoryboardService:
         if timing_opt_summary is not None:
             resp['timingOptimization'] = timing_opt_summary
         return resp
+
+    @staticmethod
+    def _is_l5_gate_honestly_verified(l5_gate: Any) -> bool:
+        return bool(
+            l5_gate.passed
+            and l5_gate.missingDialogueCount == 0
+            and not any(
+                it.code in {'l4_missing_first_frame', 'l4_missing_action_landing'}
+                for it in l5_gate.items
+            )
+        )
+
+    @staticmethod
+    def _ten_column_breakdown_note(ui_loc: str, verified: bool) -> tuple[str, ...]:
+        if verified:
+            return (
+                ('已识别 10 列导演分镜总表，完成无损直通映射与 L5 三轮校验。',)
+                if ui_loc == 'zh-CN'
+                else ('Detected 10-column director storyboard table; mapped losslessly with L5 3-pass verification.',)
+            )
+        return (
+            ('已识别 10 列导演分镜总表并完成直通映射，L5 校验发现待处理项。',)
+            if ui_loc == 'zh-CN'
+            else ('Detected 10-column director storyboard table; L5 verification found blocking issues.',)
+        )
 
     async def stream_prepared_draft(self, ctx: dict) -> AsyncIterator[dict]:
         project_id: UUID = ctx['projectId']
@@ -672,11 +692,16 @@ class CreationStoryboardService:
                 'currentSegmentId': storyboard.l3Segments[-1].id if storyboard.l3Segments else None,
                 'shotsReady': len(all_10col_shots),
             }
-            l5_gate_10col = run_l5_gate_checklist(storyboard, locale=ui_loc)
+            l5_gate_10col = run_l5_gate_checklist(
+                storyboard,
+                snapshot=self.projects.snapshot(project_id),
+                locale=ui_loc,
+            )
+            verified_10col = self._is_l5_gate_honestly_verified(l5_gate_10col)
             yield {
                 'type': 'verifying',
                 'attempt': 1,
-                'verified': True,
+                'verified': verified_10col,
                 'receivedChars': total_chars,
                 'receivedTokens': 0,
                 'assetsClosed': len(storyboard.assets),
@@ -691,13 +716,9 @@ class CreationStoryboardService:
             breakdown_meta = StoryboardBreakdownMeta(
                 engine='rule',
                 modelName=None,
-                harnessValidated=True,
+                harnessValidated=verified_10col,
                 repairAttempts=0,
-                notes=(
-                    ('已识别 10 列导演分镜总表，完成无损直通映射与 L5 三轮校验。',)
-                    if ui_loc == 'zh-CN'
-                    else ('Detected 10-column director storyboard table; mapped losslessly with L5 3-pass verification.',)
-                ),
+                notes=self._ten_column_breakdown_note(ui_loc, verified_10col),
             )
         elif resolved_llm is not None and parse_mode in {'auto', 'llm'}:
             async for ev in stream_llm_storyboard_harness(
@@ -727,11 +748,16 @@ class CreationStoryboardService:
                     else ('No configured chat/text language model was found; used deterministic rule breakdown.',)
                 )
             all_rule_shots = [sh for sc in storyboard.scenes for sh in sc.shots]
-            l5_gate_rule = run_l5_gate_checklist(storyboard, locale=ui_loc)
+            l5_gate_rule = run_l5_gate_checklist(
+                storyboard,
+                snapshot=self.projects.snapshot(project_id),
+                locale=ui_loc,
+            )
+            verified_rule = self._is_l5_gate_honestly_verified(l5_gate_rule)
             yield {
                 'type': 'verifying',
                 'attempt': 1,
-                'verified': True,
+                'verified': verified_rule,
                 'receivedChars': total_chars,
                 'receivedTokens': 0,
                 'assetsClosed': len(storyboard.assets),
@@ -746,7 +772,7 @@ class CreationStoryboardService:
             breakdown_meta = StoryboardBreakdownMeta(
                 engine='rule',
                 modelName=None,
-                harnessValidated=True,
+                harnessValidated=verified_rule,
                 repairAttempts=0,
                 notes=rule_notes,
             )
@@ -820,16 +846,18 @@ class CreationStoryboardService:
         if ten_col_sb is not None:
             storyboard = ten_col_sb
             ui_loc = _diagnostic_locale(storyboard, locale)
+            l5_sync_10col = run_l5_gate_checklist(
+                storyboard,
+                snapshot=self.projects.snapshot(project_id),
+                locale=ui_loc,
+            )
+            verified_sync_10col = self._is_l5_gate_honestly_verified(l5_sync_10col)
             breakdown_meta = StoryboardBreakdownMeta(
                 engine='rule',
                 modelName=None,
-                harnessValidated=True,
+                harnessValidated=verified_sync_10col,
                 repairAttempts=0,
-                notes=(
-                    ('已识别 10 列导演分镜总表，完成无损直通映射与 L5 三轮校验。',)
-                    if ui_loc == 'zh-CN'
-                    else ('Detected 10-column director storyboard table; mapped losslessly with L5 3-pass verification.',)
-                ),
+                notes=self._ten_column_breakdown_note(ui_loc, verified_sync_10col),
             )
         elif resolved_llm is not None and parse_mode in {'auto', 'llm'}:
             storyboard, breakdown_meta = run_llm_storyboard_harness(
