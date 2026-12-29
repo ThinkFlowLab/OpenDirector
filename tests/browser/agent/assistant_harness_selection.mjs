@@ -59,7 +59,7 @@ try {
     route.fulfill({ json: [defaultRuntime, codex, deepseek, claude, pi, workbuddy] }));
   for (const item of [claude, pi]) {
     await page.route(`**/assistant/runtimes/${item.id}/status`, async route => {
-      await (item === pi ? freeSlot : slowProbe).promise;
+      await freeSlot.promise;
       await route.fulfill({ json: { ...item, status: "needs_login" } });
     });
   }
@@ -90,7 +90,7 @@ try {
   });
 
   const warmStatus = page.waitForResponse("**/assistant/runtimes/workbuddy/status");
-  const firstGroup = Promise.all(["deepseek", "claude", "pi"].map(id =>
+  const firstGroup = Promise.all(["deepseek", "claude"].map(id =>
     page.waitForRequest(`**/assistant/runtimes/${id}/status`)));
   await page.goto(`${base}/projects/${projectId}`);
   const clientPartition = await page.evaluate(() => localStorage.getItem("opendirector.clientPartition.v1"));
@@ -109,9 +109,10 @@ try {
   const chatToggle = page.getByRole("button", { name: "Chat with AI", exact: true });
   if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
   await firstGroup;
-  assert.equal(started.size, 3, "The fourth probe waits for a free slot");
+  assert.equal(started.size, 2, "Additional probes wait for a free metadata slot");
   freeSlot.resolve();
   await warmStatus;
+  assert.equal(started.size, 4, "The free slot drains the queue while DeepSeek is pending");
   const agentButton = page.getByRole("button", { name: /^Agent: / });
   await agentButton.click();
   const harnessRow = label => page.getByRole("menuitemradio").filter({ hasText: label });

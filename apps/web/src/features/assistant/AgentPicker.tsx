@@ -34,7 +34,7 @@ const EFFORT_LABELS: Record<"auto" | "low" | "medium" | "high", MessageKey> = {
   high: "assistant.agent.effort.high",
 };
 
-const MAX_BACKGROUND_PROBES = 3;
+const MAX_BACKGROUND_PROBES = 2;
 const PROBE_DELAY_MS = 350;
 
 function RuntimeProbe({ id, refresh }: {
