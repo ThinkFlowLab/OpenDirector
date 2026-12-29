@@ -158,7 +158,27 @@ def _state_for_write(path: Path) -> tuple[dict, bool]:
     if not isinstance(value, dict):
         logger.warning('Unable to update local model installation state; original file kept (not a JSON object)')
         return {}, False
+    enabled = value.get('enabledCapabilities')
+    if enabled is not None and not (isinstance(enabled, list)
+                                    and all(isinstance(item, str) for item in enabled)):
+        logger.warning('Unable to update local model installation state; original file kept '
+                       '(invalid enabledCapabilities)')
+        return {}, False
     return value, True
+
+
+def _write_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent,
+                                         prefix=f'.{path.name}.', suffix='.tmp', delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(state, handle, ensure_ascii=False)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def managed_runtime_root(name: str) -> Path:
@@ -331,7 +351,7 @@ class ComfyUIInstaller:
             self._check_cancelled()
         return task.result()
 
-    def _from_source(self, route, transfer):
+    def _from_source(self, route, transfer, *, error_path: str | None = None):
         while True:
             self._check_cancelled()
             endpoint = asyncio.run(self._select_source(route))
@@ -341,12 +361,23 @@ class ComfyUIInstaller:
                     label = getattr(route, 'current_name', '') or route.name
                     self.on_output(f'{label} · {self.source_host}')
                 return transfer(endpoint)
-            except (ComfyUIError, httpx.HTTPError):
+            except ComfyUIError:
                 if self.cancel.is_set():
                     raise
                 route.failed()
                 if getattr(route, 'retry', False):
                     continue
+                raise
+            except httpx.HTTPError as error:
+                if self.cancel.is_set():
+                    if error_path is not None:
+                        raise ComfyUIError('local_h3_download', path=error_path) from error
+                    raise
+                route.failed()
+                if getattr(route, 'retry', False):
+                    continue
+                if error_path is not None:
+                    raise ComfyUIError('local_h3_download', path=error_path) from error
                 raise
             finally:
                 self.source_host = ''
@@ -527,7 +558,8 @@ class ComfyUIInstaller:
                                     sha256=artifact.sha256, progress=update, cancel=self.cancel)
                             finally:
                                 self.transfer = None
-                        results[artifact.path] = self._from_source(route, transfer)
+                        results[artifact.path] = self._from_source(
+                            route, transfer, error_path=artifact.path)
                         remember_verified_weight(destination, artifact)
                         finished += artifact.size
                         continue
@@ -553,7 +585,8 @@ class ComfyUIInstaller:
                         finally:
                             self.transfer = None
 
-                    results[artifact.path] = self._from_source(routes[name], transfer)
+                    results[artifact.path] = self._from_source(
+                        routes[name], transfer, error_path=artifact.path)
                     remember_verified_weight(destination, artifact)
                 finished += artifact.size
             if progress:
@@ -590,8 +623,9 @@ class ComfyUIInstaller:
                  'installed': self.layout.has_weight(artifact)}
                 for artifact in self.all_files]
 
-    def _enabled_capabilities(self) -> set[str]:
-        state = _read_json(self.layout.state)
+    def _enabled_capabilities(self, state: dict | None = None) -> set[str]:
+        if state is None:
+            state = _read_json(self.layout.state)
         ids = {item.id for item in self.capabilities}
         stored = state.get('enabledCapabilities')
         if stored is None and self.layout.shared:
@@ -599,7 +633,15 @@ class ComfyUIInstaller:
         if stored is None:
             return {capability for capability in ids
                     if self.capability_ready(capability)}
-        return {capability for capability in stored if capability in ids}
+        if not isinstance(stored, list):
+            return set()
+        return {capability for capability in stored if isinstance(capability, str) and capability in ids}
+
+    def _save_state(self, state: dict) -> None:
+        try:
+            _write_state(self.layout.state, state)
+        except OSError as error:
+            raise local_error('local_model_state') from error
 
     def _write_enabled(self, enabled: set[str]) -> None:
         state, writable = _state_for_write(self.layout.state)
@@ -607,33 +649,41 @@ class ComfyUIInstaller:
             raise local_error('local_model_state')
         state['enabledCapabilities'] = sorted(enabled)
         state['capabilities'] = sorted(enabled)
-        self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        self._save_state(state)
 
     def uninstall(self, *, capabilities=None, models: bool = False,
                   framework: bool = False) -> InstallStatus:
         """Remove selected capabilities, all weights, or the inference runtime."""
         layout = self.layout
+        state, writable = _state_for_write(layout.state)
+        if not writable:
+            raise local_error('local_model_state')
+        enabled = self._enabled_capabilities(state)
+        selected: set[str] = set()
+        if capabilities and not models:
+            selected = set(capabilities)
+            unknown = selected - {item.id for item in self.capabilities}
+            if unknown:
+                raise ValueError(f'unknown ComfyUI capability: {sorted(unknown)[0]}')
+        if models:
+            enabled = set()
+        elif selected:
+            enabled = enabled - selected
+        elif framework and layout.shared:
+            enabled = set()
         layout.ensure()
-        enabled = self._enabled_capabilities()
+        self._write_enabled(enabled)
         if framework:
             if not layout.shared and (layout.root / 'runtime').exists():
                 shutil.rmtree(layout.root / 'runtime')
-            if layout.shared:
-                enabled.clear()
             from opendirector.local_comfyui.supervisor import Supervisor
             default_port = int(os.environ.get('OPENDIRECTOR_LOCAL_H3_PORT') or 18188)
             Supervisor(self, port=default_port)._forget()
         if models:
             for artifact in self.all_files:
                 (layout.models / artifact.path).unlink(missing_ok=True)
-            enabled = set()
-        elif capabilities:
-            selected = set(capabilities)
-            unknown = selected - {item.id for item in self.capabilities}
-            if unknown:
-                raise ValueError(f'unknown ComfyUI capability: {sorted(unknown)[0]}')
-            remaining = enabled - selected
-            needed = {artifact.path for capability in remaining
+        elif selected:
+            needed = {artifact.path for capability in enabled
                       for artifact in next(item for item in self.capabilities
                                            if item.id == capability).artifacts}
             for capability in selected:
@@ -641,8 +691,6 @@ class ComfyUIInstaller:
                                      if item.id == capability).artifacts:
                     if artifact.path not in needed:
                         (layout.models / artifact.path).unlink(missing_ok=True)
-            enabled = remaining
-        self._write_enabled(enabled)
         return self.status()
 
     def install(self, *, accept_license: bool, capabilities=None,
@@ -672,7 +720,7 @@ class ComfyUIInstaller:
         def emit(step: str, **extra) -> None:
             state['step'] = step
             state.update(extra)
-            self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+            self._save_state(state)
             if progress:
                 progress({'step': step, **extra})
 
@@ -691,7 +739,7 @@ class ComfyUIInstaller:
         state.update({'installedAt': int(time.time()), 'step': 'installed',
                       'downloaded': total, 'percent': 100,
                       'enabledCapabilities': sorted(self._enabled_capabilities() | set(selected))})
-        self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        self._save_state(state)
         if progress:
             progress({'step': 'installed'})
         return self.status(capabilities=capabilities)

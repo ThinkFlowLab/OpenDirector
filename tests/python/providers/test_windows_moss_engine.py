@@ -694,6 +694,125 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
     assert not (installer.layout.models / bad.path).exists()
 
 
+def test_moss_weight_target_http_failure_maps_to_download(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    item = catalog.Artifact('diffusion_models/target-http-failure.safetensors', 4,
+                            hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(moss, 'hub_offline', lambda: True)
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    monkeypatch.setattr(installer, '_version', lambda: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(installer, 'env_ready', lambda: True)
+    installer.layout.source.mkdir(parents=True, exist_ok=True)
+    (installer.layout.source / 'main.py').touch()
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+
+    async def probe(*args, **kwargs):
+        return 0.1
+
+    monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
+    attempts = []
+
+    def handler(request):
+        attempts.append((request.url.host, request.headers.get('range')))
+        raise httpx.ConnectError('cannot resolve download target', request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        installer._client = client
+        engine.install(False)
+    assert attempts
+    assert engine.failure == 'local_model_download'
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == 'local_model_download'
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_download')
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert any(row == ['error', 'ERROR [local_h3_download]']
+               for part in logs['parts'] for row in part['rows'])
+
+
+def test_moss_installer_classifies_raw_http_transfer_failure_as_download(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import modelscope
+
+    installer = MossInstaller(tmp_path / 'moss')
+    item = catalog.Artifact('model.bin', 4, hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    monkeypatch.setattr(installer, 'artifact_route', lambda artifact: None)
+    monkeypatch.setattr(installer, 'artifact_url', lambda artifact: 'https://modelscope.cn/model.bin')
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+
+    def fail_download(*args, **kwargs):
+        raise httpx.ConnectError('connect failed')
+
+    monkeypatch.setattr(modelscope, 'download', fail_download)
+    with pytest.raises(ComfyUIError) as error:
+        installer.ensure_models(capabilities=['accelerated'])
+    assert error.value.code == 'local_h3_download'
+    assert error.value.params['path'] == item.path
+
+
+@pytest.mark.parametrize(('failure', 'expected'), [
+    ('integrity', 'local_model_integrity'),
+    ('disk', 'local_model_disk'),
+])
+def test_moss_accelerated_weight_failures_keep_their_cause(tmp_path, monkeypatch, failure, expected):
+    engine = engine_for(tmp_path)
+    manager = engine.manager
+    installer = manager.installer
+    content = b'good'
+    item = catalog.Artifact('loras/accelerated.safetensors', len(content),
+                            hashlib.sha256(content).hexdigest())
+    monkeypatch.setattr(moss, 'LORA', item)
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    monkeypatch.setattr(installer, 'check_device', lambda: gpu(24576))
+
+    def status(**kwargs):
+        return SimpleNamespace(installed=True, as_dict=lambda: {
+            'installed': True, 'capabilities': {}, 'env_ready': True, 'weights_bytes': 1,
+            'running': False, 'missing': [], 'root': str(installer.layout.root), 'platform_ok': True,
+            'source_version': catalog.COMFYUI_VERSION, 'weights_ready': True, 'port': None, 'pid': None,
+        })
+
+    monkeypatch.setattr(installer, 'status', status)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'start',
+                        lambda **kwargs: pytest.fail('started after accelerated weight failure'))
+    if failure == 'integrity':
+        async def probe(*args, **kwargs):
+            return 0.1
+        monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
+        monkeypatch.setattr(moss, 'hub_offline', lambda: True)
+        monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+
+        def handler(request):
+            if request.headers['range'] == 'bytes=0-0':
+                return httpx.Response(206, headers={'content-range': f'bytes 0-0/{len(content)}'},
+                                      content=content[:1])
+            return httpx.Response(206, content=b'bad!')
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+    else:
+        monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 0)
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda request: pytest.fail('contacted a download source before the disk check')))
+    with client:
+        installer._client = client
+        with pytest.raises(ProjectError) as caught:
+            asyncio.run(engine.execute(
+                engine.recipes()[0],
+                LocalAction(action='start', deployment_id=moss.RECIPE_ID, accelerated=True)))
+    assert caught.value.code == expected
+    assert engine.failure == expected
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == expected
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    assert not (installer.layout.models / item.path).exists()
+
+
 PHASE_FAILURES = [
     ('local_h3_space', 'local_model_disk'),
     ('local_h3_python', 'local_model_runtime'),
@@ -1483,6 +1602,24 @@ def test_comfy_state_writers_preserve_invalid_state(tmp_path, monkeypatch, caplo
         assert installed.value.code == 'local_model_state'
     assert layout.state.read_bytes() == payload
     assert 'Unable to update local model installation state; original file kept' in caplog.text
+
+
+def test_comfy_state_write_uses_atomic_replacement(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    layout = installer.layout
+    layout.ensure()
+    payload = json.dumps({'enabledCapabilities': ['t2i'], 'memoryProfile': 'bf16'}).encode()
+    layout.state.write_bytes(payload)
+    monkeypatch.setattr(module.os, 'replace',
+                        lambda *args, **kwargs: (_ for _ in ()).throw(OSError('replace failed')))
+    with pytest.raises(ProjectError) as error:
+        installer._write_enabled({'t2i', 'accelerated'})
+    assert error.value.code == 'local_model_state'
+    assert layout.state.read_bytes() == payload
+    assert not list(layout.root.glob('.state.json.*.tmp'))
 
 
 @pytest.mark.parametrize('payload', [b'{not json', b'["t2i"]', b'\xff\xfe\x00'])

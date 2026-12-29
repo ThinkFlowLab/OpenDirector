@@ -22,7 +22,7 @@ from opendirector.domain.providers.local_models import CachedWeight, ERRORS, loc
 from opendirector.domain.projects import ProjectError
 from opendirector.local_comfyui import catalog
 from opendirector.local_comfyui.models import h3_image, h3_lite, moss, qwen_image
-from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.errors import ComfyUIError, LOCAL_MODEL_ERROR_CODES
 from opendirector.local_comfyui.installer import managed_runtime_root, runtime_lock_path
 from opendirector.local_comfyui.manager import ComfyUIManager
 from opendirector.local_comfyui.image_base import ComfyImageManager
@@ -497,13 +497,7 @@ class ComfyEngine:
             return code
         if isinstance(error, ProjectError) and error.code and error.code != 'local_model_start':
             return error.code
-        mapped = {'local_h3_space': 'local_model_disk',
-                  'local_h3_python': 'local_model_runtime',
-                  'local_model_python': 'local_model_runtime',
-                  'local_h3_source': 'local_model_runtime',
-                  'local_h3_download': 'local_model_download',
-                  'local_h3_integrity': 'local_model_integrity',
-                  'local_h3_platform': 'local_model_platform'}.get(code)
+        mapped = LOCAL_MODEL_ERROR_CODES.get(code)
         if mapped:
             return mapped
         if phase == 'start':
@@ -622,12 +616,7 @@ class ComfyEngine:
             except Exception as error:
                 logger.exception('ComfyUI framework installation failed')
                 code = error.code if isinstance(error, ComfyUIError) else type(error).__name__
-                self.runtime_failure = {
-                    'local_h3_download': 'local_model_download',
-                    'local_h3_source': 'local_model_runtime',
-                    'local_h3_python': 'local_model_runtime',
-                    'local_h3_space': 'local_model_disk',
-                }.get(code, code)
+                self.runtime_failure = LOCAL_MODEL_ERROR_CODES.get(code, code)
                 self.runtime_stage = None
 
         with self.manager.supervisor.while_open():

@@ -56,6 +56,17 @@ COMFYUI_MESSAGES_EN = {
 }
 
 
+LOCAL_MODEL_ERROR_CODES = {
+    'local_h3_space': 'local_model_disk',
+    'local_h3_python': 'local_model_runtime',
+    'local_model_python': 'local_model_runtime',
+    'local_h3_source': 'local_model_runtime',
+    'local_h3_download': 'local_model_download',
+    'local_h3_integrity': 'local_model_integrity',
+    'local_h3_platform': 'local_model_platform',
+}
+
+
 class ComfyUIError(RuntimeError):
     """Stable error code plus a Chinese message for CLI and agent traces."""
 

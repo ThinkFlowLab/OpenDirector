@@ -617,6 +617,77 @@ def test_uninstall_framework_removes_runtime(tmp_path, monkeypatch):
     assert not runtime.exists()
 
 
+def _shared_weight_fixture(tmp_path, monkeypatch):
+    shared = catalog.Artifact('diffusion_models/shared.safetensors', 4,
+                              hashlib.sha256(b'data').hexdigest())
+    unique = catalog.Artifact('diffusion_models/unique.safetensors', 5,
+                              hashlib.sha256(b'unique').hexdigest())
+    monkeypatch.setattr(h3_lite, 'COMMON_ARTIFACTS', ())
+    monkeypatch.setattr(h3_lite, 'CAPABILITIES', (
+        catalog.Capability('t2v', (shared,)),
+        catalog.Capability('i2v', (shared, unique)),
+    ))
+    monkeypatch.setattr(h3_lite, 'CAPABILITY_IDS', ('t2v', 'i2v'))
+    monkeypatch.setattr(h3_lite, 'DEFAULT_CAPABILITIES', ('t2v',))
+    installer = H3LiteInstaller(tmp_path)
+    installer.layout.models = tmp_path / 'models'
+    installer.layout.ensure()
+    weights = (installer.layout.models / shared.path, installer.layout.models / unique.path)
+    for path, content in zip(weights, (b'data', b'unique')):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    runtime = installer.layout.root / 'runtime' / 'marker.txt'
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    runtime.write_bytes(b'runtime')
+    runtime_state = installer.layout.runtime_state
+    runtime_state.write_bytes(b'{"pid": 4242}')
+    return installer, (*weights, runtime, runtime_state)
+
+
+@pytest.mark.parametrize('operation', ['capabilities', 'models', 'framework'])
+@pytest.mark.parametrize('payload', [b'{not json', b'["i2v"]', b'\xff\xfe\x00'])
+def test_uninstall_rejects_corrupt_state_before_deleting_files(tmp_path, monkeypatch, operation, payload):
+    from opendirector.domain.projects import ProjectError
+
+    installer, files = _shared_weight_fixture(tmp_path, monkeypatch)
+    state = installer.layout.state
+    state.write_bytes(payload)
+    before = {path: path.read_bytes() for path in files}
+    kwargs = ({'capabilities': ['i2v']} if operation == 'capabilities'
+              else {operation: True})
+    with pytest.raises(ProjectError) as error:
+        installer.uninstall(**kwargs)
+    assert error.value.code == 'local_model_state'
+    assert state.read_bytes() == payload
+    assert {path: path.read_bytes() for path in files} == before
+
+
+@pytest.mark.parametrize('operation', ['capabilities', 'models', 'framework'])
+def test_uninstall_rejects_transiently_unreadable_state_without_deleting(tmp_path, monkeypatch, operation):
+    from opendirector.domain.projects import ProjectError
+
+    installer, files = _shared_weight_fixture(tmp_path, monkeypatch)
+    state = installer.layout.state
+    payload = json.dumps({'enabledCapabilities': ['t2v', 'i2v']}).encode()
+    state.write_bytes(payload)
+    before = {path: path.read_bytes() for path in files}
+    original_read_text = Path.read_text
+
+    def fail_state_read(path, *args, **kwargs):
+        if path == state:
+            raise OSError('transient read failure')
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', fail_state_read)
+    kwargs = ({'capabilities': ['i2v']} if operation == 'capabilities'
+              else {operation: True})
+    with pytest.raises(ProjectError) as error:
+        installer.uninstall(**kwargs)
+    assert error.value.code == 'local_model_state'
+    assert state.read_bytes() == payload
+    assert {path: path.read_bytes() for path in files} == before
+
+
 def test_local_h3_api_uninstall(h3_client):
     remove = {'action': 'remove', 'deploymentId': 'comfyui-h3-lite'}
     url = f'{H3_RECIPE}/actions'
