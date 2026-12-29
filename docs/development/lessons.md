@@ -44,6 +44,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Editing ownership and the change stream can diverge
 
+- [PR #1461 review](https://github.com/ThinkFlowLab/OpenDirector/pull/1461#discussion_r5080607744) found that drag-created references omit the default intent and retain canvas handles absent from the server projection. Exercise both picker and drag entry points with an applied receipt withheld, reload, and compare persisted reference identities and bindings. Normalize presentation fields only during recovery; keep conflicts for changed endpoints, pinned bindings and non-generation intents.
+
 - [PR #1461](https://github.com/ThinkFlowLab/OpenDirector/pull/1461) exposed a false conflict after a new reference committed before the browser received its acknowledgement. Hold the response through reload and compare actual persisted references with recovered prompt tokens. Follow-current preview fingerprints and omitted default bindings are presentation differences; changed source/reference identities and pinned versions must still conflict. / 新引用提交后、浏览器收到回执前刷新曾产生假冲突。暂停回执跨越刷新，核对持久化引用与恢复的提示词标记。跟随当前版本的预览指纹和省略的默认绑定属于表示差异，来源、引用身份和固定版本变化仍须冲突。
 
 - [PR #1438](https://github.com/ThinkFlowLab/OpenDirector/pull/1438#discussion_r5072359333) saved a recovery copy only after a handoff ended. Reload could interrupt that callback. Hold the request or confirmation, append more text and reload before releasing it. Check the complete local copy, unchanged server state, a single explicit retry and no stale notice after success.

@@ -464,3 +464,29 @@ test("Character Workshop — candidate validity follows the current character re
       "5e18f2f2-5b45-5370-a05a-6d8a412dd1e6");
   }
 });
+
+
+test("Canvas Rebase — a committed dragged reference ignores presentation handles and default intent", () => {
+  const nodes = [makeNode("source"), makeNode("target"), makeNode("other")];
+  const edge = { id: "reference", source: "source", target: "target", sourceHandle: "out", targetHandle: "in" };
+  const projected = { id: edge.id, source: edge.source, target: edge.target,
+    intent: "generation_input" as const, referenceBinding: "follow_current" as const };
+  const base = makeDoc(nodes);
+  const local = makeDoc(nodes, [edge]);
+  const remote = makeDoc(nodes, [projected]);
+  const result = rebaseCanvasDocument(base, local, remote);
+  assert.deepEqual(result.conflicts, []);
+  assert.deepEqual(result.merged.edges, remote.edges);
+  for (const changed of [
+    { ...projected, source: "other" },
+    { ...projected, target: "other" },
+    { ...projected, referenceBinding: "pinned" as const },
+    { ...projected, intent: "assembly_input" as const, assemblySlotId: "slot" },
+    { ...projected, intent: "post_edit_result" as const },
+  ]) assert.ok(rebaseCanvasDocument(base, local, makeDoc(nodes, [changed])).conflicts.length);
+  const assembly = { ...edge, intent: "assembly_input" as const, assemblySlotId: "first" };
+  for (const changed of [
+    { ...assembly, assemblySlotId: "second" },
+    { ...assembly, sourceHandle: "other" },
+  ]) assert.ok(rebaseCanvasDocument(base, makeDoc(nodes, [assembly]), makeDoc(nodes, [changed])).conflicts.length);
+});

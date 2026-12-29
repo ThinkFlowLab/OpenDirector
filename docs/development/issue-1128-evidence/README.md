@@ -110,3 +110,49 @@ a removed save lock; it changes test coordination, not production behavior.
 草稿恢复回归用例在旧 `canvasRebase.ts` 上失败，在修复后通过。反例仍保护来源、
 引用 ID、主体来源槽位、提示词、锁、固定指纹和连线绑定变化。Python 保存/删除测试另行暂停真实
 写入边界，并验证移除保存锁时失败；该部分只修改测试协调，不改变产品行为。
+
+## Drag-reference follow-up / 拖线引用补充
+
+The latest review reproduced a second representation difference: a dragged
+reference omits `intent` and keeps `sourceHandle: "out"` / `targetHandle: "in"`,
+while the server returns explicit `generation_input` without those handles.
+Recovery now compares the default intent and excludes presentation handles for
+generation references only. Endpoint, binding, assembly-slot and other-intent
+changes still conflict. This canvas fix remains an explicitly scoped Release
+follow-up outside the original Codex capacity issue.
+
+最新评审复现了拖线入口的另一种表示差异：本地省略 `intent` 并保存 in/out 连接点，
+服务端明确返回 `generation_input`，不带连接点。恢复比较现在统一默认用途，
+并仅忽略生成引用的展示连接点。来源、目标、绑定、装配槽位和其他用途的变化仍会冲突。
+画布修复属于已明确说明的 Release 后续范围，不属于最初的 Codex 容量问题。
+
+The new capture uses the same isolated real API, Chromium 156 and synthetic
+model catalog. Starting from Home, it recovers a lost text-write response,
+creates an image node, separates the nodes through `canvas.move` for a clear
+drag target, drags from the text reference port, withholds the applied
+reference receipt and reloads. The regression checks the serialized local
+edge shape before reload, the original text bytes and persisted reference
+after reload, one visible edge, saved status and no conflict dialog. It does
+not generate an image or call a model. The screenshot shows the connected text
+reference card below the empty image node after reload.
+
+新增录屏使用相同的隔离真实 API、Chromium 156 和测试模型目录。从首页恢复文字写入回执
+丢失后，创建图片节点，通过 `canvas.move` 分开放置节点，再从文本连接点拖线，
+暂停已应用的引用回执并刷新。回归用例核对
+刷新前的草稿连线结构，以及刷新后的原文字内容、持久化引用、单条可见连线、已保存状态
+和无冲突弹窗。未生成图片或调用模型；截图展示刷新后空图片节点下方保留的文本引用卡。
+
+![Dragged reference retained after reload](drag-reference-recovery.png)
+
+[Silent drag recovery recording / 无声拖线恢复录屏](drag-reference-recovery.mp4)
+
+The direct dragged-edge regression fails before this follow-up, with a
+`video_references` conflict, and passes afterward. Draft serialization coverage
+also exercises both picker and drag shapes. The earlier picker recording is
+retained separately. Initial capture and full-journey attempts hit overlapping
+nodes or a moving magnetic port; the fixture now separates the nodes before
+the gesture. Those failed attempts are not passing evidence.
+
+直接拖线回归在补充修复前产生 `video_references` 冲突，修复后通过。草稿序列化测试
+同时覆盖选择器和拖线结构，原选择器录屏另行保留。初始录制和完整流程尝试受到节点
+重叠或磁吸连接点移动影响，夹具现已在拖线前分开放置节点；失败尝试不作为通过证据。

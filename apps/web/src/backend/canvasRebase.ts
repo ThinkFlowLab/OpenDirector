@@ -88,8 +88,9 @@ function sameRecoveredNode(a?: CanvasNode, b?: CanvasNode) {
 }
 
 function sameRecoveredEdge(a?: CanvasEdge, b?: CanvasEdge) {
-  const canonical = (edge?: CanvasEdge) => edge?.intent === "generation_input"
-    ? { ...edge, referenceBinding: edge.referenceBinding ?? "follow_current" as const }
+  const canonical = (edge?: CanvasEdge) => edge && (edge.intent ?? "generation_input") === "generation_input"
+    ? { ...edge, intent: "generation_input" as const, sourceHandle: undefined, targetHandle: undefined,
+        referenceBinding: edge.referenceBinding ?? "follow_current" as const }
     : edge;
   return sameCanvasEdge(canonical(a), canonical(b));
 }

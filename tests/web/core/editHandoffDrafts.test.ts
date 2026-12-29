@@ -1000,11 +1000,13 @@ test("a committed new reference survives reload before its save acknowledgement"
   const draft = { ...base, nodes: [source, local], edges: [edge] };
   const server = { ...base, nodes: [source, remote], edges: [{ ...edge, referenceBinding: "follow_current" as const }] };
   try {
-    assert.ok(writeCanvasDraft(id, draft, base));
-    const recovered = readCanvasDraft(server);
-    assert.deepEqual(recovered?.conflicts ?? [], []);
-    assert.deepEqual((recovered?.merged ?? server).nodes[1], remote);
-    assert.deepEqual((recovered?.merged ?? server).edges, server.edges);
+    for (const localEdge of [edge, { ...edge, intent: undefined, sourceHandle: "out", targetHandle: "in" }]) {
+      assert.ok(writeCanvasDraft(id, { ...draft, edges: [localEdge] }, base));
+      const recovered = readCanvasDraft(server);
+      assert.deepEqual(recovered?.conflicts ?? [], []);
+      assert.deepEqual((recovered?.merged ?? server).nodes[1], remote);
+      assert.deepEqual((recovered?.merged ?? server).edges, server.edges);
+    }
     for (const changed of [
       { ...remote, locked: true },
       { ...remote, data: { ...remote.data, promptContent: [{ ...reference, sourceRole: "back" }] } },
