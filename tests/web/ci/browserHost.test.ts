@@ -150,14 +150,14 @@ test("Browser Host — pythonExecutable", () => {
             { PATH: "", VIRTUAL_ENV: virtualEnv },
             { platform, root },
           ),
-          virtualEntry,
+          localEntry,
         );
         assert.equal(
           resolvePythonExecutable(
-            { PATH: "", PYTHON: localEntry, VIRTUAL_ENV: virtualEnv },
+            { PATH: "", PYTHON: virtualEntry, VIRTUAL_ENV: virtualEnv },
             { platform, root },
           ),
-          localEntry,
+          virtualEntry,
         );
         assert.throws(
           () =>

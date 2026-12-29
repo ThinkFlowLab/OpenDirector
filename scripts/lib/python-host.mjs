@@ -43,11 +43,10 @@ export function pythonCandidates(
 ) {
   if (env.PYTHON !== undefined) return [env.PYTHON];
   return [
-    env.VIRTUAL_ENV ? pythonEntry(env.VIRTUAL_ENV, platform) : null,
     pythonEntry(join(root, ".venv"), platform),
     "python3",
     "python",
-  ].filter(Boolean);
+  ];
 }
 
 export function pythonExecutable(
