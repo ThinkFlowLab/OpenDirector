@@ -251,9 +251,9 @@ def waiting_description(merge_sha, run_id):
 
 
 def waiting_status(repo, pr, run_id, *, read=api):
-    status = read(f'repos/{repo}/commits/{pr["head"]["sha"]}/status')
-    entries = [item for item in status['statuses'] if item.get('context') == AGGREGATE]
-    entry = entries[0] if len(entries) == 1 else {}
+    statuses = pages(f'repos/{repo}/commits/{pr["head"]["sha"]}/statuses', read=read)
+    entry = next((item for item in statuses
+                  if str(item.get('context') or '').casefold() == AGGREGATE.casefold()), {})
     return bool(entry and entry.get('state') == 'pending'
                 and (entry.get('creator') or {}).get('login') == STATUS_ACTOR
                 and entry.get('description') == waiting_description(pr['merge_commit_sha'], run_id)

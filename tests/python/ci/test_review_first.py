@@ -505,29 +505,49 @@ def test_dispatch_cli_posts_only_admission_job_rerun(case, tmp_path, monkeypatch
 
 
 def pending_receipt(pr, run_id=100):
-    return {'statuses': [{
+    return [{
         'context': gate.AGGREGATE, 'state': 'pending', 'creator': {'login': gate.STATUS_ACTOR},
         'description': gate.waiting_description(pr['merge_commit_sha'], run_id),
         'target_url': gate.run_url(REPO, run_id),
-    }]}
+    }]
 
 
-STATUS_PATH = f'{ROOT_API}/commits/{HEAD}/status'
+STATUS_PATH = f'{ROOT_API}/commits/{HEAD}/statuses?per_page=100&page=1'
 
 
 def test_waiting_admission_verifies_exact_trusted_pending_status(case):
     event, _, routes, pr, _ = case
     routes[STATUS_PATH] = pending_receipt(pr)
+    routes[f'{ROOT_API}/commits/{HEAD}/status'] = {'statuses': [
+        {key: value for key, value in routes[STATUS_PATH][0].items() if key != 'creator'}]}
     assert gate.initial_wait(event, REPO, MERGE, 100, read=routes.__getitem__)
     assert not gate.initial_wait(event, REPO, MERGE, 101, read=routes.__getitem__)
-    for changes in ({'state': 'success'}, {'creator': {'login': 'reviewer'}}, {'context': 'other'},
+    for changes in ({'state': 'success'}, {'creator': {'login': 'reviewer'}}, {'creator': None}, {'context': 'other'},
                     {'target_url': gate.run_url(REPO, 101)}, {'description': 'Waiting for PRECHECK PASS'}):
         routes[STATUS_PATH] = pending_receipt(pr)
-        routes[STATUS_PATH]['statuses'][0].update(changes)
+        routes[STATUS_PATH][0].update(changes)
         assert not gate.initial_wait(event, REPO, MERGE, 100, read=routes.__getitem__)
     routes[STATUS_PATH] = pending_receipt(pr)
     pr['merge_commit_sha'] = 'c' * 40
     assert not gate.initial_wait(event, REPO, MERGE, 100, read=routes.__getitem__)
+
+
+def test_pending_status_uses_latest_case_insensitive_context_and_paginates(case):
+    _, _, routes, pr, _ = case
+    valid, = pending_receipt(pr)
+    routes[STATUS_PATH] = [{'context': 'unrelated'}] * 100
+    routes[STATUS_PATH.replace('&page=1', '&page=2')] = [valid]
+    assert gate.waiting_status(REPO, pr, 100, read=routes.__getitem__)
+    for newer in [
+        {**valid, 'state': 'success'},
+        {**valid, 'creator': {'login': 'reviewer'}},
+        {**valid, 'context': 'CHECKS / CHECKS', 'state': 'success'},
+        {key: value for key, value in valid.items() if key != 'creator'},
+    ]:
+        routes[STATUS_PATH] = [newer, valid]
+        assert not gate.waiting_status(REPO, pr, 100, read=routes.__getitem__)
+    routes[STATUS_PATH] = [valid, {**valid, 'state': 'success'}]
+    assert gate.waiting_status(REPO, pr, 100, read=routes.__getitem__)
 
 
 def test_successful_waiting_job_retries_only_after_valid_precheck(case):
@@ -542,7 +562,7 @@ def test_successful_waiting_job_retries_only_after_valid_precheck(case):
     review['body'] = 'Not yet authorized'
     assert target() is None
     review['body'] = REVIEW['body']
-    routes[STATUS_PATH]['statuses'][0]['state'] = 'success'
+    routes[STATUS_PATH][0]['state'] = 'success'
     assert target() is None
     routes[STATUS_PATH] = pending_receipt(pr)
     routes[JOBS_PATH]['jobs'][3]['conclusion'] = 'success'
@@ -666,7 +686,7 @@ def test_pending_admission_cli_only_emits_waiting_receipt(case, tmp_path, monkey
     assert output.read_text(encoding='utf-8') == 'admitted=false\nwaiting=true\n'
     assert not (tmp_path / 'review-first-started.txt').exists()
     monkeypatch.setattr(gate.time, 'sleep', lambda delay: None)
-    routes[STATUS_PATH]['statuses'][0]['state'] = 'success'
+    routes[STATUS_PATH][0]['state'] = 'success'
     output.unlink()
     with pytest.raises(SystemExit, match='initial PR event runs static only'):
         gate.main()
