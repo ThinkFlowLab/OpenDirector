@@ -1739,6 +1739,36 @@ def run_l5_gate_checklist(
     known_asset_keys = tuple(a.key for a in (getattr(plan, 'assets', ()) or ()))
 
     for cp_idx, cp in enumerate(planned_clips):
+        if not getattr(cp, 'feasible', True) or getattr(cp, 'infeasibleReason', None):
+            reason = getattr(cp, 'infeasibleReason', None) or 'duration_exceeds_max'
+            issues.append(
+                L5GateIssue(
+                    id=f'p2-clip-infeasible-{cp.clipKey}',
+                    chain='chain3_timing',
+                    auditPass='pass2_rhythm',
+                    severity='blocker',
+                    code='l5_clip_duration_infeasible',
+                    shotId=cp.shots[0].number,
+                    message=(
+                        (
+                            f"Clip {cp.clipLabel} ({cp.durationMs}ms) has no legal model duration tier within [{capabilities.minDurationMs}, {capabilities.maxDurationMs}]ms."
+                            if reason == 'no_supported_duration_tier'
+                            else f"Clip {cp.clipLabel} ({cp.durationMs}ms) exceeds model maximum clip duration ({capabilities.maxDurationMs}ms)."
+                        )
+                        if is_en
+                        else (
+                            f"片段 {cp.clipLabel}（{cp.durationMs}ms）在模型可用时长档位 [{capabilities.minDurationMs}, {capabilities.maxDurationMs}]ms 内无合法交集。"
+                            if reason == 'no_supported_duration_tier'
+                            else f"片段 {cp.clipLabel}（{cp.durationMs}ms）超出模型单段时长上限（{capabilities.maxDurationMs}ms）。"
+                        )
+                    ),
+                    suggestion=(
+                        'Split this shot into shorter sub-shots or select a video model supporting the required duration.'
+                        if is_en
+                        else '请将该镜头拆分为更短的子镜头，或切换支持该时长区间的视频模型。'
+                    ),
+                )
+            )
         if cp_idx > 0 and planned_clips[cp_idx - 1].sceneIndex == cp.sceneIndex:
             tail, head = planned_clips[cp_idx - 1].shots[-1], cp.shots[0]
             defect = cross_clip_cut_defect(tail, head)
@@ -2251,8 +2281,28 @@ def verify_draft_artifact_readback(
             summary=msg,
         )
 
-    exp_segs = [s.id for s in (getattr(expected_plan, 'l3Segments', ()) or ())]
-    per_segs = [s.id for s in (getattr(persisted_plan, 'l3Segments', ()) or ())]
+    plan_meta_fields = ('title', 'overview', 'episodeId', 'idsFrozen', 'style', 'l1Constitution', 'visualMotifPolarity')
+    changed_plan_meta = [
+        key for key in plan_meta_fields if getattr(expected_plan, key, None) != getattr(persisted_plan, key, None)
+    ]
+    if changed_plan_meta:
+        discrepancies.append(
+            ReadbackDiscrepancy(
+                code='draft_plan_metadata_mismatch',
+                expected=', '.join(changed_plan_meta),
+                actual='changed',
+                message=(
+                    f"Persisted storyboard metadata ({', '.join(changed_plan_meta)}) differs from expected."
+                    if is_en
+                    else f"回读的分镜全局属性（{', '.join(changed_plan_meta)}）与保存前不一致。"
+                ),
+            )
+        )
+
+    exp_l3_list = tuple(getattr(expected_plan, 'l3Segments', ()) or ())
+    per_l3_list = tuple(getattr(persisted_plan, 'l3Segments', ()) or ())
+    exp_segs = [s.id for s in exp_l3_list]
+    per_segs = [s.id for s in per_l3_list]
     if exp_segs != per_segs:
         discrepancies.append(
             ReadbackDiscrepancy(
@@ -2263,6 +2313,35 @@ def verify_draft_artifact_readback(
                     f"Persisted L3 segment sequence ({len(per_segs)}) differs from expected ({len(exp_segs)})."
                     if is_en
                     else f"回读的 L3 片段数量或顺序（{len(per_segs)} 段）与预期（{len(exp_segs)} 段）不一致。"
+                ),
+            )
+        )
+    elif exp_l3_list != per_l3_list:
+        discrepancies.append(
+            ReadbackDiscrepancy(
+                code='draft_l3_segment_mismatch',
+                expected='unchanged L3 segments',
+                actual='changed',
+                message=(
+                    'Persisted L3 segment details differ from expected.'
+                    if is_en
+                    else '回读的 L3 片段字段与保存前不一致。'
+                ),
+            )
+        )
+
+    exp_assets_tuple = tuple(getattr(expected_plan, 'assets', ()) or ())
+    per_assets_tuple = tuple(getattr(persisted_plan, 'assets', ()) or ())
+    if exp_assets_tuple != per_assets_tuple:
+        discrepancies.append(
+            ReadbackDiscrepancy(
+                code='draft_assets_mismatch',
+                expected=','.join(a.key for a in exp_assets_tuple),
+                actual=','.join(a.key for a in per_assets_tuple),
+                message=(
+                    'Persisted L2 asset manifest differs from expected.'
+                    if is_en
+                    else '回读的 L2 资产设定清单与保存前不一致。'
                 ),
             )
         )
@@ -2327,16 +2406,61 @@ def verify_draft_artifact_readback(
     for index, sh in enumerate(per_shots):
         if index < len(exp_shots):
             expected = exp_shots[index]
-            fields = ('firstFrame', 'actionAndLanding', 'shotProse', 'beatGroupId', 'blockingPosition',
-                      'facingDirection', 'clipSceneBlocking', 'clipAudioDirection', 'sources',
-                      'propTransitions', 'dominantSubjectKey', 'beatKind')
+            fields = (
+                'number',
+                'shotKey',
+                'sceneId',
+                'segmentId',
+                'durationMs',
+                'text',
+                'visualPrompt',
+                'motionPrompt',
+                'firstFrame',
+                'actionAndLanding',
+                'shotProse',
+                'shotSizeAndAngle',
+                'shotSize',
+                'cameraAngle',
+                'cameraMove',
+                'lighting',
+                'dialogue',
+                'dialogueSpec',
+                'speakerKey',
+                'soundCue',
+                'soundAndEdit',
+                'continuityFromPrev',
+                'overlayText',
+                'overlayContinueFromPrev',
+                'characterKeys',
+                'sceneKey',
+                'propKeys',
+                'excludedPropKeys',
+                'subjectRefs',
+                'counterpartRefs',
+                'environmentRef',
+                'propStateRefs',
+                'propTransitions',
+                'dominantSubjectKey',
+                'beatGroupId',
+                'beatKind',
+                'blockingPosition',
+                'facingDirection',
+                'clipSceneBlocking',
+                'clipAudioDirection',
+                'pinnedAssetRevisions',
+                'foreshadowingTag',
+                'tensionIntensity',
+                'segmentArchetype',
+                'cameraMovementKind',
+                'sources',
+            )
             changed = [key for key in fields if getattr(expected, key, None) != getattr(sh, key, None)]
             if changed:
                 discrepancies.append(ReadbackDiscrepancy(
                     code='draft_shot_fields_mismatch', targetId=sh.number,
                     expected=', '.join(changed), actual='changed',
-                    message=(f'Saved shot {sh.number} differs from the authored composition or direction.'
-                             if is_en else f'回读镜头 {sh.number} 的画面或调度与保存前不一致。'),
+                    message=(f"Saved shot {sh.number} differs from the authored draft ({', '.join(changed)})."
+                             if is_en else f"回读镜头 {sh.number} 的字段（{', '.join(changed)}）与保存前不一致。"),
                 ))
         ff_val = (getattr(sh, 'firstFrame', None) or getattr(sh, 'visualPrompt', None) or '').strip()
         act_val = (getattr(sh, 'actionAndLanding', None) or getattr(sh, 'motionPrompt', None) or '').strip()
@@ -2498,7 +2622,12 @@ def verify_place_artifact_readback(
     persisted_items = {str(it.id): it for it in (getattr(persisted_snapshot, 'canvasItems', ()) or ()) if getattr(it, 'visible', True)}
     persisted_docs = {str(d.id): d for d in (getattr(persisted_snapshot, 'editorDocuments', ()) or ())}
     persisted_assets = {str(a.id): a for a in (getattr(persisted_snapshot, 'assets', ()) or ())}
+    persisted_specs = {str(s.id): s for s in (getattr(persisted_snapshot, 'generationSpecs', ()) or ())}
     persisted_refs = list(getattr(persisted_snapshot, 'references', ()) or ())
+    active_refs_by_spec: dict[str, list[Any]] = {}
+    for ref in persisted_refs:
+        if getattr(ref, 'active', True):
+            active_refs_by_spec.setdefault(str(getattr(ref, 'targetSpecId', '')), []).append(ref)
 
     for exp_id in expected_item_ids:
         if str(exp_id) not in persisted_items:
@@ -2519,11 +2648,49 @@ def verify_place_artifact_readback(
     asset_placements = list(expected_meta.get('assetPlacements') or expected_meta.get('assets') or ())
     shot_placements = list(expected_meta.get('shotPlacements') or expected_meta.get('shots') or ())
     checked_anchors = 0
+    anchor_ref_id_by_key: dict[str, str] = {}
     for ap in asset_placements:
+        ap_key = str(ap.get('key') or '').strip()
         ref_id = str(ap.get('referenceItemId') or ap.get('anchorImageItemId') or ap.get('subjectItemId') or '')
+        if ap_key and ref_id:
+            anchor_ref_id_by_key[ap_key] = ref_id
         if not ref_id:
             continue
         checked_anchors += 1
+        for slot_field, expected_slot_kind in (('subjectItemId', 'subject'), ('anchorImageItemId', 'image')):
+            slot_id = str(ap.get(slot_field) or '')
+            if not slot_id:
+                continue
+            slot_item = persisted_items.get(slot_id)
+            if slot_item is None:
+                if slot_id != ref_id:
+                    discrepancies.append(
+                        ReadbackDiscrepancy(
+                            code='place_anchor_node_missing',
+                            targetId=slot_id,
+                            expected=f"{expected_slot_kind}:{ap.get('name') or ap_key}",
+                            actual='missing',
+                            message=(
+                                f"Readback check: anchor sibling '{ap.get('name')}' ({slot_id}) is missing on canvas."
+                                if is_en
+                                else f"画布回读核验：定妆关联节点「{ap.get('name')}」（{slot_id}）未在持久化画布中找到。"
+                            ),
+                        )
+                    )
+            elif getattr(slot_item, 'kind', None) != expected_slot_kind:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_anchor_node_corrupted',
+                        targetId=slot_id,
+                        expected=expected_slot_kind,
+                        actual=str(getattr(slot_item, 'kind', None)),
+                        message=(
+                            f"Readback check: anchor node '{ap.get('name')}' ({slot_id}) changed kind."
+                            if is_en
+                            else f"画布回读核验：定妆节点「{ap.get('name')}」（{slot_id}）节点类型异常。"
+                        ),
+                    )
+                )
         anchor_item = persisted_items.get(ref_id)
         if anchor_item is None:
             discrepancies.append(
@@ -2558,36 +2725,184 @@ def verify_place_artifact_readback(
                         )
                     )
 
+    def _ref_source_canvas_id(ref_obj: Any) -> str:
+        binding_kind = getattr(ref_obj, 'binding', '')
+        if binding_kind == 'follow_current':
+            return str(getattr(getattr(ref_obj, 'source', None), 'id', '') or '')
+        if binding_kind == 'pinned':
+            sv = getattr(ref_obj, 'sourceVersion', None)
+            return str(getattr(sv, 'id', '') or '') if sv is not None else ''
+        return ''
+
     persisted_shot_orders: list[int] = []
     placed_shot_spec_ids: set[str] = set()
+    checked_group_ids: set[str] = set()
+    checked_anchor_edge_pairs: set[tuple[str, str]] = set()
     for sp in shot_placements:
-        primary_id = str(sp.get('imageItemId') or sp.get('videoItemId') or sp.get('textItemId') or '')
-        if not primary_id:
-            continue
-        s_item = persisted_items.get(primary_id)
-        if s_item is None:
-            discrepancies.append(
-                ReadbackDiscrepancy(
-                    code='place_shot_node_missing',
-                    targetId=primary_id,
-                    expected=str(sp.get('shotNumber') or primary_id),
-                    actual='missing',
-                    message=(
-                        f"Readback check: shot node '{sp.get('shotNumber')}' ({primary_id}) is missing on canvas."
-                        if is_en
-                        else f"画布回读核验：分镜节点「{sp.get('shotNumber')}」（{primary_id}）未在持久化画布中找到。"
-                    ),
+        group_id_str = str(sp.get('sceneGroupId') or '')
+        if group_id_str and group_id_str not in checked_group_ids:
+            checked_group_ids.add(group_id_str)
+            grp_item = persisted_items.get(group_id_str)
+            if grp_item is None or getattr(grp_item, 'kind', None) != 'group':
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_scene_group_missing',
+                        targetId=group_id_str,
+                        expected='group',
+                        actual='missing' if grp_item is None else str(getattr(grp_item, 'kind', None)),
+                        message=(
+                            f"Readback check: scene group {group_id_str} is missing or not a group item."
+                            if is_en
+                            else f"画布回读核验：场次分组节点 {group_id_str} 缺失或类型异常。"
+                        ),
+                    )
                 )
-            )
-            continue
-        for tag in getattr(s_item, 'tags', ()) or ():
-            if tag.startswith('drama-order:'):
-                ord_str = tag.partition(':')[2]
-                if ord_str.isdigit():
-                    persisted_shot_orders.append(int(ord_str))
-        binding = getattr(s_item, 'binding', None)
-        if getattr(binding, 'role', None) == 'generation':
-            placed_shot_spec_ids.add(str(binding.objectRef.id))
+
+        primary_id = str(sp.get('imageItemId') or sp.get('videoItemId') or sp.get('textItemId') or '')
+        slot_spec_id: dict[str, str] = {}
+        for field_name, exp_kind, exp_role in (
+            ('textItemId', 'text', 'empty'),
+            ('imageItemId', 'image', 'generation'),
+            ('videoItemId', 'video', 'generation'),
+            ('audioItemId', 'audio', 'generation'),
+        ):
+            node_id = str(sp.get(field_name) or '')
+            if not node_id:
+                continue
+            s_item = persisted_items.get(node_id)
+            if s_item is None:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_shot_node_missing',
+                        targetId=node_id,
+                        expected=f"{exp_kind}:{sp.get('shotNumber') or node_id}",
+                        actual='missing',
+                        message=(
+                            f"Readback check: shot {exp_kind} node '{sp.get('shotNumber')}' ({node_id}) is missing on canvas."
+                            if is_en
+                            else f"画布回读核验：分镜{exp_kind}节点「{sp.get('shotNumber')}」（{node_id}）未在持久化画布中找到。"
+                        ),
+                    )
+                )
+                continue
+            actual_parent = str(getattr(s_item, 'parentId', '') or '')
+            binding = getattr(s_item, 'binding', None)
+            actual_role = getattr(binding, 'role', None)
+            if (
+                getattr(s_item, 'kind', None) != exp_kind
+                or (group_id_str and actual_parent != group_id_str)
+                or actual_role != exp_role
+            ):
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_shot_node_corrupted',
+                        targetId=node_id,
+                        expected=f'{exp_kind}/{exp_role}@{group_id_str}',
+                        actual=f"{getattr(s_item, 'kind', None)}/{actual_role}@{actual_parent}",
+                        message=(
+                            f"Readback check: shot node '{sp.get('shotNumber')}' ({node_id}) lost its expected kind, binding, or scene group."
+                            if is_en
+                            else f"画布回读核验：分镜节点「{sp.get('shotNumber')}」（{node_id}）的类型、绑定或所属分组与预期不一致。"
+                        ),
+                    )
+                )
+                continue
+            if exp_kind == 'text':
+                if not (getattr(binding, 'manualText', None) or '').strip():
+                    discrepancies.append(
+                        ReadbackDiscrepancy(
+                            code='place_shot_node_corrupted',
+                            targetId=node_id,
+                            expected='non-empty manualText',
+                            actual='empty',
+                            message=(
+                                f"Readback check: shot text card '{sp.get('shotNumber')}' ({node_id}) has empty text."
+                                if is_en
+                                else f"画布回读核验：分镜文本卡「{sp.get('shotNumber')}」（{node_id}）内容为空。"
+                            ),
+                        )
+                    )
+            elif exp_role == 'generation':
+                spec_id_str = str(binding.objectRef.id)
+                placed_shot_spec_ids.add(spec_id_str)
+                slot_spec_id[field_name] = spec_id_str
+                spec_obj = persisted_specs.get(spec_id_str)
+                if spec_obj is None or not (getattr(spec_obj, 'prompt', None) or '').strip():
+                    discrepancies.append(
+                        ReadbackDiscrepancy(
+                            code='place_shot_node_corrupted',
+                            targetId=node_id,
+                            expected='non-empty GenerationSpec prompt',
+                            actual='missing' if spec_obj is None else 'empty prompt',
+                            message=(
+                                f"Readback check: generation spec {spec_id_str} for shot '{sp.get('shotNumber')}' is missing or empty."
+                                if is_en
+                                else f"画布回读核验：分镜「{sp.get('shotNumber')}」关联的生成配置 {spec_id_str} 缺失或提示词为空。"
+                            ),
+                        )
+                    )
+
+            if node_id == primary_id:
+                for tag in getattr(s_item, 'tags', ()) or ():
+                    if tag.startswith('drama-order:'):
+                        ord_str = tag.partition(':')[2]
+                        if ord_str.isdigit():
+                            persisted_shot_orders.append(int(ord_str))
+
+        retained_keys = list(sp.get('retainedReferenceKeys') or ())
+        anchor_target_spec_id = slot_spec_id.get('imageItemId') or slot_spec_id.get('videoItemId')
+        if anchor_target_spec_id and retained_keys:
+            actual_sources = {
+                _ref_source_canvas_id(r)
+                for r in active_refs_by_spec.get(anchor_target_spec_id, ())
+            }
+            for rk in retained_keys:
+                exp_src_id = anchor_ref_id_by_key.get(str(rk), '')
+                if not exp_src_id:
+                    continue
+                pair = (anchor_target_spec_id, exp_src_id)
+                if pair in checked_anchor_edge_pairs:
+                    continue
+                checked_anchor_edge_pairs.add(pair)
+                if exp_src_id not in actual_sources:
+                    discrepancies.append(
+                        ReadbackDiscrepancy(
+                            code='place_reference_edge_missing',
+                            targetId=anchor_target_spec_id,
+                            expected=f'{rk}:{exp_src_id}',
+                            actual='missing',
+                            message=(
+                                f"Readback check: reference edge from anchor '{rk}' ({exp_src_id}) to spec {anchor_target_spec_id} is missing."
+                                if is_en
+                                else f"画布回读核验：从定妆节点「{rk}」（{exp_src_id}）连向分镜配置 {anchor_target_spec_id} 的引用边缺失。"
+                            ),
+                        )
+                    )
+
+        img_node_id = str(sp.get('imageItemId') or '')
+        vid_spec_id = slot_spec_id.get('videoItemId')
+        if img_node_id and vid_spec_id:
+            pair = (vid_spec_id, img_node_id)
+            if pair not in checked_anchor_edge_pairs:
+                checked_anchor_edge_pairs.add(pair)
+                vid_sources = {
+                    _ref_source_canvas_id(r)
+                    for r in active_refs_by_spec.get(vid_spec_id, ())
+                }
+                if img_node_id not in vid_sources:
+                    discrepancies.append(
+                        ReadbackDiscrepancy(
+                            code='place_reference_edge_missing',
+                            targetId=vid_spec_id,
+                            expected=img_node_id,
+                            actual='missing',
+                            message=(
+                                f"Readback check: first-frame reference edge from image {img_node_id} to video spec {vid_spec_id} is missing."
+                                if is_en
+                                else f"画布回读核验：从首帧图节点 {img_node_id} 连向视频配置 {vid_spec_id} 的引用边缺失。"
+                            ),
+                        )
+                    )
 
     if persisted_shot_orders != sorted(persisted_shot_orders):
         discrepancies.append(
@@ -2640,6 +2955,21 @@ def verify_place_artifact_readback(
                             f"Readback check: pinned reference {ref.id} points to missing asset {src_aid}."
                             if is_en
                             else f"画布回读核验：锁定引用 {ref.id} 指向的资产 {src_aid} 在项目仓储中不存在。"
+                        ),
+                    )
+                )
+            sv = getattr(ref, 'sourceVersion', None)
+            if sv is not None and str(getattr(sv, 'id', '')) not in persisted_items:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_dangling_reference_edge',
+                        targetId=str(ref.id),
+                        expected=str(getattr(sv, 'id', '')),
+                        actual='missing sourceVersion canvas item',
+                        message=(
+                            f"Readback check: pinned reference {ref.id} sourceVersion points to missing canvas item {getattr(sv, 'id', '')}."
+                            if is_en
+                            else f"画布回读核验：锁定引用 {ref.id} 的源画布节点 {getattr(sv, 'id', '')} 不存在。"
                         ),
                     )
                 )

@@ -1127,3 +1127,324 @@ def test_stream_scanner_separates_partial_shots_from_completed_timing():
     complete = scanner.scan(partial + ' rises","durationMs":"2.964s"}]}]}')
     assert [shot['durationMs'] for shot in complete['latestShots']] == [3736, 2964]
     assert complete['streamingPreview'] is None
+
+    l3_scanner = IncrementalStoryboardStreamScanner(
+        SimpleNamespace(
+            segments=[
+                SimpleNamespace(segment_id='1-1-seg1'),
+                SimpleNamespace(segment_id='1-1-seg2'),
+            ]
+        )
+    )
+    l3_progress = l3_scanner.scan(
+        '{"l3Segments":[{"id":"1-1-seg1","sceneId":"1-1","event":"Open"},'
+        '{"id":"1-1-seg2","sceneId":"1-1","event":"Turn"}],'
+        '"scenes":[{"shots":[{"number":"1-1-02","durationMs":4000,"segmentId":"1-1-seg2","firstFrame":"Hallway"}]}]}'
+    )
+    assert l3_progress['coveredSegmentIndex'] == 2
+    assert l3_progress['activeSegmentId'] == '1-1-seg2'
+    assert l3_progress['completedL3Count'] == 1
+    assert l3_progress['latestShots'][0]['segmentIds'] == ['1-1-seg2']
+
+
+def test_rebreak_rejects_unknown_structured_refs_and_missing_frames_without_false_verified():
+    from opendirector.application.creation.drama_llm_harness import rebreak_l3_segment
+    from opendirector.domain.creation.drama_script import L3Segment, Scene
+
+    src_id = uuid4()
+    plan = Storyboard(
+        title='Signal',
+        overview='Two investigators check a doorway.',
+        assets=(
+            make_asset('char_01', 'character', 'Lin', description='Lead investigator'),
+            make_asset('scene_01', 'scene', 'Hallway', description='Concrete hallway'),
+        ),
+        scenes=(
+            Scene(
+                sceneId='1-1',
+                title='Hallway',
+                shots=(
+                    make_shot(
+                        '1-1-01',
+                        4000,
+                        'Lin waits by the door.',
+                        src_id,
+                        'L1',
+                        shotKey='s1',
+                        segmentId='1-1-seg1',
+                        characterKeys=('char_01',),
+                        sceneKey='scene_01',
+                        firstFrame='@scene_01 medium shot of @char_01 standing by the door.',
+                        actionAndLanding='@char_01 turns the handle.',
+                    ),
+                ),
+            ),
+        ),
+        l3Segments=(
+            L3Segment(
+                id='1-1-seg1',
+                sceneId='1-1',
+                sceneTitle='Hallway',
+                event='Lin checks the door',
+                shotIds=('1-1-01',),
+            ),
+        ),
+    )
+    config = {'modelId': 'mock-director', 'url': 'https://mock.invalid'}
+
+    calls_ref: list[list[dict]] = []
+
+    def bad_refs_completer(_, request):
+        calls_ref.append(list(request.messages))
+        return json.dumps(
+            {
+                'shots': [
+                    {
+                        'number': '1-1-01',
+                        'subjectRefs': [{'assetKey': '@char_01'}, {'assetKey': '@char_missing'}],
+                        'environmentRef': {'assetKey': '@scene_01'},
+                        'firstFrame': '@scene_01 medium shot of @char_01 by the door.',
+                        'actionAndLanding': '@char_01 steps back.',
+                    }
+                ]
+            }
+        )
+
+    with pytest.raises(ProjectError) as exc_strict:
+        rebreak_l3_segment(
+            plan,
+            '1-1-seg1',
+            config=config,
+            parse_mode='llm',
+            locale='en-US',
+            llm_complete=bad_refs_completer,
+        )
+    assert (exc_strict.value.status, exc_strict.value.code) == (422, 'storyboard_llm_failed')
+    assert len(calls_ref) == 2
+    assert 'char_missing' in calls_ref[1][-1]['content']
+
+    _, auto_meta = rebreak_l3_segment(
+        plan,
+        '1-1-seg1',
+        config=config,
+        parse_mode='auto',
+        locale='en-US',
+        llm_complete=bad_refs_completer,
+    )
+    assert auto_meta.engine == 'rule_fallback'
+    assert auto_meta.harnessValidated is False
+    assert auto_meta.repairAttempts == 1
+    assert any('char_missing' in note for note in auto_meta.notes)
+
+    def missing_frame_completer(_, _request):
+        return json.dumps(
+            {
+                'shots': [
+                    {
+                        'number': '1-1-01',
+                        'subjectRefs': [{'assetKey': '@char_01'}],
+                        'environmentRef': {'assetKey': '@scene_01'},
+                    }
+                ]
+            }
+        )
+
+    with pytest.raises(ProjectError) as exc_missing:
+        rebreak_l3_segment(
+            plan,
+            '1-1-seg1',
+            config=config,
+            parse_mode='llm',
+            locale='en-US',
+            llm_complete=missing_frame_completer,
+        )
+    assert (exc_missing.value.status, exc_missing.value.code) == (422, 'storyboard_llm_failed')
+    assert 'firstFrame' in str(exc_missing.value)
+
+
+def test_multipass_streaming_catches_hallucinated_segment_ids_and_throttles_token_scans(tmp_path, monkeypatch):
+    from opendirector.application.creation import drama_llm_harness
+
+    store, pid, session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+
+    lines = ['## Scene 1-1 Hallway', 'Cast: Lin, Zhou']
+    for idx in range(1, 14):
+        speaker = 'Lin' if idx % 2 == 1 else 'Zhou'
+        lines.append(f'{speaker}: Step {idx} confirmed.')
+    script_asset = import_project_file(store, pid, session, 'long_ep.md', '\n'.join(lines).encode('utf-8'))
+
+    stream_calls = 0
+
+    async def multipass_streamer(_cfg: dict, req):
+        nonlocal stream_calls
+        stream_calls += 1
+        user_content = req.messages[-1]['content']
+        if stream_calls == 1:
+            payload = {
+                'episodeId': '1',
+                'title': 'Hallway Check',
+                'overview': 'Lin and Zhou verify each step.',
+                'assets': [
+                    llm_asset('scene_01', 'scene', 'Hallway', anchor='Concrete hallway'),
+                    llm_asset('char_01', 'character', 'Lin', anchor='Investigator'),
+                    llm_asset('char_02', 'character', 'Zhou', anchor='Partner'),
+                ],
+                'l3Segments': [
+                    {
+                        'id': '1-1-seg1',
+                        'sceneId': '1-1',
+                        'sceneTitle': 'Scene 1-1 Hallway',
+                        'function': 'setup',
+                        'event': 'Lin and Zhou confirm the steps',
+                        'budgetSec': 45,
+                        'segmentIds': [f'seg_{i:03d}' for i in range(1, 16)],
+                    }
+                ],
+            }
+        else:
+            assert stream_calls == 2 or 'seg_999' in user_content
+            shots = []
+            for idx in range(1, 14):
+                seg_id = f'seg_{idx + 2:03d}'
+                speaker_ref = '@char_01' if idx % 2 == 1 else '@char_02'
+                sids = [seg_id, 'seg_999'] if idx == 1 else [seg_id]
+                shots.append(
+                    {
+                        'number': f'1-1-{idx:02d}',
+                        'segmentId': '1-1-seg1',
+                        'segmentIds': sids,
+                        'durationMs': 3500,
+                        'shotSizeAndAngle': 'Medium Shot · Eye Level' if idx % 2 == 1 else 'Close-Up · Slight Low Angle',
+                        'cameraMove': 'Static',
+                        'subjectRefs': [{'assetKey': speaker_ref}],
+                        'environmentRef': {'assetKey': '@scene_01'},
+                        'firstFrame': f'@scene_01 frame {idx} with {speaker_ref} standing still.',
+                        'actionAndLanding': f'{speaker_ref} speaks and nods at beat {idx}.',
+                        'dialogueSpec': {
+                            'speakerRef': speaker_ref,
+                            'deliveryMode': 'on_screen',
+                            'line': f'Step {idx} confirmed.',
+                        },
+                    }
+                )
+            payload = {'shots': shots}
+
+        encoded = json.dumps(payload, ensure_ascii=False)
+        for pos in range(0, len(encoded), 3):
+            yield {'type': 'delta', 'text': encoded[pos:pos + 3]}
+
+    batch_scan_calls = 0
+    orig_batch_scan = drama_llm_harness._scan_batch_shots_stream
+
+    def counted_batch_scan(*args, **kwargs):
+        nonlocal batch_scan_calls
+        batch_scan_calls += 1
+        return orig_batch_scan(*args, **kwargs)
+
+    monkeypatch.setattr(drama_llm_harness, '_scan_batch_shots_stream', counted_batch_scan)
+
+    service = CreationStoryboardService(store, configs, llm_stream=multipass_streamer)
+    ctx = service.prepare_draft_context(
+        pid,
+        asset_id=script_asset.id,
+        parse_mode='llm',
+        session=session,
+        locale='en-US',
+    )
+
+    async def collect_events():
+        return [ev async for ev in service.stream_prepared_draft(ctx)]
+
+    events = asyncio.run(collect_events())
+    assert stream_calls == 3
+    assert any(ev.get('type') == 'repairing' and 'seg_999' in (ev.get('issuesPreview') or '') for ev in events)
+    assert batch_scan_calls < 40
+
+    verifying_with_flag = [ev for ev in events if ev.get('type') == 'verifying' and 'verified' in ev]
+    assert verifying_with_flag and verifying_with_flag[-1]['verified'] is False
+    complete_ev = next(ev for ev in events if ev.get('type') == 'complete')
+    assert complete_ev['response']['breakdownMeta']['harnessValidated'] is False
+    assert any('seg_999' in note for note in complete_ev['response']['breakdownMeta']['notes'])
+
+
+def test_ten_column_and_rule_stream_report_unverified_when_l5_has_blockers_and_english_errors_stay_english(tmp_path):
+    from opendirector.application.creation.drama_llm_harness import _stream_provider_sse_with_auto_clamp
+
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    table = (
+        '1-1 观星台\t1-2 校准室\n'
+        '镜号\t起始时码\t镜长（秒）\t景别与机位\t运镜\t起始画面\t动作与落点\t台词\t声音与剪辑\t画面文字\n'
+        '1-1-01\t00:00\t3\t全景·俯拍\t固定\t米洛举手\t米洛指向北方\t"米洛\n看那边。"\t海浪声\t米洛，观测员\n'
+        '1-2-01\t00:03\t3\t特写·俯拍\t固定\t@unregistered:测绘员 打开星图\t米洛看图\t"米洛\n位置重合了。"\t纸声\t\n'
+    )
+    ctx_10col = service.prepare_draft_context(pid, text=table, session=session, locale='zh-CN')
+
+    async def collect(svc_in, ctx_in):
+        return [ev async for ev in svc_in.stream_prepared_draft(ctx_in)]
+
+    events_10col = asyncio.run(collect(service, ctx_10col))
+    verifying_10col = next(ev for ev in events_10col if ev.get('type') == 'verifying')
+    l5_10col = next(ev for ev in events_10col if ev.get('type') == 'l5_gate_report')
+    complete_10col = next(ev for ev in events_10col if ev.get('type') == 'complete')
+    assert l5_10col['l5Checklist']['passed'] is False
+    assert verifying_10col['verified'] is False
+    assert complete_10col['response']['breakdownMeta']['harnessValidated'] is False
+
+    configs = ModelConfigs(store.local.repository)
+    raw_cfg = {
+        'id': str(uuid4()),
+        'kind': 'agent',
+        'url': 'https://api.deepseek.com/v1',
+        'modelId': 'deepseek-flash',
+        'apiKey': 'sk-test',
+        'connectionType': 'api',
+        'protocol': 'openai',
+    }
+
+    async def filtered_handler(_request: httpx.Request) -> httpx.Response:
+        sse = (
+            'data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}\n\n'
+            'data: [DONE]\n\n'
+        )
+        return httpx.Response(200, text=sse, headers={'Content-Type': 'text/event-stream'})
+
+    async def probe_filtered():
+        async for _ in _stream_provider_sse_with_auto_clamp(
+            raw_cfg,
+            ({'role': 'user', 'content': 'ping'},),
+            transport=httpx.MockTransport(filtered_handler),
+        ):
+            pass
+
+    with pytest.raises(ProjectError) as exc_filter:
+        asyncio.run(probe_filtered())
+    assert exc_filter.value.code == 'chat_content_filtered'
+    assert 'content safety' in str(exc_filter.value).lower()
+
+    _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+
+    async def failing_streamer(_cfg: dict, _req):
+        if False:
+            yield {'type': 'delta', 'text': ''}
+        raise exc_filter.value
+
+    svc_en = CreationStoryboardService(store, configs, llm_stream=failing_streamer)
+    en_src = import_project_file(store, pid, session, 'en.md', b'## Scene 1 Pier\nJo: Ready to sail.\n')
+    ctx_en = svc_en.prepare_draft_context(pid, asset_id=en_src.id, parse_mode='auto', session=session, locale='en-US')
+    en_events = asyncio.run(collect(svc_en, ctx_en))
+    en_complete = next(ev for ev in en_events if ev.get('type') == 'complete')
+    en_notes = ' '.join(en_complete['response']['breakdownMeta']['notes'])
+    assert 'content safety' in en_notes.lower()
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in en_notes)
+
+    svc_transport_en = CreationStoryboardService(store, configs)
+    ctx_transport_en = svc_transport_en.prepare_draft_context(
+        pid, asset_id=en_src.id, parse_mode='auto', session=session, locale='en-US',
+    )
+    transport_events = asyncio.run(collect(svc_transport_en, ctx_transport_en))
+    transport_complete = next(ev for ev in transport_events if ev.get('type') == 'complete')
+    transport_notes = ' '.join(transport_complete['response']['breakdownMeta']['notes'])
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in transport_notes)

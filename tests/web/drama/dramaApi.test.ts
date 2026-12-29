@@ -248,7 +248,7 @@ test("local drafts preserve source, dialogue overrides, voice and locale on seri
     ],
   });
 
-  assert.equal(sanitized.style?.imageModelConfigId, null);
+  assert.equal(sanitized.style?.imageModelConfigId, "harness:non-uuid");
   assert.equal(sanitized.scenes[0]!.shots[0]!.sources[0]?.assetId, srcUuid);
   assert.equal(sanitized.scenes[0]!.shots[0]!.dialogue, "");
   assert.equal(sanitized.scenes[0]!.shots[0]!.text.includes("那你呢"), false);
@@ -352,13 +352,16 @@ test("dramaApi strictly separates business 404s from offline fallback and preser
     );
   }
 
-  writePendingPlaceOperation(projectId, {
-    operationId: fixedOpId,
-    confirmedVersion: previewVersion,
-    mode: "workbench_workflow",
-    storyboardKey: "key-1",
-    status: "uncertain",
-  });
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: fixedOpId,
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "key-1",
+      status: "uncertain",
+    }),
+    true,
+  );
   assert.equal(readPendingPlaceOperation(projectId)?.operationId, fixedOpId);
   clearPendingPlaceOperation(projectId);
   assert.equal(readPendingPlaceOperation(projectId), null);
@@ -883,4 +886,177 @@ test("detaching an exact prop survives serialization, a text edit and reattachme
   assert.equal(saved.dominantSubjectKey, shot.dominantSubjectKey);
   assert.deepEqual(saved.excludedPropKeys, ["prop_1"]);
   assert.equal(editDramaShots([saved], 0, { propKeys: keys })[0]!.excludedPropKeys, undefined);
+});
+
+test("stream reader cancels on error frames and malformed NDJSON, invalid IDs are preserved, and storage failures return false", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalSessionStorage = globalThis.sessionStorage;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    globalThis.sessionStorage = originalSessionStorage;
+  });
+
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  const validSourceId = "22222222-2222-4222-8222-222222222222";
+  const encoder = new TextEncoder();
+
+  for (const badChunk of [
+    JSON.stringify({
+      type: "error",
+      status: 502,
+      code: "storyboard_stream_failed",
+      detail: "Upstream stream failed",
+    }) + "\n",
+    "{malformed-ndjson\n",
+  ]) {
+    let cancelled = false;
+    globalThis.fetch = (async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          ctrl.enqueue(encoder.encode(badChunk));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "application/x-ndjson" },
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(() =>
+      streamStoryboardFromScript(projectId, {
+        text: "Scene 1\nAda: Check cancellation.",
+        parseMode: "llm",
+      }),
+    );
+    assert.equal(cancelled, true);
+  }
+
+  const forwardedBodies: Array<Record<string, unknown>> = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    forwardedBodies.push(
+      init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
+    );
+    return Response.json(
+      { detail: "Invalid UUID", code: "invalid_input" },
+      { status: 422 },
+    );
+  }) as typeof fetch;
+
+  await assert.rejects(
+    () =>
+      streamStoryboardFromScript(projectId, {
+        assetIds: [validSourceId, "malformed-source"],
+        parseMode: "rule",
+      }),
+    (err: unknown) => err instanceof ApiError && err.status === 422,
+  );
+  assert.deepEqual(forwardedBodies[0]?.assetIds, [
+    validSourceId,
+    "malformed-source",
+  ]);
+
+  await assert.rejects(
+    () =>
+      streamStoryboardFromScript(projectId, {
+        assetId: "malformed-primary",
+        text: "Scene 1\nAda: Conflict.",
+        llmModelConfigId: "malformed-llm",
+        style: {
+          aspectRatio: "9:16",
+          stylePreset: "none",
+          stylePrompt: "",
+          videoModelConfigId: "malformed-video",
+        },
+        parseMode: "rule",
+      }),
+    (err: unknown) => err instanceof ApiError && err.status === 422,
+  );
+  assert.equal(forwardedBodies[1]?.assetId, "malformed-primary");
+  assert.equal(forwardedBodies[1]?.text, "Scene 1\nAda: Conflict.");
+  assert.equal(forwardedBodies[1]?.llmModelConfigId, "malformed-llm");
+  assert.equal(
+    (forwardedBodies[1]?.style as Record<string, unknown>)?.videoModelConfigId,
+    "malformed-video",
+  );
+
+  globalThis.fetch = (async () => {
+    throw new TypeError("Failed to fetch");
+  }) as typeof fetch;
+  await assert.rejects(() =>
+    streamStoryboardFromScript(projectId, {
+      assetId: "malformed-offline-id",
+      text: "Scene 1\nAda: Must not fall back offline.",
+      parseMode: "rule",
+    }),
+  );
+
+  const mixedBoard = sanitizeStoryboardForBackend(
+    {
+      title: "Source Check",
+      overview: "Mixed valid and invalid sources.",
+      assets: [
+        {
+          key: "prop_cup",
+          kind: "prop",
+          name: "Cup",
+          description: "Porcelain cup",
+        },
+      ],
+      scenes: [
+        {
+          title: "Scene 1",
+          shots: [
+            {
+              number: "01",
+              durationMs: 3000,
+              text: "Cup on table.",
+              sources: [
+                { assetId: validSourceId, locator: "L1", excerpt: "First line" },
+                { assetId: "bad-source-uuid", locator: "L2" },
+              ],
+              foreshadowingTag: {
+                role: "plant",
+                pairId: "cup-clue",
+                assetKey: "@prop_cup",
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { fallbackSourceAssetId: validSourceId },
+  );
+  assert.deepEqual(mixedBoard.scenes[0]!.shots[0]!.sources, [
+    { assetId: validSourceId, locator: "L1", excerpt: "First line" },
+    { assetId: "bad-source-uuid", locator: "L2" },
+  ]);
+  assert.deepEqual(mixedBoard.scenes[0]!.shots[0]!.foreshadowingTag, {
+    role: "plant",
+    pairId: "cup-clue",
+    assetKey: "@prop_cup",
+  });
+
+  globalThis.sessionStorage = {
+    getItem: () => null,
+    setItem: () => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    },
+    removeItem: () => {},
+    clear: () => {},
+    key: () => null,
+    length: 0,
+  } as Storage;
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: validSourceId,
+      confirmedVersion: projectId,
+      mode: "workbench_workflow",
+      storyboardKey: "k",
+      status: "submitting",
+    }),
+    false,
+  );
 });

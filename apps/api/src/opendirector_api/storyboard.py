@@ -1,6 +1,7 @@
 """HTTP endpoints for short-drama storyboard drafting, preview, placement, and diff."""
 import asyncio
 import json
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from opendirector.application.creation.creation_storyboard import (
     StoryboardDraftRequest,
     StoryboardRebreakSegmentRequest,
 )
+from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.creation.storyboard import (
     ShotChange,
     Storyboard,
@@ -25,6 +27,8 @@ from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
 from opendirector_api.event_hub import ProjectEventHub
 from opendirector_api.localization import localized_error, localized_receipt
+
+logger = logging.getLogger(__name__)
 
 
 class StoryboardPreviewRequest(BaseModel):
@@ -142,7 +146,7 @@ def register_storyboard_routes(
             hub.publish_commit(project_id)
 
         async def event_lines():
-            queue: asyncio.Queue[str | None] = asyncio.Queue()
+            queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=64)
 
             async def produce():
                 try:
@@ -163,6 +167,27 @@ def register_storyboard_routes(
                             {
                                 'type': 'error',
                                 'status': exc.status,
+                                'code': err_code,
+                                'detail': err_detail,
+                            },
+                            ensure_ascii=False,
+                        )
+                        + '\n'
+                    )
+                except Exception:
+                    logger.exception('storyboard.draft_stream_failed project_id=%s', project_id)
+                    err_code = 'storyboard_stream_failed'
+                    err_detail = localized_error(
+                        request,
+                        chinese=contract_text(err_code),
+                        status=500,
+                        code=err_code,
+                    )
+                    await queue.put(
+                        json.dumps(
+                            {
+                                'type': 'error',
+                                'status': 500,
                                 'code': err_code,
                                 'detail': err_detail,
                             },

@@ -16,7 +16,8 @@ from typing import Literal
 from uuid import UUID, uuid5
 
 from ..input_rules import input_rules
-from .base import Point, digest
+from .assets import AssetRef
+from .base import CanvasItemVersion, Point, digest
 from .canvas import (
     AudioCanvasItem,
     EditorBinding,
@@ -514,6 +515,9 @@ def _prepare_workbench_storyboard(
     live_revs = resolve_live_l2_revisions(plan, project)
 
     is_progressive = mode == 'progressive_workflow' or bool(style.progressivePlacement)
+    effective_mode: Literal['workbench_workflow', 'progressive_workflow'] = (
+        'progressive_workflow' if is_progressive else 'workbench_workflow'
+    )
     l1_min_ms, l1_max_ms = storyboard_clip_bounds_ms(plan)
     vid_caps = extract_video_capability_profile(
         video_rules,
@@ -535,7 +539,7 @@ def _prepare_workbench_storyboard(
 
     seed = uuid5(
         pid,
-        f'storyboard-workbench:{mode}:{project.eventCursor}:{digest(plan)}',
+        f'storyboard-workbench:{effective_mode}:{project.eventCursor}:{digest(plan)}',
     )
     workflow_id = seed.hex[:12]
     workflow_tag = f'drama:{workflow_id}'
@@ -571,7 +575,7 @@ def _prepare_workbench_storyboard(
             position=Point(x=left_x, y=palette_y),
             width=card_w,
             height=card_h,
-            tags=(workflow_tag, aspect_tag, f'drama-locale:{content_locale}', f'drama-mode:{mode}', 'drama-role:source'),
+            tags=(workflow_tag, aspect_tag, f'drama-locale:{content_locale}', f'drama-mode:{effective_mode}', 'drama-role:source'),
             binding=dict(
                 role='empty',
                 manualText='\n\n'.join(f"{i}. {s['name']} · {s['assetId']}" for i, s in enumerate(sources, 1)),
@@ -595,7 +599,7 @@ def _prepare_workbench_storyboard(
             position=Point(x=left_x, y=palette_y),
             width=card_w,
             height=card_h,
-            tags=(workflow_tag, aspect_tag, f'drama-locale:{content_locale}', f'drama-mode:{mode}', 'drama-role:overview'),
+            tags=(workflow_tag, aspect_tag, f'drama-locale:{content_locale}', f'drama-mode:{effective_mode}', 'drama-role:overview'),
             binding=dict(role='empty', manualText=overview_body),
         )
         palette_y += card_h + row_gap
@@ -603,7 +607,7 @@ def _prepare_workbench_storyboard(
         operations.append(dict(type='canvas.show', payload=dict(item=overview_card, positionSpace='canvas')))
 
     ref_item_by_key: dict[str, UUID] = {}
-    pinned_ref_asset_by_key: dict[str, object] = {}
+    pinned_ref_asset_by_key: dict[str, tuple[AssetRef, CanvasItemVersion]] = {}
     subject_item_by_key: dict[str, UUID] = {}
     per_char_voice_override: dict[str, tuple[str | None, VoiceSelection | None]] = {}
     asset_placements: list[dict] = []
@@ -715,7 +719,14 @@ def _prepare_workbench_storyboard(
                 if has_main:
                     ref_item_by_key[entry.key] = subj_item_id
                     if subj_locked and subj_doc is not None and subj_doc.data.main is not None:
-                        pinned_ref_asset_by_key[entry.key] = subj_doc.data.main
+                        pinned_ref_asset_by_key[entry.key] = (
+                            subj_doc.data.main,
+                            CanvasItemVersion(
+                                objectType='canvas_item',
+                                id=existing_item.id,
+                                revision=existing_item.revision,
+                            ),
+                        )
                 else:
                     anchor_spec_id = next_id(f'char-anchor-spec:{entry.key}')
                     anchor_item_id = next_id(f'char-anchor-item:{entry.key}')
@@ -1000,7 +1011,7 @@ def _prepare_workbench_storyboard(
         prog_wf_tags = (
             (
                 f'drama-locale:{content_locale}',
-                f'drama-mode:{mode}',
+                f'drama-mode:{effective_mode}',
                 'drama-progressive:1',
                 *((f'drama-title:{clean_wf_title}',) if clean_wf_title else ()),
             )
@@ -1136,7 +1147,9 @@ def _prepare_workbench_storyboard(
                         binding='pinned',
                         role='reference',
                         order=ref_order,
-                        source=pinned_ref_asset_by_key[ref_key],
+                        source=pinned_ref_asset_by_key[ref_key][0],
+                        sourceVersion=pinned_ref_asset_by_key[ref_key][1],
+                        subjectRole='main',
                     )
                     if ref_key in pinned_ref_asset_by_key
                     else FollowingReference(
@@ -1211,7 +1224,9 @@ def _prepare_workbench_storyboard(
                         binding='pinned',
                         role='reference',
                         order=ref_order,
-                        source=pinned_ref_asset_by_key[ref_key],
+                        source=pinned_ref_asset_by_key[ref_key][0],
+                        sourceVersion=pinned_ref_asset_by_key[ref_key][1],
+                        subjectRole='main',
                     )
                     if ref_key in pinned_ref_asset_by_key
                     else FollowingReference(
@@ -1444,7 +1459,7 @@ def _prepare_workbench_storyboard(
         version=str(uuid5(pid, digest(batch))),
         projectId=str(pid),
         eventCursor=project.eventCursor,
-        mode=mode,
+        mode=effective_mode,
         progressivePlacement=is_progressive,
         workflowId=workflow_id,
     )
