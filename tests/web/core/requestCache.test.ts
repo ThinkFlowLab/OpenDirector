@@ -8,7 +8,7 @@ import {
   prefetchRequest,
 } from "../../../apps/web/src/backend/requestCache.ts";
 import { PriorityLimiter } from "../../../apps/web/src/backend/priorityLimiter.ts";
-import { ApiError, json, storageRequest } from "../../../apps/web/src/backend/api.ts";
+import { ApiError, json, request, storageRequest } from "../../../apps/web/src/backend/api.ts";
 
 // Request Cache
 {
@@ -171,6 +171,45 @@ import { ApiError, json, storageRequest } from "../../../apps/web/src/backend/ap
     }
   });
 }
+
+test("two slow runtime probes leave capacity for project metadata", async () => {
+  const original = globalThis.fetch;
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const started: string[] = [];
+  const project = "/creation/projects/p";
+  const controller = new AbortController();
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    started.push(path);
+    if (path.endsWith("/status")) await blocked;
+    return Response.json({ path });
+  };
+  const status = (runtime: string, signal?: AbortSignal) =>
+    request(project + "/assistant/runtimes/" + runtime + "/status", { signal });
+  const first = status("deepseek");
+  const second = status("workbuddy");
+  const third = status("claude", controller.signal);
+  const rejection = assert.rejects(third, { name: "AbortError" });
+  const metadata = request(project + "/reference-catalog");
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(started.filter((path) => path.endsWith("/status")), [
+      "/api" + project + "/assistant/runtimes/deepseek/status",
+      "/api" + project + "/assistant/runtimes/workbuddy/status",
+    ]);
+    assert.ok(started.includes("/api" + project + "/reference-catalog"),
+      "metadata must start without waiting for either slow readiness probe");
+    await metadata;
+    controller.abort();
+    await rejection;
+  } finally {
+    controller.abort();
+    release();
+    await Promise.allSettled([first, second, third, rejection, metadata]);
+    globalThis.fetch = original;
+  }
+});
 
 // Storage Request
 {

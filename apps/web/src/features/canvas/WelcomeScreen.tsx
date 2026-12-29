@@ -64,6 +64,7 @@ const runtimeStatusKeys: Record<RuntimeInfo["status"], MessageKey> = {
 type HarnessStatus = RuntimeInfo | "checking" | "failed";
 const dshHints: Partial<Record<RuntimeInfo["status"], MessageKey>> = {
   not_installed: "firstRun.dshInstall",
+  launch_failed: "firstRun.dshFailed",
   needs_login: "firstRun.dshLogin",
   needs_configuration: "firstRun.dshConfigure",
   unsupported_version: "firstRun.dshFailed",

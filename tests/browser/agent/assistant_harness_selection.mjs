@@ -109,7 +109,7 @@ try {
   const chatToggle = page.getByRole("button", { name: "Chat with AI", exact: true });
   if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
   await firstGroup;
-  assert.equal(started.size, 2, "Additional probes wait for a free metadata slot");
+  assert.equal(started.size, 2, "Additional probes wait for a free readiness slot");
   freeSlot.resolve();
   await warmStatus;
   assert.equal(started.size, 4, "The free slot drains the queue while DeepSeek is pending");
