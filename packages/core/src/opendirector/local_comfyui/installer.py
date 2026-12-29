@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -126,11 +127,38 @@ class InstallStatus:
         return dict(self.__dict__)
 
 
+logger = logging.getLogger(__name__)
+
+
 def _read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding='utf-8-sig'))
+        value = json.loads(path.read_text(encoding='utf-8-sig'))
     except (OSError, ValueError):
         return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _state_for_write(path: Path) -> tuple[dict, bool]:
+    try:
+        raw = path.read_text(encoding='utf-8-sig')
+    except FileNotFoundError:
+        return {}, True
+    except OSError as error:
+        logger.warning('Unable to update local model installation state; original file kept (%s)',
+                       type(error).__name__)
+        return {}, False
+    except ValueError:
+        logger.warning('Unable to update local model installation state; original file kept (invalid text encoding)')
+        return {}, False
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        logger.warning('Unable to update local model installation state; original file kept (invalid JSON)')
+        return {}, False
+    if not isinstance(value, dict):
+        logger.warning('Unable to update local model installation state; original file kept (not a JSON object)')
+        return {}, False
+    return value, True
 
 
 def managed_runtime_root(name: str) -> Path:
@@ -574,7 +602,9 @@ class ComfyUIInstaller:
         return {capability for capability in stored if capability in ids}
 
     def _write_enabled(self, enabled: set[str]) -> None:
-        state = _read_json(self.layout.state)
+        state, writable = _state_for_write(self.layout.state)
+        if not writable:
+            raise local_error('local_model_state')
         state['enabledCapabilities'] = sorted(enabled)
         state['capabilities'] = sorted(enabled)
         self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
@@ -622,6 +652,9 @@ class ComfyUIInstaller:
             raise ComfyUIError('local_h3_platform')
         if not accept_license:
             raise ComfyUIError('local_h3_license')
+        state, writable = _state_for_write(self.layout.state)
+        if not writable:
+            raise local_error('local_model_state')
         files = self.model_files(capabilities)
         ready = self.runtime_ready()
         cached = 0 if ready else runtime_space(
@@ -631,7 +664,6 @@ class ComfyUIInstaller:
             runtime_cached=cached, runtime_dir=self.layout.shared, cancel=self.cancel))
         total = catalog.artifact_bytes(files)
         self.layout.ensure()
-        state = _read_json(self.layout.state)
         started = int(time.time())
         selected = list(capabilities or self.default_capabilities)
         state.update({'startedAt': started, 'comfyuiVersion': catalog.COMFYUI_VERSION,

@@ -411,12 +411,28 @@ class ComfyEngine:
 
     FAILURE_KEY = 'failureCode'
 
-    def _state(self) -> dict[str, object]:
+    def _load_state(self) -> tuple[dict[str, object], bool, str | None]:
         try:
-            value = json.loads(self.manager.layout.state.read_text(encoding='utf-8-sig'))
-        except (OSError, ValueError):
-            return {}
-        return value if isinstance(value, dict) else {}
+            raw = self.manager.layout.state.read_text(encoding='utf-8-sig')
+        except FileNotFoundError:
+            return {}, True, None
+        except OSError as error:
+            return {}, False, f'unreadable ({type(error).__name__})'
+        except ValueError:
+            return {}, False, 'invalid text encoding'
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return {}, False, 'invalid JSON'
+        if not isinstance(value, dict):
+            return {}, False, 'not a JSON object'
+        return value, True, None
+
+    def _state(self) -> dict[str, object]:
+        state, readable, problem = self._load_state()
+        if not readable:
+            logger.warning('Unable to read local model failure state; original file kept (%s)', problem)
+        return state
 
     def _stored_failure(self) -> str | None:
         value = self._state().get(self.FAILURE_KEY)
@@ -424,7 +440,10 @@ class ComfyEngine:
 
     def _write_failure(self, code: str | None) -> None:
         layout = self.manager.layout
-        state = self._state()
+        state, readable, problem = self._load_state()
+        if not readable:
+            logger.warning('Unable to update local model failure state; original file kept (%s)', problem)
+            return
         if code is None:
             if self.FAILURE_KEY not in state:
                 return
@@ -655,6 +674,8 @@ class ComfyEngine:
         try:
             value = json.loads(self.manager.installer.layout.state.read_text(encoding='utf-8'))
         except (OSError, ValueError):
+            return None
+        if not isinstance(value, dict):
             return None
         progress = {key: value[key] for key in ('step', 'artifact', 'downloaded', 'total', 'percent') if key in value}
         if host := self.manager.installer.source_host:

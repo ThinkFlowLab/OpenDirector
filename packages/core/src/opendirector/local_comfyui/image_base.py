@@ -9,7 +9,7 @@ from opendirector.domain.providers.local_models import local_error
 from opendirector.local_comfyui.client import ComfyUIClient
 from opendirector.local_comfyui.errors import ComfyUIError
 from opendirector.local_comfyui import catalog, hardware
-from opendirector.local_comfyui.installer import ComfyUIInstaller, _read_json, managed_runtime_root
+from opendirector.local_comfyui.installer import ComfyUIInstaller, _read_json, _state_for_write, managed_runtime_root
 from opendirector.local_comfyui.manager import ComfyUIManager
 from opendirector.local_comfyui.supervisor import DEFAULT_START_TIMEOUT, Running, Supervisor
 
@@ -118,8 +118,11 @@ class ComfyImageManager(ComfyUIManager):
             except (ComfyUIError, OSError, httpx.HTTPError) as error:
                 raise local_error('local_model_download') from error
         running = self.supervisor.start(**launch)
+        state, writable = _state_for_write(self.layout.state)
+        if not writable:
+            self.stop()
+            raise local_error('local_model_state')
         try:
-            state = _read_json(self.layout.state)
             state['accelerated'] = mode
             state['memoryProfile'] = self.memory_profile
             temporary = self.layout.state.with_suffix('.tmp')
