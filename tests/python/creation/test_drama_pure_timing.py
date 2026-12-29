@@ -129,3 +129,42 @@ def test_unbroken_turn_preserves_author_framing_for_identical_successive_views()
     first, second = fitted.scenes[0].shots
     assert first.shotSizeAndAngle == second.shotSizeAndAngle == 'Close-up'
     assert [s.dialogueSpec for s in (first, second)] == [s.dialogueSpec for s in board.scenes[0].shots]
+
+
+def test_clip_planner_splits_or_flags_oversized_single_shots_against_max_duration():
+    caps = VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, targetPackWindowMs=15000)
+
+    unsplittable = _board(_shot(1, 18000, actionAndLanding='Continuous 18-second crane ascent over the tower.'))
+    infeasible_clip, = plan_capability_clips(unsplittable, caps)
+    assert infeasible_clip.durationMs == 18000
+    assert infeasible_clip.compileClipDurationMs == 15000
+    assert infeasible_clip.feasible is False
+    assert infeasible_clip.exceedsMaxDuration is True
+    assert infeasible_clip.infeasibleReason == 'duration_exceeds_max'
+
+    splittable_line = (
+        'The signal from the lunar station went silent after midnight, and every relay on the northern coast lost lock. '
+        'Only the backup receiver on the ridge recorded the final emergency coordinates before dawn.'
+    )
+    splittable = _board(
+        _shot(
+            1,
+            18000,
+            speakerKey='char_01',
+            dialogueSpec={'speakerRef': '@char_01', 'line': splittable_line},
+            shotProse=f'Mira checks the console. Mira points to the map. "{splittable_line}"',
+        )
+    )
+    split_clips = plan_capability_clips(splittable, caps)
+    assert all(c.feasible is True and c.durationMs <= 15000 and not c.exceedsMaxDuration for c in split_clips)
+    assert sum(len(c.shots) for c in split_clips) >= 2
+
+    impossible_tier_caps = VideoCapabilityProfile(
+        minDurationMs=6000,
+        maxDurationMs=8000,
+        targetPackWindowMs=8000,
+        supportedDurationsSec=(5.0, 10.0),
+    )
+    tier_clip, = plan_capability_clips(_board(_shot(1, 7000)), impossible_tier_caps)
+    assert tier_clip.feasible is False
+    assert tier_clip.infeasibleReason == 'no_supported_duration_tier'

@@ -3,6 +3,7 @@ import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { partitionStreamPreviewAssets } from "./dramaPresets.ts";
+import { computeBreakdownSceneProgress } from "./dramaStreamTelemetry.ts";
 import type {
   DramaAnchoredSegmentPreview,
   DramaAspectRatio,
@@ -250,50 +251,27 @@ export function DramaBreakdownStage({
     [liveAssets],
   );
 
-  const sceneProgress = useMemo(() => {
-    const headingIndices: number[] = [];
-    displaySegments.forEach((seg, idx) => {
-      if (
-        seg.kind === "scene_heading" ||
-        SCENE_PREFIX_CHECK_RE.test(seg.preview.trim())
-      ) {
-        headingIndices.push(idx);
-      }
-    });
-    if (headingIndices.length === 0) {
-      const distinctScenes = new Set(
-        liveL3Segments.map((s) => s.sceneId).filter(Boolean),
-      );
-      const total = Math.max(1, distinctScenes.size);
-      const cur = Math.min(total, Math.max(1, liveShots.length > 0 ? total : 1));
-      return { current: cur, total };
-    }
-    const cursor =
-      activeSegmentCursorIndex >= 0
-        ? activeSegmentCursorIndex
-        : Math.max(0, coveredSegmentIndex - 1);
-    let current = 1;
-    for (let i = 0; i < headingIndices.length; i++) {
-      if (cursor >= headingIndices[i]!) {
-        current = i + 1;
-      }
-    }
-    if (vfxCompleting || liveStage === "verifying" || liveStage === "complete") {
-      current = headingIndices.length;
-    }
-    return {
-      current: Math.min(headingIndices.length, Math.max(1, current)),
-      total: headingIndices.length,
-    };
-  }, [
-    displaySegments,
-    liveL3Segments,
-    liveShots.length,
-    activeSegmentCursorIndex,
-    coveredSegmentIndex,
-    vfxCompleting,
-    liveStage,
-  ]);
+  const sceneProgress = useMemo(
+    () =>
+      computeBreakdownSceneProgress({
+        displaySegments,
+        liveL3Segments,
+        liveShots,
+        activeSegmentCursorIndex,
+        coveredSegmentIndex,
+        vfxCompleting,
+        liveStage,
+      }),
+    [
+      displaySegments,
+      liveL3Segments,
+      liveShots,
+      activeSegmentCursorIndex,
+      coveredSegmentIndex,
+      vfxCompleting,
+      liveStage,
+    ],
+  );
 
   const phaseHeading = useMemo(() => {
     if (vfxCompleting || liveStage === "complete") {

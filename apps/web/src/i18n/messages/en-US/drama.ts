@@ -1,6 +1,6 @@
 export const drama = {
   "drama.entry.button": "Short Drama Studio",
-  "drama.entry.rail": "Drama",
+  "drama.entry.rail": "Drama Studio",
 
   "drama.modal.title": "Short Drama Studio",
   "drama.step.aria": "Short Drama Studio steps",

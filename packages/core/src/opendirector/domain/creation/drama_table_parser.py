@@ -315,35 +315,33 @@ def parse_ten_column_director_table(
             if short_n and not is_collective_ensemble_label(short_n):
                 overlay_intros.append((short_n, full_n, role_d, rec['number']))
 
-    if overlay_intros:
-        for short_n, full_n, role_d, _ in overlay_intros:
-            if short_n not in char_specs_by_short:
+    for short_n, full_n, role_d, _ in overlay_intros:
+        if short_n not in char_specs_by_short:
+            ckey = f'char_{len(char_specs_by_short) + 1:02d}'
+            char_specs_by_short[short_n] = {
+                'key': ckey,
+                'name': short_n,
+                'fullName': full_n,
+                'roleDesc': role_d,
+                'baseOutfit': '',
+                'stateOutfits': {},
+                'existing': None,
+            }
+    for rec in raw_shot_records:
+        d_tmp = parse_structured_dialogue_cell(rec['dialogueRaw'])
+        if d_tmp and d_tmp.speakerLabel and not is_collective_ensemble_label(d_tmp.speakerLabel):
+            sn = d_tmp.speakerLabel
+            if sn not in char_specs_by_short:
                 ckey = f'char_{len(char_specs_by_short) + 1:02d}'
-                char_specs_by_short[short_n] = {
+                char_specs_by_short[sn] = {
                     'key': ckey,
-                    'name': short_n,
-                    'fullName': full_n,
-                    'roleDesc': role_d,
+                    'name': sn,
+                    'fullName': sn,
+                    'roleDesc': '',
                     'baseOutfit': '',
                     'stateOutfits': {},
                     'existing': None,
                 }
-    else:
-        for rec in raw_shot_records:
-            d_tmp = parse_structured_dialogue_cell(rec['dialogueRaw'])
-            if d_tmp and d_tmp.speakerLabel and not is_collective_ensemble_label(d_tmp.speakerLabel):
-                sn = d_tmp.speakerLabel
-                if sn not in char_specs_by_short:
-                    ckey = f'char_{len(char_specs_by_short) + 1:02d}'
-                    char_specs_by_short[sn] = {
-                        'key': ckey,
-                        'name': sn,
-                        'fullName': sn,
-                        'roleDesc': '',
-                        'baseOutfit': '',
-                        'stateOutfits': {},
-                        'existing': None,
-                    }
 
     known_char_key_by_norm = {sn.lower(): info['key'] for sn, info in char_specs_by_short.items()}
     for sn, info in list(char_specs_by_short.items()):
