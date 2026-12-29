@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   registerCommunityLocale,
   unregisterCommunityLocale,
 } from "../../../apps/web/src/i18n/community.ts";
 import { detectLocale, LOCALE_KEY } from "../../../apps/web/src/i18n/locale.ts";
+import { loadApiCommunityData } from "../../../scripts/lib/i18n-community.mjs";
+import {
+  pythonExecutable,
+  sourcePythonPath,
+} from "../../../scripts/lib/python-host.mjs";
 
 const ROOT = resolve(".");
 const desktopLocaleUrl = new URL("../../../apps/desktop/src/locale.mjs", import.meta.url).href;
@@ -96,35 +101,20 @@ print(json.dumps({value: locale_for_language(value) for value in ${
     JSON.stringify(INPUTS)
 }}))
 `;
-  const pythonPath = [
-    join(ROOT, "packages", "core", "src"),
-    join(ROOT, "apps", "api", "src"),
-    process.env.PYTHONPATH,
-  ]
-    .filter(Boolean)
-    .join(":");
-  const candidates = [
-    process.env.PYTHON,
-    process.env.VIRTUAL_ENV ? join(process.env.VIRTUAL_ENV, "bin", "python") : null,
-    join(ROOT, ".venv", "bin", "python"),
-    "python3",
-    "python",
-  ].filter(Boolean) as string[];
-  let lastError: unknown;
-  for (const candidate of candidates) {
-    try {
-      const output = execFileSync(candidate, ["-c", script, ...order], {
-        cwd: ROOT,
-        encoding: "utf8",
-        env: { ...process.env, PYTHONPATH: pythonPath },
-        timeout: 10_000,
-      });
-      return JSON.parse(output);
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError;
+  const pythonPath = sourcePythonPath(ROOT, {
+    inherited: process.env.PYTHONPATH,
+  });
+  const output = execFileSync(
+    pythonExecutable(process.env, { root: ROOT }),
+    ["-c", script, ...order],
+    {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: { ...process.env, PYTHONPATH: pythonPath },
+      timeout: 10_000,
+    },
+  );
+  return JSON.parse(output);
 }
 
 test("Community locale ordering — Web, API and Desktop select the same locale for reversed same-primary candidates", () => {
@@ -158,5 +148,19 @@ test("Community locale ordering — Web, API and Desktop select the same locale 
   } finally {
     unregisterCommunityLocale("fr-CA");
     unregisterCommunityLocale("fr-FR");
+  }
+});
+
+test("Community locale ordering — explicit PYTHON failures do not fall back", async () => {
+  const previous = process.env.PYTHON;
+  process.env.PYTHON = process.execPath;
+  try {
+    await assert.rejects(
+      loadApiCommunityData(ROOT),
+      /Failed to load API i18n source catalog/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.PYTHON;
+    else process.env.PYTHON = previous;
   }
 });

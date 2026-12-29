@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { pythonExecutable, sourcePythonPath } from "./python-host.mjs";
 
 export const OFFICIAL_LOCALES = ["zh-CN", "en-US"];
 export const SOURCE_LOCALE = "en-US";
@@ -431,43 +432,27 @@ export async function discoverJsonCommunityLocales(dir) {
 export async function loadApiCommunityData(root) {
   const script = join(root, "scripts", "api_i18n_source.py");
   if (!existsSync(script)) return null;
-  const candidates = [
-    process.env.PYTHON,
-    process.env.VIRTUAL_ENV
-      ? join(process.env.VIRTUAL_ENV, "bin", "python")
-      : null,
-    join(root, ".venv", "bin", "python"),
-    "python3",
-    "python",
-  ].filter(Boolean);
-  const pythonPath = [
-    join(root, "packages", "core", "src"),
-    join(root, "apps", "api", "src"),
-    process.env.PYTHONPATH,
-  ]
-    .filter(Boolean)
-    .join(":");
-  let lastError = null;
-  for (const candidate of candidates) {
-    try {
-      const output = execFileSync(candidate, [script], {
-        cwd: root,
-        env: { ...process.env, PYTHONPATH: pythonPath },
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const data = JSON.parse(output);
-      return {
-        sourceCatalog: data.source ?? {},
-        criticalKeys: new Set(data.critical ?? []),
-      };
-    } catch (error) {
-      lastError = error;
-    }
+  const pythonPath = sourcePythonPath(root, {
+    inherited: process.env.PYTHONPATH,
+  });
+  try {
+    const python = pythonExecutable(process.env, { root });
+    const output = execFileSync(python, [script], {
+      cwd: root,
+      env: { ...process.env, PYTHONPATH: pythonPath },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const data = JSON.parse(output);
+    return {
+      sourceCatalog: data.source ?? {},
+      criticalKeys: new Set(data.critical ?? []),
+    };
+  } catch (error) {
+    throw new Error(
+      `Failed to load API i18n source catalog: ${error?.stderr?.toString().trim() || error?.message || "unknown error"}`,
+    );
   }
-  throw new Error(
-    `Failed to load API i18n source catalog: ${lastError?.stderr?.toString().trim() || lastError?.message || "unknown error"}`,
-  );
 }
 
 async function writeJson(path, value) {

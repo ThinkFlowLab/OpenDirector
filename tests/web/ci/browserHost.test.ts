@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { delimiter, dirname, join } from "node:path";
-import { mkdtempSync, rmSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once, EventEmitter } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,6 +17,10 @@ import {
   spawnOwned,
   stopOwned,
 } from "../../browser/host.mjs";
+import {
+  pythonExecutable as resolvePythonExecutable,
+  sourcePythonPath as resolveSourcePythonPath,
+} from "../../../scripts/lib/python-host.mjs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -80,6 +84,7 @@ test("Browser Host — pythonExecutable", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "browser Python 中文 ")));
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(python) };
     delete env.PYTHON;
+    delete env.VIRTUAL_ENV;
     for (const key of Object.keys(env))
       if (key.toUpperCase() === "PATH" && key !== "PATH") delete env[key];
     const script = `
@@ -114,6 +119,77 @@ test("Browser Host — pythonExecutable", () => {
     assert(entries.every((entry) => entry.includes(dirname(process.cwd()))));
     assert.equal(executable("node"), process.execPath);
     assert.equal(executable(pythonExecutable()), pythonExecutable());
+  }
+  {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "browser Python platform ")));
+    try {
+      for (const platform of ["win32", "linux", "darwin"] as const) {
+        const windows = platform === "win32";
+        const localEntry = join(
+          root,
+          ".venv",
+          windows ? "Scripts" : "bin",
+          windows ? "python.exe" : "python",
+        );
+        mkdirSync(dirname(localEntry), { recursive: true });
+        writeFileSync(localEntry, "", { mode: 0o755 });
+        const virtualEnv = join(root, "current-venv");
+        const virtualEntry = join(
+          virtualEnv,
+          windows ? "Scripts" : "bin",
+          windows ? "python.exe" : "python",
+        );
+        mkdirSync(dirname(virtualEntry), { recursive: true });
+        writeFileSync(virtualEntry, "", { mode: 0o755 });
+        assert.equal(
+          resolvePythonExecutable({ PATH: "" }, { platform, root }),
+          localEntry,
+        );
+        assert.equal(
+          resolvePythonExecutable(
+            { PATH: "", VIRTUAL_ENV: virtualEnv },
+            { platform, root },
+          ),
+          virtualEntry,
+        );
+        assert.equal(
+          resolvePythonExecutable(
+            { PATH: "", PYTHON: localEntry, VIRTUAL_ENV: virtualEnv },
+            { platform, root },
+          ),
+          localEntry,
+        );
+        assert.throws(
+          () =>
+            resolvePythonExecutable(
+              {
+                PATH: "",
+                PYTHON: join(root, "missing-python"),
+                VIRTUAL_ENV: virtualEnv,
+              },
+              { platform, root },
+            ),
+          /executable unavailable/,
+        );
+        const separator = windows ? ";" : ":";
+        const expectedPath = [
+          path.resolve(root, "packages", "core", "src"),
+          path.resolve(root, "apps", "api", "src"),
+          path.resolve(root, "tests"),
+          "inherited",
+        ].join(separator);
+        assert.equal(
+          resolveSourcePythonPath(root, {
+            extra: ["tests"],
+            inherited: "inherited",
+            platform,
+          }),
+          expectedPath,
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
   // installed server env removes source imports, ambient Node PATH and agent credentials
   {
