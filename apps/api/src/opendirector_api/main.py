@@ -239,7 +239,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                     finally:
                         await local_models.close()
 
-    app = FastAPI(title="OpenDirector Local API", version="0.1.10", lifespan=lifespan)
+    app = FastAPI(title="OpenDirector Local API", version="0.1.11", lifespan=lifespan)
     event_hub = ProjectEventHub()
     if desktop_media is not None:
         from opendirector.application.library.linked_imports import LinkedImports
