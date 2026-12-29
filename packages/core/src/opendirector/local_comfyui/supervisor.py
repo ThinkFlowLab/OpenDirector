@@ -510,15 +510,19 @@ class Supervisor:
             raise ComfyUIError('local_model_busy') from None
 
     def _abort_start(self, generation: int, process: subprocess.Popen) -> None:
+        self._generation = max(self._generation, generation + 1)
         try:
-            self._generation = max(self._generation, generation + 1)
             if process.poll() is None:
                 _terminate(process.pid)
-                self._terminated_pids.add(process.pid)
-                try:
-                    process.wait(timeout=_remaining(30))
-                except (OSError, subprocess.TimeoutExpired):
-                    logger.warning('Unable to wait for aborted ComfyUI process', exc_info=True)
+                process.wait(timeout=_remaining(30))
+        except (OSError, subprocess.TimeoutExpired):
+            logger.warning('Unable to confirm aborted ComfyUI process exit', exc_info=True)
+            return
+        except Exception:
+            logger.exception('Unable to abort ComfyUI start')
+            return
+        self._terminated_pids.add(process.pid)
+        try:
             if self._process is process:
                 self._forget()
         except Exception:
