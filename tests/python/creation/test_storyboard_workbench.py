@@ -1,8 +1,10 @@
 """End-to-end verification for short-drama storyboard contracts, CreationStoryboardService, HTTP routes, CLI, and built-in Agent tools."""
 import asyncio
-from unittest.mock import Mock
+import json
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4, uuid5
 
+import httpx
 import pytest
 from docx_fixture import docx_bytes
 from drama_fixtures import (
@@ -16,13 +18,19 @@ from drama_fixtures import (
     sheet_bytes,
     state_ref,
 )
+from fastapi.testclient import TestClient
+from opendirector import cli
+from opendirector.agent.context import RunContext
+from opendirector.agent.gateway import ToolGateway
+from opendirector.agent.tools import AgentTools, tools as agent_tool_schemas
 from opendirector.application.creation.creation_canvas import asset_ref, current_asset
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.creation.creation_storyboard import CreationStoryboardService
 from opendirector.domain.creation.base import digest
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.drama_script import (
+from opendirector.domain.creation.storyboard import (
     Citation,
+    DramaStyleSpec,
     Scene,
     Shot,
     ShotChange,
@@ -30,14 +38,15 @@ from opendirector.domain.creation.drama_script import (
     StoryboardRevision,
     check_storyboard_dialogue_timing,
     estimate_dialogue_duration_ms,
+    prepare_storyboard,
 )
-from opendirector.domain.creation.drama_registry import DramaStyleSpec
-from opendirector.domain.creation.drama_canvas_projector import prepare_storyboard
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector_api.main import create_app
 from test_creation_canvas_service import make_project_case, send, ver
+from typer.testing import CliRunner
 
 pytestmark = pytest.mark.cpu
 
@@ -67,6 +76,24 @@ async def _generate_anchor(store, configs, pid, session, item):
         assert job.status == 'succeeded' and job.adopted
     finally:
         await runner.close()
+
+
+def _route_cli(monkeypatch, client, session=None):
+    request_log = []
+    original_client = httpx.Client
+
+    def forward(req):
+        request_log.append((req.method, req.url.path))
+        res = client.request(req.method, req.url.path, headers=dict(req.headers), content=req.read())
+        return httpx.Response(res.status_code, headers=res.headers, content=res.content)
+
+    monkeypatch.setenv('OPENDIRECTOR_API_URL', 'http://testserver')
+    for key in ('OPENDIRECTOR_SESSION', 'OPENDIRECTOR_AGENT_SOCKET', 'OPENDIRECTOR_AGENT_HOST'):
+        monkeypatch.delenv(key, raising=False)
+    if session:
+        monkeypatch.setenv('OPENDIRECTOR_SESSION', session)
+    monkeypatch.setattr(cli.httpx, 'Client', lambda **kw: original_client(**kw, transport=httpx.MockTransport(forward)))
+    return CliRunner(), request_log
 
 
 def _router_model(configs, kind, model, token, **options):
@@ -489,6 +516,192 @@ def test_workbench_beat_group_shares_visuals_but_keeps_each_script_and_voice(tmp
     assert store.snapshot(pid) == snap
 
 
+def test_mixed_draft_sources_rejected_before_registration_or_model_selection(tmp_path, monkeypatch):
+    store, pid, session = make_project_case(tmp_path)
+    aid = str(import_project_file(store, pid, session, 'scene.txt', b'The tide rises.').id)
+    client = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    before = store.snapshot(pid)
+    for suffix, source, lang, phrase in (('', {'assetId': aid}, 'en-US', 'one script source'),
+                                         ('/stream', {'assetIds': [aid]}, 'zh-CN', '一种剧本来源')):
+        res = client.post(f'/api/creation/projects/{pid}/storyboard/draft{suffix}', headers={'Accept-Language': lang},
+                          json={**source, 'text': 'The tide falls.', 'parseMode': 'llm'})
+        assert res.status_code == 422 and res.json()['code'] == 'storyboard_source_conflict'
+        assert phrase in res.json()['detail']
+    runner, requests = _route_cli(monkeypatch, client, session)
+    args = ['--project', str(pid), 'canvas', 'storyboard-draft', '--asset-id', aid, '--file', '-']
+    result = runner.invoke(cli.app, args, input='The tide falls.')
+    assert isinstance(result.exception, ProjectError) and result.exception.code == 'storyboard_source_conflict'
+    assert not requests and store.snapshot(pid) == before
+
+
+def test_http_routes_cli_and_builtin_agent_tools_equivalence(tmp_path, monkeypatch):
+    store, pid, session = make_project_case(tmp_path)
+    local = store.local
+    img_asset = import_project_file(store, pid, session, 'frame01.png', png_bytes('coral'), expected_kind='image')
+
+    app = create_app(local)
+    client = TestClient(app, headers={'X-OpenDirector-Request': '1'})
+    headers = {'X-OpenDirector-Session': session}
+
+    draft_resp = client.post(
+        f'/api/creation/projects/{pid}/storyboard/draft',
+        headers=headers,
+        json={
+            'title': '午夜电梯',
+            'text': '第一场 电梯轿厢\n陈默：楼层按键全部失灵了！\n',
+            'style': {'aspectRatio': '9:16', 'stylePreset': 'thriller'},
+        },
+    )
+    assert draft_resp.status_code == 200, draft_resp.text
+    draft_body = draft_resp.json()
+    storyboard_json = draft_body['storyboard']
+
+    for entry in storyboard_json['assets']:
+        entry['existingAsset'] = asset_ref(img_asset).model_dump(mode='json')
+
+    preview_resp = client.post(
+        f'/api/creation/projects/{pid}/storyboard/preview',
+        json={'storyboard': storyboard_json, 'mode': 'workbench_workflow'},
+    )
+    assert preview_resp.status_code == 200, preview_resp.text
+    preview_body = preview_resp.json()
+    confirmed_ver = preview_body['version']
+    assert preview_body['mode'] == 'workbench_workflow'
+
+    place_resp = client.post(
+        f'/api/creation/projects/{pid}/storyboard/place',
+        headers=headers,
+        json={
+            'confirmedVersion': confirmed_ver,
+            'mode': 'workbench_workflow',
+            'storyboard': storyboard_json,
+        },
+    )
+    assert place_resp.status_code == 200, place_resp.text
+    place_body = place_resp.json()
+    assert place_body['status'] == 'applied'
+    assert place_body['workflowId']
+    assert len(store.snapshot(pid).jobs) == 0
+
+    for lang, expected_substr in [('en-US', 'changed'), ('zh-CN', '更改')]:
+        stale_resp = client.post(
+            f'/api/creation/projects/{pid}/storyboard/place',
+            headers={**headers, 'Accept-Language': lang},
+            json={
+                'confirmedVersion': confirmed_ver,
+                'mode': 'workbench_workflow',
+                'storyboard': storyboard_json,
+                'operationId': str(uuid4()),
+            },
+        )
+        assert stale_resp.status_code == 409, stale_resp.text
+        assert stale_resp.json()['code'] == 'preview_expired'
+        assert expected_substr in stale_resp.json()['detail'].lower()
+
+    placed_shot1_text_id = place_body['shotPlacements'][0]['textItemId']
+    diff_resp = client.post(
+        f'/api/creation/projects/{pid}/storyboard/diff',
+        json={
+            'version': confirmed_ver,
+            'mode': 'workbench_workflow',
+            'storyboard': storyboard_json,
+            'changes': [{'itemId': placed_shot1_text_id, 'text': '画面：电梯灯骤灭。\n陈默：别乱动！\n\n[1] L2'}],
+        },
+    )
+    assert diff_resp.status_code == 200, diff_resp.text
+    assert len(diff_resp.json()['changes']) == 1
+    assert diff_resp.json()['changes'][0]['status'] == 'review'
+
+    cli_runner, _ = _route_cli(monkeypatch, client, session)
+    cli_draft = cli_runner.invoke(
+        cli.app,
+        ['--project', str(pid), 'canvas', 'storyboard-draft', '--asset-id', draft_body['sourceAssetId']],
+    )
+    assert cli_draft.exit_code == 0, cli_draft.output
+    assert json.loads(cli_draft.output)['sourceAssetId'] == draft_body['sourceAssetId']
+
+    registered_names = {entry['function']['name'] for entry in agent_tool_schemas()}
+    assert {
+        'storyboard_draft',
+        'storyboard_preview',
+        'storyboard_place',
+        'storyboard_diff',
+        'storyboard_rebreak_segment',
+    } <= registered_names
+
+    with local.transaction() as db:
+        proj_dir, _, _ = store._load(db, pid)
+    agent_tools = AgentTools(store, None, ModelConfigs(tmp_path))
+
+    planning_ctx = RunContext(
+        runtime='default', project_id=pid, turn_id=uuid4(), session=str(uuid4()), directory=proj_dir,
+        config=None, messages=[], selected_skills=[], mode='ask', task_stage='planning',
+    )
+    planning_gw = ToolGateway(agent_tools, planning_ctx)
+
+    provider = Mock(side_effect=AssertionError('Unexpected model call'))
+    monkeypatch.setattr(agent_tools.storyboard, '_llm_complete', provider)
+    asset = {'assetId': draft_body['sourceAssetId']}
+    for stage in ('planning', 'resuming', 'waiting_confirmation'):
+        planning_ctx.task_stage = stage
+        for mode in ({}, {'parseMode': 'auto'}, {'parseMode': 'llm'}):
+            blocked = asyncio.run(planning_gw.call(str(uuid4()), 'storyboard_draft', asset | mode))
+            assert blocked.value.get('code') == 'plan_confirmation_required'
+    ro_draft = asyncio.run(planning_gw.call('c1', 'storyboard_draft', asset | {'parseMode': 'rule'}))
+    assert ro_draft.error is None
+    assert ro_draft.value['sourceAssetId'] == draft_body['sourceAssetId']
+    plan = ro_draft.value['storyboard']
+    rebreak = {'storyboard': plan, 'segmentId': plan['l3Segments'][0]['id']}
+    gated = asyncio.run(planning_gw.call('c2', 'storyboard_rebreak_segment', rebreak | {'parseMode': 'llm'}))
+    assert gated.value['code'] == 'plan_confirmation_required'
+    provider.assert_not_called()
+    preview = {'storyboard': plan, 'mode': 'workbench_workflow'}
+    for save in (False, True):
+        ro_prev = asyncio.run(planning_gw.call(f'cli:{uuid4()}', 'storyboard_preview', preview | {'includeDraft': save}))
+        assert ro_prev.error is None and ro_prev.value['version']
+        assert ('draft' in ro_prev.value) == save
+
+    gated_draft = asyncio.run(planning_gw.call('c3', 'storyboard_draft', {'text': '第一场 走廊\n陈默：快走！'}))
+    assert gated_draft.value['code'] == 'plan_confirmation_required'
+
+    gated_place = asyncio.run(planning_gw.call('c4', 'storyboard_place', preview | {'confirmedVersion': ro_prev.value['version']}))
+    assert gated_place.value['code'] == 'plan_confirmation_required'
+
+    exec_ctx = RunContext(
+        runtime='default', project_id=pid, turn_id=uuid4(), session=session, directory=proj_dir, config=None,
+        messages=[], selected_skills=[], mode='auto', task_stage='running',
+    )
+    exec_gw = ToolGateway(agent_tools, exec_ctx)
+    before = store.snapshot(pid)
+    revised = asyncio.run(exec_gw.call('e0', 'storyboard_rebreak_segment', rebreak))
+    assert revised.error is None, revised.value
+    assert revised.value['segmentId'] == rebreak['segmentId']
+    assert revised.value['breakdownMeta']['engine'] == 'rule'
+    assert revised.value['readbackVerification']['passed']
+    provider.assert_not_called()
+    direct = client.post(
+        f'/api/creation/projects/{pid}/storyboard/rebreak-segment', headers=headers, json=rebreak | {'parseMode': 'rule'},
+    )
+    assert direct.status_code == 200, direct.text
+    assert direct.json()['storyboard'] == revised.value['storyboard']
+    assert store.snapshot(pid) == before
+
+    preview['storyboard'] = revised.value['storyboard']
+    fresh_prev = asyncio.run(exec_gw.call('e1', 'storyboard_preview', preview))
+    assert fresh_prev.error is None
+    confirmed = preview | {'confirmedVersion': fresh_prev.value['version']}
+    placed_via_agent = asyncio.run(exec_gw.call('e2', 'storyboard_place', confirmed))
+    assert placed_via_agent.error is None
+    assert placed_via_agent.value['status'] == 'applied'
+    assert placed_via_agent.value['workflowId']
+    assert placed_via_agent.value['readbackVerification']['passed']
+    recovered = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path)))
+    restored = recovered._load_workflow_plan(pid, placed_via_agent.value['workflowId'])
+    assert restored and restored.idsFrozen
+    assert restored.scenes == Storyboard.model_validate(revised.value['storyboard']).scenes
+    assert len(store.snapshot(pid).jobs) == 0
+
+
 def test_storyboard_workbench_adapts_restricted_image_model_ratios_and_reference_caps(tmp_path):
     store, pid, session = make_project_case(tmp_path)
     configs = ModelConfigs(tmp_path)
@@ -724,9 +937,144 @@ def test_cold_cache_place_replay_cleared_dialogue_and_locked_subject(tmp_path):
     assert conflict_exc.value.code == 'command_conflict'
 
 
+def test_tabular_order_mixed_sources_standalone_cli_sessions_and_bilingual_templates(tmp_path, monkeypatch):
+    local = LocalProjects(tmp_path)
+    store = CreationProjects(local)
+    configs, model_ids = save_mock_configs(tmp_path)
+    pid, owner_session = uuid4(), str(uuid4())
+    assert send(store, pid, 'project.create', name='CLI & Bilingual Suite').status == 'applied'
+    store.open(pid, owner_session)
+    service = CreationStoryboardService(store, configs=configs)
+
+    csv_aba = (
+        '场次,镜号,角色,台词,画面,道具\n'
+        '第一场 候车厅,01,林夏 / 陈舟,林夏：等一下！ | 陈舟：来不及了。,林夏递出旧怀表,旧怀表\n'
+        '第二场 站台,02,陈舟,快上车！,列车进站,\n'
+        '第一场 候车厅,03,林夏,他把旧怀表落下了。,空荡候车厅长椅,旧怀表\n'
+    ).encode('utf-8')
+    aba_asset = import_project_file(store, pid, owner_session, 'aba.csv', csv_aba)
+    draft_aba = service.draft_from_script(pid, asset_id=aba_asset.id, session=owner_session)
+    sb_aba = Storyboard.model_validate(draft_aba['storyboard'])
+    assert [sc.title for sc in sb_aba.scenes] == ['第一场 候车厅', '第二场 站台', '第一场 候车厅']
+    assert len(sb_aba.scenes[0].shots[0].characterKeys) == 2
+    assert len(sb_aba.scenes[0].shots[0].propKeys) == 1
+
+    narrative_md = import_project_file(
+        store, pid, owner_session, 'story.md',
+        '第一场 书房\n道具：青玉印章\n△ 沈默拿起青玉印章仔细端详。\n沈默：印文是反的。\n'.encode('utf-8'),
+    )
+    pure_sfx_csv = import_project_file(
+        store, pid, owner_session, 'sfx_only.csv', '镜号,音效\n01,窗外闷雷声\n'.encode('utf-8'),
+    )
+    draft_mixed = service.draft_from_script(pid, asset_ids=(narrative_md.id, pure_sfx_csv.id), session=owner_session)
+    sb_mixed = Storyboard.model_validate(draft_mixed['storyboard'])
+    assert len(sb_mixed.scenes) == 1 and sb_mixed.scenes[0].title == '第一场 书房'
+    assert sb_mixed.scenes[0].shots[0].soundCue == '窗外闷雷声'
+    assert len(sb_mixed.scenes[0].shots[0].propKeys) == 1
+
+    draft_en = service.draft_from_script(
+        pid,
+        title='Midnight Platform',
+        text='## Scene 1 INT. PLATFORM - NIGHT\nCast: Erin, Cole\nProps: Brass Compass\nErin: The compass still points north.\n',
+        style=DramaStyleSpec(
+            aspectRatio='9:16', stylePreset='suspense-noir', imageModelConfigId=model_ids['image'],
+            videoModelConfigId=None, speechModelConfigId=None,
+        ),
+        session=owner_session,
+        locale='en-US',
+    )
+    sb_en = Storyboard.model_validate(draft_en['storyboard'])
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in sb_en.overview)
+    for asset_spec in sb_en.assets:
+        assert not any('\u4e00' <= ch <= '\u9fff' for ch in asset_spec.description)
+
+    _, prev_en = service.preview_storyboard(pid, sb_en, mode='workbench_workflow', locale='en-US')
+    caps = prev_en['resolvedCapabilities']
+    assert caps['imageModel']['status'] == 'configured'
+    assert caps['videoModel']['status'] == 'configured'
+    assert caps['videoModel']['modelConfigId'] == str(model_ids['video'])
+    assert caps['speechModel']['status'] == 'disabled'
+
+    rec_en, extra_en = service.place_storyboard(
+        pid, confirmed_version=UUID(prev_en['version']), mode='workbench_workflow', storyboard=sb_en,
+        session=owner_session, locale='en-US',
+    )
+    assert rec_en.status == 'applied'
+    assert extra_en['readbackVerification']['passed']
+    with local.transaction() as db:
+        proj_dir, _, _ = store._load(db, pid)
+    agent_cfg = local_model(configs, 'agent', 'test-agent-model', 'http://127.0.0.1:12345/v1')
+    agent_turn_id = uuid4()
+    agent_tools = AgentTools(store, None, configs)
+    exec_ctx = RunContext(
+        runtime='default', project_id=pid, turn_id=agent_turn_id, session=owner_session, directory=proj_dir,
+        config=agent_cfg, messages=[], selected_skills=[], mode='auto', task_stage='running',
+    )
+    gw = ToolGateway(agent_tools, exec_ctx)
+    agent_draft_res = asyncio.run(
+        gw.call('d1', 'storyboard_draft', {'title': 'Agent Script', 'text': '## Scene 1\nErin: Hello from agent.\n'})
+    )
+    assert agent_draft_res.error is None
+    agent_src_asset = next(
+        a for a in store.snapshot(pid).assets if str(a.id) == agent_draft_res.value['sourceAssetId']
+    )
+    assert agent_src_asset.provenance.source == 'agent_written'
+    assert agent_src_asset.provenance.agentRunId == agent_turn_id
+
+    local.release(owner_session)
+
+    app = create_app(local)
+    http_client = TestClient(app, headers={'X-OpenDirector-Request': '1'})
+    cli_runner, request_log = _route_cli(monkeypatch, http_client)
+    res_ro_draft = cli_runner.invoke(
+        cli.app, ['--project', str(pid), 'canvas', 'storyboard-draft', '--asset-id', str(agent_src_asset.id)]
+    )
+    assert res_ro_draft.exit_code == 0, res_ro_draft.output
+    assert not any(path.endswith('/open') for _, path in request_log)
+
+    script_file = tmp_path / 'cli_ep.md'
+    script_file.write_text('## Scene 1\nErin: Standalone CLI write.\n', encoding='utf-8')
+    request_log.clear()
+    res_file_draft = cli_runner.invoke(
+        cli.app, ['--project', str(pid), 'canvas', 'storyboard-draft', '--file', str(script_file)]
+    )
+    assert res_file_draft.exit_code == 0, res_file_draft.output
+    assert any(path.endswith('/open') for _, path in request_log)
+    assert any(m == 'DELETE' and '/api/creation/sessions/' in path for m, path in request_log)
+
+    plan_file = tmp_path / 'cli_plan.json'
+    plan_file.write_text(json.dumps(json.loads(res_file_draft.output)['storyboard']), encoding='utf-8')
+    for mode in ('workbench_workflow', 'progressive_workflow'):
+        saved = tmp_path / f'{mode}.json'
+        request_log.clear()
+        preview = cli_runner.invoke(cli.app, [
+            '--project', str(pid), 'canvas', 'storyboard-preview', '--file', str(plan_file),
+            '--mode', mode, '--save', str(saved),
+        ])
+        assert preview.exit_code == 0, preview.output
+        body = json.loads(preview.output)
+        assert body['mode'] == mode
+        assert any(path.endswith('/storyboard/preview') for _, path in request_log)
+        assert not any(path.endswith('/open') for _, path in request_log)
+        version = body['version']
+        args = ['--project', str(pid), 'canvas', 'storyboard-place', '--file', str(saved), '--confirmed-version', version]
+        placed = cli_runner.invoke(cli.app, args)
+        assert placed.exit_code == 0, placed.output
+        result = json.loads(placed.output)
+        assert result['readbackVerification']['passed'] and result['mode'] == mode
+        recovered = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path)))
+        restored = recovered._load_workflow_plan(pid, result['workflowId'])
+        assert restored and restored.idsFrozen
+        assert restored.scenes == Storyboard.model_validate_json(plan_file.read_text()).scenes
+        count = len(store.snapshot(pid).canvasItems)
+        assert json.loads(cli_runner.invoke(cli.app, args).output) == result
+        assert len(store.snapshot(pid).canvasItems) == count
+        assert not store.snapshot(pid).jobs
+
+
 def test_director_tsv_preserves_multiline_cues_and_reports_missing_speakers(tmp_path):
     from opendirector.domain.creation.drama_l1_l5 import compile_shot_prompts
-    from opendirector.domain.creation.drama_script import with_derived_timecodes
+    from opendirector.domain.creation.storyboard import with_derived_timecodes
 
     store, pid, session = make_project_case(tmp_path)
     service = CreationStoryboardService(store)
@@ -858,7 +1206,7 @@ def test_placed_video_inputs_match_the_model_reference_slots(tmp_path, mode, rol
 
 @pytest.mark.parametrize('mode', ['workbench_workflow', 'progressive_workflow'])
 def test_replacement_preserves_edited_draft_and_external_references(tmp_path, mode):
-    from opendirector.domain.creation.drama_canvas_projector import confirmed_storyboard
+    from opendirector.domain.creation.storyboard import confirmed_storyboard
     from test_creation_canvas_service import image_material
 
     store, pid, session = make_project_case(tmp_path)
@@ -1051,7 +1399,7 @@ def test_placement_preserves_previous_workflows_and_selects_available_defaults(t
 
 def test_natural_speech_floor_and_split_dialogue_survive_placement(tmp_path):
     from opendirector.domain.creation.drama_l1_l5 import ShotDialogueSpec
-    from opendirector.domain.creation.drama_script import auto_optimize_storyboard_timing
+    from opendirector.domain.creation.storyboard import auto_optimize_storyboard_timing
 
     store, pid, owner_session = make_project_case(tmp_path)
     src_asset_id = import_project_file(
@@ -1646,6 +1994,26 @@ def _static_shot_plan(source_id, ids, *, blocker):
     return one_scene('Dawn', 'A', overview='Dawn', shots=(shot,), style=style)
 
 
+def test_cli_text_only_saved_preview_cannot_bypass_l5(tmp_path, monkeypatch):
+    store, pid, session = make_project_case(tmp_path)
+    _, ids = save_mock_configs(store.local.repository)
+    src = import_project_file(store, pid, session, 'source.md', b'Day breaks.')
+    plan, draft = tmp_path / 'plan.json', tmp_path / 'draft.json'
+    plan.write_text(_static_shot_plan(src.id, ids, blocker=True).model_dump_json())
+    client = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1'})
+    runner, requests = _route_cli(monkeypatch, client, session)
+    args = ['--project', str(pid), 'canvas']
+    before = store.snapshot(pid)
+    preview = runner.invoke(cli.app, [*args, 'storyboard-preview', '--file', str(plan), '--save', str(draft)])
+    assert preview.exit_code == 0, preview.output
+    version = json.loads(preview.output)['version']
+    placed = runner.invoke(cli.app, [*args, 'storyboard-place', '--file', str(draft), '--confirmed-version', version])
+    assert placed.exit_code != 0 and isinstance(placed.exception, ProjectError)
+    assert placed.exception.code == 'storyboard_l5_blocked'
+    assert any(path.endswith('/storyboard/place') for _, path in requests)
+    assert store.snapshot(pid) == before
+
+
 @pytest.mark.parametrize('mode', ['progressive_workflow', 'workbench_workflow', 'text_only'])
 def test_placement_rechecks_all_l5_blockers_and_accepts_warnings(tmp_path, mode):
     store, pid, session = make_project_case(tmp_path)
@@ -1673,3 +2041,150 @@ def test_placement_rechecks_all_l5_blockers_and_accepts_warnings(tmp_path, mode)
             else:
                 assert prepare()[0].type == 'creation.batch'
     assert not store.snapshot(pid).jobs
+
+
+def _running_gateway(store, pid, session):
+    with store.local.transaction() as db:
+        directory, _, _ = store._load(db, pid)
+    run = RunContext(
+        runtime='default', project_id=pid, turn_id=uuid4(), session=session, directory=directory,
+        config=None, messages=[], selected_skills=[], mode='auto', task_stage='running',
+    )
+    return ToolGateway(AgentTools(store, None, ModelConfigs(store.local.repository)), run)
+
+
+@pytest.mark.parametrize('mode', ['progressive_workflow', 'workbench_workflow', 'text_only'])
+def test_running_agent_and_http_reject_blocked_placement_without_writes(tmp_path, mode):
+    store, pid, session = make_project_case(tmp_path)
+    _, ids = save_mock_configs(store.local.repository)
+    src = import_project_file(store, pid, session, 'source.md', b'Day breaks.')
+    plan = _static_shot_plan(src.id, ids, blocker=True).model_dump(mode='json')
+    gateway = _running_gateway(store, pid, session)
+    before = store.snapshot(pid)
+    preview = asyncio.run(gateway.call('review', 'storyboard_preview', {'storyboard': plan, 'mode': mode}))
+    assert preview.error is None and preview.value['l5Checklist']['blockerCount'] > 0
+    approved = {'confirmedVersion': preview.value['version'], 'mode': mode}
+    blocked = asyncio.run(gateway.call('place', 'storyboard_place', approved))
+    assert blocked.error and blocked.value['code'] == 'storyboard_l5_blocked'
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    with TestClient(create_app(store.local), headers=headers) as client:
+        result = client.post(f'/api/creation/projects/{pid}/storyboard/place', json=approved | {'storyboard': plan})
+    assert result.status_code == 422 and result.json()['code'] == 'storyboard_l5_blocked'
+    assert store.snapshot(pid) == before
+
+
+def test_streamed_script_flat_preview_and_revision_aliases_match_agent_diff(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    url = f'/api/creation/projects/{pid}/storyboard'
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    with TestClient(create_app(store.local), headers=headers) as client:
+        stream = client.post(f'{url}/draft/stream', json={'text': 'Scene 1 Station\nIvy: Wait.', 'parseMode': 'rule'})
+        assert stream.status_code == 200
+        draft = json.loads(stream.text.splitlines()[-1])['response']
+        assert [str(a.id) for a in store.snapshot(pid).assets] == [draft['sourceAssetId']]
+        plan = draft['storyboard']
+        preview = client.post(f'{url}/preview', json={**plan, 'includeDraft': True})
+        assert preview.status_code == 200
+        version = preview.json()['version']
+        placed = client.post(f'{url}/place', json={'version': version, 'draft': preview.json()['draft']})
+        assert placed.status_code == 200 and placed.json()['status'] == 'applied'
+        before = store.snapshot(pid)
+        item = next(i for i in before.canvasItems if i.kind == 'text' and i.parentId)
+        changes = [{'itemId': str(item.id), 'text': 'Revised dialogue.\n\n[1] L2'}]
+        for invalid in ([], {'version': version, 'changes': []}):
+            assert client.post(f'{url}/diff', json=invalid).status_code == 422
+        response = client.post(f'{url}/diff', json={'confirmedVersion': version, 'revision': {'changes': changes}})
+        assert response.status_code == 200 and response.json()['changes'][0]['itemId'] == str(item.id)
+    gateway = _running_gateway(store, pid, session)
+    result = asyncio.run(gateway.call('diff', 'storyboard_diff', {'version': version, 'changes': changes}))
+    assert result.error is None and result.value == response.json()
+    assert not before.jobs and store.snapshot(pid) == before
+
+
+def test_invalid_agent_storyboard_arguments_release_call_id_without_writing(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    gateway = _running_gateway(store, pid, session)
+    before = store.snapshot(pid)
+    for tool, args in (
+        ('draft', {'text': '   '}),
+        ('preview', {'storyboard': {}}),
+        ('diff', {'version': str(uuid4()), 'changes': []}),
+        ('place', {'confirmedVersion': 'invalid'}),
+    ):
+        result = asyncio.run(gateway.call('retry', f'storyboard_{tool}', args))
+        assert result.error and result.release_id, result.value
+    assert store.snapshot(pid) == before
+
+
+def test_live_cli_draft_forwards_operation_and_rejects_missing_saved_payload(tmp_path, monkeypatch):
+    pid, operation = uuid4(), uuid4()
+    monkeypatch.setenv('OPENDIRECTOR_AGENT_SOCKET', 'in-process-test')
+    monkeypatch.setenv('OPENDIRECTOR_API_URL', 'http://testserver')
+    call = Mock(return_value={'version': str(uuid4())})
+    monkeypatch.setattr(cli.Client, 'call', call)
+    runner = CliRunner()
+    args = ['--project', str(pid), '--operation-id', str(operation), 'canvas']
+    draft = [*args, 'storyboard-draft', '--parse-mode', 'rule', '--file', '-']
+    empty = runner.invoke(cli.app, draft, input='  ')
+    assert isinstance(empty.exception, ProjectError) and empty.exception.code == 'storyboard_script_empty'
+    call.assert_not_called()
+    result = runner.invoke(cli.app, draft, input='Scene 1 Station')
+    assert result.exit_code == 0, result.exception
+    name, payload = call.call_args.args
+    assert name == 'storyboard_draft' and payload['parseMode'] == 'rule'
+    assert payload['operationId'] == str(call.call_args.kwargs['identity']) == str(operation)
+    plan = one_scene('Day', 'A', overview='Dawn', shots=(make_shot('01', 4000, 'Day breaks.', uuid4(), 'L1'),))
+    output = tmp_path / 'draft.json'
+    missing = runner.invoke(cli.app, [*args, 'storyboard-preview', '--file', '-', '--save', str(output)],
+                            input=plan.model_dump_json())
+    assert isinstance(missing.exception, ProjectError) and missing.exception.code == 'storyboard_save'
+    assert call.call_args.args[0] == 'storyboard_preview' and not output.exists()
+
+
+@pytest.mark.parametrize('disconnect', [True, False])
+def test_stream_stops_producer_on_disconnect_or_early_close(disconnect):
+    from opendirector.application.creation.creation_storyboard import StoryboardDraftRequest
+    from opendirector_api.storyboard import storyboard_routes
+
+    async def check():
+        stopped = asyncio.Event()
+
+        async def events(prepared):
+            try:
+                if not disconnect:
+                    yield {'type': 'thinking'}
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        service = Mock(prepare_draft_context=Mock(return_value={}), stream_prepared_draft=events)
+        router = storyboard_routes(None, Mock(), service=service)
+        endpoint = next(route.endpoint for route in router.routes if route.path.endswith('/draft/stream'))
+        request = Mock(headers={}, is_disconnected=AsyncMock(side_effect=[False, True]))
+        response = await endpoint(uuid4(), StoryboardDraftRequest(text='Scene 1'), request, None)
+        body = response.body_iterator
+        if disconnect:
+            assert [line async for line in body] == []
+        else:
+            assert json.loads(await anext(body)) == {'type': 'thinking'}
+            await body.aclose()
+        assert stopped.is_set()
+
+    asyncio.run(asyncio.wait_for(check(), timeout=3))
+
+
+def test_noop_placement_does_not_publish_a_project_change():
+    from fastapi import FastAPI
+    from opendirector.domain.creation.commands import CommandReceipt
+    from opendirector_api.storyboard import storyboard_routes
+
+    pid = uuid4()
+    receipt = CommandReceipt(projectId=pid, commandId=uuid4(), inputFingerprint='0' * 64, status='noop')
+    hub, service = Mock(), Mock()
+    service.place_storyboard.return_value = receipt, {}
+    app = FastAPI()
+    app.include_router(storyboard_routes(None, hub, service=service))
+    with TestClient(app) as client:
+        result = client.post(f'/api/creation/projects/{pid}/storyboard/place', json={'confirmedVersion': str(uuid4())})
+    assert result.status_code == 200 and result.json()['status'] == 'noop'
+    hub.publish_commit.assert_not_called()

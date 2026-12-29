@@ -5,8 +5,13 @@ from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.drama_l1_l5 import ShotAssetStateRef
-from opendirector.domain.creation.drama_script import Citation, Scene, Shot, Storyboard
-from opendirector.domain.creation.drama_registry import DramaAssetSpec
+from opendirector.domain.creation.storyboard import (
+    Citation,
+    DramaAssetSpec,
+    Scene,
+    Shot,
+    Storyboard,
+)
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from PIL import Image

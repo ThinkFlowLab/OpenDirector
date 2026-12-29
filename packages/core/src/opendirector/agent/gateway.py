@@ -172,6 +172,8 @@ READ_AND_PLANNING_TOOLS = frozenset({
     'motion_skill_read',
     'motion_scene',
     'motion_inspect',
+    'storyboard_preview',
+    'storyboard_diff',
     'ask_user',
     'update_plan',
     'observation_record',
@@ -183,6 +185,7 @@ _LEASE_MUTATION_TOOLS = frozenset({
     'execute_command',
     'motion_edit',
     'timeline_package_import',
+    'storyboard_place',
     'audio_transcribe',
     'video_compress',
     'video_matting',
@@ -194,6 +197,11 @@ _LEASE_MUTATION_TOOLS = frozenset({
 
 
 def _requires_edit_lease(name: str, arguments: object) -> bool:
+    if name == 'storyboard_draft':
+        return (
+            isinstance(arguments, dict) and not arguments.get('assetId') and not arguments.get('assetIds')
+            and isinstance(arguments.get('text'), str) and bool(arguments['text'].strip())
+        )
     if name == 'linked_media':
         return isinstance(arguments, dict) and arguments.get('action') not in {'status', 'operation'}
     if name == 'workshop':
@@ -214,8 +222,15 @@ def _query_type(name, arguments) -> str | None:
 
 
 def _read_only(name, arguments) -> bool:
+    if name == 'storyboard_draft' and isinstance(arguments, dict):
+        return (
+            arguments.get('parseMode') == 'rule'
+            and 'text' not in arguments
+            and bool(arguments.get('assetId') or arguments.get('assetIds'))
+        )
     return (
-        name in {'skill_content', 'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list'} and isinstance(arguments, dict)
+        name in {'skill_content', 'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list',
+                 'storyboard_preview', 'storyboard_diff'} and isinstance(arguments, dict)
         or _query_type(name, arguments) in READ_ONLY_QUERIES
     )
 
@@ -418,7 +433,10 @@ class ToolGateway:
                     task_inspection = arguments.get('action') in {'status', 'operation'}
                 workshop_read = name == 'workshop' and isinstance(arguments, dict) and 'request' not in arguments
                 if (stage in {'planning', 'resuming', 'waiting_confirmation'}
-                        and name not in READ_AND_PLANNING_TOOLS and not task_inspection and not workshop_read):
+                        and name not in READ_AND_PLANNING_TOOLS
+                        and not task_inspection
+                        and not workshop_read
+                        and not (name == 'storyboard_draft' and _read_only(name, arguments))):
                     raise ProjectError(
                         '当前处于交互式计划阶段，需用户确认当前计划版本后才能修改工程或发起生成。',
                         409,
@@ -482,7 +500,7 @@ class ToolGateway:
                     **({'conversation_id': self.run.conversation_id,
                         'config_fingerprint': self.run.config_fingerprint}
                        if name == 'observation_record' else {}))
-                if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
+                if name in {'execute_command', 'timeline_package_import', 'motion_edit', 'storyboard_place'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
                         for changed in receipt.get('changed', ()):

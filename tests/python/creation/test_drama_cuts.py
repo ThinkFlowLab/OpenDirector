@@ -10,8 +10,7 @@ from opendirector.domain.creation.drama_clip_planner import (
 )
 from opendirector.domain.creation.drama_diagnostics import build_episode_trim_proposals, run_l5_gate_checklist
 from opendirector.domain.creation.drama_script import auto_optimize_storyboard_timing, is_silent_reaction
-from opendirector.domain.creation.drama_script import Citation, Scene, Shot, Storyboard
-from opendirector.domain.creation.drama_registry import DramaAssetSpec
+from opendirector.domain.creation.storyboard import Citation, DramaAssetSpec, Scene, Shot, Storyboard
 
 
 pytestmark = pytest.mark.cpu

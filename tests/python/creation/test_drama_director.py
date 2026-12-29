@@ -36,8 +36,11 @@ from opendirector.domain.creation.drama_l1_l5 import (
 )
 from opendirector.domain.creation.drama_prompt_compiler import _trim_at_clause_boundary
 from opendirector.domain.creation.drama_registry import resolve_entity_state_tag
-from opendirector.domain.creation.drama_registry import DramaStyleSpec
-from opendirector.domain.creation.drama_script import ExpectedSpokenLineSpec, auto_optimize_storyboard_timing
+from opendirector.domain.creation.storyboard import (
+    DramaStyleSpec,
+    ExpectedSpokenLineSpec,
+    auto_optimize_storyboard_timing,
+)
 from opendirector.domain.projects import ProjectError
 
 pytestmark = pytest.mark.cpu

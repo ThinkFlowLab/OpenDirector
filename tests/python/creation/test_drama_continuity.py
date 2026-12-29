@@ -7,8 +7,7 @@ from opendirector.domain.creation.drama_clip_planner import extract_video_capabi
 from opendirector.domain.creation.drama_continuity import PropTransition, prop_continuity
 from opendirector.domain.creation.drama_diagnostics import run_l5_gate_checklist
 from opendirector.domain.creation.drama_prompt_compiler import compile_clip_prompts, compile_shot_prompts
-from opendirector.domain.creation.drama_script import Citation, Scene, Shot, Storyboard
-from opendirector.domain.creation.drama_registry import DramaAssetSpec
+from opendirector.domain.creation.storyboard import Citation, DramaAssetSpec, Scene, Shot, Storyboard
 
 
 pytestmark = pytest.mark.cpu

@@ -21,8 +21,13 @@ from opendirector.domain.creation.drama_l1_l5 import (
     select_core_canvas_anchor_keys,
     should_admit_prop_to_registry,
 )
-from opendirector.domain.creation.drama_registry import DramaStyleSpec
-from opendirector.domain.creation.drama_script import ExpectedSpokenLineSpec, Scene, Storyboard, auto_optimize_storyboard_timing
+from opendirector.domain.creation.storyboard import (
+    DramaStyleSpec,
+    ExpectedSpokenLineSpec,
+    Scene,
+    Storyboard,
+    auto_optimize_storyboard_timing,
+)
 
 pytestmark = pytest.mark.cpu
 
