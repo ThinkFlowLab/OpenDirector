@@ -6,6 +6,22 @@
 
 On first launch, select **Get started** and connect a language model or a ready local assistant. Choose **Create with chat** to start with an idea. You can open model settings during the conversation to add image, video, or audio models as needed. Choose **Create on canvas** to see the canvas starting options. Your first canvas requires one image or video generation model. If you use Codex and have verified image generation, you can enter without adding an image or video API. If you have none yet, choose **Create with chat instead** on that step and add a model later from the chat. You can then enter an empty canvas, start selected tasks, import media, or open an example. If you start in chat, you can complete this setup the first time you switch to the canvas.
 
+Choose **Home** at the top left of the editor, or open `/?home` in the web app. Type an idea or select an example to add it to your text. **Create** (`Ctrl` or `⌘` + `Enter`) opens a new canvas with an editable assistant draft. Review it and select **Send** when ready. **Blank canvas** starts a separate project and leaves your idea on Home in the same tab. Open an existing project by name to resume work.
+
+On Home, switch to **Canvas** to open a project card or start a blank canvas. Both keep your draft on Home. To start from a script, enter or paste it and select **Add to new canvas**. The editable text node contains only your original text. Choose **All canvases** to search by name. Projects with the same name show a folder name or short code. You can search for this identifier in both the canvas and project lists.
+
+The **Open a canvas** cards show a recent visible image or video frame, then fall back to media imported into the project. They only read files stored in the project. If no preview is available, the card shows a canvas icon and still opens the project.
+
+In the editor, **Switch project** accepts the same names and codes. Only automatic names change with the interface language. A name you enter stays as written.
+
+Type `@` in an image prompt to reference a script node, even after reopening the project. Open **Canvas** in the sidebar (top bar on narrow screens) to start fresh or resume a project under **Continue editing**. The last project opened in this browser is listed first.
+
+In the Home project list and the Canvas and Projects pages, select a title to open the project or the pencil to rename it. Press Enter to save or Esc to cancel. A project being edited in another window opens in read-only preview.
+
+Choose **Projects** in the sidebar (top bar on narrow screens) to search by name, reverse the name order, or switch between grid and list. In ascending order, episode 2 comes before episode 10. Your search, sort order and view stay in place as you switch between these three pages. To clear the search, use the clear button in the search field or choose **All projects** on Home or Canvas.
+
+If you started in chat without an image or video model, set one up before entering the canvas or choose **Back to chat** to keep working in the same project. During first-time setup, the text you brought to the canvas is also available as an unsent chat draft. Viewing a read-only canvas leaves setup available for your next editable project. If creation is interrupted, **Retry** resumes that project even after refreshing Home. Choose **Create separately** to start another project and leave the original intact.
+
 - In **Create with chat**, use the composer to describe a goal or attach a reference. Open **Conversation history** from the chat header to search and switch conversations in this project. Desktop chat also uses the full workspace. Switch projects from the top bar. Select **Float on canvas** to keep chatting while you edit. Press `Shift` twice to focus the composer.
 - In **Create on canvas**, chat starts docked on the right of a wide workspace, taking up about a third of its width. The browser restores any saved dock side, width, and collapsed state. Hover over a docking icon in the chat header or focus it with `Tab` to see its destination, then activate it to switch sides.
 - To float chat over the canvas, drag the chat title or select **Float chat**. Drag the floating title until the pointer reaches the left or right edge of the workspace. A preview shows where chat will dock when you release. Move away from the edge before releasing to keep chat floating, or press `Esc` to cancel the drag. You can also dock on either side using the icons in the chat header.
@@ -21,11 +37,21 @@ Change the interface language in **Settings → General → Language**. In **Cha
 
 ## Preview the same project in another browser window
 
-Open the project menu and select **Open in new tab** next to the project. The preview uses the same workspace and disables editing controls. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
+Open the project menu and select **Open in new tab** next to the project. The new tab starts in preview. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
 
-Select **Edit in this window** to request edit access. In the editing window, select **Save and hand off** to switch roles or **Keep editing here** to decline. If the editing window is already closed, edit access is granted as soon as its lease is released.
+In the local web app, keep the preview in the foreground. When the editing window closes or switches projects and the server confirms the project is free, the preview waits two seconds before requesting editing access automatically. This gives a reloading editor time to return. If the reload takes longer, the preview may get access first. Only one window can edit.
+
+In the local web app, start typing in chat or a generation prompt, drag a node, connect items, or select **Generate** or **Edit timeline**. This requests editing automatically. Viewing and selecting items leave the other window in control. While waiting, press Escape or choose **Cancel** to stop the pending action. If the target changes, review it before trying again. If a prompt cannot be applied, copy the text from **Prompt not saved** before closing the dialog. You can keep typing and add @ references while waiting. Settings are temporarily disabled. If a source changes, check it before adding the reference again. Choose **Edit in this window** before uploading a reference file or choosing the first and last frames. If the project changes during a pending deletion, check the latest references before pressing Delete again.
+
+If you reload the same tab while a request is pending, you can copy your latest chat text or generation prompt from the recovery notice when browser session storage is available. Reloading does not send the message or apply the prompt. Review the latest content and reinsert any references before retrying. Copy the text before dismissing the notice or closing the tab. If a request is canceled or declined while the message is still in the chat editor, keep typing to retry.
+
+The original window saves its assistant draft and canvas changes before transferring editing access. If it is dragging, has a conflict, cannot save or does not respond, return to that window and resolve the problem before trying again. Losing the connection alone does not release the project.
+
+The browser tries to keep unsaved edits locally. Each tab, including a tab opened from another tab, keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If a newer local backup fails, the earlier backup may be missing later edits. After refresh, the saved canvas stays unchanged until you choose **Restore backup** to save the recovered edits or **Discard backup** to keep the saved version. For an older assistant draft, compare the local text with the saved line in the composer. Choose **Use local changes** or **Discard local changes**. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
 
 ## Connect models
+
+If the web app already has models configured, you can continue working even on an empty canvas without going through setup again. To inspect or change those models, open **Settings → Model connections**. If the list fails to load, select **Reload**.
 
 On the welcome screen, select **Get started**. Set up a language model for the built-in assistant or choose an existing harness. Then check one or more tasks. Each checked task shows its saved models or opens its setup form if you have none. **Start creating** places a node for each checked task on the same canvas. **Import media** opens the file picker. **Open an example canvas** opens an editable example project directly, with download progress in step two. Cancelling keeps your task selections. You can add more models in Settings anytime.
 
@@ -283,9 +309,9 @@ For assistants that support **Ask**, select it in the composer. Open a question 
 
 If you reload the same tab after your answer is saved while the reply is still streaming, the assistant continues once when the reply finishes. **Stop** keeps your answer for manual continuation. A plan awaiting confirmation uses the asset versions you reviewed. If a reference changes or is deleted, select the inputs again and send a new request.
 
-In **Auto**, ordinary progress plans run under the existing permissions without a confirmation card. After answering a question, use **Adjust plan** on that task’s card to revise the steps or keep an earlier result. Check the current version before choosing **Confirm and execute**. Review-only plans and preview windows have no execution controls. After an interruption, check the saved results before retrying.
+In **Auto**, ordinary progress plans run under the existing permissions without a confirmation card. After answering a question, use **Adjust plan** on that task’s card to change the steps or keep an earlier result. Check the current version before choosing **Confirm and run**. Review-only plans and preview windows have no execution controls. After an interruption, check the saved results before retrying.
 
-If a step fails, choose **Adjust plan**. For previous writes, choose **Keep result** for an unchanged step or **Run again** to repeat it. Repeating a step can duplicate changes or incur charges. Saving a revised plan requires a new confirmation before execution.
+If a step fails, choose **Adjust plan**. For previous changes, choose **Keep result** for an unchanged step or **Run again** to repeat it. Repeating a step can duplicate changes or incur charges. After saving your changes, confirm the plan again before it runs.
 
 If the plan changed while editing or saving, copy any text you need from **Unsaved changes** into the latest plan before reloading. Review your step choices again. When uploading an attachment to a regular message, wait for the upload to finish before reopening a deferred question. The attachment stays in the regular draft.
 

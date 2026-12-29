@@ -43,7 +43,7 @@ function fixture(t: TestContext) {
   const documents = new Map<string, CanvasDocument>();
   const storage = new Map<string, string>();
   const location = { pathname: "/", search: "" };
-  const calls: { path: string; method: string; body?: any }[] = [];
+  const calls: { path: string; method: string; body?: any; headers: Headers }[] = [];
   let occupied = false,
     offline = false,
     lease: string | null = null;
@@ -82,7 +82,7 @@ function fixture(t: TestContext) {
     const path = String(url),
       method = options?.method ?? "GET";
     const body = options?.body ? JSON.parse(String(options.body)) : undefined;
-    calls.push({ path, method, body });
+    calls.push({ path, method, body, headers: new Headers(options?.headers) });
     assert.ok(path.startsWith("/api/creation/"), `Legacy request: ${path}`);
     if (path === "/api/creation/projects" || path === "/api/creation/projects?navigation=true")
       return Response.json({
@@ -675,6 +675,7 @@ test("a read that fails after the lease moves restores the previous project", as
   CreationProjection.prototype.open = async function () {
     // Stands for client.open() having been accepted and the following view
     // read failing. The server lease is already on this project.
+    installEditingState(id, { mode: "edit" });
     throw new Error("view failed");
   };
   try {
@@ -684,14 +685,12 @@ test("a read that fails after the lease moves restores the previous project", as
       /view failed/,
     );
     assert.equal(activeBackendProjectId(), first.id);
-    assert.equal(
-      f.calls.filter(
-        (call) =>
-          call.method === "POST" &&
-          call.path === `/api/creation/projects/${first.id}/open`,
-      ).length,
-      1,
+    const restores = f.calls.filter(
+      (call) => call.method === "POST" && call.path === `/api/creation/projects/${first.id}/open`,
     );
+    assert.equal(restores.length, 1);
+    assert.equal(restores[0]!.headers.get("X-OpenDirector-Handoff"), "1");
+    assert.equal(getEditingState(first.id)?.mode, "edit");
   } finally {
     CreationProjection.prototype.open = stub;
   }
@@ -701,7 +700,13 @@ test("renaming the active project keeps its editing session", async (t) => {
   const f = fixture(t);
   const initial = await initializeWorkspace();
   f.calls.length = 0;
+  const refresh = t.mock.method(creationClient(initial.id), "refresh", async () => {
+    throw new TypeError("projection unavailable");
+  });
   const renamed = await renameWorkspaceProject(f.projects.get(initial.id)!, "New title");
+  assert.equal(refresh.mock.callCount(), 1);
+  assert.equal(f.projects.get(initial.id)?.name, "New title");
+  assert.ok(!f.calls.some(({ path }) => path === "/api/creation/projects"));
   assert.equal(renamed.name, "New title");
   assert.equal(activeBackendProjectId(), initial.id);
   assert.equal(f.calls.filter(({ body }) => body?.type === "project.rename").length, 1);
@@ -718,6 +723,7 @@ for (const mode of ["edit", "preview"] as const) {
     client.snapshot = snapshot;
     installEditingState(id, { mode: "edit" });
     const signals: AbortSignal[] = [];
+    let reopenHeaders: Headers | undefined;
     const plain = globalThis.fetch;
     globalThis.fetch = async (url, options = {}) => {
       const path = String(url);
@@ -728,6 +734,7 @@ for (const mode of ["edit", "preview"] as const) {
           signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
       }
       if (path.endsWith("/commands")) return Response.json({ code: "project_busy" }, { status: 409 });
+      if (path.endsWith("/open")) reopenHeaders = new Headers(options.headers);
       if (mode === "preview" && path.endsWith("/open"))
         return Response.json({ code: "project_open_elsewhere" }, { status: 409 });
       return plain(url, options);
@@ -736,6 +743,7 @@ for (const mode of ["edit", "preview"] as const) {
       client.resumeDisplayReads();
       await assert.rejects(trashWorkspaceProject(project, snapshot), { code: "project_busy" });
       assert.equal(activeBackendProjectId(), id);
+      assert.equal(reopenHeaders?.get("X-OpenDirector-Handoff"), "1");
       assert.equal(getEditingState(id)?.mode, mode);
       assert.equal(client.snapshot, snapshot);
       assert.deepEqual(signals.map(signal => signal.aborted), [true, false]);

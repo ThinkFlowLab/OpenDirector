@@ -777,7 +777,6 @@ const resource: CanvasResource = {
 };
 
 test("Editor Media — known extensions win while browser MIME fills unknown extensions", async () => {
-  // known extensions win while browser MIME fills unknown extensions
   {
     for (const type of ["", "application/octet-stream"]) {
       for (const [name, kind, mimeType] of [
