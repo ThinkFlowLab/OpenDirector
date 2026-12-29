@@ -27,6 +27,7 @@ from generation_helpers import new_project, prepared as prepare_command, settled
 from opendirector.infrastructure.generation_results import GenerationResults
 from opendirector.infrastructure.local_projects import LocalProjects, write_json
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.domain.providers.imagineart import BASE as IMAGINEART_BASE, IMAGE_MODEL as IMAGINEART_IMAGE_MODEL
 from opendirector.integrations.volcengine import VolcengineGeneration
 from opendirector.integrations.generation_errors import transport_failure
 from opendirector.integrations.providers import GeneratedArtifact, GenerationProviders
@@ -962,5 +963,61 @@ def check_generated_video_stream_checkpoint(tmp_path, video, result):
         assert not list(cache.directory.glob('.output-*'))
         assert (cache.directory / 'output').exists() == (result == 'equal')
         assert cache.metadata()['url'] == 'https://gpu.test/result'
+
+    asyncio.run(run())
+
+
+def test_imagineart_saved_result_recovers_after_connection_is_deleted(context):
+    store, session, project, configs = context
+    config = configs.save('image', IMAGINEART_BASE, IMAGINEART_IMAGE_MODEL, 'private',
+                          protocol='imagineart')
+    locator = 'https://93.184.216.34/result?signature=private-download-token'
+    stream = io.BytesIO()
+    Image.new('RGB', (64, 64), 'red').save(stream, 'JPEG')
+    jpeg = stream.getvalue()
+    calls, healthy = [], False
+
+    def handle(request):
+        calls.append(request)
+        if request.url.host == '93.184.216.34':
+            assert 'authorization' not in request.headers
+            if not healthy:
+                raise httpx.ReadTimeout('download failed', request=request)
+            return httpx.Response(200, content=jpeg)
+        assert request.url.host == 'api.imagine.art'
+        assert request.headers['authorization'] == 'Bearer private'
+        if request.method == 'POST':
+            return httpx.Response(202, json={'data': {'id': 'gen-1', 'status': 'pending'}})
+        return httpx.Response(200, json={'data': {
+            'id': 'gen-1', 'status': 'completed', 'images': [{'url': locator}]}})
+
+    async def run():
+        nonlocal healthy
+        provider = GenerationProviders(store, httpx.MockTransport(handle),
+                                       poll_interval=0, retry_delays=(0, 0))
+        generation = CreationGeneration(store, configs, provider)
+        task, pinned, private = prepared(generation, project, session, config)
+        generation._launch(task, pinned, private)
+        await settled(generation)
+        snapshot = store.snapshot(project['id'])
+        assert snapshot.jobs[0].externalTaskId == 'gen-1'
+        assert snapshot.jobs[0].recovery == 'download' and snapshot.jobs[0].resumeAllowed
+        cache = GenerationResults(pinned, task['id'])
+        assert cache.metadata() == {'suffix': 'png', 'url': locator}
+        await generation.close()
+        configs.delete(config['id'])
+        healthy = True
+        before = len(calls)
+        restarted = CreationGeneration(store, configs, provider)
+        await restarted.start()
+        await settled(restarted)
+        snapshot = store.snapshot(project['id'])
+        assert snapshot.jobs[0].status == 'succeeded'
+        assert len(snapshot.assets) == 1
+        assert snapshot.assets[0].fingerprint == 'sha256:' + hashlib.sha256(jpeg).hexdigest()
+        assert [call.url.host for call in calls[before:]] == ['93.184.216.34']
+        assert sum(call.method == 'POST' for call in calls) == 1
+        assert not cache.directory.exists()
+        await restarted.close()
 
     asyncio.run(run())

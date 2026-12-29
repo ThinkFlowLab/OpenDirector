@@ -64,7 +64,7 @@
 
 **OpenDirector is an open-source AI video editor.** Start with a script or a clip. Ask your AI agent to storyboard a scene, generate shots, or replace a character. Take over at any point to rewrite dialogue, choose takes, and cut them together on the timeline before exporting an MP4.
 
-- **Generate video** with HappyWan, Kling 4.5 Preview, Muse Video 2, Seedance 2.6, MAGI-2, and MiniMax-H3 in the same project.
+- **Generate video** with HappyWan, Kling 4.5 Preview, Muse Video 2, Seedance 2.6, MAGI-2, MiniMax-H3, and ImagineArt in the same project.
 - **Edit existing footage** in the [Character Replacement Workshop](docs/guides/character-workshop.md), or use FastH3 on vLLM-Omni to reshoot part of a clip, remove subtitles, or extend a shot.
 - **Create locally** with [local models](docs/guides/local-models.md) running on ComfyUI or vLLM-Omni. Generate video, images, music, and speech.
 - **Choose where to work.** Use the desktop app or deploy OpenDirector on your NAS or Linux server with [Docker](docs/guides/docker.md) and edit in your browser.

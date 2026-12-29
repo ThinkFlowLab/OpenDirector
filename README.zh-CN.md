@@ -64,7 +64,7 @@
 
 **OpenDirector 是一款开源 AI 视频创作与剪辑工具。** 从一份剧本或一段视频开始，让 AI 助手设计分镜、生成画面、替换角色。你随时可以接手改台词、挑镜头，在时间线上剪出成片，导出 MP4。
 
-- **生成视频** · 在同一个工程里使用 HappyWan、Kling 4.5 Preview、Muse Video 2、Seedance 2.6、MAGI-2 和 MiniMax-H3 等商业模型。
+- **生成视频** · 在同一个工程里使用 HappyWan、Kling 4.5 Preview、Muse Video 2、Seedance 2.6、MAGI-2 和 MiniMax-H3 和 ImagineArt 等商业模型。
 - **修改已有视频** · 在[角色替换工坊](docs/guides/character-workshop.zh-CN.md)里按镜头换人，也可以用 vLLM-Omni 部署的 FastH3 局部重拍、擦除字幕或续写视频。
 - **在自己的设备上创作** · 通过 ComfyUI 或 vLLM-Omni 运行[本地模型](docs/guides/local-models.zh-CN.md)，生成视频、图片、音乐和配音。
 - **桌面与浏览器** · 在电脑上打开桌面版，或用 [Docker](docs/guides/docker.zh-CN.md) 把 OpenDirector 装到 NAS 或 Linux 服务器上，打开浏览器就能剪片。

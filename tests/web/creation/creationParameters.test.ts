@@ -428,6 +428,25 @@ import projectFixture from "../../fixtures/creation-project.json" with { type: "
       const optional: ModelConfig = { ...config, inputRules: { ...config.inputRules, generateAudioOptions: [true, false] } };
       assert.equal(serviceGenerationSettings(settings, optional, [], true).audioEnabled, false);
       assert.notEqual(backendBlocker(settings, [], [optional]), "当前视频适配器不支持关闭生成音频。");
+      const imagineart: ModelConfig = { ...optional, protocol: "imagineart",
+        modelId: "seedance-2.5", url: "https://api.imagine.art/v1",
+        inputRules: { ...optional.inputRules, profile: "imagineart-seedance-2.5",
+          allowedKinds: ["text", "image", "audio"], maxImages: 10, maxAudios: 10,
+          videoModes: ["first_frame", "reference"],
+          frameRoles: ["first_frame", "last_frame"] } };
+      const imagineSettings = { ...settings, modelConfigId: imagineart.id };
+      assert.equal(backendBlocker(imagineSettings, [], [imagineart]),
+        "当前视频适配器不支持关闭生成音频。");
+      const reference = createNode("image", { x: 0, y: 0 });
+      reference.data.src = "data:image/png;base64,AA==";
+      assert.notEqual(backendBlocker(imagineSettings, [reference], [imagineart]),
+        "当前视频适配器不支持关闭生成音频。");
+      assert.equal(backendBlocker(
+        { ...imagineSettings, videoMode: "first-last" as const }, [reference], [imagineart]),
+        "当前视频适配器不支持关闭生成音频。");
+      assert.equal(serviceGenerationSettings(
+        { ...imagineSettings, videoMode: "first-last" as const }, imagineart).audioEnabled,
+        true);
     }
     // official H3 derives frame slots and output ratios from model capabilities
     {

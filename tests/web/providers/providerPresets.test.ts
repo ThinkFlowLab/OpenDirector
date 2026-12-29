@@ -751,6 +751,76 @@ test("Provider Presets — RunningHub has an independent video preset in both lo
     assert.equal(klingResolution("auto", "higgsfield_open", automatic, both), "1080P");
     assert.equal(klingResolution("auto", "higgsfield_open", { ...automatic, outputs: caps.outputs.slice(0, 1) }, ["auto", "480P"]), "480P");
   }
+  {
+    const preset = PROVIDER_PRESETS.find((item) => item.id === "imagineart")!;
+    assert.ok(preset);
+    assert.deepEqual(preset.kinds, ["image", "video"]);
+    assert.deepEqual(preset.modelsByKind, {
+      image: ["imagineart-2.0"],
+      video: ["seedance-2.5"],
+    });
+    assert.equal(preset.protocol, "imagineart");
+    assert.equal(preset.url, "https://api.imagine.art/v1");
+    assert.equal(preset.authMode, "bearer");
+    assert.equal(providerOptions("image")[0]?.id, "custom");
+    assert.ok(providerOptions("image").some((item) => item.id === "imagineart"));
+    assert.ok(providerOptions("video").some((item) => item.id === "imagineart"));
+    assert.ok(!providerOptions("agent").some((item) => item.id === "imagineart"));
+    for (const [kind, modelId] of [["image", "imagineart-2.0"], ["video", "seedance-2.5"]] as const) {
+      const model: ModelConfig = { ...preset, id: `saved-${kind}`, kind, modelId,
+        url: `${preset.url}/`,
+        inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+          maxVideos: 0, maxAudios: 0, videoModes: [] } };
+      assert.equal(providerPresetFor(model), "imagineart");
+    }
+    const saved = (kind: "image" | "video", modelId: string): ModelConfig => ({
+      ...preset, id: `saved-${kind}`, providerId: "shared", kind, modelId,
+      url: preset.url,
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+        maxVideos: 0, maxAudios: 0, videoModes: [] } });
+    const image = saved("image", "imagineart-2.0");
+    const video = saved("video", "seedance-2.5");
+    const draft = { ...video, apiKey: "", protocol: "imagineart" as const, authMode: "bearer" as const };
+    assert.deepEqual(
+      matchingConnections([image], "video", draft).map((item) => item.id),
+      ["saved-image"]);
+    assert.deepEqual(
+      matchingConnections([image, video], "video", draft).map((item) => item.id),
+      ["saved-video"]);
+    assert.deepEqual(
+      matchingConnections([video], "image", { ...image, apiKey: "", protocol: "imagineart", authMode: "bearer" })
+        .map((item) => item.id),
+      ["saved-video"]);
+    const custom = PROVIDER_PRESETS.find((item) => item.id === "custom")!;
+    const agent: ModelConfig = { ...custom, id: "saved-agent", kind: "agent",
+      modelId: "agent-model", url: custom.url,
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+        maxVideos: 0, maxAudios: 0, videoModes: [] } };
+    assert.deepEqual(
+      matchingConnections([agent], "image", { ...agent, kind: "image", apiKey: "", protocol: "openai", authMode: "bearer" }),
+      []);
+    const openRouter = PROVIDER_PRESETS.find((item) => item.id === "openrouter")!;
+    const openRouterSaved = (kind: "image" | "video", modelId: string): ModelConfig => ({
+      ...openRouter, id: `openrouter-${kind}`, providerId: "openrouter-shared", kind, modelId,
+      url: openRouter.url,
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+        maxVideos: 0, maxAudios: 0, videoModes: [] } });
+    const openRouterImage = openRouterSaved("image", "meta/muse-image-2");
+    const openRouterVideo = openRouterSaved("video", "meta/muse-video-2");
+    assert.deepEqual(
+      matchingConnections([openRouterImage], "video",
+        { ...openRouterVideo, apiKey: "", protocol: "openrouter", authMode: "bearer" }),
+      []);
+    assert.deepEqual(
+      matchingConnections([openRouterVideo], "image",
+        { ...openRouterImage, apiKey: "", protocol: "openrouter", authMode: "bearer" }),
+      []);
+    assert.deepEqual(
+      matchingConnections([openRouterImage], "image",
+        { ...openRouterImage, apiKey: "", protocol: "openrouter", authMode: "bearer" })
+        .map((item) => item.id),
+      ["openrouter-image"]);
+  }
   // a known provider host matches a modality at its own address
   {
     assert.deepEqual(servicePreset([], "video", "https://api.minimax.cn/v1"),

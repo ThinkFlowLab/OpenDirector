@@ -10,7 +10,7 @@ from .providers.moss_speech import is_moss_speech
 from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
 from .projects import ProjectError
 from .providers.higgsfield import AUDIO_BYTES, IMAGE_BYTES, VIDEO_BYTES, PROFILE, RATIOS, validate_model
-from .providers import higgsfield, opendev_magi, runninghub_models
+from .providers import higgsfield, imagineart, opendev_magi, runninghub_models
 from .providers.kling_models import KLING_MODELS, KLING_RATIOS, PREVIEW, PREVIEW_RATIOS, kling_capabilities
 from .providers.bigmodel_image import is_bigmodel_image
 from .providers.zhipu_speech import ZHIPU_DEFAULT_VOICE, ZHIPU_SPEECH_CHARACTERS, is_zhipu_speech
@@ -83,6 +83,23 @@ def _adapter_rules(config):
                      referenceMediaMinSeconds=2, referenceMediaSeconds=30, audioReferenceStandalone=True,
                      maxPromptCharacters=opendev_magi.PROMPT_LIMIT, videoModes=['first_frame', 'reference'],
                      frameRoles=['first_frame', 'last_frame'], aspectRatios=list(RATIOS), generateAudioOptions=[True, False])
+    if config.get('protocol') == imagineart.PROTOCOL:
+        imagineart.validate_model(config)
+        if kind == 'image':
+            rules.update(profile=imagineart.IMAGE_PROFILE, allowedKinds=['text', 'image'], maxImages=3,
+                         imageBytes=imagineart.IMAGE_BYTES,
+                         requestBytes=3 * imagineart.IMAGE_BYTES + 2 * 1024 * 1024,
+                         maxPromptCharacters=imagineart.PROMPT_CHARACTERS)
+            return rules
+        rules.update(profile=imagineart.VIDEO_PROFILE, allowedKinds=['text', 'image', 'audio'],
+                     maxImages=10, maxVideos=0, maxAudios=10, imageBytes=imagineart.IMAGE_BYTES,
+                     audioBytes=imagineart.AUDIO_BYTES,
+                     requestBytes=10 * imagineart.IMAGE_BYTES + 10 * imagineart.AUDIO_BYTES + 2 * 1024 * 1024,
+                     maxPromptCharacters=imagineart.PROMPT_CHARACTERS,
+                     videoModes=['first_frame', 'reference'], frameRoles=['first_frame', 'last_frame'],
+                     referenceMediaMinSeconds=2, referenceMediaSeconds=20,
+                     audioReferenceStandalone=True, aspectRatios=list(imagineart.VIDEO_RATIOS),
+                     generateAudioOptions=[True, False])
         return rules
     if config.get('protocol') == opendev_magi.PROTOCOL:
         opendev_magi.validate_model(config)

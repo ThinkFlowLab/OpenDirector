@@ -41,6 +41,14 @@ export function modelDescription(model: { protocol?: string | null; modelId: str
     return getActiveLocale() === "en-US"
       ? "Text, first/last frames and image references with native audio"
       : "文生、首尾帧与图片参考，包含原生音频";
+  if (model.protocol === "imagineart" && model.modelId === "imagineart-2.0")
+    return getActiveLocale() === "en-US"
+      ? "ImagineArt 2.0 · Text-to-image and editing with up to 3 references"
+      : "ImagineArt 2.0 · 文生图与最多 3 张参考图编辑";
+  if (model.protocol === "imagineart" && model.modelId === "seedance-2.5")
+    return getActiveLocale() === "en-US"
+      ? "Seedance 2.5 · Text, first/last frames and image/audio references, 480P–1080P"
+      : "Seedance 2.5 · 文生、首尾帧与图片/音频参考，480P–1080P";
   if (model.protocol !== "minimax_video_v2") return undefined;
   const source =
     getActiveLocale() === "en-US"

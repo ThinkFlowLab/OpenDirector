@@ -43,7 +43,7 @@ from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
-from opendirector.domain.providers import bailian, higgsfield, kling_models
+from opendirector.domain.providers import bailian, higgsfield, imagineart, kling_models
 from opendirector.domain.providers.runninghub_models import runninghub_parameters
 from opendirector.domain.generation import GenerationFailure
 from opendirector.domain.projects import ProjectError
@@ -364,6 +364,12 @@ class CreationGeneration(GenerationRuntime):
             if params.get('draft'):
                 params['connectionId'] = draft_connection(config)
             return params
+        if spec.kind == 'video' and config['protocol'] == imagineart.PROTOCOL:
+            has_media = any(records[key]['kind'] in {'image', 'audio'} for key in node['referenceIds'])
+            return imagineart.parameters(config, intent, node['videoMode'], has_media)
+        if spec.kind == 'image' and config['protocol'] == imagineart.PROTOCOL:
+            has_images = any(records[key]['kind'] == 'image' for key in node['referenceIds'])
+            return imagineart.image_parameters(config, intent, has_images)
         if spec.kind == 'video' and config['protocol'] == 'bigmodel_video':
             from opendirector.domain.providers.bigmodel_video import cogvideo_parameters
             return {**cogvideo_parameters(config, intent), 'watermark': not self.settings.get()['removeWatermark']}
@@ -549,7 +555,7 @@ class CreationGeneration(GenerationRuntime):
             profile = input_rules(config)['profile']
             return dict(kind=kind, size=parameters['size'],
                 quality=parameters.get('quality', 'auto'),
-                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image'} else None,
+                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image', 'imagineart-image'} else None,
                 outputFormat='png', watermark=parameters.get('watermark_enabled', parameters.get('watermark')),
                 numInferenceSteps=parameters.get('num_inference_steps'), guidanceScale=parameters.get('guidance_scale'))
         if kind == 'audio' and parameters.get('creation_type') == 'music':

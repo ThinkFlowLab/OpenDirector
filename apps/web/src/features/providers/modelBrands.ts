@@ -27,6 +27,7 @@ export function modelBrand(modelId: string, explicitOrganization?: string) {
     [/^(hunyuan)/i, "tencent"],
     [/^(wan\d|wan-|happywan(?:-prime)?$)/i, "Wan-AI"],
     [/^(seedance|seedream|seed-oss)/i, "ByteDance-Seed"],
+    [/^(imagineart-)/i, "ImagineArt"],
     [/^(moss-)/i, "OpenMOSS-Team"],
     [/^(ltx-)/i, "Lightricks"],
     [/^(flux)/i, "black-forest-labs"],

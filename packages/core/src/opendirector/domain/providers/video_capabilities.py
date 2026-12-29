@@ -10,7 +10,7 @@ from opendirector.domain.providers.minimax_models import MINIMAX_MODELS, minimax
 from opendirector.domain.providers.kling_models import kling_capabilities
 from opendirector.domain.providers.bigmodel_video import cogvideo_capabilities, validate_cogvideo_outputs
 from opendirector.domain.providers.higgsfield import magi2_capabilities, validate_outputs as validate_magi2_outputs
-from opendirector.domain.providers import higgsfield, opendev_magi, openrouter, runninghub_models
+from opendirector.domain.providers import higgsfield, imagineart, opendev_magi, openrouter, runninghub_models
 
 VideoAdapter = Literal['auto', 'fasth3', 'fasth3_dual', 'minimax_h3', 'standard']
 Second = Annotated[StrictInt, Field(ge=1, le=60)]
@@ -94,6 +94,8 @@ def preset_capabilities(profile, model=''):
     if profile == 'happywan':
         from opendirector.domain.providers.happywan import capabilities
         return capabilities(model)
+    if profile == imagineart.VIDEO_PROFILE:
+        return imagineart.capabilities()
     if profile == 'runninghub':
         return runninghub_models.capabilities()
     if profile == 'kling-official':
@@ -164,6 +166,8 @@ def capability_fields(config, rules):
         higgsfield.validate_outputs(capabilities, config['modelId'])
     if rules['profile'] in {'higgsfield-magi-2', opendev_magi.PROFILE, opendev_magi.SAND_PROFILE}:
         validate_magi2_outputs(capabilities)
+    if rules['profile'] == imagineart.VIDEO_PROFILE:
+        imagineart.validate_outputs(capabilities)
     if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni', 'comfyui-h3'}:
         rules['fractionalDuration'] = True
     rules['videoCapabilities'] = capabilities
@@ -207,6 +211,9 @@ def check_video_config(kind, protocol, adapter, capabilities, model_id=None):
             return capabilities
         if protocol == 'higgsfield_open':
             higgsfield.validate_outputs(capabilities, model_id)
+            return capabilities
+        if protocol == imagineart.PROTOCOL:
+            imagineart.validate_outputs(capabilities)
             return capabilities
         if protocol in {opendev_magi.PROTOCOL, opendev_magi.SAND_PROTOCOL}:
             validate_magi2_outputs(capabilities)

@@ -489,13 +489,23 @@ export function ModelServiceForm({
     });
   };
   const reuseConnection = (model: ServiceModelConfig) => {
+    const peers = catalog.models.filter(
+      (item) =>
+        item.kind === kind &&
+        (model.providerId
+          ? item.providerId === model.providerId
+          : item.id === model.id),
+    );
+    const defaults = peers.length
+      ? peers.map((item) => item.modelId)
+      : [...(preset?.modelsByKind?.[kind] ?? [])];
     setConnectionResume(undefined);
     setConnection(model);
     setProtocolChosen(true);
     resetConnection({
       kind,
       url: model.url,
-      modelId: model.modelId,
+      modelId: defaults[0] ?? model.modelId,
       connectionType: model.connectionType,
       capabilityAutoCheck: model.capabilityAutoCheck,
       inputModalities: model.inputModalities,
@@ -506,16 +516,9 @@ export function ModelServiceForm({
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
     });
-    const peers = catalog.models.filter(
-      (item) =>
-        item.kind === kind &&
-        (model.providerId
-          ? item.providerId === model.providerId
-          : item.id === model.id),
-    );
-    setSelectedModels(peers.map((item) => item.modelId));
+    setSelectedModels(defaults);
     setSelectionEdited(false);
-    setModelIds(peers.map((item) => item.modelId));
+    setModelIds(defaults);
     setManualModelIds([]);
     setDiscoveredFor(null);
     setLoaded(false);
@@ -858,6 +861,9 @@ export function ModelServiceForm({
         )}
         {value.protocol === "higgsfield_open" && (
           <p className="cw-model-note">{t("models.service.higgsfieldNote")}</p>
+        )}
+        {value.protocol === "imagineart" && (
+          <p className="cw-model-note">{t("models.service.imagineartNote")}</p>
         )}
         {value.protocol === "openrouter" && (
           <p className="cw-model-note">{t("models.service.openrouterNote")}</p>
