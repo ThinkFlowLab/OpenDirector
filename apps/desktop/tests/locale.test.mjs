@@ -177,3 +177,30 @@ test('desktop community validation checks placeholders and plural forms', () => 
   assert.ok(desktopProblems.some((problem) => problem.includes('missing plural form')));
   assert.ok(desktopProblems.some((problem) => problem.includes('missing key reasons.permission')));
 });
+
+test('desktop community locale orders same-primary fallback candidates by locale code', () => {
+  const orders = [
+    ['fr-FR', 'fr-CA'],
+    ['fr-CA', 'fr-FR'],
+  ];
+  try {
+    for (const order of orders) {
+      unregisterCommunityLocale('fr-CA');
+      unregisterCommunityLocale('fr-FR');
+      for (const locale of order) {
+        registerCommunityLocale({ locale, direction: 'ltr', messages: {}, sourceFingerprints: {} });
+      }
+      assert.equal(localeFor('fr-BE'), 'fr-CA', `fallback for ${order.join(' -> ')}`);
+      assert.equal(localeFor('fr'), 'fr-CA', `primary for ${order.join(' -> ')}`);
+      assert.equal(localeFor('fr-CA'), 'fr-CA', `exact fr-CA for ${order.join(' -> ')}`);
+      assert.equal(localeFor('fr-FR'), 'fr-FR', `exact fr-FR for ${order.join(' -> ')}`);
+      assert.equal(localeFor('fr_CA'), 'fr-CA', `normalized exact for ${order.join(' -> ')}`);
+      assert.equal(localeFor('en-US'), 'en-US');
+      assert.equal(localeFor('en-AU'), 'en-US');
+      assert.equal(localeFor('zh-Hant'), 'zh-CN');
+    }
+  } finally {
+    unregisterCommunityLocale('fr-CA');
+    unregisterCommunityLocale('fr-FR');
+  }
+});

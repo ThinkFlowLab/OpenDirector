@@ -503,6 +503,58 @@ def test_community_locale_fingerprints_and_fallbacks():
     assert direction_for_locale('ar-EG') == 'ltr'
 
 
+def test_community_locale_same_primary_selection_is_sorted_and_order_independent(tmp_path, monkeypatch):
+    import opendirector_api.community_i18n as community_i18n
+    from opendirector_api.community_i18n import (
+        clear_community_locales,
+        locale_for_language,
+        register_community_locale,
+    )
+
+    expected = {
+        'fr-BE': 'fr-CA',
+        'fr': 'fr-CA',
+        'fr-CA': 'fr-CA',
+        'fr-CA,fr;q=0.9': 'fr-CA',
+        'fr-FR': 'fr-FR',
+        'fr_CA': 'fr-CA',
+        'en-US': 'en-US',
+        'en-AU': 'en-US',
+        'zh-Hant': 'zh-CN',
+    }
+    try:
+        for order in (('fr-FR', 'fr-CA'), ('fr-CA', 'fr-FR')):
+            clear_community_locales()
+            for locale in order:
+                register_community_locale(
+                    locale, direction='ltr', messages={}, source_fingerprints={}
+                )
+            for language, locale in expected.items():
+                assert locale_for_language(language) == locale, f'{order}: {language}'
+
+        locales_dir = tmp_path / 'community_locales'
+        locales_dir.mkdir()
+        module_path = tmp_path / 'community_i18n.py'
+        monkeypatch.setattr(community_i18n, '__file__', str(module_path))
+        for filenames in (
+            {'a-community.json': 'fr-FR', 'z-community.json': 'fr-CA'},
+            {'a-community.json': 'fr-CA', 'z-community.json': 'fr-FR'},
+        ):
+            for filename in locales_dir.glob('*.json'):
+                filename.unlink()
+            for filename, locale in filenames.items():
+                (locales_dir / filename).write_text(
+                    '{"locale": "%s", "direction": "ltr", "messages": {}}' % locale,
+                    encoding='utf-8',
+                )
+            clear_community_locales()
+            community_i18n._load_builtin_locales()
+            for language, locale in expected.items():
+                assert locale_for_language(language) == locale, f'{filenames}: {language}'
+    finally:
+        clear_community_locales()
+
+
 def test_community_validation_checks_placeholders_and_plural_forms():
     from opendirector_api.community_i18n import (
         validate_community_locale,

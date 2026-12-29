@@ -315,6 +315,15 @@ def direction_for_locale(locale):
     return _registry.get(locale, {}).get('direction', 'ltr')
 
 
+def _locale_code_sort_key(definition):
+    code = str(definition['locale'])
+    return (code.lower(), code)
+
+
+def _sorted_community_definitions():
+    return sorted(_registry.values(), key=_locale_code_sort_key)
+
+
 def locale_for_language(value):
     raw = (value or '').strip()
     if not raw:
@@ -323,7 +332,8 @@ def locale_for_language(value):
     for code in OFFICIAL_LOCALES:
         if code.lower() == primary:
             return code
-    for definition in _registry.values():
+    definitions = _sorted_community_definitions()
+    for definition in definitions:
         code = str(definition['locale']).lower().replace('_', '-')
         if primary == code:
             return definition['locale']
@@ -332,7 +342,7 @@ def locale_for_language(value):
         return 'zh-CN'
     if language == 'en':
         return 'en-US'
-    for definition in _registry.values():
+    for definition in definitions:
         code = str(definition['locale']).lower().replace('_', '-')
         if code.split('-')[0] == language:
             return definition['locale']

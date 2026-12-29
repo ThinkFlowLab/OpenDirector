@@ -73,19 +73,33 @@ export function localeMessages(locale) {
   return localizedCatalog(messages, locale, DESKTOP_CRITICAL_KEYS);
 }
 
+function compareLocaleCodes(left, right) {
+  const leftKey = String(left).toLowerCase();
+  const rightKey = String(right).toLowerCase();
+  if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function sortedCommunityLocaleCodes() {
+  return listCommunityLocales()
+    .map(definition => String(definition.locale))
+    .sort(compareLocaleCodes);
+}
+
 export function localeFor(value) {
   const raw = String(value ?? '').split(',', 1)[0].split(';', 1)[0].trim();
   if (!raw) return 'en-US';
   const lower = raw.toLowerCase().replaceAll('_', '-');
-  const exact = ['zh-CN', 'en-US', ...listCommunityLocales().map(definition => definition.locale)]
+  const communityLocales = sortedCommunityLocaleCodes();
+  const exact = ['zh-CN', 'en-US', ...communityLocales]
     .find(code => String(code).toLowerCase() === lower);
   if (exact) return exact;
   const primary = lower.split(/[-_]/)[0];
   if (primary === 'zh') return 'zh-CN';
   if (primary === 'en') return 'en-US';
-  for (const definition of listCommunityLocales()) {
-    const code = String(definition.locale).toLowerCase();
-    if (code.split('-')[0] === primary) return definition.locale;
+  for (const code of communityLocales) {
+    if (code.toLowerCase().split('-')[0] === primary) return code;
   }
   return 'en-US';
 }
