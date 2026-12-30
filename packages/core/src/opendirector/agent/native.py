@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -14,7 +13,7 @@ from uuid import UUID, uuid4
 
 from opendirector.agent.capabilities import declared_model_input_modalities
 from opendirector.agent.model_gateway import ModelGateway
-from opendirector.agent import antigravity, cli_transport, codex_failures, deepseek, pi, windows_media, windows_powershell
+from opendirector.agent import antigravity, cli_transport, codex_failures, deepseek, pi, windows_media, windows_powershell, workbuddy
 from opendirector.agent.cli_discovery import cli_executable
 from opendirector.agent.context import RunContext
 from opendirector.agent.canvas_links import canvas_link_rule
@@ -138,21 +137,7 @@ def cli_launch_error() -> ProjectError:
 
 
 def workbuddy_launcher(binary: str, env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str] | None]:
-    if sys.platform == 'win32':
-        launcher = Path(binary)
-        if launcher.is_absolute() and launcher.name == 'codebuddy':
-            node = shutil.which('node')
-            if not node:
-                raise FileNotFoundError('node')
-            if (launcher.parent.parent / 'dist/codebuddy-lite-wb.mjs').is_file():
-                env = {**(os.environ if env is None else env), 'CODEBUDDY_FORCE_LITE_WB_BUNDLE': '1'}
-            return [node, binary], env
-        if launcher.suffix.lower() in {'.cmd', '.bat'}:
-            entry = launcher.parent / 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
-            node = shutil.which('node')
-            if entry.is_file() and node:
-                return [node, str(entry)], env
-    return [binary], env
+    return workbuddy.launch(binary, env)
 
 
 def command(runtime: str, work: Path, socket: str, token: str, model: str | None,
@@ -232,11 +217,13 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         if runtime == 'workbuddy':
             tools += ',ViewImage'
             allowed.append('ViewImage')
-        args = [binary, '-p', '--verbose', '--system-prompt', SYSTEM,
+        launcher = [binary]
+        sources = workbuddy.SETTING_SOURCES if runtime == 'workbuddy' else ''
+        args = [*launcher, '-p', '--verbose', '--system-prompt', SYSTEM,
             '--output-format', 'stream-json', '--plugin-dir', str(plugin), '--tools', tools,
             '--strict-mcp-config', '--mcp-config', json.dumps({'mcpServers': {}}),
             '--allowedTools', *allowed,
-            '--permission-mode', 'dontAsk', '--setting-sources', '']
+            '--permission-mode', 'dontAsk', '--setting-sources', sources]
     if runtime == 'workbuddy':
         args += ['--input-format', 'stream-json', '--replay-user-messages']
     if model:
@@ -358,10 +345,10 @@ def codex_terminal_failure(raw: dict) -> str | None:
 def check_cli_login(runtime: str, raw: dict) -> None:
     if runtime == 'codex' and codex_terminal_failure(raw) == 'harness_authentication':
         raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
-    if runtime in CLAUDE_PROTOCOL and raw.get('error') == 'authentication_failed':
-        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。' if runtime == 'claude'
-                           else 'WorkBuddy 登录已过期，请在终端运行 codebuddy 并执行 /login 后重试。', 401,
-                           code='agent_cli_login')
+    if runtime == 'workbuddy' and workbuddy.login_failure(raw):
+        raise workbuddy.login_error()
+    if runtime == 'claude' and raw.get('error') == 'authentication_failed':
+        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401, code='agent_cli_login')
 
 
 def cli_turn_failed(raw: dict) -> bool:
@@ -737,6 +724,9 @@ class NativeRuntime:
                             if runtime == 'codex':
                                 fallback = 'agent_cli_exit' if exit_code else 'agent_cli_output_invalid'
                                 raise codex_failures.failure(stderr + '\n' + (plain or ''), fallback)
+                            if runtime == 'workbuddy' and any(workbuddy.auth_error(line)
+                                    for line in (stderr + '\n' + (plain or '')).splitlines()):
+                                raise workbuddy.login_error()
                             if exit_code:
                                 raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
                                                    f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
@@ -756,6 +746,7 @@ class NativeRuntime:
                 native_calls = {}
                 workspace_blocked = False
                 pi_state = {}
+                pending_login = []
                 antigravity_state = {'redact': lambda text: redacted(text, config, token)}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
@@ -764,12 +755,25 @@ class NativeRuntime:
                         trace.flush()
                         if 'native' in event:
                             codex_turn_failed = runtime == 'codex' and event['native'].get('type') == 'turn.failed'
+                            if pending_login and event['native'].get('type') in {'result', 'error'}:
+                                raw = event['native']
+                                if workbuddy.login_failure(raw) or (cli_turn_failed(raw)
+                                        and not any(raw.get(key) for key in ('error', 'errors', 'errors_info', 'result'))):
+                                    raise workbuddy.login_error()
+                                for delta in pending_login:
+                                    yield delta
+                                pending_login.clear()
                             if reported := reported_model(runtime, event['native']):
                                 yield {'type': 'model', 'model': reported}
                             for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek'
                                     else pi.events(event['native'], pi_state) if runtime == 'pi'
                                     else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
                                     else text_events(runtime, event['native'])):
+                                if (runtime == 'workbuddy' and item['type'] == 'delta'
+                                        and (pending_login or (len(event['native']['message']['content']) == 1
+                                             and workbuddy.login_echo(item['text'])))):
+                                    pending_login.append(item)
+                                    continue
                                 if runtime == 'deepseek' and item['type'] == 'tool':
                                     workspace_blocked = deepseek.workspace_denied(event['native'], work)
                                 yield item
@@ -782,6 +786,8 @@ class NativeRuntime:
                                 workspace_blocked = False
                             yield event
                     completed_session = await pump
+                    for delta in pending_login:
+                        yield delta
                     if runtime == 'pi':
                         pi.finish(pi_state)
                     if workspace_blocked:

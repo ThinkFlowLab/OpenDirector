@@ -10,13 +10,13 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, Field
 
-from opendirector.agent.native import cli_launch_error, codex_environment, executable, workbuddy_launcher
+from opendirector.agent import workbuddy
+from opendirector.agent.native import cli_launch_error, codex_environment, executable
 from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
 
 
 DEFAULT_INITIALIZE_TIMEOUT = 15
-WORKBUDDY_INITIALIZE_TIMEOUT = 30
 
 
 class ModelChoice(BaseModel):
@@ -130,16 +130,28 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
             raise ProjectError('读取 OpenCode 模型列表失败，请重试。', 503) from error
         finally:
             await terminate(process, group=True)
+    if runtime == 'workbuddy':
+        status, models = await workbuddy.initialize(binary)
+        if status == 'needs_login':
+            raise workbuddy.login_error()
+        if status == 'launch_failed':
+            raise cli_launch_error()
+        if not isinstance(models, list) or any(not isinstance(item, dict) or not isinstance(item.get('id'), str)
+                                               or not isinstance(item.get('name') or '', str) for item in models):
+            raise ProjectError('CLI 未返回模型列表。', 503)
+        names = Counter(item.get('name') or item['id'] for item in models)
+        return [ModelChoice(id=item['id'], label=(item.get('name') or item['id'])
+                + (f" ({item['id']})" if names[item.get('name') or item['id']] > 1 else '')).model_dump()
+                for item in models]
     args = ['app-server'] if runtime == 'codex' else [
         '-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
     try:
-        launcher, env = workbuddy_launcher(binary) if runtime == 'workbuddy' else ([binary], None)
         process = await asyncio.create_subprocess_exec(
-            *launcher, *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            binary, *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True, limit=4 * 1024 * 1024,
-            env=codex_environment() if runtime == 'codex' else env)
+            env=codex_environment() if runtime == 'codex' else None)
     except OSError as error:
-        raise cli_launch_error() from error
+        raise ProjectError('CLI 无法启动，请检查安装。', 503) from error
 
     async def request(message, request_id):
         process.stdin.write((json.dumps(message) + '\n').encode())
@@ -150,7 +162,7 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
                 if 'error' in event:
                     raise ProjectError('CLI 无法提供模型列表。', 503)
                 return event['result']
-            if runtime in {'claude', 'workbuddy'} and event.get('type') == 'control_response':
+            if runtime == 'claude' and event.get('type') == 'control_response':
                 response = event['response']
                 if response.get('request_id') == request_id:
                     if response['subtype'] != 'success':
@@ -159,7 +171,7 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
         raise ProjectError('CLI 未返回模型列表。', 503)
 
     try:
-        async with asyncio.timeout(WORKBUDDY_INITIALIZE_TIMEOUT if runtime == 'workbuddy' else DEFAULT_INITIALIZE_TIMEOUT):
+        async with asyncio.timeout(DEFAULT_INITIALIZE_TIMEOUT):
             if runtime == 'codex':
                 await request({'id': 1, 'method': 'initialize', 'params': {
                     'clientInfo': {'name': 'opendirector', 'version': '0.1'},
@@ -205,11 +217,6 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
                 return [item.model_dump() for item in choices]
             result = await request({'type': 'control_request', 'request_id': 'model-catalog',
                 'request': {'subtype': 'initialize'}}, 'model-catalog')
-            if runtime == 'workbuddy':
-                names = Counter(item.get('name') or item['id'] for item in result['models'])
-                return [ModelChoice(id=item['id'], label=(item.get('name') or item['id'])
-                        + (f" ({item['id']})" if names[item.get('name') or item['id']] > 1 else '')).model_dump()
-                        for item in result['models']]
             choices = []
             for item in result['models']:
                 if item.get('disabled', False):
@@ -224,14 +231,7 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
     except (TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
         raise ProjectError('读取 CLI 模型列表失败，请重试或检查 CLI 配置。', 503) from error
     finally:
-        try:
-            if runtime == 'workbuddy' and process.stdin:
-                process.stdin.close()
-                await asyncio.wait_for(process.wait(), 2)
-        except TimeoutError:
-            pass
-        finally:
-            await terminate(process, group=True)
+        await terminate(process, group=True)
 
 
 async def codex_default_choice(*, verification_context: dict | None = None) -> dict:
