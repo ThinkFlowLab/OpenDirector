@@ -71,6 +71,11 @@ class VideoCapabilityProfile(Contract):
     maxDurationMs: int = Field(default=15000, ge=1000, le=60000, description='Maximum clip duration in milliseconds.')
     targetPackWindowMs: int = Field(default=15000, ge=1000, le=60000, description='Soft upper packing window in milliseconds.')
     supportedDurationsSec: tuple[float, ...] = Field(default=(), description='Discrete supported durations in seconds.')
+    durationBoundsFeasible: bool = Field(
+        default=True,
+        exclude_if=lambda value: value,
+        description='False when declared provider duration bounds and requested style duration bounds are disjoint.',
+    )
     maxReferenceImages: int | None = Field(default=None, ge=0, description='Maximum reference images accepted per clip.')
     directReferenceVideo: bool = Field(default=False, description='True when multi-image reference video works without first_frame.')
     aspectRatios: tuple[str, ...] = Field(default=(), description='Supported output aspect ratios.')
@@ -103,6 +108,10 @@ def extract_video_capability_profile(
             if isinstance(d, (int, float)) and float(d) >= 1.0:
                 supported_durs.append(float(d))
 
+    if style_min_ms is not None and style_max_ms is not None and style_min_ms > style_max_ms:
+        raise ValueError(f'Inverted style clip duration bounds: {style_min_ms} > {style_max_ms}')
+
+    bounds_feasible = True
     dedup_durs = tuple(sorted(set(supported_durs)))
     if dedup_durs:
         filtered_durs = tuple(
@@ -115,12 +124,11 @@ def extract_video_capability_profile(
             min_ms = max(1000, int(round(dedup_durs[0] * 1000)))
             max_ms = max(min_ms, int(round(dedup_durs[-1] * 1000)))
         else:
+            bounds_feasible = False
             raw_tier_min = max(1000, int(round(dedup_durs[0] * 1000)))
             raw_tier_max = max(raw_tier_min, int(round(dedup_durs[-1] * 1000)))
-            eff_min = style_min_ms if style_min_ms is not None else raw_tier_min
-            eff_max = style_max_ms if style_max_ms is not None else raw_tier_max
-            if eff_min > eff_max:
-                raise ValueError(f'Inverted style clip duration bounds: {eff_min} > {eff_max}')
+            eff_max = style_max_ms if style_max_ms is not None else max(raw_tier_max, style_min_ms or raw_tier_max)
+            eff_min = style_min_ms if style_min_ms is not None else min(raw_tier_min, eff_max)
             min_ms = max(1000, eff_min)
             max_ms = max(min_ms, eff_max)
     else:
@@ -129,18 +137,23 @@ def extract_video_capability_profile(
         raw_max = bounds.get('maxDurationSeconds')
         declared_min = round(raw_min * 1000) if isinstance(raw_min, (int, float)) else None
         declared_max = round(raw_max * 1000) if isinstance(raw_max, (int, float)) else None
-        if style_min_ms is not None and style_max_ms is not None and style_min_ms > style_max_ms:
-            raise ValueError(f'Inverted style clip duration bounds: {style_min_ms} > {style_max_ms}')
-        min_ms = declared_min or style_min_ms or 4000
-        max_ms = declared_max or style_max_ms or 15000
-        min_ms = min(min_ms, max_ms)
-        eff_min = max(min_ms, style_min_ms) if style_min_ms is not None else min_ms
-        eff_max = min(max_ms, style_max_ms) if style_max_ms is not None else max_ms
+        if declared_min is not None and declared_max is not None and declared_min > declared_max:
+            raise ValueError(f'Inverted provider clip duration bounds: {declared_min} > {declared_max}')
+        prov_min = max(1000, declared_min) if declared_min is not None else None
+        prov_max = max(1000, declared_max) if declared_max is not None else None
+        min_candidates = [x for x in (prov_min, style_min_ms) if x is not None]
+        max_candidates = [x for x in (prov_max, style_max_ms) if x is not None]
+        eff_min = max(min_candidates) if min_candidates else 4000
+        eff_max = min(max_candidates) if max_candidates else max(15000, eff_min)
         if eff_min <= eff_max:
-            min_ms, max_ms = eff_min, eff_max
-        elif style_max_ms is not None and style_max_ms < min_ms:
-            min_ms = max(1000, style_min_ms if style_min_ms is not None else style_max_ms)
-            max_ms = max(min_ms, style_max_ms)
+            min_ms = max(1000, eff_min)
+            max_ms = max(min_ms, eff_max)
+        else:
+            bounds_feasible = False
+            hard_min = prov_min if prov_min is not None else 4000
+            hard_max = prov_max if prov_max is not None else max(15000, hard_min)
+            min_ms = min(hard_min, hard_max)
+            max_ms = max(min_ms, hard_max)
 
     direct_video = is_direct_reference_video_rules(video_rules)
     max_refs = style_max_refs
@@ -167,6 +180,7 @@ def extract_video_capability_profile(
         maxDurationMs=max_ms,
         targetPackWindowMs=target_pack_ms,
         supportedDurationsSec=dedup_durs,
+        durationBoundsFeasible=bounds_feasible,
         maxReferenceImages=max_refs,
         directReferenceVideo=direct_video,
         aspectRatios=aspect_ratios,
@@ -430,6 +444,15 @@ def plan_capability_clips(
         return infer_shot_tension_intensity(sh, seg)
 
     def _snap_compile_ms(dur_ms: int) -> tuple[int, Literal['duration_exceeds_max', 'no_supported_duration_tier'] | None]:
+        if not capabilities.durationBoundsFeasible:
+            if capabilities.supportedDurationsSec:
+                nearest_sec = min(capabilities.supportedDurationsSec, key=lambda s: abs(round(s * 1000) - dur_ms))
+                fallback = max(1000, int(round(nearest_sec * 1000)))
+            else:
+                fallback = max(capabilities.minDurationMs, min(capabilities.maxDurationMs, dur_ms))
+            if dur_ms > capabilities.maxDurationMs:
+                return fallback, 'duration_exceeds_max'
+            return fallback, 'no_supported_duration_tier'
         try:
             snapped = compute_compile_clip_duration_ms(
                 dur_ms,
@@ -438,7 +461,11 @@ def plan_capability_clips(
                 supported_durations_sec=capabilities.supportedDurationsSec,
             )
         except ValueError:
-            fallback = max(capabilities.minDurationMs, min(capabilities.maxDurationMs, dur_ms))
+            if capabilities.supportedDurationsSec:
+                nearest_sec = min(capabilities.supportedDurationsSec, key=lambda s: abs(round(s * 1000) - dur_ms))
+                fallback = max(1000, int(round(nearest_sec * 1000)))
+            else:
+                fallback = max(capabilities.minDurationMs, min(capabilities.maxDurationMs, dur_ms))
             return fallback, 'no_supported_duration_tier'
         if dur_ms > capabilities.maxDurationMs or dur_ms > snapped:
             return snapped, 'duration_exceeds_max'

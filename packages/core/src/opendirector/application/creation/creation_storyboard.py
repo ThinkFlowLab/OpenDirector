@@ -967,6 +967,13 @@ class CreationStoryboardService:
         )
         warnings = check_storyboard_dialogue_timing(updated_sb)
         l5_gate = run_l5_gate_checklist(updated_sb, snapshot=snap, locale=ui_loc)
+        honest_verified = bool(
+            meta.harnessValidated
+            and rebreak_readback.passed
+            and self._is_l5_gate_honestly_verified(l5_gate)
+        )
+        if meta.harnessValidated != honest_verified:
+            meta = meta.model_copy(update={'harnessValidated': honest_verified})
         blast = compute_storyboard_blast_radius(updated_sb, snap)
         total_ms = sum(sh.durationMs for sc in updated_sb.scenes for sh in sc.shots)
         return dict(
@@ -1231,6 +1238,40 @@ class CreationStoryboardService:
             code = 'storyboard_asset_reference' if 'l2_unregistered_asset_ref' in blockers else 'storyboard_l5_blocked'
             raise storyboard_error(code, locale)
 
+    @staticmethod
+    def _matches_reprepared_text_only_batch(
+        supplied: BatchPreview,
+        reprepared: BatchPreview,
+        existing_canvas_ids: set[UUID],
+    ) -> bool:
+        if (
+            supplied.projectId != reprepared.projectId
+            or supplied.eventCursor != reprepared.eventCursor
+            or len(supplied.payload.operations) != len(reprepared.payload.operations)
+        ):
+            return False
+        id_map: dict[UUID, UUID] = {}
+        seen_supplied_ids: set[UUID] = set()
+        for sup_op, rep_op in zip(supplied.payload.operations, reprepared.payload.operations, strict=True):
+            if (
+                sup_op.type != 'canvas.show'
+                or rep_op.type != 'canvas.show'
+                or sup_op.payload.positionSpace != rep_op.payload.positionSpace
+            ):
+                return False
+            sup_item = sup_op.payload.item
+            rep_item = rep_op.payload.item
+            if sup_item.id in seen_supplied_ids or sup_item.id in existing_canvas_ids:
+                return False
+            seen_supplied_ids.add(sup_item.id)
+            id_map[rep_item.id] = sup_item.id
+            expected_parent = id_map.get(rep_item.parentId) if rep_item.parentId is not None else None
+            if sup_item.parentId != expected_parent:
+                return False
+            if sup_item.model_copy(update={'id': rep_item.id, 'parentId': rep_item.parentId}) != rep_item:
+                return False
+        return True
+
     def resolve_confirmed_batch(
         self,
         project_id: UUID,
@@ -1262,6 +1303,7 @@ class CreationStoryboardService:
             payload, fingerprint = confirmed_storyboard(batch.model_dump_json(), confirmed_version)
             return payload, fingerprint, dict(cached['placementExtra'])
 
+        is_reconstructed_legacy = False
         if storyboard is None and supplied is not None and mode == 'text_only':
             saved_plan = self._load_draft_plan(project_id)
             if saved_plan is not None:
@@ -1276,14 +1318,30 @@ class CreationStoryboardService:
                     storyboard = None
             if storyboard is None:
                 storyboard = self._reconstruct_text_only_storyboard(supplied, locale)
+                is_reconstructed_legacy = True
 
         if storyboard is None:
             raise storyboard_error('storyboard_draft', locale)
-        snapshot = self.projects.snapshot(project_id)
-        if supplied is not None:
-            snapshot = snapshot.model_copy(update={'eventCursor': supplied.eventCursor})
+        live_snapshot = self.projects.snapshot(project_id)
+        snapshot = (
+            live_snapshot.model_copy(update={'eventCursor': supplied.eventCursor})
+            if supplied is not None and not is_reconstructed_legacy
+            else live_snapshot
+        )
         batch, result = self._prepare(snapshot, storyboard, mode, locale)
         if uuid5(batch.projectId, digest(batch)) != confirmed_version:
+            if (
+                is_reconstructed_legacy
+                and supplied is not None
+                and self._matches_reprepared_text_only_batch(
+                    supplied,
+                    batch,
+                    {it.id for it in live_snapshot.canvasItems},
+                )
+            ):
+                payload, fingerprint = confirmed_storyboard(supplied.model_dump_json(), confirmed_version)
+                self._check_placement(self._placement_blockers(result), locale)
+                return payload, fingerprint, self._placement_metadata(mode, result)
             raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
         payload, fingerprint = confirmed_storyboard(batch.model_dump_json(), confirmed_version)
         self._check_placement(self._placement_blockers(result), locale)
@@ -1440,9 +1498,15 @@ class CreationStoryboardService:
                 if op.type in {'canvas.show', 'canvas.createGeneration'}
             ]
             extra['placedItemIds'] = created_canvas_ids
+            from opendirector.domain.creation.drama_canvas_projector import _extract_expected_node_contracts
+
+            readback_meta = {
+                **extra,
+                'expectedNodeContracts': _extract_expected_node_contracts(command.payload.operations),
+            }
             place_readback = verify_place_artifact_readback(
                 persisted_snap,
-                expected_meta=extra,
+                expected_meta=readback_meta,
                 mode=mode,
                 expected_item_ids=created_canvas_ids,
                 locale=_diagnostic_locale(storyboard, locale),

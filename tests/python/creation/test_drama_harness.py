@@ -1602,3 +1602,152 @@ def test_slow_token_stream_uses_geometric_character_stride_throttling(tmp_path, 
     assert any(ev.get('type') == 'complete' for ev in events)
     assert total_batch_chunks > 400
     assert batch_scans < 35
+
+
+def test_rebreak_strict_structured_refs_and_honest_readback_gate(tmp_path):
+    from opendirector.application.creation.creation_storyboard import StoryboardRebreakSegmentRequest
+    from opendirector.application.creation.drama_llm_harness import rebreak_l3_segment
+    from opendirector.domain.creation.drama_script import Citation, L3Segment, Scene, Shot
+
+    doc_id = uuid4()
+    base_board = Storyboard(
+        title='Vault Cut',
+        overview='Lin and Zhou check the dial.',
+        assets=(
+            llm_asset('scene_01', 'scene', 'Vault', anchor='Steel vault room'),
+            llm_asset('char_01', 'character', 'Lin', anchor='Engineer'),
+            llm_asset('char_02', 'character', 'Zhou', anchor='Operator'),
+        ),
+        l3Segments=(
+            L3Segment(
+                id='1-1-seg1',
+                sceneId='1-1',
+                sceneTitle='Scene 1-1 Vault',
+                function='setup',
+                event='Lin and Zhou check the dial',
+                budgetSec=8.0,
+                sourceLocators=('L1',),
+                shotIds=('1-1-01',),
+            ),
+        ),
+        scenes=(
+            Scene(
+                title='Scene 1-1 Vault',
+                sceneId='1-1',
+                shots=(
+                    Shot(
+                        number='1-1-01',
+                        shotKey='1-1-01',
+                        sceneId='1-1',
+                        segmentId='1-1-seg1',
+                        durationMs=4000,
+                        text='Visual: @scene_01 Lin checks the dial.\nDialogue: Lin: Ready.',
+                        sources=(Citation(assetId=doc_id, locator='L1'),),
+                        characterKeys=('char_01',),
+                        sceneKey='scene_01',
+                        subjectRefs=({'assetKey': '@char_01'},),
+                        environmentRef={'assetKey': '@scene_01'},
+                        firstFrame='@scene_01 medium frame of @char_01 beside the steel dial.',
+                        actionAndLanding='@char_01 turns the dial and holds.',
+                        speakerKey='char_01',
+                        dialogue='Ready.',
+                        dialogueSpec={'speakerRef': '@char_01', 'deliveryMode': 'on_screen', 'line': 'Ready.'},
+                    ),
+                ),
+            ),
+        ),
+    )
+    llm_cfg = {
+        'id': str(uuid4()),
+        'name': 'double-chat',
+        'modelId': 'deepseek-chat',
+        'kind': 'chat',
+        'protocol': 'openai_compatible',
+        'connectionType': 'api',
+        'authMode': 'none',
+        'url': 'http://127.0.0.1:9/v1',
+    }
+
+    def base_valid_shot(**overrides):
+        shot = {
+            'number': '1-1-01',
+            'durationMs': 4000,
+            'shotSizeAndAngle': 'Medium Shot · Eye Level',
+            'cameraMove': 'Static',
+            'subjectRefs': [{'assetKey': '@char_01'}],
+            'counterpartRefs': [],
+            'environmentRef': {'assetKey': '@scene_01'},
+            'firstFrame': '@scene_01 medium frame of @char_01 beside the steel dial.',
+            'actionAndLanding': '@char_01 turns the dial and holds.',
+            'dialogueSpec': {'speakerRef': '@char_01', 'deliveryMode': 'on_screen', 'line': 'Ready.'},
+        }
+        shot.update(overrides)
+        return shot
+
+    valid_obj_counterpart_board, valid_obj_meta = rebreak_l3_segment(
+        base_board,
+        segment_id='1-1-seg1',
+        config=llm_cfg,
+        parse_mode='llm',
+        locale='en-US',
+        llm_complete=lambda _cfg, _req: json.dumps(
+            {'shots': [base_valid_shot(counterpartRefs=[{'assetKey': '@char_02'}])]}
+        ),
+    )
+    assert valid_obj_meta.harnessValidated is True
+    rebuilt_shot = valid_obj_counterpart_board.scenes[0].shots[0]
+    assert rebuilt_shot.counterpartRefs == ('@char_02',)
+    assert 'char_02' in rebuilt_shot.characterKeys
+
+    for bad_payload in (
+        {'shots': [base_valid_shot(subjectRefs=[{'assetKey': '@char_01'}, {'key': '@char_02'}])]},
+        {'shots': [base_valid_shot(subjectRefs=[{'assetKey': '@char_01'}, {}])]},
+        {'shots': [base_valid_shot(counterpartRefs=[{'bad': '@char_02'}])]},
+        {'shots': [base_valid_shot(), 'stray_non_object_shot']},
+    ):
+        with pytest.raises(ProjectError) as exc_bad:
+            rebreak_l3_segment(
+                base_board,
+                segment_id='1-1-seg1',
+                config=llm_cfg,
+                parse_mode='llm',
+                locale='en-US',
+                llm_complete=lambda _cfg, _req, payload=bad_payload: json.dumps(payload),
+            )
+        assert exc_bad.value.code == 'storyboard_llm_failed'
+
+        _, auto_meta = rebreak_l3_segment(
+            base_board,
+            segment_id='1-1-seg1',
+            config=llm_cfg,
+            parse_mode='auto',
+            locale='en-US',
+            llm_complete=lambda _cfg, _req, payload=bad_payload: json.dumps(payload),
+        )
+        assert auto_meta.engine == 'rule_fallback'
+        assert auto_meta.harnessValidated is False
+
+    store, pid, _ = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    saved_cfg = _agent_model(configs, 'deepseek-chat', 'sk-double')
+    service = CreationStoryboardService(
+        store,
+        configs,
+        llm_complete=lambda _cfg, _req: json.dumps({'shots': [base_valid_shot()]}),
+    )
+    rebreak_resp = service.rebreak_segment(
+        pid,
+        StoryboardRebreakSegmentRequest(
+            storyboard=base_board,
+            segmentId='1-1-seg1',
+            parseMode='llm',
+            llmModelConfigId=UUID(saved_cfg['id']),
+        ),
+        locale='en-US',
+    )
+    assert rebreak_resp['readbackVerification']['passed'] is False
+    assert any(
+        d['code'] == 'draft_source_asset_missing'
+        for d in rebreak_resp['readbackVerification']['discrepancies']
+    )
+    assert rebreak_resp['breakdownMeta']['harnessValidated'] is False

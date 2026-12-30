@@ -4405,29 +4405,74 @@ def rebreak_l3_segment(
 
         return build_cjk_safe_at_token_pattern(assets_by_key).sub(_repl, prose)
 
-    def _state_ref(raw: Any, kind: str) -> ShotAssetStateRef | None:
-        token = raw.get('assetKey') if isinstance(raw, dict) else raw
-        key, state, _ = parse_entity_token(token, assets_by_key)
-        resolved = _resolve_rebreak_asset_key(key, kind)
-        if not resolved:
-            return None
-        if isinstance(raw, dict):
-            state = raw.get('stateKey') or state
-        return ShotAssetStateRef(assetKey=f'@{resolved}', stateKey=state)
-
     def _ref_list(raw: Any) -> list[Any]:
         return raw if isinstance(raw, list) else []
 
-    def _extract_rebreak_ref_token(raw_val: Any) -> str:
+    def _parse_strict_rebreak_ref(
+        raw_val: Any,
+        *,
+        field_name: str,
+        allow_object: bool,
+        expected_kind: str | None = None,
+        allow_empty_scalar: bool = False,
+    ) -> tuple[str | None, str | None, str | None]:
+        if allow_empty_scalar and (
+            raw_val is None
+            or (isinstance(raw_val, str) and (not raw_val.strip() or raw_val.strip().lower() in {'null', 'none'}))
+        ):
+            return None, None, None
+        explicit_state: str | None = None
         if isinstance(raw_val, dict):
-            raw_val = raw_val.get('assetKey') or raw_val.get('key') or raw_val.get('name') or ''
-        if not isinstance(raw_val, str):
-            return ''
-        trimmed = raw_val.strip()
-        if not trimmed or trimmed.lower() in {'null', 'none'}:
-            return ''
-        base_key, _, _ = parse_entity_token(trimmed, assets_by_key)
-        return base_key.strip()
+            if not allow_object:
+                return None, None, f"`{field_name}` expects string asset key tokens, got an object."
+            extra_keys = set(raw_val.keys()) - {'assetKey', 'stateKey', 'revision'}
+            if extra_keys:
+                return (
+                    None,
+                    None,
+                    f"`{field_name}` object uses unsupported field(s) {sorted(extra_keys)}; supply `assetKey`.",
+                )
+            raw_tok = raw_val.get('assetKey')
+            if not isinstance(raw_tok, str) or not raw_tok.strip() or raw_tok.strip().lower() in {'null', 'none'}:
+                return None, None, f"`{field_name}` object is missing a non-empty string `assetKey`."
+            raw_state = raw_val.get('stateKey')
+            if raw_state is not None and not isinstance(raw_state, str):
+                return None, None, f"`{field_name}` `stateKey` must be a string."
+            explicit_state = raw_state.strip() if isinstance(raw_state, str) and raw_state.strip() else None
+        elif isinstance(raw_val, str):
+            trimmed = raw_val.strip()
+            if not trimmed or trimmed.lower() in {'null', 'none'}:
+                return None, None, f"`{field_name}` contains an empty asset reference."
+            raw_tok = trimmed
+        else:
+            return None, None, f"`{field_name}` entry has invalid type `{type(raw_val).__name__}`."
+
+        base_key, parsed_state, _ = parse_entity_token(raw_tok, assets_by_key)
+        clean_base = base_key.strip()
+        resolved = _resolve_rebreak_asset_key(clean_base, expected_kind)
+        if not resolved:
+            kind_label = expected_kind or 'asset'
+            return None, None, f"references undefined {kind_label} key '{clean_base or raw_tok}'."
+        return resolved, (explicit_state or parsed_state), None
+
+    def _strict_state_ref(
+        raw_val: Any,
+        *,
+        field_name: str,
+        allow_object: bool,
+        expected_kind: str,
+        allow_empty_scalar: bool = False,
+    ) -> ShotAssetStateRef | None:
+        resolved, state, err = _parse_strict_rebreak_ref(
+            raw_val,
+            field_name=field_name,
+            allow_object=allow_object,
+            expected_kind=expected_kind,
+            allow_empty_scalar=allow_empty_scalar,
+        )
+        if err or not resolved:
+            return None
+        return ShotAssetStateRef(assetKey=f'@{resolved}', stateKey=state)
 
     def _diagnose_rebreak_candidates(candidates: list[dict[str, Any]]) -> list[str]:
         issues: list[str] = []
@@ -4451,51 +4496,89 @@ def rebreak_l3_segment(
             if not act_raw and not has_split_temporal_motion and not prior_had_no_motion:
                 issues.append(f"Shot '{label}' is missing a non-empty `actionAndLanding`.")
 
-            for field_name in ('subjectRefs', 'characterKeys', 'counterpartRefs'):
+            for field_name, allow_obj, exp_kind in (
+                ('subjectRefs', True, 'character'),
+                ('characterKeys', False, 'character'),
+                ('counterpartRefs', True, 'character'),
+                ('propStateRefs', True, 'prop'),
+                ('propKeys', False, 'prop'),
+            ):
                 raw_val = rsh_c.get(field_name)
-                if raw_val is not None and not isinstance(raw_val, list):
+                if raw_val is None:
+                    continue
+                if not isinstance(raw_val, list):
                     issues.append(f"Shot '{label}' `{field_name}` must be an array.")
                     continue
-                for item in _ref_list(raw_val):
-                    tok = _extract_rebreak_ref_token(item)
-                    if tok and _resolve_rebreak_asset_key(tok, 'character') is None:
-                        issues.append(f"Shot '{label}' references undefined character key '{tok}'.")
+                for item in raw_val:
+                    _, _, ref_err = _parse_strict_rebreak_ref(
+                        item,
+                        field_name=field_name,
+                        allow_object=allow_obj,
+                        expected_kind=exp_kind,
+                    )
+                    if ref_err:
+                        issues.append(f"Shot '{label}' {ref_err}")
 
-            for field_name in ('propStateRefs', 'propKeys'):
-                raw_val = rsh_c.get(field_name)
-                if raw_val is not None and not isinstance(raw_val, list):
-                    issues.append(f"Shot '{label}' `{field_name}` must be an array.")
-                    continue
-                for item in _ref_list(raw_val):
-                    tok = _extract_rebreak_ref_token(item)
-                    if tok and _resolve_rebreak_asset_key(tok, 'prop') is None:
-                        issues.append(f"Shot '{label}' references undefined prop key '{tok}'.")
-
-            for env_field in ('environmentRef', 'sceneKey'):
+            for env_field, allow_obj in (('environmentRef', True), ('sceneKey', False)):
                 env_val = rsh_c.get(env_field)
                 if env_val is not None:
-                    tok = _extract_rebreak_ref_token(env_val)
-                    if tok and _resolve_rebreak_asset_key(tok, 'scene') is None:
-                        issues.append(f"Shot '{label}' references undefined scene key '{tok}'.")
+                    _, _, env_err = _parse_strict_rebreak_ref(
+                        env_val,
+                        field_name=env_field,
+                        allow_object=allow_obj,
+                        expected_kind='scene',
+                        allow_empty_scalar=True,
+                    )
+                    if env_err:
+                        issues.append(f"Shot '{label}' {env_err}")
 
-            dom_tok = _extract_rebreak_ref_token(rsh_c.get('dominantSubjectKey'))
-            if dom_tok and _resolve_rebreak_asset_key(dom_tok) is None:
-                issues.append(f"Shot '{label}' references undefined asset key '{dom_tok}'.")
+            _, _, dom_err = _parse_strict_rebreak_ref(
+                rsh_c.get('dominantSubjectKey'),
+                field_name='dominantSubjectKey',
+                allow_object=False,
+                expected_kind=None,
+                allow_empty_scalar=True,
+            )
+            if dom_err:
+                issues.append(f"Shot '{label}' {dom_err}")
+
+            _, _, sp_err = _parse_strict_rebreak_ref(
+                rsh_c.get('speakerKey'),
+                field_name='speakerKey',
+                allow_object=False,
+                expected_kind='character',
+                allow_empty_scalar=True,
+            )
+            if sp_err:
+                issues.append(f"Shot '{label}' {sp_err}")
 
             raw_ds_c = rsh_c.get('dialogueSpec')
-            sp_candidates = [rsh_c.get('speakerKey')]
-            if isinstance(raw_ds_c, dict):
-                sp_candidates.append(raw_ds_c.get('speakerRef'))
-            for sp_val in sp_candidates:
-                sp_tok = _extract_rebreak_ref_token(sp_val)
-                if sp_tok and _resolve_rebreak_asset_key(sp_tok, 'character') is None:
-                    issues.append(f"Shot '{label}' references undefined character key '{sp_tok}'.")
+            if raw_ds_c is not None and not isinstance(raw_ds_c, (dict, str)):
+                issues.append(f"Shot '{label}' `dialogueSpec` must be an object, string, or null.")
+            elif isinstance(raw_ds_c, dict) and raw_ds_c.get('speakerRef') is not None:
+                _, _, ds_sp_err = _parse_strict_rebreak_ref(
+                    raw_ds_c.get('speakerRef'),
+                    field_name='dialogueSpec.speakerRef',
+                    allow_object=False,
+                    expected_kind='character',
+                    allow_empty_scalar=True,
+                )
+                if ds_sp_err:
+                    issues.append(f"Shot '{label}' {ds_sp_err}")
 
             raw_ft_c = rsh_c.get('foreshadowingTag')
-            if isinstance(raw_ft_c, dict) and raw_ft_c.get('assetKey') is not None:
-                ft_tok = _extract_rebreak_ref_token(raw_ft_c.get('assetKey'))
-                if ft_tok and _resolve_rebreak_asset_key(ft_tok, 'prop') is None:
-                    issues.append(f"Shot '{label}' references undefined prop key '{ft_tok}'.")
+            if raw_ft_c is not None and not isinstance(raw_ft_c, dict):
+                issues.append(f"Shot '{label}' `foreshadowingTag` must be an object or null.")
+            elif isinstance(raw_ft_c, dict) and raw_ft_c.get('assetKey') is not None:
+                _, _, ft_err = _parse_strict_rebreak_ref(
+                    raw_ft_c.get('assetKey'),
+                    field_name='foreshadowingTag.assetKey',
+                    allow_object=False,
+                    expected_kind='prop',
+                    allow_empty_scalar=True,
+                )
+                if ft_err:
+                    issues.append(f"Shot '{label}' {ft_err}")
 
             try:
                 moves = _prop_moves(rsh_c)
@@ -4503,13 +4586,22 @@ def rebreak_l3_segment(
                 issues.extend(exc.issues)
                 moves = []
             for move in moves:
-                move_ak = _extract_rebreak_ref_token(move.assetKey)
-                if not move_ak or _resolve_rebreak_asset_key(move_ak, 'prop') is None:
-                    issues.append(f"Shot '{label}' references undefined prop key '{move_ak or move.assetKey}'.")
-                holder_tok = _extract_rebreak_ref_token(move.holderRef) if move.holderRef else ''
-                if (move.location == 'held') != bool(holder_tok) or (
-                    holder_tok and _resolve_rebreak_asset_key(holder_tok, 'character') is None
-                ):
+                move_ak, _, move_err = _parse_strict_rebreak_ref(
+                    move.assetKey,
+                    field_name='propTransitions.assetKey',
+                    allow_object=False,
+                    expected_kind='prop',
+                )
+                if move_err or not move_ak:
+                    issues.append(f"Shot '{label}' {move_err or 'references undefined prop key.'}")
+                holder_ak, _, holder_err = _parse_strict_rebreak_ref(
+                    move.holderRef,
+                    field_name='propTransitions.holderRef',
+                    allow_object=False,
+                    expected_kind='character',
+                    allow_empty_scalar=True,
+                )
+                if holder_err or (move.location == 'held') != bool(holder_ak):
                     issues.append(f"Shot '{label}' needs a registered character as holderRef only for held props.")
         return issues
 
@@ -4529,8 +4621,15 @@ def rebreak_l3_segment(
                     diag_errors = ['`shots` must be a non-empty array.']
                     candidates = []
                 else:
+                    non_dict_indices = [idx for idx, s in enumerate(cand_shots, 1) if not isinstance(s, dict)]
                     candidates = [s for s in cand_shots if isinstance(s, dict)]
-                    if not candidates:
+                    if non_dict_indices:
+                        diag_errors = [
+                            f'`shots` entry #{idx} must be a JSON object.' for idx in non_dict_indices
+                        ]
+                        if candidates:
+                            diag_errors.extend(_diagnose_rebreak_candidates(candidates))
+                    elif not candidates:
                         diag_errors = ['`shots` contained no valid shot objects.']
                     else:
                         diag_errors = _diagnose_rebreak_candidates(candidates)
@@ -4620,37 +4719,90 @@ def rebreak_l3_segment(
         framing, sz_p, ang_p = _shot_framing(rsh.get('shotSizeAndAngle'))
         cmove = str(rsh.get('cameraMove') or ('Fixed' if content_loc == 'en-US' else '固定')).strip()
 
-        s_refs = tuple(
-            ref for raw in _ref_list(rsh.get('subjectRefs', rsh.get('characterKeys')))
-            if (ref := _state_ref(raw, 'character')) is not None
-        )
+        s_ref_list: list[ShotAssetStateRef] = []
+        seen_s_refs: set[tuple[str, str | None]] = set()
+        for raw, fld, allow_obj in (
+            *((item, 'subjectRefs', True) for item in _ref_list(rsh.get('subjectRefs'))),
+            *((item, 'characterKeys', False) for item in _ref_list(rsh.get('characterKeys'))),
+        ):
+            ref = _strict_state_ref(raw, field_name=fld, allow_object=allow_obj, expected_kind='character')
+            if ref is not None and (ref.assetKey, ref.stateKey) not in seen_s_refs:
+                seen_s_refs.add((ref.assetKey, ref.stateKey))
+                s_ref_list.append(ref)
+        s_refs = tuple(s_ref_list)
         c_refs = tuple(
-            f'@{key}' for raw in _ref_list(rsh.get('counterpartRefs'))
-            if (key := _resolve_rebreak_asset_key(str(raw), 'character'))
+            dict.fromkeys(
+                f'@{key}'
+                for raw in _ref_list(rsh.get('counterpartRefs'))
+                if (
+                    key := _parse_strict_rebreak_ref(
+                        raw,
+                        field_name='counterpartRefs',
+                        allow_object=True,
+                        expected_kind='character',
+                    )[0]
+                )
+            )
         )
         cast = [ref.assetKey for ref in s_refs] + list(c_refs)
         c_keys = list(dict.fromkeys(strip_at_prefix(key) for key in cast))
-        env_ref = _state_ref(rsh.get('environmentRef') or rsh.get('sceneKey'), 'scene')
+        env_ref = _strict_state_ref(
+            rsh.get('environmentRef'),
+            field_name='environmentRef',
+            allow_object=True,
+            expected_kind='scene',
+            allow_empty_scalar=True,
+        ) or _strict_state_ref(
+            rsh.get('sceneKey'),
+            field_name='sceneKey',
+            allow_object=False,
+            expected_kind='scene',
+            allow_empty_scalar=True,
+        )
         if not env_ref and prior and prior.sceneKey in assets_by_key:
             env_ref = prior.environmentRef or ShotAssetStateRef(assetKey=f'@{prior.sceneKey}')
         if not env_ref and default_scene_key:
             env_ref = ShotAssetStateRef(assetKey=f'@{default_scene_key}')
         eff_sc_key = strip_at_prefix(env_ref.assetKey) if env_ref else None
-        p_refs = tuple(
-            ref for raw in _ref_list(rsh.get('propStateRefs', rsh.get('propKeys')))
-            if (ref := _state_ref(raw, 'prop')) is not None
-        )
+        p_ref_list: list[ShotAssetStateRef] = []
+        seen_p_refs: set[tuple[str, str | None]] = set()
+        for raw, fld, allow_obj in (
+            *((item, 'propStateRefs', True) for item in _ref_list(rsh.get('propStateRefs'))),
+            *((item, 'propKeys', False) for item in _ref_list(rsh.get('propKeys'))),
+        ):
+            ref = _strict_state_ref(raw, field_name=fld, allow_object=allow_obj, expected_kind='prop')
+            if ref is not None and (ref.assetKey, ref.stateKey) not in seen_p_refs:
+                seen_p_refs.add((ref.assetKey, ref.stateKey))
+                p_ref_list.append(ref)
+        p_refs = tuple(p_ref_list)
         p_keys = tuple(dict.fromkeys(strip_at_prefix(ref.assetKey) for ref in p_refs))
 
         dspec_obj: ShotDialogueSpec | None = None
         dlg_line: str | None = None
-        sp_key: str | None = None
+        sp_key: str | None = _parse_strict_rebreak_ref(
+            rsh.get('speakerKey'),
+            field_name='speakerKey',
+            allow_object=False,
+            expected_kind='character',
+            allow_empty_scalar=True,
+        )[0]
+        if sp_key and sp_key not in c_keys:
+            c_keys.append(sp_key)
         raw_ds = rsh.get('dialogueSpec') or rsh.get('dialogue')
         if isinstance(raw_ds, str):
             raw_ds = {'speakerRef': rsh.get('speakerKey'), 'line': raw_ds}
         if isinstance(raw_ds, dict) and str(raw_ds.get('line') or '').strip():
             dlg_line = str(raw_ds['line'])
-            cand_sp = _resolve_rebreak_asset_key(str(raw_ds.get('speakerRef') or ''), 'character')
+            cand_sp = (
+                _parse_strict_rebreak_ref(
+                    raw_ds.get('speakerRef'),
+                    field_name='dialogueSpec.speakerRef',
+                    allow_object=False,
+                    expected_kind='character',
+                    allow_empty_scalar=True,
+                )[0]
+                or sp_key
+            )
             if cand_sp:
                 sp_key = cand_sp
                 if sp_key not in c_keys:
@@ -4670,8 +4822,13 @@ def rebreak_l3_segment(
         if isinstance(raw_ft_rebreak, dict):
             ft_role = str(raw_ft_rebreak.get('role') or '').strip().lower()
             ft_pair = str(raw_ft_rebreak.get('pairId') or '').strip()[:80]
-            ft_ak_tok = _extract_rebreak_ref_token(raw_ft_rebreak.get('assetKey'))
-            ft_resolved_pk = _resolve_rebreak_asset_key(ft_ak_tok, 'prop') if ft_ak_tok else None
+            ft_resolved_pk = _parse_strict_rebreak_ref(
+                raw_ft_rebreak.get('assetKey'),
+                field_name='foreshadowingTag.assetKey',
+                allow_object=False,
+                expected_kind='prop',
+                allow_empty_scalar=True,
+            )[0]
             if ft_resolved_pk and ft_resolved_pk not in p_keys:
                 p_keys = (*p_keys, ft_resolved_pk)
             if ft_role in {'plant', 'payoff'} and ft_pair:
