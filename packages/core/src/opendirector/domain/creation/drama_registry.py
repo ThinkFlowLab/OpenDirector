@@ -498,13 +498,6 @@ def parse_entity_token(
         return cleaned, None, None
 
     known_set = {k.strip() for k in known_keys if isinstance(k, str) and k.strip()}
-    m_compound = _COMPOUND_DUP_ENTITY_KEY_RE.match(cleaned)
-    if m_compound:
-        inner_key = m_compound.group('inner')
-        inner_state = _clean_parsed_state(m_compound.group('state'))
-        if not known_set or inner_key in known_set or cleaned not in known_set:
-            return inner_key, inner_state, None
-
     if cleaned in known_set:
         return cleaned, None, None
 
@@ -524,6 +517,9 @@ def parse_entity_token(
         base_part, _, st_part = work.partition(':')
         work = base_part.strip()
         state_key = _clean_parsed_state(st_part)
+
+    if work in known_set:
+        return work, state_key, revision
 
     m_rev_base = _ENTITY_REV_SUFFIX_RE.search(work)
     if m_rev_base:
@@ -1671,7 +1667,13 @@ def visible_asset_mentions(text: str, assets: Mapping[str, Any]):
 def visible_shot_assets(shot: Any, assets: Mapping[str, Any]) -> set[str]:
     text = '\n'.join(filter(None, (shot.clipSceneBlocking, shot.firstFrame or shot.visualPrompt,
                                   shot.shotProse, shot.actionAndLanding or shot.motionPrompt, shot.blockingPosition)))
-    return {key for key, _ in visible_asset_mentions(text, assets)}.difference(getattr(shot, 'excludedPropKeys', ()))
+    known = tuple(assets.keys())
+    excluded = {
+        norm
+        for raw in (getattr(shot, 'excludedPropKeys', ()) or ())
+        if (norm := strip_at_prefix(raw, known))
+    }
+    return {key for key, _ in visible_asset_mentions(text, assets)}.difference(excluded)
 
 
 _PROP_PROSE_FIELDS = (

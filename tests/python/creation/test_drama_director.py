@@ -39,6 +39,11 @@ def test_entity_tokens_separate_versions_and_states():
     assert parse_entity_token('prop_08_prop_06_used', known) == ('prop_06', 'used', None)
     assert parse_entity_token('@unregistered:路人甲', known) == ('unregistered:路人甲', None, None)
 
+    ambiguous_compound = ('prop_01_prop_02_used', 'prop_02')
+    assert parse_entity_token('@prop_01_prop_02_used', ambiguous_compound) == ('prop_01_prop_02_used', None, None)
+    assert parse_entity_token('@prop_01_prop_02_used@v2:cracked', ambiguous_compound) == ('prop_01_prop_02_used', 'cracked', 2)
+    assert parse_entity_token('@prop_01_prop_02_used-cracked', ambiguous_compound) == ('prop_01_prop_02_used', 'cracked', None)
+
     scanned = scan_at_entity_keys('镜头里@char_01@v2-换装态端起@prop_red-cup@v3-used看向窗外。', known)
     assert scanned == ['@char_01@v2-换装态', '@prop_red-cup@v3-used']
     assert [parse_entity_token(tok, known) for tok in scanned] == [
@@ -49,7 +54,7 @@ def test_entity_tokens_separate_versions_and_states():
 
 def test_detached_prop_reconciliation_normalizes_prefixed_and_hyphenated_exclusions():
     doc_id = uuid4()
-    shot = make_shot(
+    raw_shot = make_shot(
         '1-1-01',
         3000,
         '杯子被移走',
@@ -75,6 +80,18 @@ def test_detached_prop_reconciliation_normalizes_prefixed_and_hyphenated_exclusi
         },
         firstFrame='桌上原本有@prop_01-used与@prop_red-cup-used，仅保留@prop_keep。',
     )
+    board = Storyboard(
+        title='Detached Props',
+        overview='Reconcile detached props once registry keys are available.',
+        assets=(
+            make_asset('char_01', 'character', '角色一'),
+            make_asset('prop_01', 'prop', '道具一'),
+            make_asset('prop_red-cup', 'prop', '红茶杯'),
+            make_asset('prop_keep', 'prop', '保留物'),
+        ),
+        scenes=(Scene(title='S1', shots=(raw_shot,)),),
+    )
+    shot = board.scenes[0].shots[0]
     assert shot.excludedPropKeys == ('prop_01', 'prop_red-cup')
     assert shot.propKeys == ('prop_keep',)
     assert tuple(r.assetKey for r in shot.propStateRefs) == ('@prop_keep',)
@@ -85,6 +102,52 @@ def test_detached_prop_reconciliation_normalizes_prefixed_and_hyphenated_exclusi
         shot,
         known_asset_keys=('char_01', 'prop_01', 'prop_red-cup', 'prop_keep'),
     ) == ['prop_keep', 'char_01']
+
+    sibling_board = Storyboard(
+        title='Distinct Hyphen Prop Keys',
+        overview='Excluding prop_01-used must not erase registered prop_01.',
+        assets=(
+            make_asset('prop_01', 'prop', '新茶杯'),
+            make_asset('prop_01-used', 'prop', '旧茶杯'),
+        ),
+        scenes=(
+            Scene(
+                title='S1',
+                shots=(
+                    make_shot(
+                        '1-1-01',
+                        3000,
+                        '保留新茶杯',
+                        doc_id,
+                        'L1',
+                        propKeys=('prop_01', 'prop_01-used'),
+                        excludedPropKeys=('@prop_01-used',),
+                        dominantSubjectKey='@prop_01',
+                        propStateRefs=(
+                            state_ref('@prop_01', stateKey='clean'),
+                            state_ref('@prop_01-used', stateKey='worn'),
+                        ),
+                        propTransitions=(
+                            PropTransition(assetKey='@prop_01', location='placed'),
+                            PropTransition(assetKey='@prop_01-used', location='removed'),
+                        ),
+                        pinnedAssetRevisions={'@prop_01@v2': 2, '@prop_01-used@v3': 3},
+                    ),
+                ),
+            ),
+        ),
+    )
+    kept_shot = sibling_board.scenes[0].shots[0]
+    assert kept_shot.excludedPropKeys == ('prop_01-used',)
+    assert kept_shot.propKeys == ('prop_01',)
+    assert kept_shot.dominantSubjectKey == '@prop_01'
+    assert tuple(r.assetKey for r in kept_shot.propStateRefs) == ('@prop_01',)
+    assert tuple(t.assetKey for t in kept_shot.propTransitions) == ('@prop_01',)
+    assert kept_shot.pinnedAssetRevisions == {'@prop_01@v2': 2}
+    assert collect_shot_referenced_asset_keys(
+        kept_shot,
+        known_asset_keys=('prop_01', 'prop_01-used'),
+    ) == ['prop_01']
 
 
 def test_clip_duration_bounds_filter_discrete_tiers_and_reject_inverted_ranges():

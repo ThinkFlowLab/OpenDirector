@@ -512,9 +512,8 @@ class Shot(Contract):
                 object.__setattr__(self, 'pinnedAssetRevisions', kept_revs)
         return self
 
-    @model_validator(mode='after')
-    def reconcile_detached_props(self) -> Shot:
-        return self._reconcile_detached_props_with_keys()
+    def reconcile_detached_props(self, known_keys: Iterable[str] = ()) -> Shot:
+        return self._reconcile_detached_props_with_keys(known_keys)
 
     @property
     def screenText(self) -> str | None:
@@ -601,21 +600,30 @@ class Storyboard(Contract):
         description='Director-only filmable material/color/geometry contrast & progression note.',
     )
 
+    def _reconcile_shots_with_registry(self) -> Storyboard:
+        known_tuple = tuple(asset.key for asset in self.assets)
+        for scene in self.scenes:
+            for shot in scene.shots:
+                if shot.excludedPropKeys:
+                    shot._reconcile_detached_props_with_keys(known_tuple)
+        return self
+
     @model_validator(mode='after')
     def unique_keys(self):
         known_keys = [asset.key for asset in self.assets]
         unique(known_keys, 'drama asset keys')
-        if known_keys:
-            known_tuple = tuple(known_keys)
-            for scene in self.scenes:
-                for shot in scene.shots:
-                    if shot.excludedPropKeys:
-                        shot._reconcile_detached_props_with_keys(known_tuple)
+        self._reconcile_shots_with_registry()
         all_shots = [shot for scene in self.scenes for shot in scene.shots]
         effective_keys = [effective_shot_key(shot, idx) for idx, shot in enumerate(all_shots, 1)]
         if len(set(effective_keys)) != len(effective_keys):
             raise ValueError(contract_text('storyboard_shot_key_duplicate'))
         return self
+
+    def model_copy(self, *, update: dict[str, Any] | None = None, deep: bool = False) -> Storyboard:
+        copied = super().model_copy(update=update, deep=deep)
+        if update and ('scenes' in update or 'assets' in update):
+            copied._reconcile_shots_with_registry()
+        return copied
 
     @property
     def totalDurationMs(self) -> int:
