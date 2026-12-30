@@ -115,7 +115,7 @@ def cover_box(image: Image.Image, box) -> Image.Image:
 
 def _process(arguments, *, timeout):
     try:
-        return subprocess.run(arguments, capture_output=True, timeout=timeout)
+        return subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except FileNotFoundError:
         raise ProjectError('未找到 ffmpeg/ffprobe，请安装后重试。', 503) from None
     except subprocess.TimeoutExpired:

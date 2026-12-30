@@ -4,6 +4,7 @@ import io
 import json
 import random
 import subprocess
+import sys
 import time
 from copy import deepcopy
 from types import SimpleNamespace
@@ -530,6 +531,34 @@ def test_video_prompts_are_translated_only_when_a_chat_model_is_connected():
     assert asyncio.run(context(chat).video_prompt('女孩转身望向大海', 'Keep it.')) == 'The girl turns toward the sea. Keep it.'
     assert asyncio.run(context(None).video_prompt('女孩转身望向大海', 'Keep it.')) == '女孩转身望向大海. Keep it.'
     assert asyncio.run(context(chat).video_prompt('', 'Keep it.')) == 'Keep it.'
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows synchronous pipe reads')
+def test_ffmpeg_finishes_while_parent_control_pipe_is_open(tmp_path):
+    source = tmp_path / 'clip.mp4'
+    source.write_bytes(sound_mp4(1))
+    worker = """
+import os
+import sys
+import threading
+from pathlib import Path
+from opendirector.media import processing
+
+source = Path(sys.argv[1])
+threading.Thread(target=os.read, args=(sys.stdin.fileno(), 1), daemon=True).start()
+processing.audio_track(source, source.with_suffix('.mp3'), mode='background')
+processing.frame_at(source, 0.25, source.with_suffix('.png'))
+"""
+    with subprocess.Popen([sys.executable, '-c', worker, str(source)], stdin=subprocess.PIPE) as process:
+        try:
+            assert process.wait(timeout=10) == 0
+        finally:
+            process.stdin.close()
+    with Image.open(source.with_suffix('.png')) as frame:
+        assert frame.size == (64, 36)
+    duration = subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                                        '-of', 'csv=p=0', str(source.with_suffix('.mp3'))])
+    assert float(duration) == pytest.approx(1, abs=0.1)
 
 
 def test_audio_separation_is_local(project):
