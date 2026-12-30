@@ -567,14 +567,11 @@ export function useAssistantChat(
         setDraftError(errorMessage(reason));
     }
   }, [projectId]);
+  const draftRuntimeKnown = currentRuntime !== undefined;
   useEffect(() => {
-    if (
-      readOnly || !loaded || draftConflict ||
-      !runtimes.some((item) => item.id === (value.runtime ?? "default"))
-    )
-      return;
+    if (readOnly || !loaded || draftConflict || !draftRuntimeKnown) return;
     const timer = window.setTimeout(() => {
-      if (!isHandoffLocked(projectId)) void saveDraft();
+      if (canWrite.current && !isHandoffLocked(projectId)) void saveDraft();
     }, 180);
     return () => clearTimeout(timer);
   }, [
@@ -592,7 +589,7 @@ export function useAssistantChat(
     value.runtime,
     value.runtimeModel,
     value.harnessModels,
-    runtimes,
+    draftRuntimeKnown,
     readOnly,
     draftConflict,
     saveDraft,

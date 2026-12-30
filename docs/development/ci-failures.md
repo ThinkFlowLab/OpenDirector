@@ -171,6 +171,12 @@ process to disappear or become a zombie and fail if it remains runnable.
 
 A Windows installer rerun and the independent Linux wheel check resolved FastAPI 0.165.1 with OpenTelemetry API 1.46.0. FastAPI passed positional arguments that the newer logging API accepts only as keywords, so HTTP requests returned 500. The wheel declares the compatible OpenTelemetry range until FastAPI supports the new API. Desktop packaging also constrains wheel dependencies to the repository lock. Verify fresh wheel installation and both desktop builds when changing these constraints. [Windows run](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47382086691/job/145228863573) · [Linux run](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47389658023/job/145239847848)
 
+## Read-only CLI readiness and assistant autosave / CLI 就绪检查与助手草稿自动保存
+
+[PR #1480 browser shard 3/6](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52701256480/job/163101398642) observed a write during clean editing handoff. With a clean, persisted assistant draft, releasing held background runtime-status responses reproduced two identical draft PUT requests on the candidate because the whole runtime inventory was an autosave dependency. Use the selected-runtime existence condition instead, while retaining the draft fields and editing-ownership guards. The controlled browser regression verifies unchanged persisted draft fields with no PUT on readiness refresh, then rejects and retries an actual edit while another probe remains pending. Preserve the lease test's no-write assertion; the hosted log did not identify the exact request, so this reproduction does not prove the hosted timing.
+
+[PR #1480 浏览器第 3/6 分片](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52701256480/job/163101398642) 记录了干净编辑权交接时出现写请求。在已持久化且无改动的助手草稿上，释放阻塞的后台运行时状态响应，因自动保存依赖整个运行时列表，在候选版本复现两次相同的草稿 PUT。自动保存只依赖当前运行时是否存在，仍保留草稿字段与编辑权限校验；受控浏览器回归检查就绪刷新时持久化草稿字段不变且无 PUT，并在另一个探测尚未完成时拒绝、重试真实编辑。保留交接测试的无写入断言；线上日志未标明具体请求，受控复现不证明其精确时序。
+
 ## Browser assertions for canonical project URLs
 
 The [main run after #745 and #741](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47975147025)
