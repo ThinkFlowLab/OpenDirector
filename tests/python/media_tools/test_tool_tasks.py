@@ -487,6 +487,37 @@ def test_partial_reshoot_redraws_only_its_window(project):
 
 
 @pytest.mark.merge
+def test_video_selection_rejects_each_unsampled_box_before_model_calls(project):
+    store, project_id, session = project
+    configs = configure(store, H3, CHAT)
+    source = upload(store, project_id, session, 'portrait.mp4', mp4(5, size='360x640'))
+    missed = {'x': 140, 'y': 12, 'width': 56, 'height': 10}
+    valid = dict(missed, y=0)
+    requests = []
+
+    def record(request):
+        requests.append(request.url.path)
+        return httpx.Response(422)
+
+    for tool, boxes in [('video-edit', [valid, missed]), ('video-subtitle-erasure', [missed])]:
+        task = run(store, configs, httpx.MockTransport(record), project_id, session,
+                   {'tool': tool, 'sourceAssetIds': [source], 'boxes': boxes,
+                    'parameters': {'prompt': '擦除文字', 'confirmed': True}})
+        assert requests == []
+        assert task['status'] == 'failed' and task['outputs'] == []
+        assert task['errorDetails'] == {'code': 'tool_video_box_unsampled', 'params': {'label': str(len(boxes))}}
+
+
+def test_video_selection_keeps_overlapping_boxes_and_inclusive_grid_edges():
+    from opendirector.application.media_tools.tool_video_recipes import _box_region
+    left = {'x': 0, 'y': 0, 'width': 15, 'height': 15}
+    right = dict(left, x=45)
+    region = _box_region(SimpleNamespace(boxes=[left, left, right]), 1920, 1080)
+    assert region[0][:3] == (1.0, 1.0, 0.0)
+    assert sum(map(sum, region)) == 2
+
+
+@pytest.mark.merge
 def test_long_video_edit_runs_piecewise_and_subtitles_default_to_the_bottom_band(project):
     store, project_id, session = project
     configs = configure(store, H3)

@@ -380,6 +380,8 @@ export const errors = {
   "errors.tools.error.depthUnreachable": "Could not connect to the depth model. No depth request was sent. Check the service and port forwarding, then try again.",
   "errors.tools.error.noVideoMatch":
     'Could not find "{label}" in the video. Try a different description.',
+  "errors.tools.error.videoBoxUnsampled":
+    "Selection {label} contains no mask sample points. Move or enlarge the box and try again.",
   "errors.tools.error.localStopped": "Local processing stopped.",
   "errors.tools.error.serviceInterrupted":
     "The service was interrupted. Execution records are kept; the task will not be regenerated automatically.",

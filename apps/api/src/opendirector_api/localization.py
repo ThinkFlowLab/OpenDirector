@@ -307,6 +307,7 @@ ENGLISH_BY_CODE = {
     'tool_concept_translation': 'Use a short English subject description, or add a chat model in Models to translate it automatically.',
     'tool_depth_unreachable': 'Could not connect to the depth model. No depth request was sent. Check the service and port forwarding, then try again.',
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
+    'tool_video_box_unsampled': 'A selection contains no mask sample points. Move or enlarge the box and try again.',
     'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
     'tool_structure_reference_misaligned': 'Tracking or depth returned a different number of frames than the video, so the frames cannot be aligned. Try again.',

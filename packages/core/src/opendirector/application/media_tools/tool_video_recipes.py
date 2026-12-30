@@ -77,13 +77,18 @@ def _box_region(ctx: ToolContext, width, height, rows=36, columns=64):
     if not ctx.boxes:
         return None
     grid = [[0.0] * columns for _ in range(rows)]
-    for box in ctx.boxes:
+    for index, box in enumerate(ctx.boxes, start=1):
+        sampled = False
         x0, y0 = box['x'] / width, box['y'] / height
         x1, y1 = (box['x'] + box['width']) / width, (box['y'] + box['height']) / height
         for row in range(rows):
             for column in range(columns):
                 if x0 <= (column + 0.5) / columns <= x1 and y0 <= (row + 0.5) / rows <= y1:
                     grid[row][column] = 1.0
+                    sampled = True
+        if not sampled:
+            raise ToolInputError(f'第 {index} 个选框内没有可重绘的采样点。请移动或放大选框后重试。',
+                                 code='tool_video_box_unsampled', label=str(index))
     return tuple(tuple(row) for row in grid)
 
 async def _video_size(source: Source):

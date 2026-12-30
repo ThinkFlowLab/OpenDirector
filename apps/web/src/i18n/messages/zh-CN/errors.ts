@@ -299,6 +299,8 @@ export const errors = {
   "errors.tools.error.depthUnreachable": "无法连接深度模型服务，深度请求未发送。请检查模型服务和端口转发，连接恢复后再试。",
   "errors.tools.error.noVideoMatch":
     "视频中没有识别到「{label}」，请换一种描述后重试。",
+  "errors.tools.error.videoBoxUnsampled":
+    "第 {label} 个选框内没有可重绘的采样点。请移动或放大选框后重试。",
   "errors.tools.error.localStopped": "已停止本地处理。",
   "errors.tools.error.serviceInterrupted":
     "服务中断，原执行记录已保留；不会自动重新生成。",
