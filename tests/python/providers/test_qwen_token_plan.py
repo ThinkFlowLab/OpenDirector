@@ -29,6 +29,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.integrations.model_adapters import QwenTokenPlanImages, adapter_for
 from opendirector.integrations.model_capabilities import read_service_models
 from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.reference_inputs import generation_references
 from opendirector_api.localization import localized_error_for_language
 from opendirector_api.main import create_app
 
@@ -91,7 +92,7 @@ def _image_ref(asset_id=None, size=1024):
     )
 
 
-def _text_ref(size=24, name='notes.txt'):
+def _text_ref(size=24, name=''):
     return ResolvedReference(
         referenceId=uuid4(),
         role='reference',
@@ -251,18 +252,66 @@ def test_precheck_enforces_per_model_limits_and_non_square_outputs():
             parameters={'aspectRatio': '1:1', 'size': '1024x1024'},
         ),
         wan_model,
-        (_text_ref(size=24),),
+        (_text_ref(size=6000, name=''),),
     )
 
+    def _text_store(text_bytes, name='notes.txt'):
+        return SimpleNamespace(
+            asset=lambda owner, key: (
+                text_bytes,
+                {
+                    'id': key,
+                    'name': name,
+                    'type': 'text/plain',
+                    'fingerprint': 'sha256:' + hashlib.sha256(text_bytes).hexdigest(),
+                },
+            )
+        )
+
+    wan_config = {**IMAGE_CONFIG, 'modelId': 'wan2.7-image'}
+    cjk_bytes = ('湖' * 2000).encode('utf-8')
+    assert len(cjk_bytes) == 6000
+    prepared = generation_references(
+        _text_store(cjk_bytes, name=''),
+        {
+            'id': str(uuid4()),
+            'projectId': str(uuid4()),
+            'kind': 'image',
+            'prompt': '',
+            'referenceIds': [str(uuid4())],
+            'parameters': {'size': '1024x1024'},
+        },
+        wan_config,
+    )
+    assert len(prepared['prompt']) == 2000
+
+    with pytest.raises(ProjectError) as wan_whitespace_fail:
+        generation_references(
+            _text_store(b'   \n\t  '),
+            {
+                'id': str(uuid4()),
+                'projectId': str(uuid4()),
+                'kind': 'image',
+                'prompt': '',
+                'referenceIds': [str(uuid4())],
+                'parameters': {'size': '1024x1024'},
+            },
+            wan_config,
+        )
+    assert wan_whitespace_fail.value.code == 'qwen_token_plan_image_prompt'
+
     with pytest.raises(ProjectError) as wan_text_overflow:
-        validate_generation(
-            _image_spec(
-                wan_model,
-                'x' * 4995,
-                parameters={'aspectRatio': '1:1', 'size': '1024x1024'},
-            ),
-            wan_model,
-            (_text_ref(size=10),),
+        generation_references(
+            _text_store(b'x' * 10),
+            {
+                'id': str(uuid4()),
+                'projectId': str(uuid4()),
+                'kind': 'image',
+                'prompt': 'x' * 4995,
+                'referenceIds': [str(uuid4())],
+                'parameters': {'size': '1024x1024'},
+            },
+            wan_config,
         )
     assert wan_text_overflow.value.code == 'qwen_token_plan_image_prompt'
 

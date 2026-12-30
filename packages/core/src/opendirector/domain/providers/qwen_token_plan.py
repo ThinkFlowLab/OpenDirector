@@ -47,7 +47,7 @@ def is_qwen_token_plan_url(url):
     return qwen_token_plan_url_parts(url) is not None
 
 
-def validate_image_input(prompt, *, image_count=0, model_id=None):
+def validate_image_input(prompt, *, image_count=0, model_id=None, allow_blank=False):
     limits = model_limits(model_id)
     image_limit = limits['maxImages']
     prompt_limit = limits['maxPromptCharacters']
@@ -57,7 +57,7 @@ def validate_image_input(prompt, *, image_count=0, model_id=None):
             422,
             code='qwen_token_plan_image_reference',
         )
-    if not isinstance(prompt, str) or not prompt.strip():
+    if not isinstance(prompt, str) or (not allow_blank and not prompt.strip()):
         raise ProjectError('请填写通义千问 Token Plan 图片生成提示词。', 422, code='qwen_token_plan_image_prompt')
     if len(prompt) > prompt_limit:
         raise ProjectError(
