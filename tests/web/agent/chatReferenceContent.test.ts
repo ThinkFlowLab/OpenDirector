@@ -6,6 +6,7 @@ import {
   referenceContent,
   referencedCanvasNodeIds,
   referenceIds,
+  referenceName,
   type ReferenceAsset,
   type ReferenceContent,
 } from "../../../apps/web/src/features/assistant/chatReferenceContent.ts";
@@ -62,6 +63,21 @@ const rules = {
   maxImages: 64,
   imageBytes: 32 * 1024 * 1024,
 };
+
+test("Chat Reference Content — mentions of a shared image keep their own source titles", () => {
+  const first = { ...a, nodeId: "first", nodeTitle: "Shot A" };
+  const second = { ...a, nodeId: "second", nodeTitle: "Shot B" };
+  const { content } = referenceInsertion([], { start: 0, end: 0 }, [first, second], [], rules);
+  const mentions = content.filter(part => part.type === "reference");
+  assert.deepEqual(referenceIds(content), [a.id]);
+  assert.deepEqual(mentions.map(part => referenceName(part, second)), ["Shot A", "Shot B"]);
+  const renamed = { ...first, nodeTitle: "Renamed" };
+  assert.equal(referenceName(mentions[0], renamed), "Renamed");
+  assert.equal(referenceName(mentions[0], { ...renamed, sourceRole: "main" }), "Shot A");
+  assert.equal(referenceName(mentions[0], undefined), "Shot A");
+  const pinned = { type: "reference", assetId: a.id, name: a.name, binding: "asset" } as const;
+  assert.equal(referenceName(pinned, renamed), "Renamed");
+});
 
 test("Chat Reference Content — references are atomic editing units interleaved with text, independent of labels", () => {
   // references are atomic editing units interleaved with text, independent of labels

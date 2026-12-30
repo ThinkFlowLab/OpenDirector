@@ -49,6 +49,16 @@ export function referenceNodeId(
     ? (asset?.logicalNodeId ?? asset?.nodeId)
     : (part.nodeId ?? asset?.nodeId ?? asset?.logicalNodeId);
 }
+export function referenceName(
+  part: Extract<ContentPart, { type: "reference" }>,
+  asset: ReferenceAsset | undefined,
+) {
+  if (
+    part.nodeId &&
+    (part.nodeId !== asset?.nodeId || part.sourceRole !== asset?.sourceRole)
+  ) return part.name;
+  return asset?.nodeTitle || part.name;
+}
 /** Visibility is about source identity, never a matching filename or asset. */
 export function referenceIsOffCanvas(
   part: Extract<ContentPart, { type: "reference" }>,
