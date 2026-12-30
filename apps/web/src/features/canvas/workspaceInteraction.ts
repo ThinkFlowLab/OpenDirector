@@ -1,3 +1,4 @@
+import type { FitViewOptions } from "@xyflow/react";
 import type { GenerationRequest, ReferenceInput } from "../../backend/generation.ts";
 import {
   backendBlocker,
@@ -490,5 +491,37 @@ export function textGenerationPlan(input: {
       text: input.node.data.text,
       referenceInputs: referenceSnapshot([...input.incoming]),
     },
+  };
+}
+
+type RectBox = { left: number; right: number; width: number };
+type FitPaddingHost = {
+  getBoundingClientRect(): RectBox;
+  querySelector(selector: string): { getBoundingClientRect(): RectBox } | null;
+};
+
+export function railSafeFitPadding(
+  host: FitPaddingHost | null | undefined,
+  basePadding: number,
+): NonNullable<FitViewOptions["padding"]> {
+  if (!host) return basePadding;
+  const flowEl = host.querySelector(".react-flow") ?? host;
+  const railEl = host.querySelector(".cw-rail");
+  if (!railEl) return basePadding;
+  const flowRect = flowEl.getBoundingClientRect();
+  const railRect = railEl.getBoundingClientRect();
+  if (flowRect.width <= 0 || railRect.width <= 0) return basePadding;
+  const defaultLeft = Math.floor(
+    (flowRect.width - flowRect.width / (1 + basePadding)) * 0.5,
+  );
+  const railClear = Math.ceil(railRect.right - flowRect.left + 20);
+  if (railClear <= defaultLeft || railClear >= flowRect.width * 0.5) {
+    return basePadding;
+  }
+  return {
+    top: basePadding,
+    right: basePadding,
+    bottom: basePadding,
+    left: `${railClear}px`,
   };
 }

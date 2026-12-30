@@ -1,4 +1,4 @@
-import { type Connection, type Edge, type FitViewOptions, type NodeChange, type OnConnectEnd } from "@xyflow/react";
+import { type Connection, type Edge, type NodeChange, type OnConnectEnd } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { creationClient } from "../../../backend/creationClient.ts";
 import { workspaceProjection } from "../../../backend/workspace.ts";
@@ -34,7 +34,8 @@ import { SUBTITLE_MIME } from "../../media-tools/audioTask";
 import { subjectDescriptionLayout } from "../../library/subjectLayout.ts";
 import { subjectImportSelection, subjectTargetIdentity } from "../../library/subjectLibraryImport.ts";
 import { type SubjectMediaSlot } from "../../library/subjectMedia.ts";
-import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode } from "../workspaceInteraction.ts";
+import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode, railSafeFitPadding } from "../workspaceInteraction.ts";
+export { railSafeFitPadding };
 import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";
@@ -43,32 +44,6 @@ import { supportsGenerationComposer } from "./composerKinds.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { nodeKindKeys } from "./workspaceChrome.tsx";
 import type { FlowNode } from "./workspaceChrome.tsx";
-
-export function railSafeFitPadding(
-  host: HTMLElement | null | undefined,
-  basePadding: number,
-): NonNullable<FitViewOptions["padding"]> {
-  if (!host) return basePadding;
-  const flowEl = host.querySelector<HTMLElement>(".react-flow") ?? host;
-  const railEl = host.querySelector<HTMLElement>(".cw-rail");
-  if (!railEl) return basePadding;
-  const flowRect = flowEl.getBoundingClientRect();
-  const railRect = railEl.getBoundingClientRect();
-  if (flowRect.width <= 0 || railRect.width <= 0) return basePadding;
-  const defaultLeft = Math.floor(
-    (flowRect.width - flowRect.width / (1 + basePadding)) * 0.5,
-  );
-  const railClear = Math.ceil(railRect.right - flowRect.left + 20);
-  if (railClear <= defaultLeft || railClear >= flowRect.width * 0.5) {
-    return basePadding;
-  }
-  return {
-    top: basePadding,
-    right: basePadding,
-    bottom: basePadding,
-    left: `${railClear}px`,
-  };
-}
 
 export function useWorkspaceInteraction(
   rt: WorkspaceRuntime,

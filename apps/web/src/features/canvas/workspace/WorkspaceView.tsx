@@ -69,6 +69,7 @@ import "../node-reference-ports.css";
 import "../control-theme.css";
 import { CANVAS_CREATION_TOOLS } from "../../media-tools/creationTools";
 import { absolutePosition, arrangeNodes } from "../geometry";
+import { railSafeFitPadding } from "../workspaceInteraction.ts";
 
 import "../../library/library.css";
 
@@ -450,7 +451,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
                 selectionPresentation.userNavigation();
                 void flow.fitView({
                   nodes: visibleIds.map((id) => ({ id })),
-                  padding: 0.22,
+                  padding: railSafeFitPadding(rt.root.current, 0.22),
                   maxZoom: 1.1,
                   duration: 250,
                 });

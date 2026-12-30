@@ -17,6 +17,7 @@ const [
   { readLocalWorkingDraft, readPendingPlaceOperation, writeLocalWorkingDraft },
   { resolveDefaultModelConfigId },
   { creationClient },
+  { railSafeFitPadding },
 ] = await Promise.all([
   import("../../../apps/web/src/features/drama/ShortDramaStudioModal.tsx"),
   import("../../../apps/web/src/features/drama/dramaStreamTelemetry.ts"),
@@ -24,6 +25,7 @@ const [
   import("../../../apps/web/src/features/drama/dramaApi.ts"),
   import("../../../apps/web/src/features/providers/modelResolution.ts"),
   import("../../../apps/web/src/backend/creationClient.ts"),
+  import("../../../apps/web/src/features/canvas/workspaceInteraction.ts"),
 ]);
 hooks.deregister();
 
@@ -3093,4 +3095,33 @@ test("disabled sessionStorage blocks non-recoverable placement and replays serve
       });
     }
   });
+});
+
+test("railSafeFitPadding reserves left rail clearance on narrow and placement fitView viewports", () => {
+  const makeHost = (flowWidth: number, railRight: number | null) => ({
+    getBoundingClientRect: () => ({ left: 0, right: flowWidth, width: flowWidth }),
+    querySelector: (selector: string) => {
+      if (selector === ".react-flow") {
+        return {
+          getBoundingClientRect: () => ({ left: 0, right: flowWidth, width: flowWidth }),
+        };
+      }
+      if (selector === ".cw-rail" && railRight !== null) {
+        return {
+          getBoundingClientRect: () => ({ left: 16, right: railRight, width: railRight - 16 }),
+        };
+      }
+      return null;
+    },
+  });
+
+  assert.deepEqual(railSafeFitPadding(makeHost(1120, 176), 0.22), {
+    top: 0.22,
+    right: 0.22,
+    bottom: 0.22,
+    left: "196px",
+  });
+  assert.equal(railSafeFitPadding(makeHost(2400, 130), 0.28), 0.28);
+  assert.equal(railSafeFitPadding(makeHost(1120, null), 0.22), 0.22);
+  assert.equal(railSafeFitPadding(null, 0.25), 0.25);
 });
