@@ -571,6 +571,15 @@ def test_audio_separation_copies_webm_picture_into_a_compatible_container(projec
     assert not processing.video_info(silent)['hasAudio']
     assert probe(silent, 'stream=codec_name,nb_read_frames', '-count_frames') == {'codec_name': codec, 'nb_read_frames': '8'}
 
+    def packet_hashes(path):
+        result = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'V:0', '-show_data_hash', 'sha256',
+                                          '-show_entries', 'packet=data_hash', '-of', 'json', str(path)])
+        return [packet['data_hash'] for packet in json.loads(result)['packets']]
+
+    original = packet_hashes(source)
+    assert len(original) == 8
+    assert packet_hashes(silent) == original
+
 
 def test_interrupted_tasks_are_reported_after_restart(project):
     store, project_id, session = project

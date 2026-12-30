@@ -529,7 +529,8 @@ def audio_track(source: Path, out: Path, *, mode='all') -> bytes:
 
 
 def without_audio(source: Path, out: Path) -> bytes:
-    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-an', '-c:v', 'copy', '-movflags', '+faststart', str(out)])
+    options = ['-map', '0:V:0'] if out.suffix == '.webm' else ['-movflags', '+faststart']
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-an', '-c:v', 'copy', *options, str(out)])
     return out.read_bytes()
 
 
@@ -539,9 +540,9 @@ def silent_video(source: Path, out_stem: Path) -> tuple[bytes, str]:
     except ProjectError as error:
         if error.status != 422:
             raise
-        codecs = _run(['ffprobe', '-v', 'error', '-select_streams', 'V', '-show_entries', 'stream=codec_name',
-                       '-of', 'default=nw=1:nk=1', str(source)], timeout=15)
-        if b'vp8' not in codecs.splitlines():
+        codec = _run(['ffprobe', '-v', 'error', '-select_streams', 'V:0', '-show_entries', 'stream=codec_name',
+                      '-of', 'default=nw=1:nk=1', str(source)], timeout=15)
+        if codec.strip() != b'vp8':
             raise
     return without_audio(source, out_stem.with_suffix('.webm')), 'webm'
 
