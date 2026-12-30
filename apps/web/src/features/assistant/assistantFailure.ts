@@ -18,6 +18,11 @@ const BY_CODE: Record<string, MessageKey> = {
 
 type Failure = Pick<ChatMessage, "runtime" | "error" | "errorCode">;
 
+export function workbuddyFailure(message?: Failure): MessageKey | undefined {
+  if (message?.runtime !== "workbuddy") return;
+  if (message.errorCode === "agent_cli_login") return "assistant.workbuddy.login";
+}
+
 export function codexFailure(message?: Failure): MessageKey | undefined {
   if (message?.runtime !== "codex") return;
   if ((!message.errorCode || message.errorCode === "operation_rejected") &&
@@ -46,7 +51,8 @@ export function assistantFailureText(
   message: Failure & Pick<ChatMessage, "errorWorkspace">,
   t: Translate = defaultTranslate,
 ): string {
-  const key = codexFailure(message) ?? (message.errorCode ? BY_CODE[message.errorCode] : undefined);
+  const key = workbuddyFailure(message) ?? codexFailure(message)
+    ?? (message.errorCode ? BY_CODE[message.errorCode] : undefined);
   if (key) return [t(key), message.errorWorkspace].filter(Boolean).join(" ");
   return message.error ?? "";
 }

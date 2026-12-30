@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 from opendirector.agent.capabilities import declared_model_input_modalities
 from opendirector.agent.model_gateway import ModelGateway
-from opendirector.agent import antigravity, cli_transport, codex_failures, deepseek, pi, windows_media, windows_powershell
+from opendirector.agent import antigravity, cli_transport, codex_failures, deepseek, pi, windows_media, windows_powershell, workbuddy
 from opendirector.agent.cli_discovery import cli_executable
 from opendirector.agent.context import RunContext
 from opendirector.agent.canvas_links import canvas_link_rule
@@ -218,11 +218,12 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         if runtime == 'workbuddy':
             tools += ',ViewImage'
             allowed.append('ViewImage')
+        setting_sources = workbuddy.SETTING_SOURCES if runtime == 'workbuddy' else ''
         args = [binary, '-p', '--verbose', '--system-prompt', SYSTEM,
             '--output-format', 'stream-json', '--plugin-dir', str(plugin), '--tools', tools,
             '--strict-mcp-config', '--mcp-config', json.dumps({'mcpServers': {}}),
             '--allowedTools', *allowed,
-            '--permission-mode', 'dontAsk', '--setting-sources', '']
+            '--permission-mode', 'dontAsk', '--setting-sources', setting_sources]
     if runtime == 'workbuddy':
         args += ['--input-format', 'stream-json', '--replay-user-messages']
     if model:
@@ -340,9 +341,11 @@ def codex_terminal_failure(raw: dict) -> str | None:
 def check_cli_login(runtime: str, raw: dict) -> None:
     if runtime == 'codex' and codex_terminal_failure(raw) == 'harness_authentication':
         raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
-    if runtime in CLAUDE_PROTOCOL and raw.get('error') == 'authentication_failed':
-        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。' if runtime == 'claude'
-                           else 'WorkBuddy 登录已过期，请在终端运行 codebuddy 并执行 /login 后重试。', 401,
+    if runtime == 'claude' and raw.get('error') == 'authentication_failed':
+        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401,
+                           code='agent_cli_login')
+    if runtime == 'workbuddy' and workbuddy.login_failure(raw):
+        raise ProjectError('WorkBuddy 未登录或登录已过期，请在终端运行 codebuddy 并执行 /login 后重试。', 401,
                            code='agent_cli_login')
 
 

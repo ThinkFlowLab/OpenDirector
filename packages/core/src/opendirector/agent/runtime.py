@@ -11,7 +11,7 @@ from opendirector.agent.context import AgentEvent, RunContext, RuntimeId
 from opendirector.agent.gateway import ToolGateway
 import opendirector.agent.native as native
 import opendirector.agent.jiuwenswarm as jiuwenswarm
-from opendirector.agent import codex_failures
+from opendirector.agent import codex_failures, workbuddy
 from opendirector.agent.tools import AgentTools
 from opendirector.agent.process import terminate
 from opendirector.application.providers.harness_login import guard_harness_login
@@ -164,7 +164,8 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
         args, env = native.version_command(str(executable))
     else:
         probe = (['login', 'status'] if engine == 'codex'
-                 else ['-p', '--max-turns', '0', '--output-format', 'json', '--no-session-persistence', 'ping'] if engine == 'workbuddy'
+                 else ['-p', '--max-turns', '0', '--output-format', 'json', '--no-session-persistence',
+                       '--setting-sources', workbuddy.SETTING_SOURCES, 'ping'] if engine == 'workbuddy'
                  else ['auth', 'status', '--json'])
         args = [str(executable), *probe]
         env = None
@@ -208,9 +209,13 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
             return 'ready' if logged_in is True else 'needs_login'
         if engine == 'workbuddy':
             text = (output + error).decode('utf-8', 'replace')
-            if 'Authentication required' in text:
+            if workbuddy.probe_login_failure(text):
                 return 'needs_login'
-            return 'ready' if process.returncode == 0 else 'unknown'
+            if process.returncode != 0:
+                return 'unknown'
+            if workbuddy.logged_in_text(text):
+                return 'ready'
+            return 'ready' if workbuddy.has_valid_credentials(str(executable)) else 'needs_login'
         return 'ready' if process.returncode == 0 else 'needs_login'
     except TimeoutError:
         return 'unknown'

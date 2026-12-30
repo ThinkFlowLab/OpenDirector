@@ -42,7 +42,7 @@ import type { CreationClient } from "../../../apps/web/src/backend/creationClien
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
-import { assistantFailureText, codexFailure, codexSetupHint } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
+import { assistantFailureText, codexFailure, codexSetupHint, workbuddyFailure } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
 import { defaultTranslate as tNow } from "../../../apps/web/src/features/assistant/assistantTranslate.ts";
 import { turnRequest } from "../../../apps/web/src/features/assistant/chatTurnRequest.ts";
 import { assistantCitationFormatter } from "../../../apps/web/src/features/assistant/assistantCitations.ts";
@@ -885,6 +885,20 @@ test("Assistant Failure — translates a stored failure code in the language sho
   {
     assert.equal(assistantFailureText({}, tNow), "");
   }
+});
+
+test("WorkBuddy login failures use WorkBuddy sign-in guidance in both languages", () => {
+  const message = { runtime: "workbuddy", errorCode: "agent_cli_login", error: "raw 401" } as const;
+  const chinese = inLocale("zh-CN", () => assistantFailureText(message, tNow));
+  const english = inLocale("en-US", () => assistantFailureText(message, tNow));
+  assert.equal(workbuddyFailure(message), "assistant.workbuddy.login");
+  assert.equal(workbuddyFailure({ ...message, runtime: "claude" }), undefined);
+  assert.match(chinese, /codebuddy/);
+  assert.match(chinese, /\/login/);
+  assert.match(english, /codebuddy/);
+  assert.match(english, /\/login/);
+  assert.doesNotMatch(chinese + english, /raw 401/);
+  assert.notEqual(chinese, english);
 });
 
 test("Codex recovery uses the failed turn's runtime and code, never the raw diagnostic", () => {

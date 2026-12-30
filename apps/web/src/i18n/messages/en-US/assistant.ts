@@ -197,6 +197,8 @@ export const assistant = {
   "assistant.codex.choose": "Choose Codex model",
   "assistant.codex.trace": "View turn trace",
   "assistant.codex.checked": "The Codex sign-in check passed. Check model access before sending another message.",
+  "assistant.workbuddy.login":
+    "WorkBuddy Code is signed out or its credentials were rejected. Run codebuddy in a terminal on the computer running OpenDirector, sign in with /login, then try again.",
   "assistant.failure.login":
     "The Agent CLI is not signed in, or its credential was rejected. Sign in with that CLI, or choose another runtime in the Agent panel.",
   "assistant.failure.dsh.workspace": "Workspace access was denied. DeepSeek Harness did not start and no generation was submitted. Check read and write access for this account on this folder only, then choose Edit and resend.",

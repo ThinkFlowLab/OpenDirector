@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from opendirector.agent import catalog, cli_discovery, native
+from opendirector.agent import catalog, cli_discovery, native, runtime, workbuddy
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
@@ -20,6 +20,14 @@ pytestmark = pytest.mark.cpu
 def isolated_xdg(tmp_path, monkeypatch):
     for name in ('XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME'):
         monkeypatch.setenv(name, str(tmp_path / name))
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    for name in ('CODEBUDDY_AUTH_TOKEN', 'CODEBUDDY_API_KEY', 'CODEBUDDY_API_KEY_DISABLED',
+                 'CODEBUDDY_API_KEY_HELPER_DISABLED', 'CODEBUDDY_AUTH_FILE_PATH',
+                 'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_CONFIG_DIR'):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_command_pins_permission_policy_and_turn_skills(tmp_path, monkeypatch):
@@ -30,7 +38,7 @@ def test_command_pins_permission_policy_and_turn_skills(tmp_path, monkeypatch):
     assert args[0] == 'codebuddy'
     shell = 'PowerShell' if os.name == 'nt' else 'Bash'
     for flag, value in (('--output-format', 'stream-json'), ('--permission-mode', 'dontAsk'),
-                        ('--setting-sources', ''), ('--model', 'hy4-preview'),
+                        ('--setting-sources', 'user'), ('--model', 'hy4-preview'),
                         ('--tools', f'Skill,{shell},Read,ViewImage')):
         assert args[args.index(flag) + 1] == value
     allowed = args[args.index('--allowedTools') + 1:args.index('--permission-mode')]
@@ -43,11 +51,138 @@ def test_command_pins_permission_policy_and_turn_skills(tmp_path, monkeypatch):
     assert (plugin / 'skills').exists()
 
 
+def test_workbuddy_command_keeps_user_settings_while_claude_isolates_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(native, 'executable', lambda runtime: f'/bin/{runtime}')
+    for runtime_name, expected in [('workbuddy', 'user'), ('claude', '')]:
+        work = tmp_path / runtime_name / 'work'
+        work.mkdir(parents=True)
+        args, _ = native.command(runtime_name, work, 'socket', 'token', 'model', '', [])
+        assert args[args.index('--setting-sources') + 1] == expected
+        assert (work / 'plugin' / '.claude-plugin' / 'plugin.json').is_file()
+
+
 def test_auth_failure_maps_to_login_error_code():
     with pytest.raises(ProjectError) as error:
         native.text_events('workbuddy', {'type': 'assistant', 'error': 'authentication_failed'})
     assert error.value.code == 'agent_cli_login'
     assert '/login' in str(error.value)
+
+
+@pytest.mark.parametrize('event', [
+    {'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'Authentication required. Please use /login command to sign in to your account'}]}},
+    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '401 Unauthorized'}]}},
+    {'type': 'result', 'is_error': True,
+     'errors': ['Authentication required. Please use /login command to sign in to your account']},
+    {'type': 'result', 'is_error': True,
+     'errors_info': [{'status': 401, 'category': 'custom_model_auth', 'details': '401 Unauthorized'}]},
+], ids=['assistant-login-text', 'assistant-401', 'result-errors', 'result-errors-info'])
+def test_workbuddy_login_and_401_events_classify_as_login_failure(event):
+    with pytest.raises(ProjectError) as error:
+        native.text_events('workbuddy', event)
+    assert error.value.code == 'agent_cli_login'
+    assert error.value.status == 401
+    assert 'codebuddy' in str(error.value) and '/login' in str(error.value)
+
+
+def test_non_login_workbuddy_result_keeps_generic_failure():
+    with pytest.raises(ProjectError) as error:
+        native.text_events('workbuddy', {'type': 'result', 'is_error': True, 'errors': ['model unavailable']})
+    assert error.value.code == 'operation_rejected'
+    assert error.value.status == 502
+
+
+def test_workbuddy_stream_accepts_normal_text_and_does_not_misread_401_prose():
+    raw = {'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'An HTTP 401 response means the credential expired.'}]}}
+    assert native.text_events('workbuddy', raw) == [{'type': 'delta', 'text': raw['message']['content'][0]['text']}]
+
+
+@pytest.mark.parametrize(('auth', 'logged_out', 'expected'), [
+    ({'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''}, False, 'ready'),
+    ({'accessToken': 'token', 'expiresAt': 1, 'refreshToken': ''}, False, 'needs_login'),
+    ({'accessToken': 'token', 'expiresAt': 1, 'refreshToken': 'refresh', 'refreshExpiresAt': 1}, False, 'needs_login'),
+    ({'accessToken': 'token', 'expiresAt': 1, 'refreshToken': 'refresh'}, False, 'ready'),
+    ({'accessToken': '', 'expiresAt': 4102444800000, 'refreshToken': 'refresh'}, False, 'needs_login'),
+    ({'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''}, True, 'needs_login'),
+], ids=['active', 'expired-access', 'expired-refresh', 'refreshable', 'missing-access', 'logged-out-marker'])
+def test_readiness_validates_workbuddy_auth_file(tmp_path, monkeypatch, auth, logged_out, expected):
+    cli = python_cli(tmp_path / 'codebuddy', "import sys\nprint('Max turns (0) exceeded', file=sys.stderr)\n")
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': auth, 'account': {'uid': 'user-1', 'nickname': 'User'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    if logged_out:
+        (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == expected
+
+
+def test_readiness_zero_turn_exit_without_credentials_is_not_ready(tmp_path, monkeypatch):
+    cli = python_cli(tmp_path / 'codebuddy', "import sys\n"
+        "args = sys.argv\n"
+        "assert args[args.index('--max-turns') + 1] == '0'\n"
+        "assert args[args.index('--setting-sources') + 1] == 'user'\n"
+        "print('Max turns (0) exceeded', file=sys.stderr)\n")
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+
+def test_readiness_detects_json_probe_login_failure_even_with_local_credentials(tmp_path, monkeypatch):
+    cli = python_cli(tmp_path / 'codebuddy', "import json, sys\n"
+        "print(json.dumps({'type': 'result', 'is_error': True, "
+        "'errors_info': [{'status': 401, 'category': 'custom_model_auth', "
+        "'details': '401 Unauthorized'}]}))\n")
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    monkeypatch.setenv('CODEBUDDY_AUTH_TOKEN', 'token')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+
+def test_readiness_accepts_workbuddy_environment_and_user_settings_credentials(tmp_path, monkeypatch):
+    cli = python_cli(tmp_path / 'codebuddy', "import sys\nprint('Max turns (0) exceeded', file=sys.stderr)\n")
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    monkeypatch.setenv('CODEBUDDY_API_KEY', 'env-api-key')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+    monkeypatch.delenv('CODEBUDDY_API_KEY')
+    monkeypatch.setenv('CODEBUDDY_API_KEY_DISABLED', '1')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+    monkeypatch.delenv('CODEBUDDY_API_KEY_DISABLED')
+    settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'env': {'CODEBUDDY_AUTH_TOKEN': 'settings-token'}}), encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+    settings.write_text(json.dumps({'apiKeyHelper': '/bin/get-codebuddy-token'}), encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+
+def test_workbuddy_has_valid_credentials_uses_default_auth_path_and_ignores_backups(tmp_path):
+    env = {'HOME': str(tmp_path)}
+    auth_dir = tmp_path / '.local/share/CodeBuddyExtension/Data/Public/auth'
+    auth_dir.mkdir(parents=True)
+    payload = json.dumps({'auth': {'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
+                          'account': {'uid': 'user-1'}})
+    (auth_dir / 'Tencent-Cloud.coding-copilot.2026-12-30T04-17-20-000Z.1.uuid.info').write_text(payload, encoding='utf-8')
+    assert not workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
+    (auth_dir / 'Tencent-Cloud.coding-copilot.info').write_text(payload, encoding='utf-8')
+    assert workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
+
+
+def test_workbuddy_has_valid_credentials_checks_expiry_and_logout_marker(tmp_path):
+    env = {'HOME': str(tmp_path)}
+    path = tmp_path / 'auth.info'
+    env['CODEBUDDY_AUTH_FILE_PATH'] = str(path)
+    path.write_text(json.dumps({'auth': {
+        'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
+        'account': {'uid': 'user-1'}}), encoding='utf-8')
+    assert workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
+    assert not workbuddy.has_valid_credentials(env=env, platform='linux', now=4102444801)
+    path.write_text(json.dumps({'auth': {
+        'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
+        'account': {'uid': 'user-1'}}), encoding='utf-8')
+    (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
+    assert not workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
 
 
 def test_stream_events_translate_like_claude_protocol():
@@ -228,3 +363,33 @@ def test_unconfirmed_cleanup_surfaces_without_primary_failure(tmp_path, monkeypa
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
         reply = events[-1]['conversation']['messages'][-1]
         assert reply['errorCode'] == 'agent_cli_cleanup_failed'
+
+
+def test_workbuddy_login_failure_turn_stores_login_error_code(tmp_path, monkeypatch):
+    local = LocalProjects(tmp_path)
+    script = tmp_path / 'login_cli.py'
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', "
+        "'text': 'Authentication required. Please use /login command to sign in to your account'}]}}))\n"
+        "print(json.dumps({'type': 'result', 'is_error': True, "
+        "'errors': ['Authentication required. Please use /login command to sign in to your account']}))\n",
+        encoding='utf-8')
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    monkeypatch.setattr(native, 'command', lambda kind, work, socket, token, model, model_url, catalog, **kwargs: (
+        [sys.executable, str(script)], {**os.environ, **(kwargs.get('bridge_env') or {})}))
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        pid = str(uuid4())
+        path = f'/api/creation/projects/{pid}'
+        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'WorkBuddy login'}}).status_code == 200
+        assert client.post(path + '/open').status_code == 200
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': 'workbuddy', 'runtimeModel': 'hy4flash-free', 'text': 'Reply OK.'})
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        reply = events[-1]['conversation']['messages'][-1]
+        assert reply['errorCode'] == 'agent_cli_login'
+        assert 'codebuddy' in reply['error'] and '/login' in reply['error']
+        assert reply['status'] == 'interrupted'

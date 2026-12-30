@@ -198,6 +198,8 @@ export const assistant = {
   "assistant.codex.choose": "选择 Codex 模型",
   "assistant.codex.trace": "查看本轮轨迹",
   "assistant.codex.checked": "Codex 登录检查通过。请确认模型可用后再发送消息。",
+  "assistant.workbuddy.login":
+    "WorkBuddy Code 未登录或凭据已失效。请在运行 OpenDirector 的电脑上打开终端，运行 codebuddy 并执行 /login 完成登录，然后重试。",
   "assistant.failure.login":
     "Agent 命令行未登录或凭据被拒绝：先用该命令行登录，或在助手面板改用其他运行时。",
   "assistant.failure.dsh.workspace": "工作目录准备被拒，未启动 DeepSeek Harness，未提交生成任务。请仅检查当前账户对该目录的读写权限，恢复后选择「编辑并重发」。",
