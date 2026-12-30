@@ -1,5 +1,5 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
-import { codexFailure } from "./assistantFailure";
+import { codexFailure, workbuddyFailure } from "./assistantFailure";
 import { canReviewPlan, requestKey } from "./assistantActivity.ts";
 import { assistantTurnId } from "./assistantResults.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -1217,7 +1217,8 @@ export function useAssistantChat(
             }
             if (event.nextTurnId) turnId.current = event.nextTurnId;
             const reply = saved?.messages.at(-1);
-            if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
+            if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed"
+                && !codexFailure(reply) && !workbuddyFailure(reply)) {
               setError(displayError(event.error));
             }
           }
