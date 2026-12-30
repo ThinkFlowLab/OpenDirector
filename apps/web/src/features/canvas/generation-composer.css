@@ -942,17 +942,6 @@
   gap: 5px;
   min-width: 0;
 }
-.cw-speech-delivery textarea {
-  width: 100%;
-  min-height: 54px;
-  box-sizing: border-box;
-}
-.cw-speech-delivery-default {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 8px;
-}
 .cw-speech-delivery small,
 .cw-speech-delivery p {
   margin: 0;

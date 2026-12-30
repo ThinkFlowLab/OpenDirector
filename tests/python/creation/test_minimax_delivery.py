@@ -1,5 +1,6 @@
 """MiniMax delivery: shared commands and mocked provider HTTP, no live synthesis."""
 import json
+from pathlib import Path
 import subprocess
 from uuid import uuid4
 
@@ -19,6 +20,135 @@ from test_creation_parameters import setup, submit, done
 
 pytestmark = pytest.mark.cpu
 BASE = dict(emotion='happy', speed=.9, pitch=-2, volume=.8)
+
+
+@pytest.mark.parametrize('initial', [BASE, None])
+@pytest.mark.parametrize('changed', [{**BASE, 'emotion': 'angry'}, None])
+def test_prompt_edits_preserve_saved_delivery_after_default_changes(project, initial, changed):
+    store, pid, session = project
+    doc_id, subject, line = (uuid4() for _ in range(3))
+    assert send(store, pid, 'creation.batch', session=session, operations=[
+        dict(type='editor.create', payload=dict(document=dict(id=doc_id, projectId=pid, kind='subject',
+             data=dict(defaultSpeechDelivery=initial)))),
+        dict(type='canvas.show', payload=dict(item=dict(id=subject, projectId=pid, kind='subject',
+             binding=dict(role='editor', objectRef=dict(id=doc_id, kind='subject'))))),
+        dict(type='generationSpec.create', payload=dict(spec=dict(id=line, projectId=pid, kind='audio',
+             prompt='First line.', parameters=dict(speechSubjectId=subject)))),
+    ]).status == 'applied'
+    document = store.snapshot(pid).editorDocuments[0]
+    updated = document.model_dump(mode='json')
+    updated['data']['defaultSpeechDelivery'] = changed
+    assert send(store, pid, 'editor.save', session=session, versions=[ver('editor_document', document)],
+                document=updated).status in {'applied', 'noop'}
+    cold = CreationProjects(LocalProjects(store.local.repository))
+    spec = cold.snapshot(pid).generationSpecs[0]
+    updated = spec.model_dump(mode='json')
+    updated['prompt'] = 'Only the words changed.'
+    assert send(cold, pid, 'generationSpec.update', session=session,
+                versions=[ver('generation_spec', spec)], spec=updated).status == 'applied'
+    reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).generationSpecs[0]
+    assert reopened.prompt == 'Only the words changed.'
+    assert (reopened.parameters.speechDelivery.model_dump() if reopened.parameters.speechDelivery else None) == initial
+
+
+@pytest.mark.parametrize('remote_edit', ['none', 'character', 'inherit'])
+@pytest.mark.parametrize('choice', ['keepMine', 'takeTheirs'])
+def test_delivery_conflict_resolution_commits_and_cold_reopens(project, remote_edit, choice):
+    store, pid, session = project
+    subjects = [uuid4(), uuid4()]
+    for subject in subjects:
+        doc_id = uuid4()
+        assert send(store, pid, 'creation.batch', session=session, operations=[
+            dict(type='editor.create', payload=dict(document=dict(id=doc_id, projectId=pid, kind='subject',
+                 data=dict(defaultSpeechDelivery=BASE)))),
+            dict(type='canvas.show', payload=dict(item=dict(id=subject, projectId=pid, kind='subject',
+                 binding=dict(role='editor', objectRef=dict(id=doc_id, kind='subject'))))),
+        ]).status == 'applied'
+    sid = uuid4()
+    parameters = dict(speechSubjectId=str(subjects[0]), speechDeliveryMode='override', speechDelivery=BASE)
+    assert send(store, pid, 'generationSpec.create', session=session, spec=dict(id=sid, projectId=pid,
+                kind='audio', prompt='Original words.', parameters=parameters)).status == 'applied'
+    script = '''
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { rebaseCanvasDocument, resolveNodeConflicts } from './apps/web/src/backend/canvasRebase.ts';
+import { createDocument, createNode, DEFAULT_SETTINGS } from './apps/web/src/features/providers/model.ts';
+import { parseDocument, serializeDocument } from './apps/web/src/features/canvas/storage.ts';
+const input = JSON.parse(readFileSync(0, 'utf8'));
+const initial = { ...DEFAULT_SETTINGS, mode: 'audio', ...input.parameters };
+const node = createNode('audio', undefined, { settings: initial });
+const base = { ...createDocument(), nodes: [node] };
+const mine = { ...initial, speechDelivery: { ...initial.speechDelivery, emotion: 'angry' } };
+const theirs = { ...initial };
+if (input.remote === 'none') { theirs.speechDeliveryMode = 'none'; delete theirs.speechDelivery; }
+if (input.remote === 'character') theirs.speechSubjectId = input.other;
+if (input.remote === 'inherit') theirs.speechDeliveryMode = 'inherit';
+const document = (settings) => ({ ...base, nodes: [{ ...node, data: { ...node.data, settings } }] });
+const result = rebaseCanvasDocument(base, document(mine), document(theirs));
+assert.deepEqual(result.conflicts[0]?.groups, ['audio_parameters']);
+const saved = serializeDocument(resolveNodeConflicts(result, { [node.id]: input.choice }));
+assert.ok(saved.ok);
+const reopened = parseDocument(saved.value);
+assert.ok(reopened.ok);
+console.log(JSON.stringify(reopened.value.nodes[0].data.settings));
+'''
+    result = subprocess.run(['node', '--input-type=module', '--eval', script],
+        input=json.dumps(dict(parameters=parameters, remote=remote_edit, choice=choice, other=str(subjects[1]))),
+        text=True, capture_output=True, check=True, cwd=Path(__file__).resolve().parents[3])
+    selected = json.loads(result.stdout)
+    spec = store.snapshot(pid).generationSpecs[0]
+    updated = spec.model_dump(mode='json')
+    updated['parameters'] = {key: selected[key] for key in
+        ('speechSubjectId', 'speechDeliveryMode', 'speechDelivery') if key in selected}
+    assert send(store, pid, 'generationSpec.update', session=session,
+                versions=[ver('generation_spec', spec)], spec=updated).status in {'applied', 'noop'}
+    reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).generationSpecs[0].parameters
+    expected_mode = 'override' if choice == 'keepMine' else ('inherit' if remote_edit == 'inherit' else
+                    'none' if remote_edit == 'none' else 'override')
+    assert reopened.speechDeliveryMode == expected_mode
+    assert str(reopened.speechSubjectId) == str(subjects[1] if choice == 'takeTheirs' and remote_edit == 'character' else subjects[0])
+    expected = None if expected_mode == 'none' else {**BASE, 'emotion': 'angry' if choice == 'keepMine' else 'happy'}
+    assert (reopened.speechDelivery.model_dump() if reopened.speechDelivery else None) == expected
+
+
+@pytest.mark.parametrize('action', ['reselect', 'refresh', 'character'])
+def test_explicit_inheritance_or_character_selection_uses_current_default(project, action):
+    store, pid, session = project
+    doc, subject, sid, other_doc, other_subject = (uuid4() for _ in range(5))
+    updated_default = {**BASE, 'emotion': 'sad', 'pitch': 3}
+    for document, item, delivery in [(doc, subject, BASE), (other_doc, other_subject, updated_default)]:
+        assert send(store, pid, 'creation.batch', session=session, operations=[
+            dict(type='editor.create', payload=dict(document=dict(id=document, projectId=pid, kind='subject',
+                 data=dict(defaultSpeechDelivery=delivery)))),
+            dict(type='canvas.show', payload=dict(item=dict(id=item, projectId=pid, kind='subject',
+                 binding=dict(role='editor', objectRef=dict(id=document, kind='subject'))))),
+        ]).status == 'applied'
+    assert send(store, pid, 'generationSpec.create', session=session, spec=dict(id=sid, projectId=pid,
+                kind='audio', parameters=dict(speechSubjectId=subject))).status == 'applied'
+    document = next(d for d in store.snapshot(pid).editorDocuments if d.id == doc)
+    updated = document.model_dump(mode='json')
+    updated['data']['defaultSpeechDelivery'] = updated_default
+    assert send(store, pid, 'editor.save', session=session, versions=[ver('editor_document', document)],
+                document=updated).status == 'applied'
+    if action == 'reselect':
+        spec = store.snapshot(pid).generationSpecs[0]
+        updated = spec.model_dump(mode='json')
+        updated['parameters']['speechDeliveryMode'] = 'override'
+        assert send(store, pid, 'generationSpec.update', session=session,
+                    versions=[ver('generation_spec', spec)], spec=updated).status == 'applied'
+    spec = store.snapshot(pid).generationSpecs[0]
+    updated = spec.model_dump(mode='json')
+    if action == 'character':
+        updated['parameters']['speechSubjectId'] = str(other_subject)
+    elif action == 'refresh':
+        updated['parameters']['speechDelivery'] = updated_default
+    else:
+        updated['parameters']['speechDeliveryMode'] = 'inherit'
+    assert send(store, pid, 'generationSpec.update', session=session,
+                versions=[ver('generation_spec', spec)], spec=updated).status == 'applied'
+    reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid).generationSpecs[0]
+    assert reopened.parameters.speechDeliveryMode == 'inherit'
+    assert reopened.parameters.speechDelivery.model_dump() == updated_default
 
 
 def test_delivery_limits_and_legacy_omission():

@@ -95,6 +95,14 @@ try {
     await until(async () => (await state()).editorDocuments.find((d) => d.id === doc).data.defaultSpeechDelivery.emotion === "happy");
     assert.deepEqual((await line(0)).speechDelivery, original);
     assert.deepEqual((await line(1)).speechDelivery, original);
+    const editedPrompt = "大家好，很高兴见到你们。欢迎回来。";
+    await page.locator(".cw-composer .cw-prompt-input").first().fill(editedPrompt);
+    await until(async () => (await state()).generationSpecs.find((spec) => spec.id === specs[0]).prompt === editedPrompt);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await select(0);
+    assert.deepEqual((await line(0)).speechDelivery, original);
+    assert.equal(await page.getByLabel(labels.lineEmotion, { exact: true }).inputValue(), "calm");
+    await page.screenshot({ path: `${output}/${locale}-prompt-after-default-change.png`, fullPage: true });
     await select(1);
     await page.getByLabel(labels.mode, { exact: true }).selectOption("override");
     await page.getByLabel(labels.lineEmotion, { exact: true }).selectOption("sad");
@@ -175,6 +183,14 @@ try {
     };
     const savedDefault = (await state()).editorDocuments.find((document) => document.id === doc).data.defaultSpeechDelivery;
     await saveDefault(null);
+    await select(1);
+    await page.locator(".cw-composer .cw-prompt-input").first().fill(editedPrompt);
+    await until(async () => (await state()).generationSpecs.find((spec) => spec.id === specs[1]).prompt === editedPrompt);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await select(1);
+    assert.deepEqual((await line(1)).speechDelivery, frozen);
+    assert.deepEqual((await state()).jobs[0].execution.speechDelivery, frozen);
+    await page.screenshot({ path: `${output}/${locale}-prompt-after-default-clear.png`, fullPage: true });
     specs.push(crypto.randomUUID());
     items.push(crypto.randomUUID());
     await command("creation.batch", { operations: [
@@ -197,6 +213,7 @@ try {
       { voice_id: "male-qn-qingse" });
     await page.screenshot({ path: `${output}/${locale}-saved-without-controls.png`, fullPage: true });
     results.push({ locale, project: pid, savedAndReopened: true, uploadAndReopen: true,
+      promptEditAfterDefaultChange: true, promptEditAfterDefaultClear: true,
       savedUnconfiguredLinePreserved: true, mockedTTSCalls: 2, realTTSCalls: 0 });
     console.log(JSON.stringify(results.at(-1)));
     await page.close();

@@ -750,7 +750,7 @@ class CreationCanvas:
         for value in resolve_reference(snapshot, reference):
             self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
 
-    def _inherit_character_speech(self, data, spec):
+    def _inherit_character_speech(self, data, spec, previous=None):
         if spec['kind'] != 'audio':
             return
         parameters = spec['parameters']
@@ -758,7 +758,9 @@ class CreationCanvas:
         delivery_mode = parameters.get('speechDeliveryMode', 'inherit')
         if delivery_mode == 'none':
             parameters.pop('speechDelivery', None)
-        elif delivery_mode == 'inherit':
+        elif delivery_mode == 'inherit' and (previous is None
+                or previous['parameters'].get('speechSubjectId') != subject_id
+                or previous['parameters'].get('speechDeliveryMode', 'inherit') != 'inherit'):
             item = next((item for item in data['canvasItems'] if item['id'] == subject_id
                          and item['kind'] == 'subject' and item['binding']['role'] == 'editor'), None)
             document = self._get(data, 'editor_document', item['binding']['objectRef']['id']) if item else None
@@ -876,7 +878,7 @@ class CreationCanvas:
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
             self.require_editable_owner(data, obj['id'])
             if key == 'spec':
-                self._inherit_character_speech(data, obj)
+                self._inherit_character_speech(data, obj, previous=old)
             old.update(obj)
         elif kind in {'canvas.layoutRuns', 'canvas.layoutPipelines'}:
             pass  # The commit arranges the authoritative canvas after validating edits.
