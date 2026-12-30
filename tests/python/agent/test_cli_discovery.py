@@ -231,11 +231,10 @@ def test_windows_desktop_harnesses(tmp_path, monkeypatch):
     monkeypatch.delenv('CODEBUDDY_FORCE_LITE_WB_BUNDLE', raising=False)
     script.write_text("""#!/usr/bin/env node
 if (process.env.CODEBUDDY_FORCE_LITE_WB_BUNDLE !== '1') process.exit(2);
-if (process.argv.includes('--max-turns')) process.exit(0);
 process.stdin.once('data', data => {
   const req = JSON.parse(data);
   console.log(JSON.stringify({type:'control_response', response:{subtype:'success',
-    request_id:req.request_id, response:{models:[{id:'fixture', name:'Fixture'}]}}}));
+    request_id:req.request_id, response:{account:{userId:'fixture'}, models:[{id:'fixture', name:'Fixture'}]}}}));
 });
 """, encoding='utf-8')
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
