@@ -699,7 +699,8 @@ export function DramaBreakdownStage({
                     ) : dlgMatch ? (
                       <>
                         <span className="cw-flow-doc-speaker">
-                          {dlgMatch[1]}：
+                          {dlgMatch[1]}
+                          {t("drama.template.speakerSep")}
                         </span>
                         <span className="cw-flow-doc-speech">
                           {dlgMatch[2]}

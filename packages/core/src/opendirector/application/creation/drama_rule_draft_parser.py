@@ -1127,6 +1127,14 @@ def build_rule_draft_storyboard(
         def _norm_sc_label(val: str) -> str:
             return re.sub(r'[\s·—:：()（）]+', '', val.strip().lower())
 
+        def _strip_sound_table_suffix(val: str) -> str:
+            return re.sub(
+                r'(?:[\s_\-·]*(?:sfx|sound|audio|cues|音效表|音效|声音表|声音))+$',
+                '',
+                val.strip(),
+                flags=re.IGNORECASE,
+            ).strip()
+
         def _matches_scene(query: str, sc_idx: int, sc: Scene) -> bool:
             q_norm = _norm_sc_label(query)
             if not q_norm:
@@ -1145,15 +1153,19 @@ def build_rule_draft_storyboard(
         for explicit_sc, tbl_hint, shot_ref, cue_text, cit in pending_sound_cues:
             cand_scene_indices: list[int]
             target_shot = shot_ref
+            cleaned_hint = _strip_sound_table_suffix(tbl_hint) if tbl_hint else ''
+            has_scoped_scene = False
             if explicit_sc:
+                has_scoped_scene = True
                 cand_scene_indices = [
                     i for i, sc in enumerate(scenes_out) if _matches_scene(explicit_sc, i + 1, sc)
                 ]
                 if not cand_scene_indices:
-                    raise storyboard_error('storyboard_sound_cue_ambiguous', shot=f'{explicit_sc}:{shot_ref}')
-            elif tbl_hint and any(_matches_scene(tbl_hint, i + 1, sc) for i, sc in enumerate(scenes_out)):
+                    raise storyboard_error('storyboard_sound_cue_unresolved', shot=f'{explicit_sc}:{shot_ref}')
+            elif cleaned_hint and any(_matches_scene(cleaned_hint, i + 1, sc) for i, sc in enumerate(scenes_out)):
+                has_scoped_scene = True
                 cand_scene_indices = [
-                    i for i, sc in enumerate(scenes_out) if _matches_scene(tbl_hint, i + 1, sc)
+                    i for i, sc in enumerate(scenes_out) if _matches_scene(cleaned_hint, i + 1, sc)
                 ]
             else:
                 cand_scene_indices = list(range(len(scenes_out)))
@@ -1168,15 +1180,19 @@ def build_rule_draft_storyboard(
                     for sh_i, sh in enumerate(scenes_out[s_i].shots):
                         if sh.number == target_shot:
                             matched_targets.append((s_i, sh_i))
-                if not matched_targets and not explicit_sc:
+                if not matched_targets:
                     m_pref = re.match(r'^(?:(\d+)-)?(\d+)-(.+)$', target_shot)
                     if m_pref:
                         pref_sc_idx = int(m_pref.group(2)) - 1
                         local_num = m_pref.group(3).strip()
-                        if 0 <= pref_sc_idx < len(scenes_out):
+                        if pref_sc_idx in cand_scene_indices and 0 <= pref_sc_idx < len(scenes_out):
                             for sh_i, sh in enumerate(scenes_out[pref_sc_idx].shots):
                                 if sh.number == local_num:
                                     matched_targets.append((pref_sc_idx, sh_i))
+                if not matched_targets:
+                    scope_prefix = explicit_sc or (tbl_hint if has_scoped_scene else '')
+                    err_shot = f'{scope_prefix}:{target_shot}' if scope_prefix else target_shot
+                    raise storyboard_error('storyboard_sound_cue_unresolved', shot=err_shot)
                 if len(matched_targets) > 1:
                     raise storyboard_error('storyboard_sound_cue_ambiguous', shot=target_shot)
 

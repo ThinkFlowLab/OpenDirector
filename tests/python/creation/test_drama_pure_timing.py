@@ -174,6 +174,43 @@ def test_clip_planner_flags_oversized_or_tier_incompatible_single_shots_explicit
     assert impossible_tier_caps.minDurationMs == 6000
     assert impossible_tier_caps.maxDurationMs == 8000
     assert impossible_tier_caps.supportedDurationsSec == (5.0, 10.0)
+    assert impossible_tier_caps.durationBoundsFeasible is False
     tier_clip, = plan_capability_clips(_board(_shot(1, 7000)), impossible_tier_caps)
     assert tier_clip.feasible is False
+    assert tier_clip.compileClipDurationMs in {5000, 10000}
     assert tier_clip.infeasibleReason == 'no_supported_duration_tier'
+
+    one_sided_tier_caps = extract_video_capability_profile(
+        {'durations': [5.0, 10.0]},
+        style_max_ms=4000,
+    )
+    assert one_sided_tier_caps.durationBoundsFeasible is False
+    one_sided_clip, = plan_capability_clips(_board(_shot(1, 3000)), one_sided_tier_caps)
+    assert one_sided_clip.feasible is False
+    assert one_sided_clip.compileClipDurationMs == 5000
+    assert one_sided_clip.infeasibleReason == 'no_supported_duration_tier'
+
+    disjoint_low_style_caps = extract_video_capability_profile(
+        {'minDurationSeconds': 10, 'maxDurationSeconds': 15},
+        style_max_ms=6000,
+    )
+    assert disjoint_low_style_caps.minDurationMs == 10000
+    assert disjoint_low_style_caps.maxDurationMs == 15000
+    assert disjoint_low_style_caps.durationBoundsFeasible is False
+    low_style_clip, = plan_capability_clips(_board(_shot(1, 5000)), disjoint_low_style_caps)
+    assert low_style_clip.feasible is False
+    assert low_style_clip.compileClipDurationMs == 10000
+    assert low_style_clip.infeasibleReason == 'no_supported_duration_tier'
+
+    disjoint_high_style_caps = extract_video_capability_profile(
+        {'minDurationSeconds': 4, 'maxDurationSeconds': 8},
+        style_min_ms=10000,
+        style_max_ms=12000,
+    )
+    assert disjoint_high_style_caps.minDurationMs == 4000
+    assert disjoint_high_style_caps.maxDurationMs == 8000
+    assert disjoint_high_style_caps.durationBoundsFeasible is False
+    high_style_clip, = plan_capability_clips(_board(_shot(1, 5000)), disjoint_high_style_caps)
+    assert high_style_clip.feasible is False
+    assert high_style_clip.compileClipDurationMs == 5000
+    assert high_style_clip.infeasibleReason == 'no_supported_duration_tier'

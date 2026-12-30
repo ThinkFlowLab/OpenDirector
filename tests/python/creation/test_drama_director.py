@@ -210,6 +210,57 @@ def test_rule_table_headers_do_not_misclassify_notes_or_timecode_and_scope_sound
     assert 'multiple scenes' in contract_message(exc.value.code, 'en-US', str(exc.value))
     assert '多个场次' in contract_message(exc.value.code, 'zh-CN', str(exc.value))
 
+    unresolved_sfx_doc = {
+        'tables': [
+            scoped_sfx_doc['tables'][0],
+            {
+                'rows': [
+                    ['Scene', 'Shot', 'SFX'],
+                    ['Scene A', '99', 'Unmatched thunder'],
+                ]
+            },
+        ]
+    }
+    with pytest.raises(ProjectError) as exc_unres:
+        build_rule_draft_storyboard(
+            [(aid, 'unresolved.docx', unresolved_sfx_doc)],
+            explicit_title='Unresolved SFX',
+            style=DramaStyleSpec(),
+            locale='en-US',
+        )
+    assert (exc_unres.value.status, exc_unres.value.code) == (422, 'storyboard_sound_cue_unresolved')
+    assert 'Scene A:99' in contract_message(exc_unres.value.code, 'en-US', str(exc_unres.value))
+    assert 'Scene A:99' in contract_message(exc_unres.value.code, 'zh-CN', str(exc_unres.value))
+
+    cross_sheet_sfx_xlsx = {
+        'sheets': [
+            {
+                'name': 'Shots',
+                'cells': {
+                    'A1': 'Scene', 'B1': 'Shot', 'C1': 'Visual', 'D1': 'Duration',
+                    'A2': 'Scene A', 'B2': '01', 'C2': 'Hallway door', 'D2': '3s',
+                    'A3': 'Scene B', 'B3': '01', 'C3': 'Garden bench', 'D3': '3s',
+                },
+            },
+            {
+                'name': 'Scene B_SFX',
+                'cells': {
+                    'A1': 'Shot', 'B1': 'SFX',
+                    'A2': '1-1-01', 'B2': 'Wrong-scene footsteps',
+                },
+            },
+        ]
+    }
+    with pytest.raises(ProjectError) as exc_cross:
+        build_rule_draft_storyboard(
+            [(aid, 'cross_sfx.xlsx', cross_sheet_sfx_xlsx)],
+            explicit_title='Cross Sheet SFX',
+            style=DramaStyleSpec(),
+            locale='en-US',
+        )
+    assert (exc_cross.value.status, exc_cross.value.code) == (422, 'storyboard_sound_cue_unresolved')
+    assert 'Scene B_SFX:1-1-01' in contract_message(exc_cross.value.code, 'en-US', str(exc_cross.value))
+
 
 def test_entity_tokens_separate_versions_and_states():
     known = ('char_01', 'char_02', 'scene_01', 'prop_01', 'prop_06', 'prop_red-cup')
