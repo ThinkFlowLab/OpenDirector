@@ -1216,10 +1216,7 @@ export function useAssistantChat(
               setValue((previous) => mergeConversation(previous, saved));
             }
             if (event.nextTurnId) turnId.current = event.nextTurnId;
-            const messages = saved?.messages;
-            // The reply can finish before the next draft reaches autosave.
-            if (messages) setValue((previous) => ({ ...previous, messages }));
-            else if (accepted) {
+            if (!saved && accepted) {
               setValue((previous) => ({
                 ...previous,
                 messages: previous.messages.map((message) =>
@@ -1230,7 +1227,7 @@ export function useAssistantChat(
               }));
             }
             setThinkingNow(false);
-            const reply = messages?.at(-1);
+            const reply = saved?.messages.at(-1);
             if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
               setError(displayError(event.error));
             }
