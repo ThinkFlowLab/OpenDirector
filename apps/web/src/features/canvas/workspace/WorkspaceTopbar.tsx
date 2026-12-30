@@ -183,10 +183,17 @@ export function WorkspaceTopbar({
               <span
                 className="cw-handoff-status"
                 role="status"
-                title={t("canvas.workspace.handoff.preparing")}
+                title={t("canvas.workspace.handoff.waiting")}
               >
-                <span>{t("canvas.workspace.handoff.preparing")}</span>
+                <span>{t("canvas.workspace.handoff.waiting")}</span>
               </span>
+            )}
+            {editSession.recover && (
+              <button type="button" className="cw-edit-request" onClick={() => {
+                if (window.confirm(t("canvas.workspace.handoff.recoverConfirm"))) void editSession.recover?.();
+              }}>
+                {t("canvas.workspace.handoff.recover")}
+              </button>
             )}
             {editSession.error && <span className="cw-handoff-error" role="alert">{editSession.error}</span>}
           </>

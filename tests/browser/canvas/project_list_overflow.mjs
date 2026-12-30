@@ -23,10 +23,13 @@ try {
   page.setDefaultTimeout(15000);
   let releaseCatalog;
   const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
+  const prefix = `Listed ${id}`;
   const listedProjects = Array.from({ length: 25 }, (_, index) => ({
-    id: crypto.randomUUID(), name: `Listed ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
+    id: crypto.randomUUID(), name: `${prefix} ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
   const laterProjects = Array.from({ length: 20 }, (_, index) => ({
-    id: crypto.randomUUID(), name: `ZZ Existing ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
+    id: crypto.randomUUID(), name: `ZZ Existing ${id} ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
+  const duplicateProjects = Array.from({ length: 2 }, () => ({
+    id: crypto.randomUUID(), name: "Listed 10", path: "/fixture" }));
   // Twenty legacy projects each add one warning line, as in a long-lived workspace.
   await page.route(/\/api\/creation\/projects(\?.*)?$/, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
@@ -35,7 +38,7 @@ try {
     const listed = await (await route.fetch()).json();
     const legacy = Array.from({ length: 20 }, () => crypto.randomUUID());
     await route.fulfill({ json: {
-      projects: [...listed.projects, ...listedProjects, ...laterProjects],
+      projects: [...listed.projects, ...listedProjects, ...laterProjects, ...duplicateProjects],
       unreadable: legacy.map((project) => ({ id: project, name: project, path: "/fixture", reason: "legacy" })),
       warnings: legacy.map((project) => `工程 ${project} 使用旧格式，统一工程接口不支持读取或转换。`),
     } });
@@ -44,9 +47,9 @@ try {
   await page.getByText("Saved on this device", { exact: true }).waitFor({ state: "attached" });
   await page.getByRole("button", { name: "Switch project", exact: true }).click();
   const search = page.locator(".cw-project-dropdown").getByRole("searchbox");
-  const first = page.getByRole("menuitemradio", { name: "Listed 01", exact: true });
+  const first = page.getByRole("menuitemradio", { name: listedProjects[0].name, exact: true });
   try {
-    await search.fill("Listed 01");
+    await search.fill(listedProjects[0].name);
     await first.waitFor();
     assert.equal(await first.isEnabled(), true);
     assert.equal(await page.getByRole("menuitemradio").count(), 1);
@@ -54,7 +57,7 @@ try {
     releaseCatalog();
   }
   await page.locator('.cw-project-list[aria-busy="false"]').waitFor();
-  assert.equal(await search.inputValue(), "Listed 01");
+  assert.equal(await search.inputValue(), listedProjects[0].name);
   await search.fill("");
   const outside = await page.evaluate(() => {
     const menu = document.querySelector(".cw-project-dropdown").getBoundingClientRect();
@@ -64,7 +67,14 @@ try {
   });
   assert.deepEqual(outside, [], "every menu section stays inside the menu");
   const list = page.locator(".cw-project-list");
-  assert.equal(await list.getByRole("menuitemradio", { name: /^Listed \d{2}$/ }).count(), 25);
+  assert.equal(await list.getByRole("menuitemradio", { name: new RegExp(`^${prefix} \\d{2}$`) }).count(), 25);
+  const duplicateRows = list.locator(".cw-project-row").filter({
+    has: page.locator(".cw-project-option-name").filter({ hasText: /^Listed 10$/ }),
+  });
+  const duplicateCount = await duplicateRows.count();
+  assert.ok(duplicateCount >= 2, "shared catalog includes duplicate legacy names");
+  assert.equal(await duplicateRows.locator(".cw-project-code").count(), duplicateCount);
+  assert.equal(await list.getByRole("menuitemradio", { name: "Listed 10", exact: true }).count(), 0);
   await list.hover();
   await page.mouse.wheel(0, await list.evaluate(element => element.scrollHeight));
   await page.waitForFunction(() => {
