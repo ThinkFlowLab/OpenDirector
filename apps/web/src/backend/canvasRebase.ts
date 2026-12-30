@@ -83,6 +83,52 @@ function sameRecoveredNode(a?: CanvasNode, b?: CanvasNode) {
   return sameCanvasNode(canonicalNode(a), canonicalNode(b));
 }
 
+function canonicalNewNode(node: CanvasNode) {
+  const ordered = <T extends object>(value: T) =>
+    Object.fromEntries(
+      Object.entries(value).sort(([a], [b]) => a.localeCompare(b)),
+    ) as T;
+  const content = node.data.promptContent?.map((part) =>
+    ordered(part.type === "reference" && part.binding !== "asset" && part.nodeId
+      ? { ...part, fingerprint: null }
+      : part)) as CanvasNode["data"]["promptContent"];
+  const mentions = node.data.promptMentions?.map((mention) =>
+    ordered(mention)) as CanvasNode["data"]["promptMentions"];
+  const kind = node.data.kind ?? node.type;
+  const normalized = {
+    ...node,
+    data: {
+      ...node.data,
+      kind,
+      ...(content ? { promptContent: content } : {}),
+      ...(mentions ? { promptMentions: mentions } : {}),
+    },
+  } as CanvasNode;
+  const canonical = canonicalNode(normalized);
+  const settings = normalized.data.settings;
+  if (
+    !settings?.mode ||
+    !["image", "video", "audio"].includes(normalized.type) ||
+    settings.mode !== normalized.type
+  ) return canonical;
+  return {
+    ...canonical,
+    data: { ...canonical.data, settings: generationEditSettings(normalized) },
+  };
+}
+
+function sameCommittedNewNode(local: CanvasNode, remote: CanvasNode) {
+  return sameCanvasNode(canonicalNewNode(local), canonicalNewNode(remote));
+}
+
+function sameCommittedNewEdge(local: CanvasEdge, remote: CanvasEdge) {
+  const binding = (edge: CanvasEdge) => edge.referenceBinding ?? "follow_current";
+  return binding(local) === binding(remote) && sameCanvasEdge(
+    { ...local, referenceBinding: binding(local) },
+    { ...remote, referenceBinding: binding(remote) },
+  );
+}
+
 function parts(node: CanvasNode) {
   const { data, ...outer } = node;
   const { settings, ...inner } = data;
@@ -233,7 +279,10 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
   for (const id of new Set([...before.keys(), ...mine.keys(), ...theirs.keys()])) {
     const b = before.get(id), l = mine.get(id), r = theirs.get(id);
     if (!b || !l || !r) {
-      if (sameRecoveredNode(l, r) || (!b && l && r && samePastedImage(remote.id, l, r))) continue;
+      if (
+        sameRecoveredNode(l, r) ||
+        (!b && l && r && (samePastedImage(remote.id, l, r) || sameCommittedNewNode(l, r)))
+      ) continue;
       const changedLinks = b && !sameEdges(connected(base.edges, id), connected(l ? local.edges : remote.edges, id));
       if (revealed.has(id) || (!equal(l, b) && !equal(r, b)) || changedLinks) {
         coupleEdges(id, connected);
@@ -280,7 +329,10 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
   const oldEdges = byId(base.edges), localEdges = byId(local.edges);
   for (const id of new Set([...oldEdges.keys(), ...localEdges.keys()])) {
     const b = oldEdges.get(id), l = localEdges.get(id), r = edges.get(id);
-    if (coupled.has(id) || sameCanvasEdge(b, l) || sameCanvasEdge(l, r)) continue;
+    if (
+      coupled.has(id) || sameCanvasEdge(b, l) || sameCanvasEdge(l, r) ||
+      (!b && l && r && sameCommittedNewEdge(l, r))
+    ) continue;
     if (!sameCanvasEdge(b, r)) {
       const target = (l ?? b)!.target;
       if (!conflicts.has(target)) {

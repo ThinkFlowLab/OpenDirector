@@ -27,6 +27,7 @@ import {
 } from "../../../apps/web/src/features/canvas/workshopResults.ts";
 import { referenceIssue } from "../../../apps/web/src/features/canvas/connectionPolicy.ts";
 import { sameNodeData } from "../../../apps/web/src/features/canvas/dataBoundary.ts";
+import { newNodeGenerationSettings } from "../../../apps/web/src/features/providers/modelResolution.ts";
 
 // Canvas Rebase
 function makeNode(id: string, extra: Record<string, unknown> = {}, data: Record<string, unknown> = {}): CanvasNode {
@@ -280,6 +281,153 @@ test("Canvas Rebase — an unacknowledged replacement matches the server copy of
     makeDoc([makeNode("n1", {}, bound)]), makeDoc([makeNode("n1", {}, measured)]), makeDoc([makeNode("n1", {}, bound)]));
   assert.deepEqual(localOnly.conflicts, []);
   assert.deepEqual(localOnly.merged.nodes[0]!.data.media, measured.media);
+});
+
+test("Canvas Rebase — an unacknowledged new generation node matches its server projection", () => {
+  const model = {
+    id: "config-image", kind: "image", url: "http://127.0.0.1:12345/v1", modelId: "fixture-image",
+    connectionType: "self_hosted", protocol: "openai", authMode: "none",
+    inputRules: {
+      profile: "compatible", allowedKinds: ["text", "image"], maxImages: 8, maxAudios: 0,
+      imageBytes: 8388608, requestBytes: 50331648, videoModes: [], maxVideos: 0, videoBytes: 52428800,
+      imageOutputs: [
+        { aspectRatio: "1:1", size: "1024x1024" },
+        { aspectRatio: "3:2", size: "1536x1024" },
+        { aspectRatio: "2:3", size: "1024x1536" },
+      ],
+    },
+  } as never;
+  const source = createNode("text", { x: 0, y: 0 }, { title: "文本", text: "brief" });
+  const referenceId = crypto.randomUUID(), prompt = "根据脚本绘制开场画面 @文本";
+  const settings = newNodeGenerationSettings("image", [model]);
+  assert.equal(settings.modelConfigId, "config-image");
+  assert.equal(settings.model, "fixture-image");
+  const promptContent = [
+    { type: "text", text: "根据脚本绘制开场画面 " },
+    {
+      type: "reference", assetId: `node:${source.id}`, referenceId, nodeId: source.id,
+      name: "文本", fingerprint: `source:${source.id}:14:1630499674`,
+    },
+  ] as NonNullable<CanvasNode["data"]["promptContent"]>;
+  const localNode = createNode("image", { x: 0, y: -162 }, {
+    title: "图片 1", prompt, promptContent,
+    promptMentions: [{ sourceNodeId: source.id, referenceId, start: 11, end: 14 }],
+    settings: { ...settings, prompt },
+  });
+  const remoteNode = {
+    ...localNode, zIndex: 0,
+    data: {
+      ...localNode.data,
+      promptContent: [
+        { type: "text", text: "根据脚本绘制开场画面 " },
+        {
+          type: "reference", assetId: `node:${source.id}`, nodeId: source.id,
+          referenceId, name: "文本", fingerprint: null,
+        },
+      ],
+      settings: {
+        mode: "image", model: "本地交互演示", aspectRatio: "1:1", durationSeconds: 5,
+        resolution: "auto", prompt, modelConfigId: "config-image", count: 1,
+        imagePreset: "none", faceEmphasis: false, imageQuality: "auto",
+      },
+    },
+  } as CanvasNode;
+  const edge = {
+    id: referenceId, source: source.id, target: localNode.id, intent: "generation_input",
+  } as CanvasDocument["edges"][number];
+  const remoteEdge = {
+    ...edge, referenceBinding: "follow_current",
+  } as CanvasDocument["edges"][number];
+  const base = makeDoc([source]);
+  const local = { ...base, nodes: [source, localNode], edges: [edge] };
+  const remote = { ...base, nodes: [source, remoteNode], edges: [remoteEdge] };
+
+  const matched = rebaseCanvasDocument(base, local, remote);
+  assert.deepEqual(matched.conflicts, []);
+  const merged = matched.merged.nodes.find((node) => node.id === localNode.id)!;
+  assert.equal(merged.data.title, "图片 1");
+  assert.equal(merged.data.prompt, prompt);
+  assert.equal(merged.data.settings?.modelConfigId, "config-image");
+  assert.deepEqual(merged.data.promptContent, remoteNode.data.promptContent);
+
+  const conflictsFor = (change: (node: CanvasNode) => CanvasNode) => rebaseCanvasDocument(
+    base, local, { ...remote, nodes: [source, change(remoteNode)], edges: [edge] },
+  ).conflicts;
+  for (const change of [
+    (node: CanvasNode) => ({ ...node, data: { ...node.data, title: "其他标题" } }),
+    (node: CanvasNode) => ({ ...node, position: { x: 120, y: 0 } }),
+    (node: CanvasNode) => ({
+      ...node,
+      data: { ...node.data, prompt: "不同提示词", settings: { ...node.data.settings!, prompt: "不同提示词" } },
+    }),
+    (node: CanvasNode) => ({
+      ...node,
+      data: { ...node.data, settings: { ...node.data.settings!, resolution: "1024x1024" } },
+    }),
+    (node: CanvasNode) => ({
+      ...node,
+      data: { ...node.data, settings: { ...node.data.settings!, modelConfigId: "other-config" } },
+    }),
+    (node: CanvasNode) => ({
+      ...node,
+      data: {
+        ...node.data,
+        promptContent: node.data.promptContent!.map((part) => part.type === "reference"
+          ? { ...part, nodeId: "other-source", assetId: "node:other-source" } : part),
+      },
+    }),
+    (node: CanvasNode) => ({
+      ...node,
+      data: {
+        ...node.data,
+        promptContent: node.data.promptContent!.map((part) => part.type === "reference"
+          ? { ...part, sourceRole: "style" } : part),
+      },
+    }),
+    (node: CanvasNode) => ({
+      ...node,
+      data: {
+        ...node.data,
+        promptContent: node.data.promptContent!.map((part) => part.type === "reference"
+          ? { ...part, referenceId: crypto.randomUUID() } : part),
+      },
+    }),
+    (node: CanvasNode) => ({ ...node, data: { ...node.data, src: "opendirector-asset://proj-1/asset-1" } }),
+  ]) {
+    const conflicts = conflictsFor(change);
+    assert.equal(conflicts.length, 1);
+    assert.equal(conflicts[0]!.nodeId, localNode.id);
+  }
+
+  const pinnedFingerprint = rebaseCanvasDocument(
+    base,
+    {
+      ...local, nodes: [source, {
+        ...localNode,
+        data: {
+          ...localNode.data,
+          promptContent: [{ type: "reference", assetId: "asset-1", binding: "asset", name: "素材", fingerprint: "sha256:a" }],
+          promptMentions: [],
+        },
+      }],
+    },
+    {
+      ...remote, nodes: [source, {
+        ...remoteNode,
+        data: {
+          ...remoteNode.data,
+          promptContent: [{ type: "reference", assetId: "asset-1", binding: "asset", name: "素材", fingerprint: "sha256:b" }],
+          promptMentions: [],
+        },
+      }],
+    },
+  );
+  assert.equal(pinnedFingerprint.conflicts.length, 1);
+
+  const pinnedEdge = rebaseCanvasDocument(base, local, {
+    ...remote, edges: [{ ...remoteEdge, referenceBinding: "pinned" }],
+  });
+  assert.equal(pinnedEdge.conflicts.length, 1);
 });
 
 test("Canvas Rebase — separately valid moves cannot install a cyclic or orphaned group tree", async () => {

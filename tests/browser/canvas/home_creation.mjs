@@ -110,7 +110,49 @@ async function waitForProject(path, matches) {
   throw new Error("Timed out waiting for persisted project state at " + path);
 }
 
+async function holdSaveResponse(path, matches) {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let found;
+  const matched = new Promise(resolve => { found = resolve; });
+  let done;
+  const finished = new Promise(resolve => { done = resolve; });
+  let held = false;
+  const commands = "**/commands";
+  const intercept = async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    let value = null;
+    if (!held) {
+      const { snapshot } = await read(path + "/canvas");
+      value = matches(snapshot);
+      if (value) {
+        held = true;
+        found(value);
+      }
+    }
+    if (value) await gate;
+    try { await route.fulfill({ response }); } catch {}
+    if (value) done();
+  };
+  await page.route(commands, intercept);
+  return {
+    matched,
+    async reload() {
+      await page.reload({ waitUntil: "commit" });
+      release();
+      await finished;
+      await page.unroute(commands, intercept);
+    },
+    async close() {
+      release();
+      await page.unroute(commands, intercept).catch(() => {});
+    },
+  };
+}
+
 async function checkReference(path, item, text) {
+  const projectId = path.split("/").pop();
   const asset = item.binding.role === "generation" ? item.binding.materialOverride : item.binding.objectRef;
   assert.equal(asset.kind, "text");
   const verify = async () => {
@@ -121,23 +163,105 @@ async function checkReference(path, item, text) {
     const ref = snapshot.references.find(r => r.active && r.source.id === item.id);
     assert.ok(ref, "Expected a persisted reference to the text node");
     assert.equal(ref.binding, "follow_current");
-    assert.ok(snapshot.generationSpecs.find(s => s.id === ref.targetSpecId)
-      .promptContent.some(part => part.referenceId === ref.id));
+    const spec = snapshot.generationSpecs.find(s => s.id === ref.targetSpecId);
+    assert.ok(spec);
+    assert.equal(spec.kind, "image");
+    assert.ok(spec.modelConfigId);
+    assert.ok(spec.prompt.includes("根据脚本绘制开场画面 @"));
+    assert.ok(spec.promptContent.some(part => part.referenceId === ref.id));
     assert.equal(edges.find(edge => edge.referenceId === ref.id)?.state, "pending");
   };
-  await page.locator('.cw-rail [data-node-kind="image"]').click();
-  const prompt = page.getByRole("textbox", { name: "生成提示词", exact: true });
-  await prompt.fill("根据脚本绘制开场画面 @");
-  const picker = page.getByRole("dialog", { name: "引用项目资产" });
-  await picker.getByRole("option").first().click();
-  const token = prompt.locator("[data-reference]");
-  assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
-  await waitForProject(path, project => project.references.some(r => r.active && r.source.id === item.id));
-  await verify();
-  await page.reload();
-  await page.locator(".react-flow__node-image").click();
-  assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
-  await verify();
+  const hold = await holdSaveResponse(path, snapshot =>
+    snapshot.references.some(r => r.active && r.source.id === item.id));
+  try {
+    await page.locator('.cw-rail [data-node-kind="image"]').click();
+    const prompt = page.getByRole("textbox", { name: "生成提示词", exact: true });
+    await prompt.fill("根据脚本绘制开场画面 @");
+    const picker = page.getByRole("dialog", { name: "引用项目资产" });
+    await picker.getByRole("option").first().click();
+    const token = prompt.locator("[data-reference]");
+    assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
+    await hold.matched;
+    await page.waitForFunction(projectId => {
+      for (let index = 0; index < sessionStorage.length; index += 1) {
+        const key = sessionStorage.key(index);
+        if (key?.includes("canvasDraft") && key.includes(projectId) && sessionStorage.getItem(key)) return true;
+      }
+      return false;
+    }, projectId);
+    await verify();
+    await hold.reload();
+    await page.waitForFunction(() => {
+      const workspace = document.querySelector(".cw-workspace");
+      return workspace?.getAttribute("aria-busy") === "false" && !workspace.inert;
+    });
+    assert.equal(await page.locator("dialog.cw-conflicts").count(), 0);
+    await page.locator(".react-flow__node-image").click();
+    await prompt.waitFor();
+    assert.ok((await prompt.innerText()).includes("根据脚本绘制开场画面"));
+    assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
+    await verify();
+  } finally {
+    await hold.close();
+  }
+}
+
+async function checkNewNodeConflict() {
+  await page.locator(".cw-home").click();
+  await input.waitFor();
+  await home.locator(".od-home-modes button").last().click();
+  await input.fill(brief);
+  await create.click();
+  await page.locator(".cw-text-display").filter({ hasText: brief }).waitFor();
+  const id = creates.at(-1);
+  const path = projects + "/" + id;
+  const [textItem] = (await waitForProject(path, project => project.canvasItems.length > 0)).canvasItems;
+  const hold = await holdSaveResponse(path, snapshot => {
+    const ref = snapshot.references.find(r => r.active && r.source.id === textItem.id);
+    const image = snapshot.canvasItems.find(item => item.kind === "image");
+    return ref && image ? { image, ref } : null;
+  });
+  try {
+    await page.locator('.cw-rail [data-node-kind="image"]').click();
+    const prompt = page.getByRole("textbox", { name: "生成提示词", exact: true });
+    await prompt.fill("根据脚本绘制开场画面 @");
+    const picker = page.getByRole("dialog", { name: "引用项目资产" });
+    await picker.getByRole("option").first().click();
+    await prompt.locator("[data-reference]").waitFor();
+    const held = await hold.matched;
+    headers["X-OpenDirector-Client-Partition"] ??=
+      await page.evaluate(() => localStorage.getItem("opendirector.clientPartition.v1"));
+    headers["X-OpenDirector-Session"] =
+      await page.evaluate(() => sessionStorage.getItem("opendirector.session.v1"));
+    const rename = await fetch(base + "/api/" + path + "/commands", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        commandId: crypto.randomUUID(), projectId: id, type: "canvas.update",
+        payload: { itemId: held.image.id, title: "远程冲突标题" },
+        expectedVersions: [{
+          objectType: "canvas_item", id: held.image.id, revision: held.image.revision,
+        }],
+      }),
+    });
+    assert.ok(rename.ok, await rename.clone().text());
+    await hold.reload();
+    await page.waitForFunction(() => {
+      const workspace = document.querySelector(".cw-workspace");
+      return workspace?.getAttribute("aria-busy") === "false" && !workspace.inert;
+    });
+    const dialog = page.locator("dialog.cw-conflicts");
+    await dialog.waitFor();
+    assert.ok((await dialog.innerText()).includes("远程冲突标题"));
+    await dialog.locator('input[type="radio"]').last().check();
+    await dialog.locator("button").last().click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await read(path)).canvasItems.find(item => item.id === held.image.id).title, "远程冲突标题");
+    await page.locator(".cw-home").click();
+    await input.waitFor();
+  } finally {
+    await hold.close();
+  }
 }
 
 async function checkTextWriteRecovery() {
@@ -533,6 +657,7 @@ try {
   await create.click();
   await composer.waitFor();
   await checkDraft(creates.at(-1), brief);
+  await checkNewNodeConflict();
   assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "dismissed");
   assert.deepEqual(failures, []);
   assert.deepEqual(sends, []);
