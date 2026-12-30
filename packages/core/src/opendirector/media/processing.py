@@ -533,6 +533,19 @@ def without_audio(source: Path, out: Path) -> bytes:
     return out.read_bytes()
 
 
+def silent_video(source: Path, out_stem: Path) -> tuple[bytes, str]:
+    try:
+        return without_audio(source, out_stem.with_suffix('.mp4')), 'mp4'
+    except ProjectError as error:
+        if error.status != 422:
+            raise
+        codecs = _run(['ffprobe', '-v', 'error', '-select_streams', 'V', '-show_entries', 'stream=codec_name',
+                       '-of', 'default=nw=1:nk=1', str(source)], timeout=15)
+        if b'vp8' not in codecs.splitlines():
+            raise
+    return without_audio(source, out_stem.with_suffix('.webm')), 'webm'
+
+
 def replace_audio(video: bytes, audio: bytes, *, audio_suffix='mp3') -> bytes:
     """Mux generated speech onto an existing picture without re-encoding it."""
     with Workspace() as workspace:

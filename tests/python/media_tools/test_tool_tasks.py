@@ -552,6 +552,26 @@ def test_audio_separation_is_local(project):
             project_id, {'id': str(uuid4()), 'tool': 'audio-separation', 'sourceAssetIds': [clip], 'parameters': {'mode': 'soundEffects'}}, session))
 
 
+@pytest.mark.parametrize(('encoder', 'codec', 'suffix'), [('libvpx', 'vp8', 'webm'), ('libvpx-vp9', 'vp9', 'mp4')])
+def test_audio_separation_copies_webm_picture_into_a_compatible_container(project, tmp_path, encoder, codec, suffix):
+    store, project_id, session = project
+    source = tmp_path / 'clip.webm'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x48:rate=8:duration=1',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:v', encoder, '-c:a', 'libopus', str(source)],
+                   check=True)
+    clip = upload(store, project_id, session, source.name, source.read_bytes())
+    task = run(store, configure(store), None, project_id, session,
+               {'tool': 'audio-separation', 'sourceAssetIds': [clip], 'parameters': {'mode': 'all'}})
+    assert task['status'] == 'succeeded', task['error']
+    audio, video = task['outputs']
+    assert audio['type'] == 'audio/mpeg' and video['type'] == f'video/{suffix}'
+    assert video['name'].endswith(f'.{suffix}')
+    silent = tmp_path / video['name']
+    silent.write_bytes(CreationToolAssets(store).read_bytes(project_id, video['id']))
+    assert not processing.video_info(silent)['hasAudio']
+    assert probe(silent, 'stream=codec_name,nb_read_frames', '-count_frames') == {'codec_name': codec, 'nb_read_frames': '8'}
+
+
 def test_interrupted_tasks_are_reported_after_restart(project):
     store, project_id, session = project
     tools = ToolTasks(store.local, configure(store), CreationToolAssets(store), projects=store)
