@@ -497,16 +497,18 @@ def test_partial_reshoot_checks_both_duration_limits_at_millisecond_offsets():
     from opendirector.application.media_tools.tool_video_inputs import video_execution
     from opendirector.integrations.model_adapters import FastH3VideoEdit
 
-    def plan(end_ms):
-        return video_execution('video-partial-reshoot', {'startMs': 1010, 'endMs': end_ms},
+    def plan(start_ms, end_ms):
+        return video_execution('video-partial-reshoot', {'startMs': start_ms, 'endMs': end_ms},
                                {'width': 360, 'height': 640, 'durationMs': 18000},
                                adapter=FastH3VideoEdit(), capability='video.edit')
 
-    assert plan(16010)['pieces'][0] == pytest.approx((1.01, 16.01))
+    assert plan(12.3, 512.3)['pieces'] == [(0, 4)]
+    assert plan(0.3, 500.3)['pieces'] == [(0, 4)]
+    assert plan(1010, 16010)['pieces'][0] == pytest.approx((1.01, 16.01))
     with pytest.raises(ProjectError, match='至少 0.5 秒'):
-        plan(1509)
+        plan(12.3, 512.299)
     with pytest.raises(ProjectError, match='最多重绘 15 秒'):
-        plan(16011)
+        plan(1010, 16011)
 
 
 @pytest.mark.merge

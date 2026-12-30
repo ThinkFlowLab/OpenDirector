@@ -20,7 +20,6 @@ def _source_video(ctx: ToolContext) -> Source:
 
 
 def redraw_seconds(first, last, window):
-    """Keep sub-millisecond reshoot offsets stable without rounding evenly split clips."""
     seconds = last - first
     return round(seconds, 9) if window else seconds
 
@@ -50,7 +49,7 @@ def reshoot_window(parameters):
         if value < 0:
             raise ProjectError(f'参数 {key} 超出范围。', 422)
         values.append(value)
-    if values[1] - values[0] < 500:
+    if round(values[1] - values[0], 6) < 500:
         raise ProjectError('重拍区间至少 0.5 秒。', 422)
     return values[0] / 1000, values[1] / 1000
 
