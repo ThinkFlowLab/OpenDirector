@@ -57,6 +57,7 @@ export type ConnectionSaveAttempt = {
   receipt: ConnectionSaveReceipt;
 };
 export type ConnectionFormState = {
+  saveRequests?: ReadonlyMap<string, { signature: string; request: ConnectionSaveRequest }>;
   receipts: ConnectionSaveAttempt[];
   pending: Partial<Record<ConnectionKind, string>>;
   draft?: ConnectionDraft;
@@ -328,7 +329,7 @@ export function ModelConnectionForm({
     initialState?.pending ?? {},
   );
   const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
-  const saveRequests = useRef(new Map<string, { signature: string; request: ConnectionSaveRequest }>());
+  const saveRequests = useRef(new Map(initialState?.saveRequests));
   const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
   const retrying = new Set<ConnectionKind>([
@@ -375,6 +376,7 @@ export function ModelConnectionForm({
   ): ConnectionFormState => ({
     receipts: nextReceipts,
     pending: nextPending,
+    saveRequests: new Map(saveRequests.current),
     draft: { url, apiKey, authMode, connectionType, proxyMode, capabilityAutoCheck },
     kinds: kindDrafts(kinds),
   });
@@ -656,7 +658,7 @@ export function ModelConnectionForm({
               ...draft,
               providerId: previous?.providerId || undefined,
               requestId: crypto.randomUUID(),
-              previousRequestId: submitted?.request.requestId,
+              previousRequestId: previous?.providerId ? undefined : submitted?.request.requestId,
             };
         saveRequests.current.set(target, { signature, request });
         try {

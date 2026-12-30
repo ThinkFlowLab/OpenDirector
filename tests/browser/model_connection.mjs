@@ -1645,11 +1645,14 @@ try {
     await lost;
     await firstRun.unroute(connectionPattern);
     assert.ok(lostRequest.requestId, "a save attempt carries a submission id");
-    const repeatedSave = firstRun.waitForResponse((response) =>
-      response.request().method() === "POST"
-      && response.url().endsWith("/api/model-configs/connections"));
-    await repeatedForm.getByRole("button", { name: "Save service", exact: true }).click();
-    const repeatedRequest = await repeatedSave;
+    const retrySave = repeatedForm.getByRole("button", { name: "Retry failed modalities", exact: true });
+    await retrySave.waitFor();
+    const [repeatedRequest] = await Promise.all([
+      firstRun.waitForResponse((response) =>
+        response.request().method() === "POST"
+        && response.url().endsWith("/api/model-configs/connections")),
+      retrySave.click(),
+    ]);
     assert.ok(repeatedRequest.ok(), await repeatedRequest.text());
     assert.equal(repeatedRequest.request().postDataJSON().requestId, lostRequest.requestId,
       "retrying a lost save response reuses the same submission id");

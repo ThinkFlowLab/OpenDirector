@@ -1,6 +1,6 @@
 import type { VideoSuggestion } from "./videoInputPlans";
 import { VideoInputsEditor } from "./VideoInputsEditor";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorMessage } from "../../backend/api.ts";
 import {
   readModelCapabilities,
@@ -15,6 +15,8 @@ import {
   type VideoCapabilityDraft,
 } from "./VideoCapabilitiesEditor";
 import { useT } from "../../i18n/I18nProvider.tsx";
+import { H3WeightsEditor } from "./H3WeightsEditor";
+import type { ModelEdit } from "./editorValidity.ts";
 
 export function ModelCapabilityCard({
   modelId,
@@ -22,9 +24,10 @@ export function ModelCapabilityCard({
   configId,
   saved,
   options, recommendation, refresh,
+  edit,
+  onEdit,
   disabled,
   onChange,
-  onValidity,
   compact = false,
 }: {
   modelId: string;
@@ -34,20 +37,24 @@ export function ModelCapabilityCard({
   options: ModelOptions;
   recommendation?: VideoSuggestion;
   refresh?: (restore?: boolean) => void;
+  edit?: ModelEdit;
+  onEdit: (patch: ModelEdit) => void;
   disabled: boolean;
   compact?: boolean;
   onChange: (patch: ModelOptions) => void;
-  onValidity: (error: string) => void;
 }) {
   const t = useT();
-  const [draft, setDraft] = useState(() =>
-    capabilityDraft(
-      options.videoCapabilities ?? saved?.videoCapabilities ?? saved?.inputRules.videoCapabilities,
-      Boolean(options.videoCapabilities ?? saved?.videoCapabilities),
-    ),
+  const draft = edit?.outputDraft ?? capabilityDraft(
+    options.videoCapabilities ?? saved?.videoCapabilities ?? saved?.inputRules.videoCapabilities,
+    Boolean(options.videoCapabilities ?? saved?.videoCapabilities),
   );
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const error = edit?.outputError || loadError;
   const [loading, setLoading] = useState(false);
+  const loadId = useRef(0);
+  useLayoutEffect(() => () => {
+    loadId.current += 1;
+  }, []);
   const adapter =
     options.videoAdapter ??
     saved?.videoAdapter ??
@@ -76,14 +83,14 @@ export function ModelCapabilityCard({
     if (!official) return;
     let active = true;
     setNative(null);
-    setError("");
+    setLoadError("");
     void readModelCapabilities({ ...connection, modelId }, configId, "preset")
       .then((result) => {
         if (active && result.videoCapabilities)
           setNative({ key: nativeKey, capabilities: result.videoCapabilities });
       })
       .catch((failure) => {
-        if (active) setError(errorMessage(failure));
+        if (active) setLoadError(errorMessage(failure));
       });
     return () => {
       active = false;
@@ -98,8 +105,8 @@ export function ModelCapabilityCard({
     !["vllm_omni_segmentation", "vllm_omni_depth", "vllm_omni_bodies"].includes(
       connection.protocol,
     );
-  const updateDraft = (next: VideoCapabilityDraft, nextAdapter = adapter) => {
-    setDraft(next);
+  const updateDraft = (next: VideoCapabilityDraft) => {
+    setLoadError("");
     try {
       const capabilities = next.custom
         ? createVideoCapabilities(
@@ -107,20 +114,21 @@ export function ModelCapabilityCard({
             next.defaultResolution,
             Number(next.defaultDuration),
             next.dimensionStep,
-            nextAdapter,
+            adapter,
             connection.protocol,
           )
         : null;
-      onChange({ videoCapabilities: capabilities, videoAdapter: nextAdapter });
-      setError("");
-      onValidity("");
+      onChange({
+        videoCapabilities: capabilities,
+        videoAdapter: adapter,
+      });
+      onEdit({ outputDraft: next, outputError: "" });
     } catch (failure) {
-      const message = errorMessage(failure);
-      setError(message);
-      onValidity(message);
+      onEdit({ outputDraft: next, outputError: errorMessage(failure) });
     }
   };
   const load = async (source: "preset" | "service") => {
+    const id = ++loadId.current;
     setLoading(true);
     try {
       const result = await readModelCapabilities(
@@ -128,15 +136,16 @@ export function ModelCapabilityCard({
         configId,
         source,
       );
+      if (id !== loadId.current) return;
       if (!result.videoCapabilities)
         throw new Error(t("models.service.noCapabilityOutput"));
       updateDraft(
         capabilityDraft(result.videoCapabilities, source === "service"),
       );
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (id === loadId.current) setLoadError(errorMessage(failure));
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   };
   if (connection.kind !== "agent" && !video) return null;
@@ -268,7 +277,19 @@ export function ModelCapabilityCard({
     {omni && <VideoInputsEditor id={modelId} options={options} recommendation={recommendation}
       saved={saved}
       refresh={restore => refresh?.(restore)} disabled={disabled || loading}
-      change={patch => onChange(patch)} />}
+      change={(patch) => {
+        if (!patch.videoAdapter || patch.videoAdapter === adapter) {
+          onChange(patch);
+          return;
+        }
+        setLoadError("");
+        onChange({
+          ...patch,
+          videoCapabilities: null,
+          ...(patch.videoAdapter === "standard" ? { videoWeights: null } : {}),
+        });
+        onEdit({ outputDraft: { ...draft, custom: false }, outputError: "" });
+      }} />}
     <details
       className="cw-model-capability-card"
       open={official ? true : undefined}
@@ -307,6 +328,18 @@ export function ModelCapabilityCard({
               protocol={connection.protocol}
               onChange={(next) => updateDraft(next)}
             />
+            {connection.protocol === "vllm_omni" && (
+              <H3WeightsEditor
+                connection={{ ...connection, videoInputs: options.videoInputs }}
+                modelId={modelId}
+                adapter={adapter}
+                savedProfile={saved?.inputRules.profile}
+                edit={edit}
+                onEdit={onEdit}
+                value={"videoWeights" in options ? options.videoWeights : saved?.videoWeights}
+                onChange={(videoWeights) => onChange({ videoWeights })}
+              />
+            )}
           </>
         )}
         {error && (

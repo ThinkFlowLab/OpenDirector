@@ -10,6 +10,8 @@ Native MiniMax-H3 connections can [declare weights directly](h3-lora.md). For a 
 
 Use the gateway to route model names at one address to different backends or to manage per-model parameters centrally. Avoid declaring the same LoRA in both places. The gateway overwrites the corresponding connection fields.
 
+Native H3 connections at the same address must agree on any declared partition. When routing to several partitions through a gateway, leave the partition unset or use a separate address for each backend.
+
 ## Configure it
 
 Create `.opendirector/video-gateway.yaml` in the OpenDirector data directory, beside `models.json`. Start from [`tools/video-gateway/video-gateway.example.yaml`](../../tools/video-gateway/video-gateway.example.yaml), which documents every key.

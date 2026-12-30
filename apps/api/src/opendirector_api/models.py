@@ -1,7 +1,9 @@
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import model_validator, BaseModel, ConfigDict, Field, SecretStr
+from pydantic import field_validator, model_validator, BaseModel, ConfigDict, Field, SecretStr
+from opendirector.domain.creation.contract_messages import contract_error
 from opendirector.domain.creation.models import VideoInputs
 from opendirector.domain.creation.editors import ToolDraftBinding
 from opendirector.domain.providers.capabilities import AgentInputModality
@@ -150,6 +152,25 @@ class AgentModelTest(ModelConfigInput):
 class ModelCapabilityRequest(ModelConfigInput):
     configId: UUID | None = None
     source: Literal['preset', 'service'] = 'preset'
+
+
+class H3WeightsRequest(Model):
+    kind: Literal["agent", "image", "video", "audio", "vision"]
+    url: str = Field(default="", max_length=2048)
+    modelId: str = Field(max_length=200)
+    connectionType: Literal["api", "self_hosted"] = "api"
+    protocol: Protocol | None = None
+    videoAdapter: VideoAdapter | None = None
+    videoWeights: VideoWeights | None = None
+
+    @field_validator("url")
+    @classmethod
+    def check_draft_url(cls, value):
+        try:
+            urlsplit(value).port
+        except ValueError:
+            raise contract_error('h3_weights_url') from None
+        return value
 
 
 class ModelConfigPublic(ModelConnection):

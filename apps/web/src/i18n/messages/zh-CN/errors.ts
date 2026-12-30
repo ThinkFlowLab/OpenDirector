@@ -213,6 +213,10 @@ export const errors = {
   "errors.backend.toolSelectionFile": "工具选区.png",
   "errors.backend.paletteSourceTitle": "配色来源",
   "errors.backend.referenceFallback": "参考",
+  "errors.h3Weights.number": "步数须为 1–{steps} 的整数，流偏移须大于 0 且不超过 {shift}，强度须在 0–{scale} 之间。",
+  "errors.h3Weights.adapter": "每个 LoRA 都需要同时填写名称和服务端文件路径。",
+  "errors.h3Weights.adapterLength": "LoRA 名称最多 {name} 个字符，文件路径最多 {path} 个字符。",
+  "errors.h3Weights.taskPartition": "H3 权重声明的任务不属于所选分区，请调整分区或任务。",
   "errors.videoCapabilities.durationFormat":
     "时长请填写整数或范围，例如 4-10,15。",
   "errors.videoCapabilities.durationRange":

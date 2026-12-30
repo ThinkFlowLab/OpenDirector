@@ -27,6 +27,7 @@ import {
 } from "../../backend/rules.ts";
 import { needsCompiler, recommendVideo, videoInputIssue, type VideoSuggestion } from "./videoInputPlans.ts";
 import { VideoSummary } from "./VideoInputsEditor";
+import { modelEditError, patchModelEdit, type ModelEdit } from "./editorValidity.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import { ModelRowDetails } from "./ModelRowDetails";
 import {
@@ -109,7 +110,7 @@ export function ModelServiceForm({
   const [modelOptions, setModelOptions] = useState<
     Record<string, ModelOptions>
   >({});
-  const [modelErrors, setModelErrors] = useState<Record<string, string>>({});
+  const [modelEdits, setModelEdits] = useState(() => new Map<string, ModelEdit>());
   const { value, inputUrl, workspace, bailianValid, patchConnection, resetConnection } = useConnectionDraft({
     kind,
     url: existing?.url ?? "",
@@ -265,6 +266,16 @@ export function ModelServiceForm({
       storage.bucket.trim() &&
       storage.region.trim()
     );
+  const savedModel = (id: string) =>
+    catalog.models.find(
+      (model) =>
+        model.modelId === id &&
+        connection &&
+        model.kind === connection.kind &&
+        (connection.providerId
+          ? model.providerId === connection.providerId
+          : model.id === connection.id),
+    );
   const videoOmni = kind === "video" && value.protocol === "vllm_omni";
   const [suggestions, setSuggestions] = useState<Record<string, VideoSuggestion>>({});
   const detect = async (id = "", restore = false) => {
@@ -303,13 +314,36 @@ export function ModelServiceForm({
     catch (failure) { setDiscoveryError(errorMessage(failure)); }
     finally { setDiscovering(false); }
   };
-  const canSave = (!videoOmni || !selectedModels.some(id => videoInputIssue(modelOptions[id]?.videoInputs?.modes) || needsCompiler(modelOptions[id] ?? {}))) && canFetch && selectedModels.length > 0 && selectedModels.length <= 200 &&
-    !selectedTestFailed && !selectedModels.some((id) => modelErrors[id]) && !storageInvalid;
-  const keepResumeReceipts = () =>
+  const inputIssue = videoOmni && selectedModels.some((id) => {
+    const options = optionsFor(id);
+    return videoInputIssue(options.videoInputs?.modes) || needsCompiler(options);
+  });
+  const editError = modelEditError(modelEdits, selectedModels);
+  const canSave = canFetch && selectedModels.length > 0 && selectedModels.length <= 200 &&
+    !selectedTestFailed && !inputIssue && !editError && !storageInvalid;
+  const keepResumeReceipts = (change?: { id: string; patch: ModelOptions }) =>
     setConnectionResume((current) => {
       if (!current) return current;
       const hasAttempt =
         current.receipts.length > 0 || Object.keys(current.pending).length > 0;
+      if (hasAttempt && change) {
+        const entry = current.kinds?.[kind];
+        const retrying = current.pending[kind] || current.receipts.some(({ receipt }) =>
+          receipt.rejected.some((item) => item.kind === kind));
+        if (
+          !retrying || !entry?.enabled || !entry.selected?.includes(change.id) ||
+          entry.protocol !== value.protocol || current.draft?.url?.trim() !== value.url.trim()
+        ) return current;
+        const options = entry.modelOptions;
+        const model = { ...options?.[change.id], ...change.patch };
+        return {
+          ...current,
+          kinds: {
+            ...current.kinds,
+            [kind]: { ...entry, modelOptions: { ...options, [change.id]: model } },
+          },
+        };
+      }
       const draft = hasAttempt && current.draft
         ? {
             url: current.draft.url,
@@ -321,6 +355,7 @@ export function ModelServiceForm({
       return {
         receipts: current.receipts,
         pending: current.pending,
+        saveRequests: current.saveRequests,
         draft,
         kinds: draft ? current.kinds : undefined,
       };
@@ -510,7 +545,7 @@ export function ModelServiceForm({
     setManualModelIds([]);
     setDiscoveredFor(null);
     setModelOptions({});
-    setModelErrors({});
+    setModelEdits(new Map());
     setLoaded(false);
     setResults({});
     setDiscoveryError("");
@@ -563,24 +598,21 @@ export function ModelServiceForm({
     setLoaded(false);
     setDiscoveryError("");
     setModelOptions({});
-    setModelErrors({});
+    setModelEdits(new Map());
     setResults({});
     setConnectionOpen(false);
   };
   const connections = matchingConnections(catalog.models, kind, value);
-  const savedModel = (id: string) =>
-    catalog.models.find(
-      (model) =>
-        model.modelId === id &&
-        connection &&
-        (connection.providerId
-          ? model.providerId === connection.providerId
-          : model.id === connection.id),
-    );
   function optionsFor(id: string): ModelOptions {
     if (videoOmni) {
       const saved = savedModel(id);
-      return {...(saved ? {videoAdapter:saved.videoAdapter, videoInputs:saved.inputRules.videoInputs} : recommendVideo(id)), ...modelOptions[id]};
+      const defaults = saved
+        ? { videoAdapter: saved.videoAdapter, videoInputs: saved.inputRules.videoInputs }
+        : {
+            ...recommendVideo(id, {}, value.videoAdapter),
+            ...(connection && !appendOnly ? { videoWeights: null, videoCapabilities: null } : {}),
+          };
+      return { ...defaults, ...modelOptions[id] };
     }
     if (kind !== "agent") return modelOptions[id] ?? {};
     const saved = savedModel(id);
@@ -952,17 +984,16 @@ export function ModelServiceForm({
                 options={optionsFor(id)}
                 recommendation={suggestions[id]}
                 refresh={restore => void checkOne(id, restore)}
+                edit={modelEdits.get(id)}
+                onEdit={(patch) => setModelEdits((current) => patchModelEdit(current, id, patch))}
                 disabled={locked}
                 onChange={(patch) => {
-                  keepResumeReceipts();
+                  keepResumeReceipts({ id, patch });
                   setModelOptions((current) => ({
                     ...current,
                     [id]: { ...current[id], ...patch },
                   }));
                 }}
-                onValidity={(message) =>
-                  setModelErrors((current) => ({ ...current, [id]: message }))
-                }
               />
             </ModelRowDetails>
           )}
@@ -994,7 +1025,7 @@ export function ModelServiceForm({
                   : t("models.service.selectAtLeastOne"))
               : (
                 (storageInvalid ? t("models.service.storageIncomplete") : "") ||
-                selectedModels.map((id) => modelErrors[id]).find(Boolean) ||
+                editError ||
                 (selectedTestFailed ? t("firstRun.modelTestFailed") : "") ||
                 (selectedModels.length > 200
                   ? t("models.service.tooManyModels")
@@ -1037,7 +1068,7 @@ export function ModelServiceForm({
               <button
                 type="button"
                 className="cw-settings-button"
-                disabled={locked}
+                disabled={locked || inputIssue || Boolean(editError)}
                 onClick={() => {
                   const blocked = bailianInvalid
                     ? "models.service.bailianWorkspaceRequired"

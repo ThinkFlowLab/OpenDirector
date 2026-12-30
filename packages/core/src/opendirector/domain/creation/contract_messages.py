@@ -3,6 +3,7 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
+    'h3_weights_url': ('请检查服务地址中的主机名和端口。', 'Check the host name and port in the service URL.'),
     'video_input_frames': ('当前模型不支持这个首尾帧组合，请检查服务能力设置。', 'This frame combination is disabled. Check the service settings.'),
     'video_input_media': ('该模型未启用所选参考素材类型。', 'This reference type is disabled for this model.'),
     'video_input_text': ('该模型未启用纯文字生成，请添加参考素材。', 'Text-only generation is disabled. Add reference media.'),

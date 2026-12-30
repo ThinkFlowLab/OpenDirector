@@ -10,6 +10,8 @@
 
 如果要从同一地址按模型名分发到不同后端，或统一在转发层配置各模型的参数，可以使用转发层。不要在两处同时指定同一个 LoRA。转发层会覆盖连接中的对应字段。
 
+同一地址下，原生 H3 连接中明确声明的分区必须一致。如果网关后面有多个分区，可以不声明分区，也可以为各后端使用不同的地址。
+
 ## 配置
 
 在 OpenDirector 数据目录中创建 `.opendirector/video-gateway.yaml`，与 `models.json` 放在一起。可以从 [`tools/video-gateway/video-gateway.example.yaml`](../../tools/video-gateway/video-gateway.example.yaml) 开始，其中说明了每个配置项。
