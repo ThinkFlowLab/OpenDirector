@@ -88,6 +88,7 @@ from opendirector.domain.creation.storyboard import (
     storyboard_error,
     with_derived_timecodes,
 )
+from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers import bailian
 from opendirector.domain.providers.capabilities import ChatRequest
@@ -401,6 +402,10 @@ def _localize_harness_issue(msg: str, locale: str) -> str:
             return 'The model request ended with an unknown submission state; check the provider before retrying.'
         if '鉴权失败' in cleaned:
             return 'Model authentication failed; check the configured API key.'
+        if '拒绝了访问请求' in cleaned:
+            return 'Model service denied access; check API key permissions and service security policy.'
+        if '拒绝了输入内容或参数' in cleaned or '参考素材' in cleaned:
+            return 'Model service rejected the input or parameters.'
         if '余额' in cleaned or '额度不足' in cleaned:
             return 'Insufficient model account quota or balance.'
         if '繁忙' in cleaned or '受限' in cleaned:
@@ -458,6 +463,10 @@ def _localize_harness_issue(msg: str, locale: str) -> str:
     return f'模型输出未通过结构核验（{cleaned[:120]}）'
 
 
+def _next_stream_scan_stride(last_scan_chars: int) -> int:
+    return max(48, last_scan_chars // 4 if last_scan_chars < 600 else last_scan_chars // 3)
+
+
 def _localize_harness_reason(issues_or_msg: Sequence[str] | str, locale: str) -> str:
     if isinstance(issues_or_msg, str):
         parts = [p.strip() for p in issues_or_msg.split(';') if p.strip()] or [issues_or_msg]
@@ -466,6 +475,58 @@ def _localize_harness_reason(issues_or_msg: Sequence[str] | str, locale: str) ->
     localized = [_localize_harness_issue(p, locale) for p in parts[:4]]
     sep = '；' if locale == 'zh-CN' else '; '
     return sep.join(localized)[:240]
+
+
+def _storyboard_llm_failed_error(
+    model_name: str,
+    reason: str,
+    *,
+    ui_loc: str,
+    status: int,
+    default_reason_en: str = 'request failed',
+    default_reason_zh: str = '请求失败',
+) -> ProjectError:
+    clean_reason = (reason or '').strip()[:240] or (default_reason_zh if ui_loc == 'zh-CN' else default_reason_en)
+    if ui_loc == 'zh-CN':
+        msg = contract_message(
+            'storyboard_llm_failed',
+            'zh-CN',
+            '',
+            fields={'model': model_name, 'reason': clean_reason},
+        )
+    else:
+        msg = contract_text('storyboard_llm_failed', model=model_name, reason=clean_reason)
+    return ProjectError(
+        msg or contract_text('storyboard_llm_failed', model=model_name, reason=clean_reason),
+        status,
+        code='storyboard_llm_failed',
+    )
+
+
+def _raise_or_wrap_llm_failure(
+    exc: Exception,
+    *,
+    model_name: str,
+    reason: str,
+    ui_loc: str,
+    default_status: int,
+) -> None:
+    if (
+        isinstance(exc, ProjectError)
+        and not isinstance(exc, GenerationError)
+        and bool(exc.code and exc.code.startswith(('storyboard_', 'chat_')))
+    ):
+        if ui_loc == 'zh-CN':
+            zh_msg = contract_message(exc.code, 'zh-CN', str(exc))
+            if zh_msg:
+                raise ProjectError(zh_msg, exc.status, code=exc.code) from exc
+        raise exc
+    raise _storyboard_llm_failed_error(
+        model_name,
+        reason,
+        ui_loc=ui_loc,
+        status=default_status,
+    ) from exc
 
 
 def resolve_drama_llm_config(
@@ -996,6 +1057,7 @@ def _compile_llm_storyboard_with_diagnostics(
     style: DramaStyleSpec,
     allow_unresolved: bool = False,
     max_narrative_shots: int = 22,
+    ui_locale: str | None = None,
 ) -> tuple[Storyboard, list[str], list[str]]:
     """Run all 5 deterministic verification checks; when `allow_unresolved=True`, preserve incomplete fields honestly without throwing 422 or fabricating text."""
     data = _extract_json_object(raw_output)
@@ -1841,9 +1903,10 @@ def _compile_llm_storyboard_with_diagnostics(
     if not scenes_compiled:
         raise HarnessValidationError(issues or ['No valid scenes/shots remained after validation.'])
     if issues and allow_unresolved:
+        eff_note_loc = ui_locale or plan.content_locale
         notes.append(
-            f"模型输出仍余 {len(issues)} 项未闭合结构/台词核验项（{_localize_harness_reason(issues, plan.content_locale)}），已如实保留原稿供核查修改，未做后台假文本伪造。"
-            if plan.content_locale == 'zh-CN'
+            f"模型输出仍余 {len(issues)} 项未闭合结构/台词核验项（{_localize_harness_reason(issues, 'zh-CN')}），已如实保留原稿供核查修改，未做后台假文本伪造。"
+            if eff_note_loc == 'zh-CN'
             else f"{len(issues)} verification item(s) remained unresolved ({_localize_harness_reason(issues, 'en-US')}); preserved draft as-is for creator review without silent text fabrication."
         )
 
@@ -2170,17 +2233,13 @@ def run_llm_storyboard_harness(
         except Exception as exc:
             last_error_summary = _localize_harness_reason(str(exc).strip() or type(exc).__name__, ui_loc)
             if parse_mode == 'llm':
-                if isinstance(exc, ProjectError):
-                    raise
-                raise ProjectError(
-                    contract_text(
-                        'storyboard_llm_failed',
-                        model=model_name,
-                        reason=last_error_summary[:240] or ('请求失败' if ui_loc == 'zh-CN' else 'request failed'),
-                    ),
-                    502,
-                    code='storyboard_llm_failed',
-                ) from exc
+                _raise_or_wrap_llm_failure(
+                    exc,
+                    model_name=model_name,
+                    reason=last_error_summary,
+                    ui_loc=ui_loc,
+                    default_status=502,
+                )
             fallback_plan = rule_fallback_fn()
             note = (
                 f'AI 导演模型（{model_name}）暂不可用，已自动回退为确定性规则拆镜：{last_error_summary[:160]}'
@@ -2203,6 +2262,7 @@ def run_llm_storyboard_harness(
                 explicit_title=explicit_title,
                 style=style,
                 allow_unresolved=(attempt == 1),
+                ui_locale=ui_loc,
             )
             is_verified = len(unresolved_issues) == 0
             timing_warnings = check_storyboard_dialogue_timing(storyboard)
@@ -2242,14 +2302,13 @@ def run_llm_storyboard_harness(
                 continue
 
     if parse_mode == 'llm':
-        raise ProjectError(
-            contract_text(
-                'storyboard_llm_failed',
-                model=model_name,
-                reason=last_error_summary[:240] or ('结构核验未通过' if ui_loc == 'zh-CN' else 'validation failed'),
-            ),
-            422,
-            code='storyboard_llm_failed',
+        raise _storyboard_llm_failed_error(
+            model_name,
+            last_error_summary,
+            ui_loc=ui_loc,
+            status=422,
+            default_reason_en='validation failed',
+            default_reason_zh='结构核验未通过',
         )
 
     fallback_plan = rule_fallback_fn()
@@ -3194,8 +3253,7 @@ async def _stream_multipass_storyboard_harness(
             now = time.monotonic()
             if (
                 last_p1_scan_chars > 0
-                and (now - last_p1_scan_time) < 0.07
-                and (cumulative_chars - last_p1_scan_chars) < max(120, cumulative_chars // 8)
+                and (cumulative_chars - last_p1_scan_chars) < _next_stream_scan_stride(last_p1_scan_chars)
             ):
                 continue
             last_p1_scan_time = now
@@ -3421,8 +3479,7 @@ async def _stream_multipass_storyboard_harness(
                     now = time.monotonic()
                     if (
                         last_b_scan_chars > 0
-                        and (now - last_b_scan) < 0.07
-                        and (b_chars - last_b_scan_chars) < max(120, b_chars // 8)
+                        and (b_chars - last_b_scan_chars) < _next_stream_scan_stride(last_b_scan_chars)
                     ):
                         continue
                     last_b_scan = now
@@ -3699,6 +3756,7 @@ async def _stream_multipass_storyboard_harness(
             explicit_title=explicit_title,
             style=style,
             allow_unresolved=True,
+            ui_locale=ui_loc,
         )
         logger.info('drama.multipass_completed model=%s stats=%s', model_name, ' | '.join(pass_telemetry))
 
@@ -3762,17 +3820,13 @@ async def _stream_multipass_storyboard_harness(
             else _localize_harness_reason(str(exc).strip() or type(exc).__name__, ui_loc)
         )
         if parse_mode == 'llm':
-            if isinstance(exc, ProjectError):
-                raise
-            raise ProjectError(
-                contract_text(
-                    'storyboard_llm_failed',
-                    model=model_name,
-                    reason=raw_err_str[:240] or ('请求失败' if ui_loc == 'zh-CN' else 'request failed'),
-                ),
-                502,
-                code='storyboard_llm_failed',
-            ) from exc
+            _raise_or_wrap_llm_failure(
+                exc,
+                model_name=model_name,
+                reason=raw_err_str,
+                ui_loc=ui_loc,
+                default_status=422 if isinstance(exc, HarnessValidationError) else 502,
+            )
         fallback_plan = await asyncio.to_thread(rule_fallback_fn)
         note = (
             f'AI 导演模型（{model_name}）暂不可用，已自动回退为确定性规则拆镜：{raw_err_str[:160]}'
@@ -3894,8 +3948,7 @@ async def stream_llm_storyboard_harness(
                 now = time.monotonic()
                 if (
                     last_scan_chars > 0
-                    and (now - last_scan_time) < 0.07
-                    and (received_chars - last_scan_chars) < max(120, received_chars // 8)
+                    and (received_chars - last_scan_chars) < _next_stream_scan_stride(last_scan_chars)
                 ):
                     continue
                 last_scan_time = now
@@ -4018,17 +4071,13 @@ async def stream_llm_storyboard_harness(
         except Exception as exc:
             last_error_summary = _localize_harness_reason(str(exc).strip() or type(exc).__name__, ui_loc)
             if parse_mode == 'llm':
-                if isinstance(exc, ProjectError):
-                    raise
-                raise ProjectError(
-                    contract_text(
-                        'storyboard_llm_failed',
-                        model=model_name,
-                        reason=last_error_summary[:240] or ('请求失败' if ui_loc == 'zh-CN' else 'request failed'),
-                    ),
-                    502,
-                    code='storyboard_llm_failed',
-                ) from exc
+                _raise_or_wrap_llm_failure(
+                    exc,
+                    model_name=model_name,
+                    reason=last_error_summary,
+                    ui_loc=ui_loc,
+                    default_status=502,
+                )
             fallback_plan = await asyncio.to_thread(rule_fallback_fn)
             note = (
                 f'AI 导演模型（{model_name}）暂不可用，已自动回退为确定性规则拆镜：{last_error_summary[:160]}'
@@ -4090,6 +4139,7 @@ async def stream_llm_storyboard_harness(
                 explicit_title=explicit_title,
                 style=style,
                 allow_unresolved=(attempt == 1),
+                ui_locale=ui_loc,
             )
             is_verified = len(unresolved_issues) == 0
             timing_warnings = check_storyboard_dialogue_timing(storyboard)
@@ -4159,14 +4209,13 @@ async def stream_llm_storyboard_harness(
                 continue
 
     if parse_mode == 'llm':
-        raise ProjectError(
-            contract_text(
-                'storyboard_llm_failed',
-                model=model_name,
-                reason=last_error_summary[:240] or ('结构核验未通过' if ui_loc == 'zh-CN' else 'validation failed'),
-            ),
-            422,
-            code='storyboard_llm_failed',
+        raise _storyboard_llm_failed_error(
+            model_name,
+            last_error_summary,
+            ui_loc=ui_loc,
+            status=422,
+            default_reason_en='validation failed',
+            default_reason_zh='结构核验未通过',
         )
 
     fallback_plan = await asyncio.to_thread(rule_fallback_fn)
@@ -4206,6 +4255,7 @@ def rebreak_l3_segment(
     target_seg = targets[0]
 
     content_loc = infer_drama_locale(storyboard.title, target_seg.event, fallback=locale)
+    ui_loc = normalize_drama_locale(locale) or content_loc
     copy = DRAMA_CREATION_COPY[content_loc]
     style = storyboard.style or DramaStyleSpec(stylePreset='none')
     _, max_clip_ms = storyboard_clip_bounds_ms(storyboard)
@@ -4507,23 +4557,19 @@ def rebreak_l3_segment(
                 raise HarnessValidationError(diag_errors)
         except Exception as exc:
             reason_msg = (
-                _localize_harness_reason(exc.issues, content_loc)
+                _localize_harness_reason(exc.issues, ui_loc)
                 if isinstance(exc, HarnessValidationError)
-                else _localize_harness_reason(str(exc), content_loc)
+                else _localize_harness_reason(str(exc), ui_loc)
             )
             if parse_mode == 'llm':
-                if isinstance(exc, ProjectError):
-                    raise
                 status_code = 422 if isinstance(exc, HarnessValidationError) else 502
-                raise ProjectError(
-                    contract_text(
-                        'storyboard_llm_failed',
-                        model=model_name or 'LLM',
-                        reason=reason_msg[:240],
-                    ),
-                    status_code,
-                    code='storyboard_llm_failed',
-                ) from exc
+                _raise_or_wrap_llm_failure(
+                    exc,
+                    model_name=model_name or 'LLM',
+                    reason=reason_msg,
+                    ui_loc=ui_loc,
+                    default_status=status_code,
+                )
             engine_used = 'rule_fallback'
             notes_out.append(reason_msg[:180])
 
@@ -4706,7 +4752,7 @@ def rebreak_l3_segment(
         storyboard.model_copy(update={'scenes': new_scenes, 'l3Segments': new_l3}),
         enforce_limits_only=True, segment_id=segment_id, max_dialogue_subshot_ms=6500,
     )
-    l5_rebreak = run_l5_gate_checklist(updated_sb, locale=content_loc)
+    l5_rebreak = run_l5_gate_checklist(updated_sb, locale=ui_loc)
     honest_rebreak_valid = bool(
         engine_used != 'rule_fallback'
         and l5_rebreak.passed

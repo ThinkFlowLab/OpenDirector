@@ -939,13 +939,30 @@ class CreationStoryboardService:
             llm_complete=self._llm_complete,
         )
         ui_loc = _diagnostic_locale(updated_sb, locale)
-        self._save_draft_plan(project_id, [], updated_sb)
+        existing_draft = self._read_state_json(f'draft-{project_id}.json')
+        preserved_ids: list[UUID] = []
+        if isinstance(existing_draft, dict) and isinstance(existing_draft.get('sourceAssetIds'), list):
+            for raw_aid in existing_draft['sourceAssetIds']:
+                try:
+                    uid = UUID(str(raw_aid))
+                except ValueError:
+                    continue
+                if uid not in preserved_ids:
+                    preserved_ids.append(uid)
+        if not preserved_ids:
+            for sc_obj in updated_sb.scenes:
+                for sh_obj in sc_obj.shots:
+                    for cit in sh_obj.sources:
+                        if cit.assetId not in preserved_ids:
+                            preserved_ids.append(cit.assetId)
+        self._save_draft_plan(project_id, preserved_ids, updated_sb)
         persisted_rebroken = self._load_draft_plan(project_id)
         snap = self.projects.snapshot(project_id)
         rebreak_readback = verify_draft_artifact_readback(
             updated_sb,
             persisted_rebroken,
             snap,
+            expected_source_asset_ids=tuple(preserved_ids) if preserved_ids else None,
             locale=ui_loc,
         )
         warnings = check_storyboard_dialogue_timing(updated_sb)
