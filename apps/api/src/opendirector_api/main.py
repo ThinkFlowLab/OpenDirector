@@ -61,7 +61,7 @@ from opendirector_api.updates import update_routes
 from opendirector_api.examples import router as example_routes
 from opendirector_api.localization import localized_error
 from opendirector_api.models import (ModelConfigInput, ModelConfigPublic, AgentModelTest,
-    ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, ModelDiscoveryRequest, ModelBatchInput,
+    ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, ModelDiscoveryRequest, ModelBatchInput, ConnectionEntry,
     ConnectionDiscoveryRequest, ConnectionSaveRequest,
     ToolTaskCreate, ToolPlacement, ImageSelectionCreate, AvailabilityRefresh, AvailabilityCatalog,
     ModelAvailability as ModelAvailabilityResponse, ModelStorage, ModelStoragePublic, HarnessCapabilitiesSave, HarnessCapabilityCheck, HarnessRuntime)
@@ -79,12 +79,13 @@ def video_capabilities(value):
 logger = logging.getLogger(__name__)
 
 
-def model_options(value: ModelBatchInput):
-    return {key: item.model_dump(exclude_unset=True) for key, item in value.modelOptions.items()}
-
-
-def entry_model_options(entry) -> dict:
-    return {key: item.model_dump(exclude_unset=True) for key, item in entry.modelOptions.items()}
+def model_options(value: ModelBatchInput | ConnectionEntry) -> dict:
+    options = {key: item.model_dump(exclude_unset=True) for key, item in value.modelOptions.items()}
+    if isinstance(value, ModelBatchInput) and 'videoInputs' in value.model_fields_set:
+        inputs = value.videoInputs.model_dump() if value.videoInputs else None
+        for key in value.modelIds:
+            options.setdefault(key, {}).setdefault('videoInputs', inputs)
+    return options
 
 
 def create_app(store: LocalProjects | None = None, chat_provider=None, generation_provider=None, capability_probe=None,
@@ -528,6 +529,12 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         return await catalog.discover_tool(value.capabilities, value.url, value.apiKey.get_secret_value(),
                                            str(value.configId) if value.configId else None)
 
+    @app.post('/api/model-configs/video-inputs')
+    async def video_inputs(value: ModelDiscoveryRequest):
+        return await catalog.video_inputs(value.url, value.modelId, value.apiKey.get_secret_value(),
+            str(value.configId) if value.configId else None, connection_type=value.connectionType,
+            auth_mode=value.authMode, proxy_mode=value.proxyMode)
+
     @app.post('/api/model-configs/discover')
     async def discover_models(value: ModelDiscoveryRequest):
         models = await catalog.discover(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(),
@@ -546,7 +553,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     def save_connection(value: ConnectionSaveRequest):
         return catalog.save_connection(
             [{'kind': entry.kind, 'protocol': entry.protocol, 'modelIds': entry.modelIds,
-              'modelOptions': entry_model_options(entry)} for entry in value.entries],
+              'modelOptions': model_options(entry)} for entry in value.entries],
             value.url, value.apiKey.get_secret_value(), connection_type=value.connectionType,
             auth_mode=value.authMode, proxy_mode=value.proxyMode,
             capability_auto_check=value.capabilityAutoCheck,
@@ -566,6 +573,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     def create_model_config(value: ModelConfigInput):
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
+                            video_inputs=value.videoInputs.model_dump() if value.videoInputs else None,
+                            inputs_supplied='videoInputs' in value.model_fields_set,
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
                             next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
@@ -583,6 +592,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         require_unmanaged(str(config_id))
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), str(config_id), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
+                            video_inputs=value.videoInputs.model_dump() if value.videoInputs else None,
+                            inputs_supplied='videoInputs' in value.model_fields_set,
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
                             next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
