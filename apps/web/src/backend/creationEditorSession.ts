@@ -1,12 +1,20 @@
-import type { CanvasItem, ProjectSnapshot } from "../contracts/generated.ts";
+import type {
+  BatchPayloadInput,
+  CanvasItem,
+  ProjectSnapshot,
+} from "../contracts/generated.ts";
 import type { CanvasDocument, CanvasNodeData } from "../features/providers/model.ts";
 import { applyCommand } from "../features/providers/model.ts";
 import { updateStack } from "../features/canvas/operations.ts";
+import { ApiError } from "./api.ts";
 import {
   assetReference,
   CreationClient,
   CreationCommandError,
   currentAsset,
+  CreationDeliveryUnknownError,
+  CreationEditSupersededError,
+  CreationPriorOperationResolvedError,
   objectVersion,
 } from "./creationClient.ts";
 import { rememberPendingPlacement } from "./pendingMediaPlacement.ts";
@@ -27,6 +35,7 @@ export class CreationEditorSession {
     plan: Awaited<ReturnType<CreationProjection["prepare"]>>;
     id: string;
   };
+  private refused?: { plan: string; id: string };
   private active = false;
   readonly itemId: string;
   private unplaced?: CanvasItem;
@@ -140,9 +149,12 @@ export class CreationEditorSession {
       id,
     );
   }
-  async apply(data: Partial<CanvasNodeData>) {
+  async apply(
+    data: Partial<CanvasNodeData>,
+    afterDraft?: BatchPayloadInput["operations"][number],
+  ) {
     if (this.active) throw new Error(tNow("errors.backend.editSaving"));
-    const key = JSON.stringify(data);
+    const key = JSON.stringify(afterDraft ? { data, afterDraft } : data);
     const resolvingPrevious = !!this.pending && this.pending.key !== key;
     this.active = true;
     try {
@@ -179,6 +191,7 @@ export class CreationEditorSession {
           )
             plan.versions.push(version);
         }
+        if (afterDraft) plan.operations.push(afterDraft);
         if (!plan.operations.length) {
           plan.operations.push({
             type: "canvas.update",
@@ -200,7 +213,11 @@ export class CreationEditorSession {
           if (!plan.versions.some(v => v.objectType === "asset" && v.id === source.assetId))
             plan.versions.push(objectVersion("asset", { id: source.assetId, revision: source.revision }));
         }
-        this.pending = { key, data, document, plan, id: crypto.randomUUID() };
+        const id = this.refused && this.refused.plan === JSON.stringify(plan)
+          ? this.refused.id
+          : crypto.randomUUID();
+        this.refused = undefined;
+        this.pending = { key, data, document, plan, id };
         this.storePending();
       }
       const receipt = await this.sendPending().catch(error => {
@@ -225,9 +242,7 @@ export class CreationEditorSession {
       if (superseded) {
         this.pending = undefined;
         this.storePending();
-        throw new Error(
-          tNow("errors.backend.editChangedAfterSave"),
-        );
+        throw new CreationEditSupersededError();
       }
       this.projection.baseline = document;
       this.projection.basis = this.projection.client.snapshot;
@@ -235,13 +250,16 @@ export class CreationEditorSession {
       this.storePending();
       this.unplaced = undefined;
       if (resolvingPrevious)
-        throw new Error(
-          tNow("errors.backend.priorEditSaved"),
-        );
+        throw new CreationPriorOperationResolvedError(receipt);
+      return receipt;
     } catch (error) {
-      // Only a definitive rejection releases the operation. Its version basis
-      // remains unchanged: retrying must not silently overwrite a newer edit.
       if (error instanceof CreationCommandError) {
+        this.pending = undefined;
+        this.storePending();
+      } else if (this.pending && error instanceof ApiError) {
+        if (![400, 401, 403, 413, 422].includes(error.status ?? 0))
+          throw new CreationDeliveryUnknownError(this.pending.id, error);
+        this.refused = { plan: JSON.stringify(this.pending.plan), id: this.pending.id };
         this.pending = undefined;
         this.storePending();
       }

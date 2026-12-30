@@ -1,3 +1,4 @@
+import { cycleTabFocus } from "../canvas/cycleTabFocus.ts";
 import {
   useContext,
   useEffect,
@@ -338,32 +339,11 @@ function CropEditor({
         return;
       }
       if (event.key !== "Tab" || !dialogRef.current) return;
-      const focusable = [
-        ...dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]',
-        ),
-      ];
-      const first = focusable[0],
-        last = focusable.at(-1);
-      if (!first || !last) {
-        event.preventDefault();
-        return;
-      }
-      if (
-        event.shiftKey &&
-        (document.activeElement === first ||
-          document.activeElement === dialogRef.current)
-      ) {
-        event.preventDefault();
-        last.focus();
-      } else if (
-        !event.shiftKey &&
-        (document.activeElement === last ||
-          document.activeElement === dialogRef.current)
-      ) {
-        event.preventDefault();
-        first.focus();
-      }
+      cycleTabFocus(
+        event,
+        dialogRef.current,
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]',
+      );
     };
     document.addEventListener("keydown", handleKey, true);
     return () => {

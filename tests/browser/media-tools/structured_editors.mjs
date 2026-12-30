@@ -99,6 +99,15 @@ try {
       .click();
     await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
   }
+  async function selectStageCamera() {
+    await page
+      .locator(".cw-stage-right-tree [role=group]")
+      .last()
+      .locator('[role="treeitem"] button')
+      .first()
+      .click();
+    await page.getByLabel("Camera name", { exact: true }).waitFor();
+  }
   await page.goto(url);
   await saved();
   for (const kind of ["tool", "stack", "stage"]) {
@@ -109,8 +118,10 @@ try {
       await page
         .getByRole("button", { name: "Next stacked item", exact: true })
         .click();
-    if (kind === "stage")
+    if (kind === "stage") {
+      await selectStageCamera();
       await page.getByLabel("Camera name", { exact: true }).fill("Saved camera");
+    }
     const before = await state();
     let blocked = true;
     const commands = [];
@@ -119,7 +130,9 @@ try {
       commands.push(body);
       if (
         blocked &&
-        body.payload?.operations?.some((op) => op.type === "editor.save")
+        body.payload?.operations?.some((op) =>
+          ["editor.save", "editor.create", "director.apply"].includes(op.type),
+        )
       )
         return r.fulfill({
           status: 422,
@@ -183,11 +196,13 @@ try {
           .activeIndex,
         1,
       );
-    if (kind === "stage")
+    if (kind === "stage") {
+      await selectStageCamera();
       assert.equal(
         await page.getByLabel("Camera name", { exact: true }).inputValue(),
         "Saved camera",
       );
+    }
     assert.deepEqual(
       (await state()).editorDocuments,
       committed.editorDocuments,
@@ -288,13 +303,26 @@ try {
       client.install(injected);
     }, { id: f.id, stageId: f.stage });
     await page.waitForFunction(() => window.__stageProjection.held() === 1);
+    await page.getByRole("button", { name: "Dynamic", exact: true }).click();
     await page.getByLabel("Stage duration", { exact: true }).fill("0.5");
+    await page.getByLabel("Stage duration", { exact: true }).press("Enter");
+    await page.waitForFunction(() =>
+      window.__stageProjection.report().returned && window.__stageAutosave.invoked() === 1,
+    );
+    const acknowledged = (await state()).editorDocuments.find((doc) => doc.kind === "director");
+    assert.equal(acknowledged.revision, 3);
+    assert.equal(acknowledged.data.duration, 0.5);
     await page
       .getByRole("button", { name: "Render preview MP4", exact: true })
       .click();
     await page
-      .getByRole("button", { name: "Add preview video to canvas", exact: true })
-      .waitFor({ timeout: 60000 });
+      .getByRole("dialog", { name: "Export video" })
+      .getByRole("button", { name: "Export", exact: true })
+      .click();
+    const publish = page.getByRole("button", { name: "Add preview video to canvas", exact: true });
+    const failure = page.locator(".cw-stage-error");
+    await publish.or(failure).waitFor({ timeout: 60000 });
+    assert.equal(await publish.isVisible(), true, (await failure.allTextContents()).join(" "));
     assert.deepEqual(await page.evaluate(() => window.__stageProjection.report()),
       { held: 1, released: 1, returned: true, restored: true });
     assert.equal(await page.evaluate(() => window.__stageAutosave.invoked()), 1);
@@ -314,15 +342,11 @@ try {
       return r.continue();
     };
     await page.route("**/commands", route);
-    await page
-      .getByRole("button", { name: "Add preview video to canvas", exact: true })
-      .click();
+    await publish.click();
     await page.getByRole("alert").filter({ hasText: "fixture: stage publication refused" }).waitFor();
     assert.equal((await state()).canvasItems.length, before.canvasItems.length);
     reject = false;
-    await page
-      .getByRole("button", { name: "Add preview video to canvas", exact: true })
-      .click();
+    await publish.click();
     await page
       .getByRole("button", { name: "Added to canvas", exact: true })
       .waitFor();
