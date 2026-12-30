@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ SETTING_SOURCES = 'user'
 DEFAULT_AUTH_ID = 'Tencent-Cloud.coding-copilot'
 _SERVE_ENDPOINT = re.compile(r'^Endpoint\s+(http://127\.0\.0\.1:\d+)$')
 _SERVE_PASSWORD = re.compile(r'^Password\s+(\S+)$')
+_HELPER_TIMEOUT = 10
 _LOGIN_GATES = (
     'authentication required. please use /login command to sign in to your account',
     'authentication failed. please use /login command to sign in to your account',
@@ -239,21 +241,90 @@ def _configured(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _external_credentials(executable: str | None = None, *,
-                          env: Mapping[str, str] | None = None,
-                          platform: str | None = None) -> bool:
+def _helper_command(helper: str, env: Mapping[str, str], platform: str) -> str:
+    text = helper.strip()
+    if text.startswith('file://'):
+        text = text[7:]
+    elif text.startswith('file:'):
+        text = text[5:]
+    if text.startswith('~/'):
+        return str(_env_home(env, platform) / text[2:])
+    if Path(text).is_absolute():
+        return text
+    return str(Path.cwd() / text)
+
+
+def _helper_shell(env: Mapping[str, str], platform: str) -> list[str] | None:
+    configured = env.get('CODEBUDDY_CODE_SHELL', '').strip().casefold()
+    if configured:
+        if configured == 'cmd':
+            return None
+        if configured == 'powershell':
+            executable = shutil.which('pwsh') or shutil.which('powershell')
+            if not executable:
+                return None
+            prefix = (['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command']
+                      if platform == 'win32' else ['-NoProfile', '-NonInteractive', '-Command'])
+            return [executable, *prefix]
+        if configured in {'bash', 'zsh', 'sh'}:
+            executable = shutil.which(configured) or (configured if configured != 'sh' else '/bin/sh')
+            return [executable, '-c']
+        return None
+    if platform == 'win32':
+        bash = shutil.which('bash')
+        if bash:
+            return [bash, '-c']
+        executable = shutil.which('pwsh') or shutil.which('powershell')
+        if not executable:
+            return None
+        return [executable, '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command']
+    shell = env.get('SHELL', '').strip()
+    if shell and (shutil.which(shell) or os.path.isfile(shell)):
+        return [shell, '-c']
+    return ['/bin/sh', '-c']
+
+
+async def _helper_token(helper: str, env: Mapping[str, str], platform: str) -> bool:
+    shell = _helper_shell(env, platform)
+    if shell is None:
+        return False
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *shell, _helper_command(helper, env, platform),
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    try:
+        async with asyncio.timeout(_HELPER_TIMEOUT):
+            output, _ = await process.communicate()
+    except TimeoutError:
+        return False
+    finally:
+        await terminate(process, group=True)
+    if process.returncode != 0:
+        return False
+    return bool(output.decode('utf-8', 'replace').strip())
+
+
+async def _external_credentials(executable: str | None = None, *,
+                                env: Mapping[str, str] | None = None,
+                                platform: str | None = None) -> bool:
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
     settings = _read_json(_settings_file(executable, env, platform)) or {}
     settings_env = settings.get('env') if isinstance(settings.get('env'), dict) else {}
     if _configured(env.get('CODEBUDDY_AUTH_TOKEN')) or _configured(settings_env.get('CODEBUDDY_AUTH_TOKEN')):
         return True
-    if not env.get('CODEBUDDY_API_KEY_HELPER_DISABLED'):
-        helper = settings.get('apiKeyHelper')
-        if _configured(helper):
-            return True
-    return not env.get('CODEBUDDY_API_KEY_DISABLED') and (
-        _configured(env.get('CODEBUDDY_API_KEY')) or _configured(settings_env.get('CODEBUDDY_API_KEY')))
+    if not env.get('CODEBUDDY_API_KEY_DISABLED') and (
+            _configured(env.get('CODEBUDDY_API_KEY')) or _configured(settings_env.get('CODEBUDDY_API_KEY'))):
+        return True
+    if env.get('CODEBUDDY_API_KEY_HELPER_DISABLED'):
+        return False
+    helper = settings.get('apiKeyHelper')
+    if not _configured(helper):
+        return False
+    return await _helper_token(helper, env, platform)
 
 
 def _number(value: Any) -> float | None:
@@ -358,6 +429,6 @@ async def readiness(executable: str) -> str:
         return 'needs_login' if await _probe_login_failure(executable) else 'unknown'
     if not status:
         return 'needs_login'
-    if _external_credentials(executable):
+    if not stale_credentials(executable):
         return 'ready'
-    return 'needs_login' if stale_credentials(executable) else 'ready'
+    return 'ready' if await _external_credentials(executable) else 'needs_login'

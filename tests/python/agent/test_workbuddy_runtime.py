@@ -209,11 +209,12 @@ def test_auth_status_reports_cli_authenticated_state(tmp_path, authenticated, ex
     ('env-api-key', False),
     ('settings-auth-token', False),
     ('settings-api-key', True),
+    ('settings-api-key-helper', False),
     ('settings-api-key-helper', True),
     ('config-dir-settings-auth-token', False),
 ], ids=['env-auth-token-expired', 'env-auth-token-logged-out', 'env-api-key',
         'settings-auth-token', 'settings-api-key-logged-out',
-        'settings-helper-logged-out', 'config-dir-settings'])
+        'settings-helper-expired', 'settings-helper-logged-out', 'config-dir-settings'])
 def test_readiness_trusts_external_credentials_over_stale_selected_auth_file(
         tmp_path, monkeypatch, source, logged_out):
     cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
@@ -278,6 +279,108 @@ def test_readiness_reads_user_settings_from_product_data_layout(tmp_path, monkey
     settings = tmp_path / 'home' / '.workbuddy' / 'settings.json'
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({'env': {'CODEBUDDY_AUTH_TOKEN': 'jwt-token'}}), encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+
+@pytest.mark.parametrize(('helper_kind', 'logged_out'), [
+    ('missing', False),
+    ('failing', True),
+    ('empty', False),
+    ('nonzero-output', False),
+], ids=['missing-expired', 'failing-logged-out', 'empty-output', 'nonzero-output'])
+def test_readiness_rejects_unusable_api_key_helper_for_stale_auth_file(
+        tmp_path, monkeypatch, helper_kind, logged_out):
+    if helper_kind == 'missing':
+        helper = str(tmp_path / 'missing-helper')
+    elif helper_kind == 'failing':
+        helper = str(python_cli(tmp_path / 'failing-helper', 'raise SystemExit(1)\n'))
+    elif helper_kind == 'empty':
+        helper = str(python_cli(tmp_path / 'empty-helper', "print('   ')\n"))
+    else:
+        helper = str(python_cli(tmp_path / 'nonzero-helper',
+                                "print('token')\nraise SystemExit(2)\n"))
+    settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'apiKeyHelper': helper}), encoding='utf-8')
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    if logged_out:
+        (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+
+def test_readiness_executes_api_key_helper_only_for_stale_auth_file(tmp_path, monkeypatch):
+    marker = tmp_path / 'helper-executed'
+    helper = python_cli(tmp_path / 'helper',
+                        f"open({str(marker)!r}, 'w', encoding='utf-8').write('ran')\nprint('token')\n")
+    settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'apiKeyHelper': str(helper)}), encoding='utf-8')
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 4102444800000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='user-1')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+    assert not marker.exists()
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+    assert marker.exists()
+
+
+def test_readiness_skips_api_key_helper_when_disabled(tmp_path, monkeypatch):
+    marker = tmp_path / 'helper-executed'
+    helper = python_cli(tmp_path / 'helper',
+                        f"open({str(marker)!r}, 'w', encoding='utf-8').write('ran')\nprint('token')\n")
+    settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'apiKeyHelper': str(helper)}), encoding='utf-8')
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    monkeypatch.setenv('CODEBUDDY_API_KEY_HELPER_DISABLED', '1')
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+    assert not marker.exists()
+
+
+def test_readiness_rejects_timed_out_api_key_helper(tmp_path, monkeypatch):
+    helper = python_cli(tmp_path / 'helper', 'import time\ntime.sleep(5)\nprint("token")\n')
+    settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'apiKeyHelper': str(helper)}), encoding='utf-8')
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    monkeypatch.setattr(workbuddy, '_HELPER_TIMEOUT', 0.5)
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+
+def test_readiness_resolves_relative_api_key_helper_from_workdir(tmp_path, monkeypatch):
+    work = tmp_path / 'work'
+    work.mkdir()
+    helper = python_cli(work / 'helper', "print('token')\n")
+    settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'apiKeyHelper': helper.name}), encoding='utf-8')
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    monkeypatch.chdir(work)
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
 
 
