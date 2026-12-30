@@ -219,8 +219,6 @@ class SubjectSpeechVoice(Contract):
 class SubjectData(Contract):
     defaultSpeechDelivery: SpeechDelivery | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Structured speech controls copied into new dialogue.')
-    defaultSpeechInstructions: str = Field(default='', max_length=2000, exclude_if=lambda value: value == '',
-        description='Default delivery directions copied into new dialogue; not spoken text.')
     defaultSpeechVoice: SubjectSpeechVoice | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Default synthesized voice for new dialogue using this project subject.')
     description: str = Field(default='', max_length=20000,

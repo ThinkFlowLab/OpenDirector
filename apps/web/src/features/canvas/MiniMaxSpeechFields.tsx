@@ -49,10 +49,11 @@ function Controls({ value, emotions, scope, disabled, onChange }: {
 }
 
 export function MiniMaxSpeechFields({ settings, updateSettings, subject, subjectLocked, disabled,
-  emotions, onSaveDefault }: {
+  emotions, onSaveDefault, reading = true }: {
   settings: GenerationSettings; updateSettings: (patch: Partial<GenerationSettings>) => void;
   subject?: SubjectData; subjectLocked: boolean; disabled: boolean; emotions: readonly string[];
   onSaveDefault?: (value: SpeechDelivery | undefined) => void;
+  reading?: boolean;
 }) {
   const t = useT();
   const [draft, setDraft] = useState<SpeechDelivery | null>(null);
@@ -61,10 +62,11 @@ export function MiniMaxSpeechFields({ settings, updateSettings, subject, subject
     if (JSON.stringify(draft) === JSON.stringify(inherited)) setDraft(null);
   }, [draft, inherited]);
   const mode = settings.speechDeliveryMode ?? "inherit";
-  const current = settings.speechDelivery ?? inherited ?? defaults;
+  const current = settings.speechDelivery ?? defaults;
+  if (!settings.speechDelivery && !(reading && (emotions.length || inherited))) return null;
   return <fieldset className="cw-speech-delivery nodrag" disabled={disabled}>
     <legend>{t("speechDelivery.controlsTitle")}</legend>
-    {subject && onSaveDefault && <details>
+    {reading && subject && onSaveDefault && <details>
       <summary>{t("speechDelivery.characterControls")}</summary>
       <Controls value={draft ?? inherited ?? defaults} emotions={emotions} scope={t("speechDelivery.characterScope")}
         disabled={subjectLocked} onChange={setDraft} />

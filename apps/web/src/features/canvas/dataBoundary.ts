@@ -39,8 +39,6 @@ const uniqueIds = (items: readonly { id: string }[]) =>
 const SETTINGS_KEYS = [
   "speechDeliveryMode",
   "speechDelivery",
-  "deliveryMode",
-  "deliveryInstructions",
   "mode",
   "model",
   "aspectRatio",
@@ -137,9 +135,6 @@ export function isGenerationSettings(
     record(value) &&
     (value.speechDeliveryMode === undefined || ["inherit", "override", "none"].includes(String(value.speechDeliveryMode))) &&
     (value.speechDelivery === undefined || validSpeechDelivery(value.speechDelivery)) &&
-    (value.deliveryMode === undefined || ["inherit", "override", "none"].includes(String(value.deliveryMode))) &&
-    (value.deliveryInstructions === undefined ||
-      (typeof value.deliveryInstructions === "string" && value.deliveryInstructions.length <= 2000)) &&
     typeof value.mode === "string" &&
     ["image", "video", "audio"].includes(value.mode) &&
     typeof value.model === "string" &&
@@ -507,9 +502,6 @@ export function subjectError(value: unknown): string | null {
     )
   )
     return tNow("errors.data.subjectAuxiliary");
-  if (value.defaultSpeechInstructions !== undefined &&
-      (typeof value.defaultSpeechInstructions !== "string" || value.defaultSpeechInstructions.length > 2000))
-    return tNow("errors.data.subject");
   if (value.defaultSpeechDelivery !== undefined && !validSpeechDelivery(value.defaultSpeechDelivery))
     return tNow("errors.data.subject");
   const speech = value.defaultSpeechVoice;
@@ -565,7 +557,6 @@ export function subjectError(value: unknown): string | null {
 export function copySubject(value: SubjectData): SubjectData {
   return {
     ...(value.defaultSpeechDelivery ? { defaultSpeechDelivery: { ...value.defaultSpeechDelivery } } : {}),
-    ...(value.defaultSpeechInstructions ? { defaultSpeechInstructions: value.defaultSpeechInstructions } : {}),
     description: value.description,
     category: value.category,
     ...(value.defaultSpeechVoice ? { defaultSpeechVoice: {
@@ -1274,7 +1265,6 @@ export function sameNodeData(a: CanvasNodeData, b: CanvasNodeData): boolean {
         b.subject,
         (a, b) =>
           JSON.stringify(a.defaultSpeechDelivery ?? null) === JSON.stringify(b.defaultSpeechDelivery ?? null) &&
-          (a.defaultSpeechInstructions ?? "") === (b.defaultSpeechInstructions ?? "") &&
           a.description === b.description &&
           a.category === b.category &&
           sameOptional(a.defaultSpeechVoice, b.defaultSpeechVoice, (a, b) =>

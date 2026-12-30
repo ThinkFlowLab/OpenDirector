@@ -396,8 +396,7 @@ class GenerationProviders(VolcengineGeneration):
                         score_mode=params.get('score_mode', 'melody'), seed=params.get('seed')))
                     return result.suffix, result.data
                 if kind == 'audio':
-                    result = await OpenAISpeech(self.transport).speech(config, SpeechRequest(
-                        task['prompt'], task['parameters'].get('voice'), task['parameters'].get('instructions', '')))
+                    result = await OpenAISpeech(self.transport).speech(config, SpeechRequest(task['prompt'], task['parameters'].get('voice')))
                     return result.suffix, result.data
                 if kind == 'image':
                     prepared = await asyncio.to_thread(generation_references, self.store, task, config)

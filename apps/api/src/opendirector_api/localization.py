@@ -27,7 +27,6 @@ from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERR
 ENGLISH_BY_CODE = {
     "speech_delivery_unsupported": "This model does not support these delivery controls. Choose another model or use service defaults.",
     "speech_emotion_unsupported": "This model does not support the selected emotion. Choose another emotion.",
-    "speech_instructions_unsupported": "This model does not support delivery directions. Choose another model or select No directions for this line.",
     'folder_changed': 'Folder selection changed. Restart and try again.',
     'folder_switching': 'The folder changed or is switching. Refresh the page and try again.',
     'folder_busy': 'Finish active tasks, stop local models and close other editing windows before switching folders.',

@@ -4,28 +4,6 @@ import { copySubject, copyGenerationSettings, sameNodeData, isGenerationSettings
 import { createDocument, createNode, DEFAULT_SETTINGS } from "../../../apps/web/src/features/providers/model.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
 
-test("delivery defaults and line modes survive canvas save/reopen and are detected by autosave", () => {
-  const subject = createNode("subject", undefined, { subject: {
-    description: "", category: "character", auxiliaries: [], defaultSpeechInstructions: "Warm.",
-  } });
-  const lines = (["inherit", "override", "none"] as const).map((deliveryMode) => createNode("audio", undefined, {
-    settings: { ...DEFAULT_SETTINGS, mode: "audio", speechSubjectId: subject.id,
-      deliveryMode, deliveryInstructions: deliveryMode === "none" ? "" : "Warm." },
-  }));
-  const saved = serializeDocument({ ...createDocument(), nodes: [subject, ...lines] });
-  assert.ok(saved.ok);
-  const reopened = parseDocument(saved.value);
-  assert.ok(reopened.ok);
-  assert.deepEqual(reopened.value.nodes, [subject, ...lines]);
-  assert.equal(copySubject(subject.data.subject!).defaultSpeechInstructions, "Warm.");
-  assert.equal(sameNodeData(subject.data, { ...subject.data,
-    subject: { ...subject.data.subject!, defaultSpeechInstructions: "Urgent." } }), false);
-  assert.equal(sameNodeData(lines[0]!.data, { ...lines[0]!.data,
-    settings: { ...lines[0]!.data.settings!, deliveryMode: "none", deliveryInstructions: "" } }), false);
-  assert.equal(isGenerationSettings({ ...DEFAULT_SETTINGS, deliveryMode: "invalid" }), false);
-  assert.equal(isGenerationSettings({ ...DEFAULT_SETTINGS, deliveryInstructions: "a".repeat(2001) }), false);
-});
-
 test("structured delivery survives save/reopen without sharing mutable character or line settings", () => {
   const delivery = { emotion: "happy" as const, speed: .9, pitch: -2, volume: .8 };
   const subject = createNode("subject", undefined, { subject: {

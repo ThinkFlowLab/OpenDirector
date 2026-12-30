@@ -1323,20 +1323,6 @@
             "default": null,
             "description": "Structured speech controls frozen when this task was accepted."
           },
-          "deliveryInstructions": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Delivery directions frozen when this speech job was accepted.",
-            "title": "Deliveryinstructions"
-          },
           "kind": {
             "const": "audio",
             "description": "Business object or media type.",
@@ -1743,24 +1729,6 @@
             ],
             "default": null,
             "description": "Saved structured speech controls, independent of free-text directions."
-          },
-          "deliveryMode": {
-            "default": "inherit",
-            "description": "Copy character delivery on save, use line directions, or omit directions.",
-            "enum": [
-              "inherit",
-              "override",
-              "none"
-            ],
-            "title": "Deliverymode",
-            "type": "string"
-          },
-          "deliveryInstructions": {
-            "default": "",
-            "description": "Saved delivery directions, separate from spoken text. Inherit copies the current character default on save.",
-            "maxLength": 2000,
-            "title": "Deliveryinstructions",
-            "type": "string"
           },
           "creationType": {
             "default": "audio",
@@ -9986,12 +9954,6 @@
             },
             "title": "Speechemotions",
             "type": "array"
-          },
-          "speechInstructions": {
-            "default": false,
-            "description": "Speech adapter accepts separate natural-language delivery instructions.",
-            "title": "Speechinstructions",
-            "type": "boolean"
           },
           "fractionalDuration": {
             "default": false,
@@ -19933,13 +19895,6 @@
             "default": null,
             "description": "Structured speech controls copied into new dialogue."
           },
-          "defaultSpeechInstructions": {
-            "default": "",
-            "description": "Default delivery directions copied into new dialogue; not spoken text.",
-            "maxLength": 2000,
-            "title": "Defaultspeechinstructions",
-            "type": "string"
-          },
           "defaultSpeechVoice": {
             "anyOf": [
               {
@@ -26713,20 +26668,6 @@
             "default": null,
             "description": "Structured speech controls frozen when this task was accepted."
           },
-          "deliveryInstructions": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Delivery directions frozen when this speech job was accepted.",
-            "title": "Deliveryinstructions"
-          },
           "kind": {
             "const": "audio",
             "description": "Business object or media type.",
@@ -27143,24 +27084,6 @@
             ],
             "default": null,
             "description": "Saved structured speech controls, independent of free-text directions."
-          },
-          "deliveryMode": {
-            "default": "inherit",
-            "description": "Copy character delivery on save, use line directions, or omit directions.",
-            "enum": [
-              "inherit",
-              "override",
-              "none"
-            ],
-            "title": "Deliverymode",
-            "type": "string"
-          },
-          "deliveryInstructions": {
-            "default": "",
-            "description": "Saved delivery directions, separate from spoken text. Inherit copies the current character default on save.",
-            "maxLength": 2000,
-            "title": "Deliveryinstructions",
-            "type": "string"
           },
           "creationType": {
             "default": "audio",
@@ -35661,12 +35584,6 @@
             },
             "title": "Speechemotions",
             "type": "array"
-          },
-          "speechInstructions": {
-            "default": false,
-            "description": "Speech adapter accepts separate natural-language delivery instructions.",
-            "title": "Speechinstructions",
-            "type": "boolean"
           },
           "fractionalDuration": {
             "default": false,
@@ -45910,13 +45827,6 @@
             ],
             "default": null,
             "description": "Structured speech controls copied into new dialogue."
-          },
-          "defaultSpeechInstructions": {
-            "default": "",
-            "description": "Default delivery directions copied into new dialogue; not spoken text.",
-            "maxLength": 2000,
-            "title": "Defaultspeechinstructions",
-            "type": "string"
           },
           "defaultSpeechVoice": {
             "anyOf": [

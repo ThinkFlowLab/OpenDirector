@@ -767,17 +767,6 @@ class CreationCanvas:
                 parameters['speechDelivery'] = dict(delivery)
             else:
                 parameters.pop('speechDelivery', None)
-        if parameters.get('deliveryMode', 'inherit') == 'none':
-            parameters.pop('deliveryInstructions', None)
-        elif parameters.get('deliveryMode', 'inherit') == 'inherit':
-            subject = next((item for item in data['canvasItems'] if item['id'] == subject_id
-                            and item['kind'] == 'subject' and item['binding']['role'] == 'editor'), None)
-            document = self._get(data, 'editor_document', subject['binding']['objectRef']['id']) if subject else None
-            instructions = document['data'].get('defaultSpeechInstructions', '') if document else ''
-            if instructions:
-                parameters['deliveryInstructions'] = instructions
-            else:
-                parameters.pop('deliveryInstructions', None)
         if (not subject_id or parameters['creationType'] != 'audio' or parameters['mode'] != 'tts'
                 or parameters.get('voice') or parameters.get('voiceSelection')):
             return

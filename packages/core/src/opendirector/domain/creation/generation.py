@@ -133,10 +133,6 @@ class AudioParameters(Contract):
         exclude_if=lambda value: value == 'inherit', description='Copy character speech controls on save, override, or use provider defaults.')
     speechDelivery: SpeechDelivery | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Saved structured speech controls, independent of free-text directions.')
-    deliveryMode: Literal['inherit', 'override', 'none'] = Field(default='inherit',
-        exclude_if=lambda value: value == 'inherit', description='Copy character delivery on save, use line directions, or omit directions.')
-    deliveryInstructions: str = Field(default='', max_length=2000, exclude_if=lambda value: value == '',
-        description='Saved delivery directions, separate from spoken text. Inherit copies the current character default on save.')
     creationType: Literal['audio', 'music'] = Field(default='audio', description='Speech or music creation mode.')
     mode: Literal['tts', 'unified'] = Field(default='tts', description='Operation mode within this contract variant.')
     voice: str | None = Field(default=None, max_length=200, description='Provider voice identifier or name; library voices retain provider naming.')
@@ -449,8 +445,6 @@ class ImageExecution(Contract):
 class AudioExecution(Contract):
     speechDelivery: SpeechDelivery | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Structured speech controls frozen when this task was accepted.')
-    deliveryInstructions: str | None = Field(default=None, max_length=2000, exclude_if=lambda value: value is None,
-        description='Delivery directions frozen when this speech job was accepted.')
     kind: Literal['audio'] = Field(description='Business object or media type.')
     voice: str | None = Field(default=None, description='Provider voice identifier or name.')
     speaker: str | None = Field(default=None, description='Provider speaker identifier.')
@@ -700,11 +694,6 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
                                code='speech_delivery_unsupported')
         if delivery.emotion is not None and delivery.emotion not in model.inputRules.speechEmotions:
             raise ProjectError('当前模型不支持所选情绪，请重新选择。', 422, code='speech_emotion_unsupported')
-    if (spec.kind == 'audio' and spec.parameters.deliveryInstructions and
-            (spec.parameters.creationType != 'audio' or spec.parameters.mode != 'tts' or
-             not model.inputRules.speechInstructions)):
-        raise ProjectError('当前模型不支持演绎说明，请更换模型或为这句选择不使用说明。', 422,
-                           code='speech_instructions_unsupported')
     if spec.modelConfigId != model.id or model.kind != ('agent' if spec.kind == 'text' else spec.kind):
         raise ValueError('所选模型与生成类型不匹配。')
     if model.inputRules.profile == 'vllm-omni-segmentation':

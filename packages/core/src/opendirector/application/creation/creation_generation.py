@@ -449,8 +449,6 @@ class CreationGeneration(GenerationRuntime):
             params = dict(voice=intent.get('voice') or bailian.DEFAULT_VOICE)
         elif spec.kind == 'audio' and intent.get('voice'):
             params['voice' if config['protocol'] == 'openai' else 'speaker'] = intent['voice']
-        if spec.kind == 'audio' and intent.get('deliveryInstructions'):
-            params['instructions'] = intent['deliveryInstructions']
         if spec.kind == 'video':
             rules = input_rules(config)
             if config['protocol'] == 'volcengine':
@@ -590,7 +588,6 @@ class CreationGeneration(GenerationRuntime):
             if input_rules(config)['profile'] == 'zhipu-speech':
                 return dict(kind=kind, voice=parameters['voice'], format='wav', sampleRate=24000)
             return dict(kind=kind, voice=parameters.get('voice') or ('default' if config['connectionType'] == 'self_hosted' else 'alloy') if config['protocol'] == 'openai' else None,
-                deliveryInstructions=parameters.get('instructions'),
                 speaker=parameters.get('speaker') if config['protocol'] != 'openai' else None,
                 format='mp3', sampleRate=24000 if config['protocol'] != 'openai' else None)
         if config['protocol'] == 'happywan_video':

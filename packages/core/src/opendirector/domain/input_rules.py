@@ -365,10 +365,6 @@ def model_input_rules(config):
                      maxImages=9 if 'image' in modes else len(slots),
                      maxVideos=3 if 'video' in modes else int('control' in modes),
                      maxAudios=3 if 'audio' in modes else 0)
-    if (config['kind'] == 'audio' and config.get('protocol') == 'openai'
-            and urlsplit(config['url']).hostname == 'api.openai.com'
-            and config['modelId'] in {'gpt-4o-mini-tts', 'gpt-4o-mini-tts-2025-03-20', 'gpt-4o-mini-tts-2025-12-15'}):
-        rules['speechInstructions'] = True
     if config['kind'] == 'video':
         rules.setdefault('generateAudioOptions', [True, False] if config.get('protocol') in {'volcengine', 'bigmodel_video', 'higgsfield_open'} else [True])
     if config['kind'] == 'image' and rules['profile'] != 'vllm-omni-segmentation':

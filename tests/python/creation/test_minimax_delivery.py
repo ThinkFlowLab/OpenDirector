@@ -38,6 +38,29 @@ def test_model_specific_emotions():
     assert 'fluent' not in input_rules({**config, 'modelId': 'speech-02-hd'})['speechEmotions']
 
 
+def test_later_character_default_does_not_change_saved_unconfigured_line(project):
+    store, pid, session = project
+    doc_id, subject, old_line, new_line = (uuid4() for _ in range(4))
+    assert send(store, pid, 'creation.batch', session=session, operations=[
+        dict(type='editor.create', payload=dict(document=dict(id=doc_id, projectId=pid, kind='subject', data={}))),
+        dict(type='canvas.show', payload=dict(item=dict(id=subject, projectId=pid, kind='subject',
+             binding=dict(role='editor', objectRef=dict(id=doc_id, kind='subject'))))),
+        dict(type='generationSpec.create', payload=dict(spec=dict(id=old_line, projectId=pid,
+             kind='audio', prompt='Existing line.', parameters=dict(speechSubjectId=subject)))),
+    ]).status == 'applied'
+    document = store.snapshot(pid).editorDocuments[0]
+    changed = document.model_dump(mode='json')
+    changed['data']['defaultSpeechDelivery'] = BASE
+    assert send(store, pid, 'editor.save', session=session, versions=[ver('editor_document', document)],
+                document=changed).status == 'applied'
+    assert send(store, pid, 'generationSpec.create', session=session, spec=dict(id=new_line, projectId=pid,
+                kind='audio', prompt='New line.', parameters=dict(speechSubjectId=subject))).status == 'applied'
+    reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    lines = {spec.id: spec.parameters for spec in reopened.generationSpecs}
+    assert lines[old_line].speechDelivery is None
+    assert lines[new_line].speechDelivery.model_dump() == BASE
+
+
 def test_character_defaults_line_override_clear_and_cold_reopen(project):
     store, pid, session = project
     doc_id, subject = uuid4(), uuid4()

@@ -386,9 +386,6 @@ class MinimaxSpeech(ModelAdapter):
         from opendirector.domain.creation.generation import SpeechDelivery
         from opendirector.domain.providers.minimax_speech import minimax_speech_emotions
         delivery = SpeechDelivery.model_validate(request.delivery) if request.delivery is not None else None
-        if request.instructions:
-            raise ProjectError('当前模型不支持演绎说明，请更换模型或为这句选择不使用说明。', 422,
-                               code='speech_instructions_unsupported')
         if delivery and delivery.emotion is not None and delivery.emotion not in minimax_speech_emotions(config['modelId']):
             raise ProjectError('当前模型不支持所选情绪，请重新选择。', 422, code='speech_emotion_unsupported')
         payload = {'model': config['modelId'], 'text': request.text, 'stream': False,
@@ -938,12 +935,6 @@ class OpenAISpeech(ModelAdapter):
         from opendirector.domain.voices import effective_speech_voice
         voice = effective_speech_voice(config, request.voice)
         payload = {'model': config['modelId'], 'input': request.text, 'voice': voice, 'response_format': 'mp3'}
-        if request.instructions:
-            from opendirector.domain.input_rules import input_rules
-            if not input_rules(config).get('speechInstructions'):
-                raise ProjectError('当前模型不支持演绎说明，请更换模型或为这句选择不使用说明。', 422,
-                                   code='speech_instructions_unsupported')
-            payload['instructions'] = request.instructions
 
         async def work():
             async with _client(self, config) as client:

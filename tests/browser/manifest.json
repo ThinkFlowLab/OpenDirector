@@ -6,11 +6,6 @@
       "note": "Run with minimax_delivery_server.py and Vite. Bilingual character emotion/speed/pitch defaults, advanced volume, line overrides and reset, save/reopen, exact mocked MiniMax HTTP and frozen job execution. No real TTS."
     },
     {
-      "file": "creation/speech_delivery.mjs",
-      "lanes": ["manual"],
-      "note": "Isolated creation_server.py and Vite with an audio model configuration. Bilingual character delivery defaults, independent line overrides, disabling directions and save/reopen. No generation submissions or real TTS calls."
-    },
-    {
       "file": "providers/live_folders.mjs",
       "lanes": ["manual"],
       "note": "Release checks run tests/browser/providers/live_folders.py separately on isolated shard 1/6. Real storage, canvas, draft and wizard, simulated Windows hardware and switch refusal in zh-CN and en-US."

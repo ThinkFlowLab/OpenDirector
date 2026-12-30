@@ -1,7 +1,6 @@
 import { ToolModelSetup, type ToolSetup } from "../providers/ToolModelSetup";
 import { availabilitySummary } from "../providers/availabilityPresentation.ts";
 import { MiniMaxSpeechFields } from "./MiniMaxSpeechFields.tsx";
-import { SpeechDeliveryFields } from "./SpeechDeliveryFields.tsx";
 import { VoiceLibrary } from "../library/VoiceLibrary";
 import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "../providers/modelDescriptions";
@@ -121,7 +120,6 @@ import { inheritedSubjectVoice } from "./subjectSpeechVoice.ts";
 export interface NodeComposerProps {
   speechSubjects?: readonly CanvasNode[];
   onSetSubjectDelivery?: (id: string, delivery: import("../../contracts/generated.ts").SpeechDelivery | undefined) => void;
-  onSetSubjectInstructions?: (id: string, instructions: string) => void;
   onSetSubjectVoice?: (id: string, voice: import("../../contracts/generated.ts").SubjectSpeechVoice | undefined) => void;
   selectedNode: CanvasNode | null;
   projectId: string;
@@ -229,7 +227,6 @@ export function NodeComposer({
   selectedNode,
   speechSubjects = [],
   onSetSubjectVoice,
-  onSetSubjectInstructions,
   onSetSubjectDelivery,
   projectId,
   focusRequest = null,
@@ -1553,27 +1550,15 @@ export function NodeComposer({
           {generatingDraft && <> · {t("generation.klingDraft.charge")}</>}
         </p>
       )}
-            {reading && config && (config.inputRules.speechEmotions?.length ||
-              settings.speechDelivery || speechSubject?.data.subject?.defaultSpeechDelivery) ? (
+            {mode === "audio" && config ? (
               <MiniMaxSpeechFields key={`minimax-${speechSubject?.id ?? "none"}`}
+                reading={reading}
                 settings={settings} updateSettings={updateSettings} subject={speechSubject?.data.subject}
                 disabled={running || optimizing} subjectLocked={Boolean(speechSubject?.locked)}
                 emotions={config.inputRules.speechEmotions ?? []}
                 onSaveDefault={speechSubject && onSetSubjectDelivery
                   ? (value) => onSetSubjectDelivery(speechSubject.id, value) : undefined} />
             ) : null}
-            {reading && config && (!config.inputRules.speechEmotions?.length ||
-              settings.deliveryInstructions || speechSubject?.data.subject?.defaultSpeechInstructions) && (
-              <SpeechDeliveryFields key={speechSubject?.id ?? "no-subject"}
-                settings={settings} updateSettings={updateSettings}
-                subject={speechSubject?.data.subject}
-                subjectLocked={Boolean(speechSubject?.locked)}
-                disabled={running || optimizing}
-                supported={Boolean(config.inputRules.speechInstructions)}
-                onSaveDefault={speechSubject && onSetSubjectInstructions
-                  ? (value) => onSetSubjectInstructions(speechSubject.id, value) : undefined}
-              />
-            )}
 
       <div className="cw-composer-footer">
         <div className="cw-composer-options">
@@ -1946,9 +1931,6 @@ export function NodeComposer({
                       speechDelivery: (settings.speechDeliveryMode ?? "inherit") === "inherit"
                         ? speechSubjects.find((subject) => subject.id === id)?.data.subject?.defaultSpeechDelivery
                         : settings.speechDelivery,
-                      deliveryInstructions: (settings.deliveryMode ?? "inherit") === "inherit"
-                        ? speechSubjects.find((subject) => subject.id === id)?.data.subject?.defaultSpeechInstructions ?? ""
-                        : settings.deliveryInstructions,
                       ...(inherited ?? (settings.speechSubjectId
                         ? { voiceName: undefined, voiceSelection: undefined }
                         : {})),

@@ -36,8 +36,8 @@ try {
   for (const locale of ["en-US", "zh-CN"]) {
     const pid = crypto.randomUUID(), doc = crypto.randomUUID(), subject = crypto.randomUUID();
     const specs = [crypto.randomUUID(), crypto.randomUUID()], items = [crypto.randomUUID(), crypto.randomUUID()];
-    const command = (type, payload) => call(`/api/creation/projects/${pid}/commands`, {
-      commandId: crypto.randomUUID(), projectId: pid, type, payload,
+    const command = (type, payload, expectedVersions = []) => call(`/api/creation/projects/${pid}/commands`, {
+      commandId: crypto.randomUUID(), projectId: pid, type, payload, expectedVersions,
     });
     await command("project.create", { name: `MiniMax delivery ${locale} ${pid.slice(0, 8)}` });
     const session = crypto.randomUUID();
@@ -166,7 +166,37 @@ try {
     await audio.waitFor({ state: "attached" });
     await until(() => audio.evaluate((element) => element.readyState >= 1 && !element.error));
     await page.screenshot({ path: `${output}/${locale}-uploaded.png`, fullPage: true });
-    results.push({ locale, project: pid, savedAndReopened: true, uploadAndReopen: true, mockedTTSCalls: 1, realTTSCalls: 0 });
+    const saveDefault = async (value) => {
+      const document = (await state()).editorDocuments.find((document) => document.id === doc);
+      await command("editor.save", { document: { ...document,
+        data: { ...document.data, defaultSpeechDelivery: value } } },
+        [{ objectType: "editor_document", id: document.id, revision: document.revision }]);
+    };
+    const savedDefault = (await state()).editorDocuments.find((document) => document.id === doc).data.defaultSpeechDelivery;
+    await saveDefault(null);
+    specs.push(crypto.randomUUID());
+    items.push(crypto.randomUUID());
+    await command("creation.batch", { operations: [
+      { type: "generationSpec.create", payload: { spec: { id: specs[2], projectId: pid, kind: "audio",
+        modelConfigId: model.id, prompt: "Existing line without delivery controls.",
+        parameters: { speechSubjectId: subject, voice: "male-qn-qingse", voiceSelection: selection } } } },
+      { type: "canvas.show", payload: { item: { id: items[2], projectId: pid, kind: "audio", title: "Existing line",
+        position: { x: 840, y: 270 }, binding: { role: "empty", draftSpec: { id: specs[2] } } } } },
+    ] });
+    await saveDefault(savedDefault);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await select(2);
+    assert.equal(await page.getByLabel(labels.lineEmotion, { exact: true }).inputValue(), "");
+    assert.equal(await page.getByLabel(labels.lineSpeed, { exact: true }).inputValue(), "1");
+    assert.equal(await page.getByLabel(labels.linePitch, { exact: true }).inputValue(), "0");
+    assert.equal((await line(2)).speechDelivery, undefined);
+    await page.getByRole("button", { name: labels.generate, exact: true }).click();
+    await until(async () => (await state()).jobs.some((job) => job.originItemId === items[2] && job.status === "succeeded"));
+    assert.deepEqual((await call("/api/minimax-delivery-test-health")).calls.at(-1).voice_setting,
+      { voice_id: "male-qn-qingse" });
+    await page.screenshot({ path: `${output}/${locale}-saved-without-controls.png`, fullPage: true });
+    results.push({ locale, project: pid, savedAndReopened: true, uploadAndReopen: true,
+      savedUnconfiguredLinePreserved: true, mockedTTSCalls: 2, realTTSCalls: 0 });
     console.log(JSON.stringify(results.at(-1)));
     await page.close();
     page = null;
