@@ -86,18 +86,27 @@ def _error_login_text(text: str) -> bool:
     return bool(_UNAUTHORIZED_PHRASE.search(normalized))
 
 
-def _json_login_failure(value: Any) -> bool:
-    if isinstance(value, dict):
-        return login_failure(value)
+def _probe_json_state(value: Any, state: dict) -> bool:
+    if isinstance(value, str):
+        return _error_login_text(value)
     if isinstance(value, list):
-        return any(_json_login_failure(item)
-                   or (isinstance(item, str) and _error_login_text(item)) for item in value)
+        return any(_probe_json_state(item, state) for item in value)
+    if not isinstance(value, dict):
+        return False
+    if value.get('type') == 'result' and not value.get('is_error'):
+        state['success'] = True
+        return False
+    if structured_login_failure(value):
+        return True
+    if assistant_echo(value):
+        state['echo'] = True
     return False
 
 
 def probe_login_failure(text: str) -> bool:
     if not isinstance(text, str):
         return False
+    state = {'success': False, 'echo': False}
     decoder = json.JSONDecoder()
     plain_start = 0
     index = 0
@@ -110,13 +119,15 @@ def probe_login_failure(text: str) -> bool:
                 continue
             if _error_login_text(text[plain_start:index]):
                 return True
-            if _json_login_failure(value):
+            if _probe_json_state(value, state):
                 return True
             index = end
             plain_start = end
             continue
         index += 1
-    return _error_login_text(text[plain_start:])
+    if _error_login_text(text[plain_start:]):
+        return True
+    return state['echo'] and not state['success']
 
 
 def _contains_auth_failure(value: Any) -> bool:

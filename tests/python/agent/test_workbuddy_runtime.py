@@ -279,6 +279,25 @@ def test_probe_login_failure_detects_plain_and_failed_json_errors(output):
     assert workbuddy.probe_login_failure(output) is True
 
 
+@pytest.mark.parametrize('text', [
+    'HTTP 401 Unauthorized',
+    'Authentication required. Please use /login command to sign in to your account',
+], ids=['exact-401', 'login-gate'])
+def test_probe_login_failure_ignores_echo_when_successful_result_present(text):
+    assistant = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}
+    success = {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': text}
+    outputs = [
+        json.dumps(assistant) + '\n' + json.dumps(success),
+        json.dumps(success) + '\n' + json.dumps(assistant),
+        json.dumps(assistant, indent=2) + '\n' + json.dumps(success, indent=2),
+        json.dumps(success, indent=2) + '\n' + json.dumps(assistant, indent=2),
+        json.dumps([assistant, success]),
+        json.dumps([assistant, success], indent=2),
+    ]
+    for output in outputs:
+        assert workbuddy.probe_login_failure(output) is False
+
+
 def test_readiness_uses_cli_auth_status_with_user_setting_sources(tmp_path, monkeypatch):
     cli, record = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
@@ -550,7 +569,10 @@ def test_readiness_detects_probe_login_failure_even_with_valid_auth_file(tmp_pat
     'Logged in as user@example.com\n',
     '',
     json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2) + '\n',
-], ids=['logged-in-text', 'empty-output', 'pretty-success-result'])
+    json.dumps({'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'HTTP 401 Unauthorized'}]}})
+    + '\n' + json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2) + '\n',
+], ids=['logged-in-text', 'empty-output', 'pretty-success-result', 'echo-with-success-result'])
 def test_readiness_does_not_accept_zero_turn_probe_as_ready(tmp_path, monkeypatch, probe_output):
     cli, record = workbuddy_cli(tmp_path, serve=False, probe_stdout=probe_output)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
