@@ -166,7 +166,7 @@ def aspect_ratio_choices(spec):
     if kind == 'image':
         return ['auto', *_unique(ratio for ratio in spec.get('imageOutputRatios') or [] if ratio != 'auto')]
     if kind == 'video' and published is not None:
-        if video_mode in {'control', 'extend'} or (video_mode == 'edit' and spec.get('protocol') != 'higgsfield_open') or (video_mode == 'first-last' and spec.get('modelId') != 'kling-4.5-preview' and spec.get('protocol') not in {'openrouter', 'higgsfield_open', 'happywan_video', 'runninghub', 'comfyui'}):
+        if video_mode in {'control', 'extend'} or (video_mode == 'edit' and spec.get('protocol') != 'higgsfield_open') or (video_mode == 'first-last' and spec.get('modelId') != 'kling-4.5-preview' and spec.get('protocol') not in {'openrouter', 'higgsfield_open', 'sandai_magi', 'happywan_video', 'runninghub', 'comfyui'}):
             return ['auto']
         return ['auto', *list(published)]
     framed = spec.get('protocol') == 'volcengine' or bool(spec.get('dimensioned'))
@@ -206,16 +206,13 @@ def resolution_choices(spec):
 
 
 def effective_video_mode(spec):
-    """Backend video mode for a canvas mode and the media that would actually be sent.
-
-    Reference layout with no non-text media is text-to-video (`first_frame`) when
-    the model allows it. The same function freezes a job and fills the menu.
-    """
     mode = spec.get('mode')
     if mode in {'continuation', 'control', 'edit', 'extend'}:
         return mode
     if mode in {'first-last', 'first_frame'}:
         return 'first_frame'
+    if spec.get('profile') == 'fasth3-omni':
+        return 'reference'
     if spec.get('configured') and 'first_frame' not in (spec.get('allowedModes') or []):
         return 'reference'
     return 'reference' if spec.get('hasNonTextMedia') else 'first_frame'
@@ -247,6 +244,7 @@ def prompt_optional_with_media(spec):
     """These profiles can generate with media alone."""
     profile = spec.get('profile')
     return bool(spec.get('hasMedia')) and (profile in {'higgsfield-magi-2', 'higgsfield-kling-4.5-preview', 'runninghub'}
+        or profile == 'sandai-magi-2'
         or profile == 'happywan' and spec.get('mode') not in {'edit', 'extend'})
 
 
@@ -268,6 +266,8 @@ _CASES = (
         'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16'],
         'protocol': 'higgsfield_open', 'dimensioned': False, 'imageOutputRatios': []}),
     ('magi2-audio-bytes', 'referenceByteLimit', {'kind': 'audio', 'audioBytes': 15 * 1024 * 1024}),
+    ('sand-frames-no-text', 'promptOptionalWithMedia', {'profile': 'sandai-magi-2', 'mode': 'first-last', 'hasMedia': True}),
+    ('sand-reference-no-text', 'promptOptionalWithMedia', {'profile': 'sandai-magi-2', 'mode': 'reference', 'hasMedia': True}),
     ('magi2-media-prompt-optional', 'promptOptionalWithMedia', {'profile': 'higgsfield-magi-2', 'hasMedia': True}),
     ('magi2-text-prompt-required', 'promptOptionalWithMedia', {'profile': 'higgsfield-magi-2', 'hasMedia': False}),
     ('other-model-prompt-required', 'promptOptionalWithMedia', {'profile': 'minimax-h3-official', 'hasMedia': True}),
@@ -377,6 +377,9 @@ _CASES = (
         'mode': 'first_frame', 'allowedModes': ['first_frame', 'reference'], 'hasNonTextMedia': False, 'configured': True}),
     ('reference-without-first-frame-support', 'effectiveVideoMode', {
         'mode': 'reference', 'allowedModes': ['reference'], 'hasNonTextMedia': False, 'configured': True}),
+    ('dual-text-keeps-reference', 'effectiveVideoMode', {
+        'profile': 'fasth3-omni', 'mode': 'reference', 'allowedModes': ['first_frame', 'reference'],
+        'hasNonTextMedia': False, 'configured': True}),
     ('text-only-reference-becomes-first-frame', 'effectiveVideoMode', {
         'mode': 'reference', 'allowedModes': ['first_frame', 'reference'], 'hasNonTextMedia': False, 'configured': True}),
     ('media-reference-stays-reference', 'effectiveVideoMode', {
@@ -449,7 +452,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || (input.videoMode === "edit" && input.protocol !== "higgsfield_open") || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "openrouter" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
+    if (input.videoMode === "control" || (input.videoMode === "edit" && input.protocol !== "higgsfield_open") || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "openrouter" && input.protocol !== "higgsfield_open" && input.protocol !== "sandai_magi" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
@@ -526,6 +529,7 @@ export function resolutionChoices(input: {
 export function effectiveVideoMode(input: {
   readonly mode?: string | null;
   readonly allowedModes: readonly string[];
+  readonly profile?: string;
   readonly hasNonTextMedia: boolean;
   readonly configured: boolean;
 }): "continuation" | "control" | "first_frame" | "reference" | "edit" | "extend" {
@@ -533,6 +537,7 @@ export function effectiveVideoMode(input: {
   if (input.mode === "first-last" || input.mode === "first_frame") {
     return "first_frame";
   }
+  if (input.profile === "fasth3-omni") return "reference";
   if (input.configured && !input.allowedModes.includes("first_frame")) {
     return "reference";
   }
@@ -570,6 +575,7 @@ export function promptOptionalWithMedia(input: {
   readonly hasMedia: boolean;
 }): boolean {
   return input.hasMedia && (input.profile === "higgsfield-magi-2" || input.profile === "higgsfield-kling-4.5-preview" || input.profile === "runninghub" ||
+    input.profile === "sandai-magi-2" ||
     (input.profile === "happywan" && input.mode !== "edit" && input.mode !== "extend"));
 }
 

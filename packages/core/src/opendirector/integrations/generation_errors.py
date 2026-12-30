@@ -134,7 +134,7 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         message = '供应商任务已取消。' if value['status'] == 'cancelled' else '供应商任务已过期。'
     elif http_status == 404:
         message = '供应商未找到该任务。' if stage in {'poll', 'cancel'} else '生成接口或模型不存在。'
-    if stage == 'download':
+    if stage == 'download' and category not in {'authentication', 'permission'}:
         category, message = 'temporary', '生成结果下载失败。'
         suggestion = '请核对原任务和结果链接，恢复下载前不要直接重新生成。'
     terminal_status = None
@@ -154,7 +154,7 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         providerStatus=terminal_status))
 
 
-async def checked(response, *, stage, secrets=()):
+async def checked(response, *, stage, secrets=(), on_rejection=None):
     if 200 <= response.status_code < 300:
         return
     # Error pages may be HTML, huge, or echo credentials and signed URLs. Read a
@@ -168,6 +168,8 @@ async def checked(response, *, stage, secrets=()):
         value = json.loads(body)
     except (ValueError, UnicodeError):
         value = None
+    if on_rejection and len(body) < 65536:
+        on_rejection(response.status_code, value)
     expected_task_id = None
     if stage == 'poll' and response.status_code in _VIDEO_FAILURE_STATUSES:
         try:

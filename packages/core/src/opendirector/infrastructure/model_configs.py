@@ -10,11 +10,12 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from filelock import FileLock
 
+from opendirector.workspace_directories import WorkspaceDirectories, ensure_private
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.domain.providers import bailian
 from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
 from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
-from opendirector.domain.input_rules import input_rules, model_input_rules
+from opendirector.domain.input_rules import input_rules, model_input_rules, normalize_video_inputs
 from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, explicit_proxy_mode, model_fields
@@ -22,13 +23,17 @@ from opendirector.domain.providers.video_capabilities import check_video_config
 from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_REQUESTABLE, capability_fingerprint, codex_accepts_images, harness_config
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
-from opendirector.local_h3 import moss
+from opendirector.local_comfyui.models import h3_image, moss, qwen_image
 
 MODEL_KINDS = ("agent", "image", "video", "audio", "vision")
 EXPLICIT_PROXY_MODE_IDS = "explicitProxyModeIds"
 LOCAL_CAPABILITIES = ("t2v", "i2v", "flf2v", "r2v")
-MOSS_CAPABILITIES = tuple(moss.capabilities(accelerated, profile)
-                          for profile in moss.PROFILES for accelerated in (False, True))
+COMFY_IMAGE_CAPABILITIES = {
+    h3_image.MODEL_ID: (list(h3_image.CAPABILITIES),),
+    qwen_image.MODEL_ID: (list(qwen_image.CAPABILITIES),),
+    moss.MODEL_ID: tuple(moss.capabilities(accelerated, profile)
+                         for profile in moss.PROFILES for accelerated in (False, True)),
+}
 
 
 def _header_text(value):
@@ -38,7 +43,8 @@ def _header_text(value):
 def _validate_local_capabilities(item):
     local = item.get('localCapabilities')
     if item['kind'] == 'image' and item['protocol'] == 'comfyui':
-        if item['authMode'] != 'none' or local not in MOSS_CAPABILITIES:
+        allowed = COMFY_IMAGE_CAPABILITIES.get(item['modelId'], ())
+        if item['authMode'] != 'none' or local not in allowed:
             raise local_error('local_model_managed')
     elif 'localCapabilities' in item and (
             item['protocol'] != 'comfyui' or not isinstance(local, list) or not local
@@ -49,7 +55,7 @@ def _validate_local_capabilities(item):
 def _validate_model(item):
     _validate_local_capabilities(item)
     settings = {key: item[key] for key in ('kind', 'modelId', 'url', 'protocol', 'connectionType',
-                                          'videoAdapter', 'videoCapabilities', 'localCapabilities') if key in item}
+                                          'videoAdapter', 'videoInputs', 'videoCapabilities', 'localCapabilities') if key in item}
     settings['nextLabsToken'] = bool(item.get('nextLabsToken'))
     profile = model_input_rules(settings)['profile']
     if item['videoCapabilities'] is not None and profile in {'fasth3-omni', 'vllm-omni-h3'}:
@@ -84,12 +90,10 @@ def _deployment_capabilities(previous, updated, capabilities):
 class ModelConfigs:
     def __init__(self, repository: Path):
         self.repository = repository.resolve()
-        self.directory = self.repository / ".opendirector"
+        self.directory = WorkspaceDirectories(self.repository).state
         if self.directory.is_symlink():
             raise ProjectError("模型配置目录不能是符号链接。", 409)
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if os.name == "posix":
-            self.directory.chmod(0o700)
+        ensure_private(self.directory)
         self.path = child(self.directory, "models.json")
         self.harness_path = self.directory / 'harness-generation.json'
         self.lock = FileLock(self.directory / "models.lock", timeout=15)
@@ -136,7 +140,7 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'videoInputs', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
@@ -389,7 +393,7 @@ class ModelConfigs:
                                   capability_auto_check=source.get('capabilityAutoCheck') if source else None,
                                   proxy_mode_explicit=config.get('proxyModeExplicit'))[0]
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False, proxy_mode_explicit=None) -> dict:
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, video_inputs=None, inputs_supplied=False, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False, proxy_mode_explicit=None) -> dict:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS:
@@ -425,6 +429,10 @@ class ModelConfigs:
                 item['capabilityAutoCheck'] = auto_check
             item['inputModalities'] = agent_input_modalities(kind, input_modalities if input_modalities is not None else (existing or {}).get('inputModalities'))
             item['videoAdapter'] = video_adapter if video_adapter is not None else (existing or {}).get('videoAdapter', 'auto')
+            if not inputs_supplied and video_inputs is None:
+                video_inputs = (existing or {}).get('videoInputs')
+            if video_inputs and kind == 'video' and connection['protocol'] == 'vllm_omni' and item['videoAdapter'] in {'h3', 'fasth3', 'minimax_h3'}:
+                item['videoInputs'] = normalize_video_inputs({**item, 'videoInputs': video_inputs})
             raw = video_capabilities if capabilities_supplied or video_capabilities is not None else (existing or {}).get('videoCapabilities')
             if existing and 'storage' in existing:
                 item['storage'] = existing['storage']
@@ -611,6 +619,9 @@ class ModelConfigs:
                 item['storage'] = dict(storage_values)
             options = model_options.get(field['modelId'], {})
             item['videoAdapter'] = options.get('videoAdapter') or video_adapter or (old or {}).get('videoAdapter', 'auto')
+            video_inputs = options.get('videoInputs', (old or {}).get('videoInputs'))
+            if video_inputs and kind == 'video' and connection['protocol'] == 'vllm_omni' and item['videoAdapter'] in {'h3', 'fasth3', 'minimax_h3'}:
+                item['videoInputs'] = normalize_video_inputs({**item, 'videoInputs': video_inputs})
             modalities = options.get('inputModalities', input_modalities if input_modalities is not None else (old or {}).get('inputModalities'))
             item['inputModalities'] = agent_input_modalities(kind, modalities)
             caps = options.get('videoCapabilities', video_capabilities if capabilities_supplied or video_capabilities is not None else (old or {}).get('videoCapabilities'))

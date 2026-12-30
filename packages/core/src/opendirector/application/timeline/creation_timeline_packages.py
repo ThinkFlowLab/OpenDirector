@@ -97,9 +97,9 @@ class CreationTimelinePackages:
                         continue
                     if target.stat().st_size + resource.size > MAX_ARCHIVE_BYTES:
                         raise timeline_error('timeline_package_too_large', 413)
-                    stream, _ = self.assets.open_media(project_id, resource.source.assetId, snapshot=snapshot)
+                    stream, asset = self.assets.open_media(project_id, resource.source.assetId, snapshot=snapshot, purpose='copy')
                     with stream, archive.open(resource.path, 'w', force_zip64=True) as output:
-                        shutil.copyfileobj(stream, output, CHUNK_BYTES)
+                        self.assets.copy_stream(stream, asset, output)
                     written.add(resource.path)
             if target.stat().st_size > MAX_ARCHIVE_BYTES:
                 raise timeline_error('timeline_package_too_large', 413)
@@ -274,6 +274,9 @@ class CreationTimelinePackages:
 
     def receipt(self, project_id, operation_id):
         return self.imports.receipt(project_id, operation_id)
+
+    def sweep(self, project_id=None, *, ttl_days=None, now=None):
+        return self.imports.sweep(project_id, ttl_days=ttl_days, now=now)
 
     @staticmethod
     def _execution_import_request(request):

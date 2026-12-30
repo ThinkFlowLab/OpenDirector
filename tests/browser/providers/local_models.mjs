@@ -183,6 +183,179 @@ async function checkScrolling(page, section) {
   await page.setViewportSize({ width: 998, height: 774 });
 }
 
+async function checkQwenImageSetup(page, dialog, locale, zh) {
+  const card = page.locator(".cw-local-card").filter({ hasText: "Qwen-Image-2.1-Turbo" });
+  await card.getByText("ComfyUI · CUDA", { exact: true }).waitFor();
+  const setup = card.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true });
+  await setup.click();
+  const repository = "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo";
+  assert.equal(await dialog.locator(".cw-local-facts").getByRole("link").getAttribute("href"), repository);
+  await dialog.locator(".cw-local-facts").getByText("16.1 GiB").waitFor();
+  const guidance = await dialog.getByText(zh ? /待修改的图片放在第一位/ : /image to change first/).innerText();
+  assert.match(guidance, /Windows 11.*RTX 3090.*24 GiB.*32 GiB.*581\.80/);
+  assert.match(guidance, zh ? /1 张参考图.*1024 × 1024/ : /one reference image.*1024 × 1024/);
+  assert.equal(await dialog.getByRole("switch").count(), 0);
+  const license = dialog.getByRole("link", { name: zh ? "Qwen 研究许可协议" : "Qwen Research License" });
+  assert.equal(await license.getAttribute("href"), repository + "/blob/main/LICENSE");
+  const consent = dialog.getByRole("checkbox", { name: zh ? /非商业研究和评估/ : /non-commercial research and evaluation/ });
+  const download = dialog.getByRole("button", { name: zh ? "下载并启动" : "Download and start", exact: true });
+  await dialog.locator(".cw-local-space").getByRole("status").first().waitFor();
+  assert.ok(!await consent.isChecked());
+  assert.ok(await download.isDisabled());
+  await consent.check();
+  assert.ok(await download.isEnabled());
+  if (evidence) await dialog.screenshot({ path: evidence + "/qwen-image-" + locale + ".png" });
+  await dialog.locator(".cw-local-back").click();
+  await setup.click();
+  assert.ok(!await consent.isChecked());
+  const action = "**/api/local-models/recipes/comfyui-qwen-image-21-turbo/actions";
+  await page.route(action, route => route.fulfill({ json: {} }));
+  const submitted = page.waitForRequest(action);
+  await consent.check();
+  await download.click();
+  assert.deepEqual((await submitted).postDataJSON(), { action: "deploy", acceptLicense: true });
+  await page.unroute(action);
+  await dialog.locator(".cw-local-back").click();
+}
+
+async function checkH3DeployBlockers(page, locale, zh, evidence) {
+  const copy = zh ? {
+    license: "我已了解并接受 ComfyUI（GPL-3.0）与 MiniMax H3 社区许可",
+    licenseBlocker: "请先勾选上方许可声明以启用下载。",
+    noCapability: "请先选择至少一项要下载的能力。",
+    busy: "当前有本地模型操作正在处理，请等待完成后再下载。",
+    installing: "正在安装，安装完成后可继续下载。",
+    installButton: "下载所选能力",
+    installingButton: "正在安装…",
+    close: "关闭",
+  } : {
+    license: "I understand and accept the ComfyUI (GPL-3.0) and MiniMax H3 community licenses",
+    licenseBlocker: "Accept the license above to enable downloading.",
+    noCapability: "Select at least one capability before downloading.",
+    busy: "Wait for the current local model operation to finish before downloading.",
+    installing: "Installation is in progress. Download is available again when it finishes.",
+    installButton: "Download selected",
+    installingButton: "Installing…",
+    close: "Close",
+  };
+  const blockerId = "cw-local-install-blocker";
+  const h3 = page.locator(".cw-local-dialog");
+  const license = h3.locator(".cw-local-license input");
+  const download = h3.locator(".cw-local-dialog-actions .cw-settings-button-primary");
+  const reason = h3.locator("#" + blockerId);
+  const snap = async (state) => {
+    if (!evidence) return;
+    await page.screenshot({ path: `${evidence}/h3-blocker-${state}-${locale}-page.png` });
+    await h3.screenshot({ path: `${evidence}/h3-blocker-${state}-${locale}-dialog.png` });
+  };
+  const waitReason = async (text) => {
+    await page.waitForFunction(({ id, expected }) => document.getElementById(id)?.innerText.trim() === expected,
+      { id: blockerId, expected: text });
+    assert.equal(await reason.getAttribute("role"), "status");
+    assert.equal(await reason.getAttribute("aria-live"), "polite");
+    assert.equal(await reason.getAttribute("aria-atomic"), "true");
+    assert.equal(await download.isDisabled(), true);
+    assert.equal(await download.getAttribute("aria-describedby"), blockerId);
+    assert.equal(await license.getAttribute("aria-describedby"), blockerId);
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await h3.locator(".cw-local-hardware table tbody tr").first().waitFor();
+  assert.equal(await h3.locator(".cw-local-hardware tbody td.cw-check-ok").count(), 6);
+  assert.equal(await h3.getByRole("checkbox", { name: copy.license, exact: true }).count(), 1);
+  assert.equal(await license.isChecked(), false);
+  assert.equal(await h3.locator(".cw-local-ability input:checked").count(), 4);
+  assert.equal((await download.innerText()).trim(), copy.installButton);
+  await waitReason(copy.licenseBlocker);
+  await snap("license");
+  await h3.getByRole("button", { name: copy.close, exact: true }).focus();
+  for (let index = 0; index < 12; index += 1) {
+    if (await license.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  assert.equal(await license.evaluate((element) => element === document.activeElement), true);
+  const focus = await license.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { style: style.outlineStyle, width: style.outlineWidth };
+  });
+  assert.notEqual(focus.style, "none");
+  assert.notEqual(focus.width, "0px");
+  await page.keyboard.press("Space");
+  await h3.locator(".cw-local-license input:checked").waitFor();
+  await reason.waitFor({ state: "detached" });
+  assert.equal(await download.isEnabled(), true);
+  assert.equal(await download.getAttribute("aria-describedby"), null);
+  await page.keyboard.press("Space");
+  await h3.locator(".cw-local-license input:not(:checked)").waitFor();
+  await waitReason(copy.licenseBlocker);
+  await license.focus();
+  await page.keyboard.press("Space");
+  await h3.locator(".cw-local-license input:checked").waitFor();
+  const abilities = h3.locator(".cw-local-ability input");
+  for (let index = 0; index < 4; index += 1) await abilities.nth(index).uncheck();
+  await waitReason(copy.noCapability);
+  await snap("no-capability");
+  for (let index = 0; index < 4; index += 1) await abilities.nth(index).check();
+  await reason.waitFor({ state: "detached" });
+  assert.equal(await download.isEnabled(), true);
+  let phase = "idle";
+  const release = Promise.withResolvers();
+  const h3Recipe = "**/api/local-models/recipes/comfyui-h3-lite";
+  const actions = `${h3Recipe}/actions`;
+  const capabilities = ["t2v", "i2v", "flf2v", "r2v"];
+  await page.route(`${h3Recipe}/setup`, async (route) => {
+    const response = await route.fetch();
+    const value = await response.json();
+    if (phase === "installing") {
+      value.status.install = { running: true, error: null, progress: { step: "weights", percent: 42 } };
+    } else if (phase === "installed") {
+      value.status.installed = true;
+      value.status.capabilities = Object.fromEntries(capabilities.map(id => [id, true]));
+    }
+    await route.fulfill({ response, json: value });
+  });
+  await page.route(actions, async (route) => {
+    if (route.request().postDataJSON().action === "remove") {
+      phase = "idle";
+      await route.fulfill({ json: { deployment: null } });
+      return;
+    }
+    await release.promise;
+    phase = "installing";
+    await route.fulfill({ json: { deployment: {
+      id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "downloading", installed: false,
+    } } });
+  });
+  const submitted = page.waitForRequest(actions);
+  await download.click();
+  try {
+    assert.deepEqual((await submitted).postDataJSON(), { action: "deploy", acceptLicense: true, capabilities });
+    await waitReason(copy.busy);
+    await snap("busy");
+  } finally {
+    release.resolve();
+  }
+  await waitReason(copy.installing);
+  await page.waitForFunction(({ expected }) =>
+    document.querySelector(".cw-local-dialog-actions .cw-settings-button-primary")?.innerText.trim() === expected,
+  { expected: copy.installingButton });
+  await snap("installing");
+  phase = "installed";
+  const remove = h3.getByRole("button", { name: zh ? "卸载所选能力" : "Uninstall selected", exact: true });
+  await remove.waitFor();
+  const installed = h3.locator(".cw-local-ability-state.is-installed");
+  assert.equal(await installed.count(), capabilities.length);
+  const removal = page.waitForRequest(actions);
+  await remove.click();
+  assert.deepEqual((await removal).postDataJSON(), { action: "remove", deploymentId: "comfyui-h3-lite", capabilities });
+  await installed.first().waitFor({ state: "detached" });
+  await waitReason(copy.noCapability);
+  await remove.waitFor({ state: "detached" });
+  await page.unroute(`${h3Recipe}/setup`);
+  await page.unroute(actions);
+  await h3.getByRole("button", { name: copy.close, exact: true }).click();
+  await h3.waitFor({ state: "detached" });
+}
+
 try {
   for (const locale of ["zh-CN", "en-US"]) {
     const zh = locale === "zh-CN";
@@ -288,7 +461,7 @@ try {
     await page.route("**/api/local-models?library=true", async (route) => {
       await libraryGate.promise;
       await route.continue();
-    }, { times: 1 });
+    });
     await page
       .getByRole("tab", {
         name: zh ? "本地模型" : "Local models",
@@ -306,6 +479,7 @@ try {
       libraryGate.resolve();
     }
     await loading.waitFor({ state: "detached" });
+    await page.unroute("**/api/local-models?library=true");
     assert.equal(await page.locator(".cw-local-runtime").count(), 0);
     await page.locator(".cw-local-card").first().waitFor();
     const unifiedMeter = dialog.getByRole("meter", { name: zh ? /统一内存/ : /unified memory/ });
@@ -427,6 +601,7 @@ try {
     assert.equal(await page.locator(".cw-local-actions button:enabled").count(), 0);
     if (evidence) await page.screenshot({ path: evidence + "/linux-" + locale + ".png" });
     await checkCudaSetup(page, dialog, locale, zh);
+    await fetch(base + "/api/local-model-test/moss-runtime?state=missing", { method: "POST", headers });
     await fetch(base + "/api/local-model-test/windows?low=true", { method: "POST", headers });
     await reload.click();
     const windowsMoss = cards.filter({ hasText: "MOSS-Image-SFT" });
@@ -434,7 +609,14 @@ try {
     const vram = dialog.getByRole("meter", { name: zh ? /显存/ : /VRAM/ });
     await vram.waitFor();
     assert.equal(await vram.getAttribute("aria-valuenow"), "50");
-    assert.equal(await cards.count(), 2);
+    assert.equal(await cards.count(), 4);
+    const h3Image = cards.filter({ hasText: "MiniMax-H3-Image" });
+    await h3Image.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
+    await dialog.getByText(zh ? /第一张参考图是待编辑的图片/ : /first reference is the image to edit/).waitFor();
+    assert.equal(await dialog.getByRole("switch").count(), 0);
+    await dialog.locator(".cw-local-space").getByText(/40\.0 GiB/).first().waitFor();
+    if (evidence) await page.screenshot({ path: evidence + "/h3-image-" + locale + ".png" });
+    await dialog.locator(".cw-local-back").click();
     await windowsMoss.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
     await dialog.getByText(zh ? /首次开启加速时下载/ : /downloads the adapter on first use/).waitFor();
     const windowsTurbo = dialog.getByRole("switch", { name: "Turbo LoRA", exact: true });
@@ -443,9 +625,12 @@ try {
     const profile = dialog.getByText(zh ? "INT8 · 低显存（实验性）" : "INT8 · Low VRAM (experimental)", { exact: true });
     await profile.waitFor();
     await dialog.getByText("12.7 GiB", { exact: true }).waitFor();
-    const space = dialog.getByRole("alert").filter({ hasText: "5.57 GiB" });
+    const space = dialog.getByRole("alert").filter({ hasText: "5.6 GiB" });
     await space.waitFor();
-    assert.match(await space.innerText(), /12.67 GiB.*12.00 GiB.*24.67 GiB.*19.10 GiB/s);
+    assert.ok((await space.innerText()).startsWith("C:\\"));
+    assert.match(await space.innerText(), /14\.6 GiB.*24\.7 GiB.*24\.7 GiB.*19\.1 GiB/s);
+    assert.match(await dialog.locator(".cw-local-space").innerText(), /1\.9 GiB/);
+    assert.match(await dialog.locator(".cw-local-space").innerText(), /12\.0 GiB/);
     const download = dialog.getByRole("button", { name: zh ? "下载并启动" : "Download and start", exact: true });
     assert.ok(await download.isDisabled());
     if (evidence) await page.screenshot({ path: evidence + "/space-" + locale + ".png" });
@@ -458,6 +643,12 @@ try {
       return locations;
     };
     const foldersBefore = await settings();
+    const folderPlaces = await (await fetch(folderUrl + "/browse", {
+      method: "POST", headers, body: JSON.stringify({ key: "OPENDIRECTOR_ROOT" }),
+    })).json();
+    const placesLabel = folderPlaces.places.some(item => item.kind === "drive")
+      ? (zh ? "切换磁盘" : "Switch drive")
+      : (zh ? "位置" : "Locations");
     await dialog.getByRole("button", { name: zh ? "更改存储位置" : "Change storage locations" }).click();
     await dialog.locator(".cw-workspace-field").first().waitFor();
     assert.equal(await dialog.locator(".cw-workspace-field").count(), 2);
@@ -465,37 +656,74 @@ try {
     const choose = () => projectFolder.getByRole("button", { name: zh ? "选择文件夹" : "Choose folder" }).click();
     await choose();
     const picker = dialog.locator(".cw-folder-picker");
+    await picker.getByRole("button", { name: "New disk" }).waitFor();
+    const checkDriveSwitcher = async () => {
+      const switcher = picker.locator(".cw-picker-locations-button");
+      await switcher.waitFor();
+      assert.ok(await switcher.isVisible());
+      assert.equal(await switcher.locator("svg").count(), 1);
+      assert.equal(await switcher.getAttribute("aria-pressed"), "false");
+      assert.equal(await switcher.evaluate((element) => !element.closest(".cw-picker-path") && !element.closest("ol")), true);
+      assert.equal((await switcher.innerText()).trim(), placesLabel);
+      await switcher.click();
+      await picker.getByRole("button", { name: zh ? "个人文件夹" : "Home", exact: true }).click();
+      await picker.locator(".cw-picker-path [aria-current='location']").waitFor();
+    };
+    await checkDriveSwitcher();
     await picker.getByRole("button", { name: zh ? "取消" : "Cancel" }).click();
+    await picker.waitFor({ state: "detached" });
     assert.deepEqual(await settings(), foldersBefore);
     await choose();
+    await checkDriveSwitcher();
+    await picker.getByRole("button", { name: zh ? "取消" : "Cancel" }).click();
+    await picker.waitFor({ state: "detached" });
+    assert.deepEqual(await settings(), foldersBefore);
+    const modelFolder = dialog.getByRole("group", { name: zh ? "本地模型目录" : "Local models folder" });
+    await modelFolder.getByRole("button", { name: zh ? "选择文件夹" : "Choose folder" }).click();
     await picker.getByRole("button", { name: "New disk" }).click();
     await picker.getByRole("button", { name: zh ? "选择此文件夹" : "Select this folder" }).click();
-    await projectFolder.getByRole("status").filter({ hasText: "New disk" }).waitFor();
-    const modelFolder = dialog.getByRole("group", { name: zh ? "本地模型目录" : "Local models folder" });
+    await modelFolder.getByRole("status").filter({ hasText: "New disk" }).waitFor();
     for (const folder of [projectFolder, modelFolder]) {
       assert.equal(await folder.locator(".cw-disk-track:visible").count(), 1);
       assert.match(await folder.innerText(), zh ? /磁盘可用 .+共 .+/ : /free of /);
     }
     assert.equal(await dialog.locator(".cw-model-storage details[open]").count(), 0);
     const foldersAfter = await settings();
-    assert.equal(foldersAfter.OPENDIRECTOR_ROOT.current, foldersBefore.OPENDIRECTOR_ROOT.current);
-    assert.match(foldersAfter.OPENDIRECTOR_ROOT.next, /New disk$/);
-    assert.equal(foldersAfter.OPENDIRECTOR_ROOT.restartRequired, true);
-    assert.deepEqual(foldersAfter.HF_HOME, foldersBefore.HF_HOME);
+    assert.deepEqual(foldersAfter.OPENDIRECTOR_ROOT, foldersBefore.OPENDIRECTOR_ROOT);
+    assert.match(foldersAfter.HF_HOME.current, /New disk$/);
+    assert.equal(foldersAfter.HF_HOME.restartRequired, false);
+    assert.match(foldersAfter.HF_HOME.cache, /New disk[\\/]hub$/);
     assert.deepEqual(Object.keys(foldersAfter).sort(), ["HF_HOME", "OPENDIRECTOR_ROOT"]);
     assert.ok(await download.isDisabled());
-    await projectFolder.getByRole("button", { name: zh ? "清除选择" : "Clear selection" }).click();
-    await projectFolder.getByRole("status").waitFor({ state: "detached" });
+    await modelFolder.getByRole("button", { name: zh ? "选择文件夹" : "Choose folder" }).click();
+    await picker.waitFor();
+    await checkDriveSwitcher();
+    await picker.getByRole("button", { name: zh ? "取消" : "Cancel" }).click();
+    await picker.waitFor({ state: "detached" });
+    assert.deepEqual(await settings(), foldersAfter);
+    await modelFolder.locator("summary").click();
+    await modelFolder.getByRole("button", { name: zh ? "清除选择" : "Clear selection" }).click();
+    await modelFolder.getByText(foldersBefore.HF_HOME.current, { exact: true }).waitFor();
     assert.deepEqual(await settings(), foldersBefore);
     await dialog.getByRole("button", { name: zh ? "返回部署" : "Back to setup" }).click();
     await windowsTurbo.uncheck();
-    await dialog.getByRole("alert").filter({ hasText: "5.01 GiB" }).waitFor();
+    await dialog.getByRole("alert").filter({ hasText: "5.0 GiB" }).waitFor();
     await fetch(base + "/api/local-model-test/space", { method: "POST", headers });
     await dialog.getByRole("button", { name: zh ? "重新检查空间" : "Recheck space" }).click();
     await space.waitFor({ state: "detached" });
     await dialog.getByText("12.1 GiB", { exact: true }).waitFor();
+    await dialog.getByText(/14\.0 GiB/).first().waitFor();
     assert.ok(await profile.isVisible());
     await dialog.getByText(zh ? "50 步" : "50 steps", { exact: true }).waitFor();
+    await fetch(base + "/api/local-model-test/moss-runtime?state=partial", { method: "POST", headers });
+    const partialResponse = page.waitForResponse(r => r.url().includes("/space?") && r.request().method() === "GET");
+    await dialog.getByRole("button", { name: zh ? "重新检查空间" : "Recheck space", exact: true }).click();
+    assert.equal((await partialResponse).status(), 200);
+    const spacePlan = dialog.locator(".cw-local-space");
+    await spacePlan.getByText(zh ? /运行包部分缓存/ : /Runtime package partially cached/).waitFor();
+    await spacePlan.getByText(/13\.0 GiB/).first().waitFor();
+    await spacePlan.getByText(/1\.0 GiB/).first().waitFor();
+    assert.match(await spacePlan.innerText(), /0\.9 GiB/);
     if (evidence) await page.screenshot({ path: evidence + "/moss-windows-" + locale + ".png" });
     assert.equal(await dialog.getByText(zh ? "推理环境可用空间" : "Free space for inference environment").count(), 0);
     assert.equal(await dialog.getByText(zh ? "模型权重可用空间" : "Free space for model weights").count(), 0);
@@ -623,7 +851,8 @@ try {
     await page.locator(".cw-local-storage[open]").waitFor();
     const inventory=page.locator(".cw-weight-inventory");
     const linked = inventory.getByRole("button", { name: "MOSS-TTS-Nano", exact: true });
-    await linked.waitFor();
+    await linked.nth(1).waitFor();
+    assert.equal(await linked.count(), 2);
     const clean=inventory.getByRole("button",{name:zh?"删除权重":"Delete weights",exact:true});
     if (await clean.count()) {
       await clean.click();
@@ -643,7 +872,7 @@ try {
     await storage.getByRole("button").first().click();
     await storage.getByRole("button", {name: zh ? /已复制/ : /Copied/}).waitFor();
     assert.equal(await page.evaluate(() => window.copiedPath), initial.modelCacheDirectory);
-    await linked.click();
+    await linked.first().click();
     await managed.waitFor();
     await tabs.getByRole("button").first().click();
     await checkScrolling(page, `${locale} model list`);
@@ -879,21 +1108,22 @@ try {
     if (evidence) await page.screenshot({path: evidence + "/both-" + locale + ".png"});
     await page.getByRole("button", {name: zh ? "关闭设置" : "Close settings", exact: true}).click();
     await checkTranscription(page, projectId, zh);
-    if (!zh) {
-      await fetch(base + "/api/local-model-test/windows", {method: "POST", headers});
-      await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-      await page.getByRole("button", { name: "Model connections", exact: true }).first().click();
-      await page.getByRole("tab", { name: "Local models", exact: true }).click();
-      const video = page.locator(".cw-local-card").filter({hasText: "MiniMax H3 Lite"});
-      await video.waitFor();
-      assert.equal(await page.locator(".cw-local-card").count(), 2);
-      await video.getByRole("button", {name: "Set up model"}).click();
-      await page.locator(".cw-local-hardware table tbody tr").first().waitFor();
-      const weights = page.locator(".cw-local-dialog").getByText("MiniMaxAI/MiniMax-H3", { exact: true });
-      assert.equal(await weights.getAttribute("href"), h3Repository);
-      assert.doesNotMatch(await page.locator(".cw-local-hardware").innerText(), /[\u4e00-\u9fff]/);
-      if (evidence) await page.screenshot({path: evidence + "/windows.png"});
-    }
+    await fetch(base + "/api/local-model-test/windows", {method: "POST", headers});
+    await page.getByRole("button", { name: zh ? "设置" : "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: zh ? "模型接入" : "Model connections", exact: true }).first().click();
+    await page.getByRole("tab", { name: zh ? "本地模型" : "Local models", exact: true }).click();
+    const video = page.locator(".cw-local-card").filter({hasText: "MiniMax H3 Lite"});
+    await video.waitFor();
+    assert.equal(await page.locator(".cw-local-card").count(), 4);
+    await checkQwenImageSetup(page, dialog, locale, zh);
+    await video.getByRole("button", {name: zh ? "部署模型" : "Set up model", exact: true}).click();
+    await page.locator(".cw-local-dialog .cw-local-hardware table tbody tr").first().waitFor();
+    const weights = page.locator(".cw-local-dialog").getByText("MiniMaxAI/MiniMax-H3", { exact: true });
+    assert.equal(await weights.getAttribute("href"), h3Repository);
+    if (!zh) assert.doesNotMatch(await page.locator(".cw-local-hardware").innerText(), /[\u4e00-\u9fff]/);
+    if (evidence) await page.screenshot({path: evidence + "/windows-" + locale + ".png"});
+    await checkH3DeployBlockers(page, locale, zh, evidence);
+    if (zh) await fetch(base + "/api/local-model-test/mac", { method: "POST", headers });
     await page.close();
   }
   console.log(
