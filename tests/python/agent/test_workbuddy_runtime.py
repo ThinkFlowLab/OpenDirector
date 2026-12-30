@@ -174,6 +174,31 @@ def test_workbuddy_stream_accepts_normal_text_and_does_not_misread_401_prose():
         assert native.text_events('workbuddy', raw) == [{'type': 'delta', 'text': text}]
 
 
+@pytest.mark.parametrize('event', [
+    {'type': 'result', 'is_error': False,
+     'result': 'An HTTP 401 Unauthorized response means the credential expired.'},
+    {'type': 'result', 'subtype': 'success',
+     'result': 'The API returned HTTP 401 Unauthorized for an upstream request.'},
+    {'type': 'result', 'is_error': False, 'message': 'HTTP 401 Unauthorized'},
+    {'type': 'result', 'is_error': False,
+     'errors_info': [{'status': 401, 'details': '401 Unauthorized'}]},
+], ids=['result-401-prose', 'result-without-is-error', 'result-message-401', 'result-structured-fields-ignored'])
+def test_workbuddy_successful_result_never_classifies_as_login_failure(event):
+    assert workbuddy.login_failure(event) is False
+    assert workbuddy.probe_login_failure(json.dumps(event)) is False
+    assert native.text_events('workbuddy', event) == []
+
+
+def test_workbuddy_failed_result_with_401_prose_classifies_as_login_failure():
+    event = {'type': 'result', 'is_error': True,
+             'result': 'Request failed with HTTP 401 Unauthorized'}
+    assert workbuddy.login_failure(event) is True
+    with pytest.raises(ProjectError) as error:
+        native.text_events('workbuddy', event)
+    assert error.value.code == 'agent_cli_login'
+    assert error.value.status == 401
+
+
 def test_readiness_uses_cli_auth_status_with_user_setting_sources(tmp_path, monkeypatch):
     cli, record = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
@@ -625,6 +650,35 @@ def test_silent_zero_exit_reports_output_invalid(tmp_path, monkeypatch):
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
         reply = events[-1]['conversation']['messages'][-1]
         assert reply['errorCode'] == 'agent_cli_output_invalid'
+
+
+def test_workbuddy_successful_result_with_401_prose_completes_turn(tmp_path, monkeypatch):
+    local = LocalProjects(tmp_path)
+    script = tmp_path / 'prose_cli.py'
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "text = 'The API returned HTTP 401 Unauthorized for an upstream request.'\n"
+        "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': text}))\n",
+        encoding='utf-8')
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    monkeypatch.setattr(native, 'command', lambda kind, work, socket, token, model, model_url, catalog, **kwargs: (
+        [sys.executable, str(script)], {**os.environ, **(kwargs.get('bridge_env') or {})}))
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        pid = str(uuid4())
+        path = f'/api/creation/projects/{pid}'
+        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'WorkBuddy successful prose'}}).status_code == 200
+        assert client.post(path + '/open').status_code == 200
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': 'workbuddy', 'runtimeModel': 'hy4flash-free', 'text': 'Explain HTTP 401.'})
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        reply = events[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'complete'
+        assert reply.get('errorCode') in (None, '')
+        assert 'HTTP 401 Unauthorized' in reply['text']
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows npm shim layout')

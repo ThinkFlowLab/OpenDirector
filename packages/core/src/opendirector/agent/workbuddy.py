@@ -89,19 +89,23 @@ def _error_login_text(text: str) -> bool:
 def probe_login_failure(text: str) -> bool:
     if not isinstance(text, str):
         return False
-    if _error_login_text(text):
-        return True
     candidates = [text.strip(), *(line.strip() for line in text.splitlines() if line.strip())]
     for candidate in candidates:
-        if not candidate.startswith(('{', '[')):
+        if not candidate:
             continue
-        try:
-            value = json.loads(candidate)
-        except ValueError:
+        if candidate.startswith(('{', '[')):
+            try:
+                value = json.loads(candidate)
+            except ValueError:
+                continue
+            if isinstance(value, dict) and login_failure(value):
+                return True
+            if isinstance(value, list) and any(
+                    (isinstance(item, dict) and login_failure(item))
+                    or (isinstance(item, str) and _error_login_text(item)) for item in value):
+                return True
             continue
-        if isinstance(value, dict) and login_failure(value):
-            return True
-        if isinstance(value, list) and any(isinstance(item, dict) and login_failure(item) for item in value):
+        if _error_login_text(candidate):
             return True
     return False
 
@@ -129,10 +133,12 @@ def _contains_auth_failure(value: Any) -> bool:
 def login_failure(raw: dict) -> bool:
     if not isinstance(raw, dict):
         return False
+    kind = raw.get('type')
+    if kind == 'result' and not raw.get('is_error'):
+        return False
     error = raw.get('error')
     if error == 'authentication_failed' or _contains_auth_failure(error):
         return True
-    kind = raw.get('type')
     if kind == 'assistant':
         message = raw.get('message')
         content = message.get('content') if isinstance(message, dict) else None
