@@ -42,6 +42,7 @@ from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import (
     Query, CommandReceipt, command_fingerprint, parse_command)
 from opendirector.domain.creation.models import ModelSnapshot
+from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.memory_errors import observation_error
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_models import local_error
@@ -927,10 +928,12 @@ class AgentTools:
                     rev = StoryboardRevision.model_validate({'changes': arguments['changes']})
                     plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
                     draft_arg = arguments.get('draft')
-                    if draft_arg is not None and not isinstance(draft_arg, (dict, str)):
-                        raise ValueError('draft must be a JSON object or string')
+                    if draft_arg is not None:
+                        if not isinstance(draft_arg, (dict, str)):
+                            raise ValueError('draft must be a JSON object or string')
+                        self.storyboard._parse_supplied_draft(draft_arg, plan)
                     mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
-                except (KeyError, ValueError, ValidationError) as err:
+                except (KeyError, ValueError, ValidationError, ProjectError) as err:
                     err._invalid_tool_input = True
                     raise
                 return await asyncio.to_thread(
@@ -977,23 +980,40 @@ class AgentTools:
                     confirmed_ver = TOOL_UUID.validate_python(arguments['confirmedVersion'])
                     plan = Storyboard.model_validate(arguments['storyboard']) if arguments.get('storyboard') is not None else None
                     draft_arg = arguments.get('draft')
-                    if draft_arg is not None and not isinstance(draft_arg, (dict, str)):
-                        raise ValueError('draft must be a JSON object or string')
+                    if draft_arg is not None:
+                        if not isinstance(draft_arg, (dict, str)):
+                            raise ValueError('draft must be a JSON object or string')
+                        self.storyboard._parse_supplied_draft(draft_arg, plan)
                     mode = TypeAdapter(StoryboardMode).validate_python(arguments.get('mode', 'text_only'))
                     op_id = TOOL_UUID.validate_python(arguments['operationId']) if arguments.get('operationId') else None
-                except (KeyError, ValueError, ValidationError) as err:
+                except (KeyError, ValueError, ValidationError, ProjectError) as err:
                     err._invalid_tool_input = True
                     raise
                 cmd_id = op_id or await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
-                command, meta = await asyncio.to_thread(
-                    self.storyboard.build_place_command,
-                    project_id,
-                    confirmed_version=confirmed_ver,
-                    mode=mode,
-                    storyboard=plan,
-                    draft=draft_arg,
-                    operation_id=cmd_id,
-                )
+                try:
+                    command, meta = await asyncio.to_thread(
+                        self.storyboard.build_place_command,
+                        project_id,
+                        confirmed_version=confirmed_ver,
+                        mode=mode,
+                        storyboard=plan,
+                        draft=draft_arg,
+                        operation_id=cmd_id,
+                    )
+                except ContractError as error:
+                    if error.issue.code == 'preview_expired':
+                        snapshot = await asyncio.to_thread(self.storyboard.projects.snapshot, project_id)
+                        req_fp = self.storyboard._place_request_fingerprint(confirmed_ver, mode, plan, draft_arg)
+                        rejected = CommandReceipt(
+                            commandId=cmd_id,
+                            projectId=project_id,
+                            inputFingerprint=req_fp,
+                            status='rejected',
+                            eventCursor=snapshot.eventCursor,
+                            issues=(error.issue,),
+                        )
+                        return {**rejected.model_dump(mode='json'), 'mode': mode, 'code': error.issue.code}
+                    raise
                 receipt_dict = await self._journal_project_write(
                     project_id, turn_id, session, call_id, command,
                     config=config, native_runtime=native_runtime, execution_directory=execution_directory,

@@ -1053,20 +1053,26 @@ class CreationStoryboardService:
                 'operationId': committed['operationId'] if committed else default_op_id,
                 **({'committedPlacement': committed} if committed else {}),
             }
-            if not committed:
-                self._remember_preview(
-                    project_id,
-                    result['version'],
-                    batch,
-                    plan=plan,
-                    mode=mode,
-                    result=result,
-                    operation_id=default_op_id,
-                )
+            self._remember_preview(
+                project_id,
+                result['version'],
+                batch,
+                plan=plan,
+                mode=mode,
+                result=result,
+                operation_id=committed['operationId'] if committed else default_op_id,
+            )
             if include_draft:
+                lossless_bare_batch = False
+                if mode == 'text_only':
+                    try:
+                        reconstructed = self._reconstruct_text_only_storyboard(batch, locale)
+                        lossless_bare_batch = digest(reconstructed) == digest(plan)
+                    except ProjectError:
+                        lossless_bare_batch = False
                 draft_out = (
                     batch.model_dump(mode='json')
-                    if mode == 'text_only'
+                    if lossless_bare_batch
                     else {
                         'batch': batch.model_dump(mode='json'),
                         'storyboard': plan.model_dump(mode='json'),

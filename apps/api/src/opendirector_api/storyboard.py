@@ -147,12 +147,15 @@ def register_storyboard_routes(
 
         async def event_lines():
             queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=64)
+            consumer_closed = False
 
             async def produce():
+                cancelled = False
                 try:
                     async for ev in storyboard_service.stream_prepared_draft(prepared):
                         await queue.put(json.dumps(ev, ensure_ascii=False) + '\n')
                 except asyncio.CancelledError:
+                    cancelled = True
                     raise
                 except ProjectError as exc:
                     err_code = exc.code or 'storyboard_llm_failed'
@@ -162,18 +165,19 @@ def register_storyboard_routes(
                         status=exc.status,
                         code=err_code,
                     )
-                    await queue.put(
-                        json.dumps(
-                            {
-                                'type': 'error',
-                                'status': exc.status,
-                                'code': err_code,
-                                'detail': err_detail,
-                            },
-                            ensure_ascii=False,
+                    if not consumer_closed:
+                        await queue.put(
+                            json.dumps(
+                                {
+                                    'type': 'error',
+                                    'status': exc.status,
+                                    'code': err_code,
+                                    'detail': err_detail,
+                                },
+                                ensure_ascii=False,
+                            )
+                            + '\n'
                         )
-                        + '\n'
-                    )
                 except Exception:
                     logger.exception('storyboard.draft_stream_failed project_id=%s', project_id)
                     err_code = 'storyboard_stream_failed'
@@ -183,20 +187,22 @@ def register_storyboard_routes(
                         status=500,
                         code=err_code,
                     )
-                    await queue.put(
-                        json.dumps(
-                            {
-                                'type': 'error',
-                                'status': 500,
-                                'code': err_code,
-                                'detail': err_detail,
-                            },
-                            ensure_ascii=False,
+                    if not consumer_closed:
+                        await queue.put(
+                            json.dumps(
+                                {
+                                    'type': 'error',
+                                    'status': 500,
+                                    'code': err_code,
+                                    'detail': err_detail,
+                                },
+                                ensure_ascii=False,
+                            )
+                            + '\n'
                         )
-                        + '\n'
-                    )
                 finally:
-                    await queue.put(None)
+                    if not cancelled and not consumer_closed:
+                        await queue.put(None)
 
             producer = asyncio.create_task(produce())
             try:
@@ -212,8 +218,14 @@ def register_storyboard_routes(
                         break
                     yield line
             finally:
+                consumer_closed = True
                 if not producer.done():
                     producer.cancel()
+                while not queue.empty():
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
                 try:
                     await producer
                 except (asyncio.CancelledError, Exception):
