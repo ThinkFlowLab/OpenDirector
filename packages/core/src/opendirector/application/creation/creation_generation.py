@@ -5,6 +5,7 @@ GenerationRuntime; every business write publishes a creation commit.
 """
 import asyncio
 from contextvars import ContextVar
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import cache, partial
 from hashlib import sha256
@@ -19,7 +20,7 @@ from filelock import FileLock, Timeout
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, resolved_inputs, visible_item_ids
 from opendirector.application.library.voice_library import VoiceLibrary
-from opendirector.application.providers.model_availability import ModelAvailability, generation_request
+from opendirector.application.providers.model_availability import ModelAvailability, generation_request, requests_for
 from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled, retry_storage_lock
 from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.application.creation.linked_generation import GenerationInputs
@@ -116,6 +117,12 @@ class ProviderMedia:
 
     def generation_task(self, project_id, job_id):
         return self.runtime.task(self.runtime.get_job(project_id, job_id))
+
+    def allows_indexed_frame(self, config):
+        route = next(item for item in requests_for(config, inputs={'text', 'image', 'first_frame'})
+                     if item.profile == 'image_to_video')
+        request = replace(route, parameters=(('frame_indices', (0,)),))
+        return self.runtime.availability.decision(config, request)['status'] != 'unavailable'
 
     def frozen_model(self, frozen):
         """Credentials for a helper model an accepted job froze, while its connection is unchanged."""
@@ -1827,6 +1834,10 @@ class CreationGeneration(GenerationRuntime):
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
         launch_mode = mode
         if mode == 'submit':
+            if job.inputSnapshot.spec.kind == 'video':
+                rules = job.inputSnapshot.model.inputRules
+                plan = rules.videoInputs if rules else None
+                config = {**config, 'videoInputs': plan.model_dump(mode='json') if plan else None}
             launch_mode = 'submit-explicit' if explicit else 'submit-queued' if queued_only else mode
             try:
                 await asyncio.to_thread(
