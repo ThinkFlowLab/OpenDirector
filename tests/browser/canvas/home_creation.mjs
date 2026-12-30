@@ -110,43 +110,104 @@ async function waitForProject(path, matches) {
   throw new Error("Timed out waiting for persisted project state at " + path);
 }
 
-async function holdSaveResponse(path, matches) {
+const commandWaitMs = 15000;
+
+function withTimeout(promise, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), commandWaitMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function holdSaveResponse(path, matches, expected) {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   let found;
-  const matched = new Promise(resolve => { found = resolve; });
+  const matched = new Promise((resolve, reject) => { found = { resolve, reject }; });
   let done;
-  const finished = new Promise(resolve => { done = resolve; });
+  const finished = new Promise((resolve, reject) => { done = { resolve, reject }; });
+  matched.catch(() => {});
+  finished.catch(() => {});
   let held = false;
+  let matchedSettled = false;
+  let cleaned = false;
+  let closed = false;
   const commands = "**/commands";
+  const failure = (stage, error) => new Error(
+    `Save response interception failed while waiting for ${expected} at ${path} (${stage}): ` +
+    (error instanceof Error ? error.message : String(error)),
+  );
+  const cleanup = async () => {
+    closed = true;
+    release();
+    if (cleaned) return;
+    cleaned = true;
+    await page.unroute(commands, intercept).catch(() => {});
+  };
   const intercept = async route => {
-    if (route.request().method() !== "POST") return route.continue();
-    const response = await route.fetch();
-    let value = null;
-    if (!held) {
-      const { snapshot } = await read(path + "/canvas");
-      value = matches(snapshot);
+    let response;
+    try {
+      if (route.request().method() !== "POST") return await route.continue();
+      response = await route.fetch();
+      if (closed) {
+        try { await route.fulfill({ response }); } catch {}
+        return;
+      }
+      let value = null;
+      if (!held) {
+        const { snapshot } = await read(path + "/canvas");
+        value = matches(snapshot);
+      }
       if (value) {
         held = true;
-        found(value);
+        if (!matchedSettled) {
+          matchedSettled = true;
+          found.resolve(value);
+        }
+        await gate;
       }
+    } catch (error) {
+      const reason = failure(held ? "after matching the held save" : "before the matching save", error);
+      if (!matchedSettled) {
+        matchedSettled = true;
+        found.reject(reason);
+      }
+      done.reject(reason);
+      if (response) {
+        try { await route.fulfill({ response }); } catch {}
+      }
+      return;
     }
-    if (value) await gate;
+    if (!response) return;
     try { await route.fulfill({ response }); } catch {}
-    if (value) done();
+    if (held) done.resolve();
   };
   await page.route(commands, intercept);
   return {
-    matched,
+    get matched() {
+      return withTimeout(matched, `Timed out after ${commandWaitMs}ms waiting for ${expected} at ${path}`);
+    },
     async reload() {
-      await page.reload({ waitUntil: "commit" });
-      release();
-      await finished;
-      await page.unroute(commands, intercept);
+      try {
+        try {
+          await page.reload({ waitUntil: "commit", timeout: commandWaitMs });
+        } catch (error) {
+          throw new Error(
+            `Reload did not commit while waiting for ${expected} at ${path}: ` +
+            (error instanceof Error ? error.message : String(error)),
+            { cause: error },
+          );
+        }
+        release();
+        await withTimeout(finished,
+          `Timed out after ${commandWaitMs}ms waiting for the held save response to settle after reload at ${path}`);
+      } finally {
+        await cleanup();
+      }
     },
     async close() {
-      release();
-      await page.unroute(commands, intercept).catch(() => {});
+      await cleanup();
     },
   };
 }
@@ -172,7 +233,8 @@ async function checkReference(path, item, text) {
     assert.equal(edges.find(edge => edge.referenceId === ref.id)?.state, "pending");
   };
   const hold = await holdSaveResponse(path, snapshot =>
-    snapshot.references.some(r => r.active && r.source.id === item.id));
+    snapshot.references.some(r => r.active && r.source.id === item.id),
+  "the committed follow_current reference save");
   try {
     await page.locator('.cw-rail [data-node-kind="image"]').click();
     const prompt = page.getByRole("textbox", { name: "生成提示词", exact: true });
@@ -220,7 +282,7 @@ async function checkNewNodeConflict() {
     const ref = snapshot.references.find(r => r.active && r.source.id === textItem.id);
     const image = snapshot.canvasItems.find(item => item.kind === "image");
     return ref && image ? { image, ref } : null;
-  });
+  }, "the committed new image node and follow_current reference save");
   try {
     await page.locator('.cw-rail [data-node-kind="image"]').click();
     const prompt = page.getByRole("textbox", { name: "生成提示词", exact: true });

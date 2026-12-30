@@ -104,17 +104,7 @@ function canonicalNewNode(node: CanvasNode) {
       ...(mentions ? { promptMentions: mentions } : {}),
     },
   } as CanvasNode;
-  const canonical = canonicalNode(normalized);
-  const settings = normalized.data.settings;
-  if (
-    !settings?.mode ||
-    !["image", "video", "audio"].includes(normalized.type) ||
-    settings.mode !== normalized.type
-  ) return canonical;
-  return {
-    ...canonical,
-    data: { ...canonical.data, settings: generationEditSettings(normalized) },
-  };
+  return canonicalNode(normalized);
 }
 
 function sameCommittedNewNode(local: CanvasNode, remote: CanvasNode) {
