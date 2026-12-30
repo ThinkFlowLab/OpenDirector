@@ -623,6 +623,9 @@ export function isMinorOrExtraCharacterName(
 const DEFAULT_PARSED_STATE_KEYS = new Set([
   "\u5e38\u6001",
   "\u9ed8\u8ba4",
+  "\u521d\u59cb",
+  "\u57fa\u7840\u573a\u666f",
+  "\u5b8c\u597d\u521d\u6001",
   "default",
   "normal",
   "base",
@@ -1145,6 +1148,7 @@ export function applyTrimProposalToStoryboard(
   proposal: DramaStoryboardTrimProposal,
   modelMaxMs?: number,
 ): DramaStoryboard {
+  const knownKeys = (storyboard.assets ?? []).map((a) => a.key);
   const { find, owner, canDelete } = indexDramaShots(storyboard);
   const targets = proposal.shotNumbers.map((n) => find(n.trim(), proposal.segmentId));
   if (!targets.length || targets.some((sh) => !sh) || new Set(targets).size !== targets.length)
@@ -1191,8 +1195,8 @@ export function applyTrimProposalToStoryboard(
       ];
       const mergedProps = [
         ...new Set([
-          ...boundPropKeys(primary),
-          ...boundPropKeys(secondary),
+          ...boundPropKeys(primary, knownKeys),
+          ...boundPropKeys(secondary, knownKeys),
         ]),
       ];
       const mergedSources = [
@@ -1227,11 +1231,13 @@ export function applyTrimProposalToStoryboard(
         propKeys: mergedProps,
         excludedPropKeys: [...new Set([
           ...(primary.excludedPropKeys ?? []), ...(secondary.excludedPropKeys ?? []),
-        ])].filter((key) => !mergedProps.includes(key)),
+        ])]
+          .map((key) => stripAtRef(key, knownKeys))
+          .filter((key) => Boolean(key) && !mergedProps.includes(key)),
         sources: mergedSources,
       };
-      const shots = editDramaShots(scene.shots, firstIdx + 1, null);
-      return { ...scene, shots: editDramaShots(shots, firstIdx, mergedShot) };
+      const shots = editDramaShots(scene.shots, firstIdx + 1, null, knownKeys);
+      return { ...scene, shots: editDramaShots(shots, firstIdx, mergedShot, knownKeys) };
     }
 
     if (proposal.action === "delete") {
@@ -1240,7 +1246,7 @@ export function applyTrimProposalToStoryboard(
         const shot = scene.shots[i]!;
         if (targets.includes(shot) && canDelete(shot)) {
           removed.add(shot);
-          shots = editDramaShots(shots, i, null);
+          shots = editDramaShots(shots, i, null, knownKeys);
         }
       }
       return { ...scene, shots };

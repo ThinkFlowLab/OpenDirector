@@ -223,9 +223,13 @@ def _query_type(name, arguments) -> str | None:
 
 def _read_only(name, arguments) -> bool:
     if name == 'storyboard_draft' and isinstance(arguments, dict):
+        raw_text = arguments.get('text')
+        has_inline_text = raw_text is not None and (
+            not isinstance(raw_text, str) or bool(raw_text.strip())
+        )
         return (
             arguments.get('parseMode') == 'rule'
-            and 'text' not in arguments
+            and not has_inline_text
             and bool(arguments.get('assetId') or arguments.get('assetIds'))
         )
     return (

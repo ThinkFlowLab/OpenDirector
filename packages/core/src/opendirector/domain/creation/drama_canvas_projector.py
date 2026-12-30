@@ -669,6 +669,8 @@ def _prepare_workbench_storyboard(
             if (
                 existing_media is None
                 or existing_media.fingerprint != entry.existingAsset.fingerprint
+                or existing_media.kind != entry.existingAsset.kind
+                or existing_media.revision < entry.existingAsset.revision
                 or existing_media.kind not in {'image', 'video'}
             ):
                 raise storyboard_error('storyboard_asset_reference')

@@ -634,6 +634,9 @@ export interface DramaClipPlan {
   peakTensionIntensity: number;
   softTargetDurationMs?: number;
   isPackedMultiShot: boolean;
+  feasible?: boolean;
+  exceedsMaxDuration?: boolean;
+  infeasibleReason?: "duration_exceeds_max" | "no_supported_duration_tier" | null;
 }
 
 export interface DramaMissingAnchorEntry {

@@ -2128,10 +2128,21 @@ def test_invalid_agent_storyboard_arguments_release_call_id_without_writing(tmp_
         ('preview', {'storyboard': {}}),
         ('diff', {'version': str(uuid4()), 'changes': []}),
         ('place', {'confirmedVersion': 'invalid'}),
+        ('place', {'confirmedVersion': str(uuid4()), 'draft': {'bad': True}}),
     ):
         result = asyncio.run(gateway.call('retry', f'storyboard_{tool}', args))
         assert result.error and result.release_id, result.value
-    assert store.snapshot(pid) == before
+    src = import_project_file(store, pid, session, 'exp.md', b'Scene 1\nJo: Hi.\n')
+    exp_plan = one_scene('Exp', 'S1', overview='O', shots=(make_shot('01', 4000, 'Jo waves.', src.id, 'L1'),))
+    expired = asyncio.run(
+        gateway.call(
+            'expired_place',
+            'storyboard_place',
+            {'confirmedVersion': str(uuid4()), 'storyboard': exp_plan.model_dump(mode='json')},
+        )
+    )
+    assert expired.error and expired.value['code'] == 'preview_expired'
+    assert store.snapshot(pid).canvasItems == before.canvasItems
 
 
 def test_live_cli_draft_forwards_operation_and_rejects_missing_saved_payload(tmp_path, monkeypatch):
@@ -2573,6 +2584,67 @@ def test_stream_unexpected_producer_error_emits_typed_localized_error_frame():
         assert zh_frames[-1]['code'] == 'storyboard_stream_failed'
         assert '流式拆镜' in zh_frames[-1]['detail']
 
+    async def verify_full_queue_disconnect():
+        producer_finished = asyncio.Event()
+        disconnect_event = asyncio.Event()
+        emitted = 0
+
+        async def flood_stream(_prepared):
+            nonlocal emitted
+            try:
+                for idx in range(120):
+                    emitted += 1
+                    yield {'type': 'llm_delta', 'attempt': 1, 'receivedChars': idx}
+                await asyncio.sleep(10)
+            finally:
+                producer_finished.set()
+
+        flood_service = Mock(
+            prepare_draft_context=Mock(return_value={'wroteTextAsset': False}),
+            stream_prepared_draft=flood_stream,
+        )
+        flood_app = FastAPI()
+        flood_app.include_router(storyboard_routes(None, Mock(), service=flood_service))
+
+        request_sent = False
+
+        async def receive():
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {'type': 'http.request', 'body': b'{"text":"Scene 1"}', 'more_body': False}
+            await disconnect_event.wait()
+            return {'type': 'http.disconnect'}
+
+        sent_chunks = 0
+
+        async def send(message):
+            nonlocal sent_chunks
+            if message['type'] == 'http.response.body' and message.get('body'):
+                sent_chunks += 1
+                if sent_chunks == 1:
+                    await asyncio.sleep(0.05)
+                    disconnect_event.set()
+
+        scope = {
+            'type': 'http',
+            'asgi': {'version': '3.0'},
+            'http_version': '1.1',
+            'method': 'POST',
+            'scheme': 'http',
+            'path': f'/api/creation/projects/{pid}/storyboard/draft/stream',
+            'raw_path': f'/api/creation/projects/{pid}/storyboard/draft/stream'.encode(),
+            'query_string': b'',
+            'headers': [(b'content-type', b'application/json')],
+            'client': ('127.0.0.1', 50000),
+            'server': ('127.0.0.1', 8000),
+        }
+        await asyncio.wait_for(flood_app(scope, receive, send), timeout=2.0)
+        await asyncio.wait_for(producer_finished.wait(), timeout=1.0)
+        assert emitted > 64
+
+    asyncio.run(verify_full_queue_disconnect())
+
 
 def test_malformed_draft_payloads_and_invalid_ids_return_422_without_side_effects(tmp_path):
     store, pid, session = make_project_case(tmp_path)
@@ -2690,7 +2762,15 @@ def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only
         wb_plan = _static_shot_plan(src.id, ids, blocker=False)
         wb_plan_file = tmp_path / 'wb_plan.json'
         wb_draft_file = tmp_path / 'wb_draft.json'
+        rich_text_draft_file = tmp_path / 'rich_text_draft.json'
         wb_plan_file.write_text(wb_plan.model_dump_json(), encoding='utf-8')
+        rich_text_prev = runner.invoke(
+            cli.app,
+            [*base_args, 'storyboard-preview', '--file', str(wb_plan_file), '--mode', 'text_only', '--save', str(rich_text_draft_file)],
+        )
+        assert rich_text_prev.exit_code == 0, rich_text_prev.output
+        rich_text_ver = json.loads(rich_text_prev.output)['version']
+
         wb_prev = runner.invoke(
             cli.app,
             [*base_args, 'storyboard-preview', '--file', str(wb_plan_file), '--mode', 'workbench_workflow', '--save', str(wb_draft_file)],
@@ -2699,22 +2779,54 @@ def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only
         wb_ver = json.loads(wb_prev.output)['version']
 
     state_dir = store.local.repository / 'storyboard-state'
-    for preview_file in state_dir.glob('preview-*.json'):
-        preview_file.unlink()
+    for state_file in state_dir.glob('*.json'):
+        if state_file.name.startswith(('preview-', 'draft-')):
+            state_file.unlink()
 
     with monkeypatch.context() as cold_mp:
         cold_client = TestClient(create_app(LocalProjects(tmp_path)), headers={'X-OpenDirector-Request': '1'})
         cold_runner, _ = _route_cli(cold_mp, cold_client, session)
-        wb_placed = cold_runner.invoke(
+        rich_text_placed = cold_runner.invoke(
             cli.app,
-            [*base_args, 'storyboard-place', '--file', str(wb_draft_file), '--confirmed-version', wb_ver],
+            [*base_args, 'storyboard-place', '--file', str(rich_text_draft_file), '--confirmed-version', rich_text_ver],
+        )
+        assert rich_text_placed.exit_code == 0, rich_text_placed.output
+        assert json.loads(rich_text_placed.output)['status'] == 'applied'
+
+    store2, pid2, session2 = make_project_case(tmp_path / 'case2')
+    _, ids2 = save_mock_configs(store2.local.repository)
+    src2 = import_project_file(store2, pid2, session2, 'wb2.md', b'## Scene 1 Pier\nJo: Ready.\n')
+    wb_plan2 = _static_shot_plan(src2.id, ids2, blocker=False)
+    wb_plan2_file = tmp_path / 'wb_plan2.json'
+    wb_draft2_file = tmp_path / 'wb_draft2.json'
+    wb_plan2_file.write_text(wb_plan2.model_dump_json(), encoding='utf-8')
+    base_args2 = ['--project', str(pid2), 'canvas']
+    with monkeypatch.context() as warm2_mp:
+        warm2_client = TestClient(create_app(LocalProjects(tmp_path / 'case2')), headers={'X-OpenDirector-Request': '1'})
+        warm2_runner, _ = _route_cli(warm2_mp, warm2_client, session2)
+        wb_prev2 = warm2_runner.invoke(
+            cli.app,
+            [*base_args2, 'storyboard-preview', '--file', str(wb_plan2_file), '--mode', 'workbench_workflow', '--save', str(wb_draft2_file)],
+        )
+        assert wb_prev2.exit_code == 0, wb_prev2.output
+        wb_ver2 = json.loads(wb_prev2.output)['version']
+
+    for preview_file in (store2.local.repository / 'storyboard-state').glob('preview-*.json'):
+        preview_file.unlink()
+
+    with monkeypatch.context() as cold2_mp:
+        cold2_client = TestClient(create_app(LocalProjects(tmp_path / 'case2')), headers={'X-OpenDirector-Request': '1'})
+        cold2_runner, _ = _route_cli(cold2_mp, cold2_client, session2)
+        wb_placed = cold2_runner.invoke(
+            cli.app,
+            [*base_args2, 'storyboard-place', '--file', str(wb_draft2_file), '--confirmed-version', wb_ver2],
         )
     assert wb_placed.exit_code == 0, wb_placed.output
     wb_receipt = json.loads(wb_placed.output)
     assert wb_receipt['status'] == 'applied'
     assert wb_receipt['readbackVerification']['passed'] is True
 
-    service_recover = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path)))
-    _, repreview = service_recover.preview_storyboard(pid, wb_plan, mode='workbench_workflow')
+    service_recover = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path / 'case2')))
+    _, repreview = service_recover.preview_storyboard(pid2, wb_plan2, mode='workbench_workflow')
     assert repreview.get('committedPlacement') is not None
-    assert repreview['committedPlacement']['confirmedVersion'] == wb_ver
+    assert repreview['committedPlacement']['confirmedVersion'] == wb_ver2

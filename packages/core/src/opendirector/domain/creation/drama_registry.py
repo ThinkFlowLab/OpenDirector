@@ -1760,12 +1760,13 @@ def filter_structural_registry_props(
     """Prune single-use non-critical non-stateful non-foreshadowing props structurally without any noun blacklist."""
     scenes_tuple = tuple(scenes)
     registry = {asset.key: asset for asset in assets}
+    known_keys = tuple(registry.keys())
     visible_counts: dict[str, int] = {}
     for scene in scenes_tuple:
         for shot in scene.shots:
             mentioned = visible_shot_assets(shot, registry)
-            mentioned.update(strip_at_prefix(k) for k in shot.propKeys)
-            mentioned.update(strip_at_prefix(ref.assetKey) for ref in shot.propStateRefs)
+            mentioned.update(strip_at_prefix(k, known_keys) for k in shot.propKeys)
+            mentioned.update(strip_at_prefix(ref.assetKey, known_keys) for ref in shot.propStateRefs)
             for key in mentioned:
                 visible_counts[key] = visible_counts.get(key, 0) + 1
     dropped_by_key: dict[str, DramaAssetSpec] = {
@@ -1785,16 +1786,18 @@ def filter_structural_registry_props(
             old_prefs = tuple(getattr(sh, 'propStateRefs', ()) or ())
             old_pinned = dict(getattr(sh, 'pinnedAssetRevisions', {}) or {})
             updates: dict[str, Any] = {}
-            new_pkeys = tuple(pk for pk in old_pkeys if strip_at_prefix(pk) not in dropped_by_key)
+            new_pkeys = tuple(pk for pk in old_pkeys if strip_at_prefix(pk, known_keys) not in dropped_by_key)
             if new_pkeys != old_pkeys:
                 updates['propKeys'] = new_pkeys
             new_prefs = tuple(
-                pr for pr in old_prefs if strip_at_prefix(getattr(pr, 'assetKey', '')) not in dropped_by_key
+                pr for pr in old_prefs if strip_at_prefix(getattr(pr, 'assetKey', ''), known_keys) not in dropped_by_key
             )
             if new_prefs != old_prefs:
                 updates['propStateRefs'] = new_prefs
-            if any(pk in old_pinned for pk in dropped_by_key):
-                updates['pinnedAssetRevisions'] = {k: v for k, v in old_pinned.items() if k not in dropped_by_key}
+            if any(strip_at_prefix(k, known_keys) in dropped_by_key for k in old_pinned):
+                updates['pinnedAssetRevisions'] = {
+                    k: v for k, v in old_pinned.items() if strip_at_prefix(k, known_keys) not in dropped_by_key
+                }
             for fname in _PROP_PROSE_FIELDS:
                 fval = getattr(sh, fname, None)
                 if isinstance(fval, str) and '@' in fval:
@@ -1821,6 +1824,7 @@ def select_core_canvas_anchor_keys(
     assets = tuple(getattr(plan, 'assets', ()) or ())
     if not assets:
         return set()
+    known_keys = tuple(a.key for a in assets if getattr(a, 'key', None))
 
     spoken_counts: dict[str, int] = {}
     subject_counts: dict[str, int] = {}
@@ -1829,9 +1833,9 @@ def select_core_canvas_anchor_keys(
 
     for sc in getattr(plan, 'scenes', ()) or ():
         for sh in getattr(sc, 'shots', ()) or ():
-            sp_key = getattr(sh, 'speakerKey', None)
+            sp_key = strip_at_prefix(getattr(sh, 'speakerKey', None), known_keys)
             dspec = getattr(sh, 'dialogueSpec', None)
-            sp_ref = strip_at_prefix(getattr(dspec, 'speakerRef', None)) if dspec is not None else ''
+            sp_ref = strip_at_prefix(getattr(dspec, 'speakerRef', None), known_keys) if dspec is not None else ''
             has_line = bool(
                 (getattr(dspec, 'line', None) and str(dspec.line).strip())
                 or (getattr(sh, 'dialogue', None) and str(sh.dialogue).strip())
@@ -1842,21 +1846,21 @@ def select_core_canvas_anchor_keys(
                     spoken_counts[eff_sp] = spoken_counts.get(eff_sp, 0) + 1
 
             for sr in getattr(sh, 'subjectRefs', ()) or ():
-                rk = strip_at_prefix(getattr(sr, 'assetKey', ''))
+                rk = strip_at_prefix(getattr(sr, 'assetKey', ''), known_keys)
                 if rk:
                     subject_counts[rk] = subject_counts.get(rk, 0) + 1
 
             seen_chars_in_shot: set[str] = set()
             for ck in getattr(sh, 'characterKeys', ()) or ():
-                clean_ck = strip_at_prefix(ck)
+                clean_ck = strip_at_prefix(ck, known_keys)
                 if clean_ck and clean_ck not in seen_chars_in_shot:
                     seen_chars_in_shot.add(clean_ck)
                     appear_counts[clean_ck] = appear_counts.get(clean_ck, 0) + 1
 
-            sc_key = strip_at_prefix(getattr(sh, 'sceneKey', None))
+            sc_key = strip_at_prefix(getattr(sh, 'sceneKey', None), known_keys)
             env_ref = getattr(sh, 'environmentRef', None)
             if not sc_key and env_ref is not None:
-                sc_key = strip_at_prefix(getattr(env_ref, 'assetKey', None))
+                sc_key = strip_at_prefix(getattr(env_ref, 'assetKey', None), known_keys)
             if sc_key:
                 scene_counts[sc_key] = scene_counts.get(sc_key, 0) + 1
 
@@ -2004,6 +2008,7 @@ def compute_storyboard_blast_radius(
     """Compare each shot's `pinnedAssetRevisions` against current L2 / project `SubjectDocument.revision`."""
     live_revs = resolve_live_l2_revisions(plan, snapshot)
     asset_name_by_key = {a.key: a.name for a in (getattr(plan, 'assets', ()) or ())}
+    known_keys = tuple(asset_name_by_key.keys())
     stale_shots: list[StaleShotImpact] = []
     affected_keys: list[str] = []
 
@@ -2017,7 +2022,7 @@ def compute_storyboard_blast_radius(
                 continue
             shot_stale: list[StaleAssetRef] = []
             for akey, pin_rev in pinned.items():
-                clean_k = strip_at_prefix(akey)
+                clean_k = strip_at_prefix(akey, known_keys)
                 cur_rev = live_revs.get(clean_k)
                 if cur_rev is not None and int(pin_rev) != int(cur_rev):
                     shot_stale.append(
