@@ -543,6 +543,7 @@ ENGLISH_BY_CODE = {
     "edit_handoff_in_progress": "Another window is already waiting to take over editing. Try again shortly.",
     "edit_handoff_missing": "This edit handoff request no longer exists or has expired. Try again.",
     "edit_handoff_forbidden": "This edit handoff request belongs to another window.",
+    "edit_handoff_changed": "Editing access has changed. Request it again.",
     "local_only": "Only this computer can access the project service.",
     "cross_origin": "File access from another site is not allowed.",
     "invalid_local_request": "This is not a valid local app request.",

@@ -599,6 +599,7 @@ class LocalProjects:
 
     HANDOFF_SECONDS = 30.0
     HANDOFF_PRESENCE_SECONDS = 2.0
+    OFFLINE_GRACE_SECONDS = 5.0
 
     def _expire_handoffs(self, db, now):
         db.execute("UPDATE edit_handoffs SET status='rejected', "
@@ -653,17 +654,42 @@ class LocalProjects:
         if state['mode'] != 'edit':
             reason = 'stale'
         elif not accepted:
-            reason = reason or 'save_failed'
+            reason = reason if reason and reason != 'disconnected' else 'save_failed'
         elif not row['requester_acked']:
             reason = 'canceled'
         else:
-            db.execute("UPDATE edit_handoffs SET status='applied' WHERE id=?", (handoff_id,))
-            db.execute("DELETE FROM sessions WHERE id=?", (session,))
-            self.acquire_edit_lease(db, project, row['to_session'], persistent=bool(row['persistent']),
-                                    client_partition=row['to_partition'], page_id=row['to_page'], handoff=True)
+            self._apply_handoff(db, project, row)
             return {'mode': 'preview'}
         db.execute("UPDATE edit_handoffs SET status='rejected', reason=? WHERE id=?", (reason, handoff_id))
         return state
+
+    def _apply_handoff(self, db, project, row):
+        db.execute("UPDATE edit_handoffs SET status='applied', reason='' WHERE id=?", (row['id'],))
+        db.execute("DELETE FROM sessions WHERE id=?", (row['from_session'],))
+        self.acquire_edit_lease(db, project, row['to_session'], persistent=bool(row['persistent']),
+                                client_partition=row['to_partition'], page_id=row['to_page'], handoff=True)
+
+    def _offline_owner(self, db, row, now):
+        editor = self.editor(db, row['project_id'], now=now)
+        return (editor and editor['handoff'] and editor['id'] == row['from_session']
+                and editor['page_id'] == row['from_page'] and row['to_partition']
+                and editor['client_partition'] == row['to_partition'] and not editor['conn_count']
+                and editor['detached_at'] is not None
+                and editor['detached_at'] <= now - self.OFFLINE_GRACE_SECONDS)
+
+    def recover_edit_handoff(self, db, project, handoff_id, session, *, page_id, client_partition):
+        row = self._handoff(db, project['id'], handoff_id)
+        if row['to_session'] != session or row['to_page'] != page_id or row['to_partition'] != client_partition:
+            raise ProjectError('该交接请求不属于当前窗口。', 409, code='edit_handoff_forbidden')
+        now = time.time()
+        if (row['status'] != 'rejected' or row['reason'] != 'disconnected'
+                or now - row['updated_at'] > 120 or not self._offline_owner(db, row, row['updated_at'])
+                or db.execute("SELECT 1 FROM edit_handoffs WHERE project_id=? AND created_at>?",
+                              (project['id'], row['created_at'])).fetchone()
+                or db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone()):
+            raise ProjectError('编辑状态已变化，请重新申请编辑权。', 409, code='edit_handoff_changed')
+        self._apply_handoff(db, project, row)
+        return {'mode': 'edit'}
 
     def handoff_status(self, db, project_id, handoff_id, session, *, page_id, cancel=False):
         row = self._handoff(db, project_id, handoff_id)
@@ -674,6 +700,11 @@ class LocalProjects:
             if pending:
                 db.execute("UPDATE edit_handoffs SET status='rejected', reason='canceled' WHERE id=?", (handoff_id,))
             return {'ok': True}, pending
+        now = time.time()
+        if pending and self._offline_owner(db, row, now):
+            db.execute("UPDATE edit_handoffs SET status='rejected', reason='disconnected', updated_at=? WHERE id=?",
+                       (now, handoff_id))
+            return {'id': handoff_id, 'status': 'rejected', 'reason': 'disconnected'}, True
         if pending:
             db.execute("UPDATE edit_handoffs SET requester_acked=1, updated_at=? WHERE id=?", (time.time(), handoff_id))
         elif row['status'] == 'applied' and self.editing_state(db, project_id, session, page_id=page_id)['mode'] != 'edit':

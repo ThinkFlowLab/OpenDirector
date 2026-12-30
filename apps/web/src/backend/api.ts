@@ -131,6 +131,12 @@ export const backgroundReads = new PriorityLimiter(3);
 const metadataReads = new PriorityLimiter(2);
 const runtimeStatusReads = new PriorityLimiter(2);
 const RUNTIME_STATUS_READ = /^\/creation\/projects\/[^/]+\/assistant\/runtimes\/[^/?]+\/status(?:\?|$)/;
+const coverReads = new PriorityLimiter(1);
+
+export function coverRead<T>(task: () => Promise<T>, signal?: AbortSignal) {
+  return coverReads.run(() => backgroundRead(task, signal), { signal });
+}
+
 export function backgroundRead<T>(task: () => Promise<T>, signal?: AbortSignal) {
   return metadataReads.run(() => backgroundReads.run(task, { signal }), { signal });
 }
