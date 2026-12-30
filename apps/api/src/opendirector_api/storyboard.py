@@ -179,7 +179,7 @@ def register_storyboard_routes(
                             + '\n'
                         )
                 except Exception:
-                    logger.exception('storyboard.draft_stream_failed project_id=%s', project_id)
+                    logger.exception('storyboard.draft_stream_failed')
                     err_code = 'storyboard_stream_failed'
                     err_detail = localized_error(
                         request,

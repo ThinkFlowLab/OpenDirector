@@ -2878,3 +2878,46 @@ def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only
     _, repreview = service_recover.preview_storyboard(pid2, wb_plan2, mode='workbench_workflow')
     assert repreview.get('committedPlacement') is not None
     assert repreview['committedPlacement']['confirmedVersion'] == wb_ver2
+
+    store3, pid3, session3 = make_project_case(tmp_path / 'case3')
+    _, ids3 = save_mock_configs(store3.local.repository)
+    src3 = import_project_file(store3, pid3, session3, 'legacy_rich.md', b'## Scene 1 Pier\nJo: Ready.\n')
+    legacy_rich_base = _static_shot_plan(src3.id, ids3, blocker=False)
+    legacy_rich_shot = legacy_rich_base.scenes[0].shots[0].model_copy(
+        update={
+            'sources': (
+                legacy_rich_base.scenes[0].shots[0].sources[0].model_copy(
+                    update={'excerpt': 'Jo checks the rope by the pier.'}
+                ),
+            )
+        }
+    )
+    legacy_rich_plan = legacy_rich_base.model_copy(
+        update={'scenes': (legacy_rich_base.scenes[0].model_copy(update={'shots': (legacy_rich_shot,)}),)}
+    )
+    bare_rich_batch, bare_rich_prev = prepare_storyboard(
+        store3.snapshot(pid3),
+        legacy_rich_plan,
+        mode='text_only',
+    )
+    bare_rich_file = tmp_path / 'bare_legacy_rich_text.json'
+    bare_rich_file.write_text(bare_rich_batch.model_dump_json(), encoding='utf-8')
+    base_args3 = ['--project', str(pid3), 'canvas']
+    with monkeypatch.context() as cold3_mp:
+        cold3_client = TestClient(create_app(LocalProjects(tmp_path / 'case3')), headers={'X-OpenDirector-Request': '1'})
+        cold3_runner, _ = _route_cli(cold3_mp, cold3_client, session3)
+        bare_rich_placed = cold3_runner.invoke(
+            cli.app,
+            [
+                *base_args3,
+                'storyboard-place',
+                '--file',
+                str(bare_rich_file),
+                '--confirmed-version',
+                bare_rich_prev['version'],
+            ],
+        )
+    assert bare_rich_placed.exit_code == 0, bare_rich_placed.output
+    bare_rich_receipt = json.loads(bare_rich_placed.output)
+    assert bare_rich_receipt['status'] == 'applied'
+    assert bare_rich_receipt['readbackVerification']['passed'] is True

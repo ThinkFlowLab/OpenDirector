@@ -1003,7 +1003,7 @@ export function DramaDirectorScriptStep({
                             assets: readonly DramaAssetSpec[],
                             field: "characterKeys" | "propKeys",
                           ) => {
-                            const current = field === "propKeys" ? boundPropKeys(shot) : shot.characterKeys ?? [];
+                            const current = field === "propKeys" ? boundPropKeys(shot, assetByKey.keys()) : shot.characterKeys ?? [];
                             return assets.map(({ key, name }) => {
                               const linked = current.includes(key);
                               return (
@@ -1028,7 +1028,7 @@ export function DramaDirectorScriptStep({
                           const linkedTagNames = clip?.names ?? [
                             ...(shot.sceneKey ? [shot.sceneKey] : []),
                             ...(shot.characterKeys ?? []),
-                            ...boundPropKeys(shot),
+                            ...boundPropKeys(shot, assetByKey.keys()),
                           ].map((key) => assetByKey.get(key)?.name || key);
 
                           return (

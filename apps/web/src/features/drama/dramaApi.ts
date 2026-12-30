@@ -1464,7 +1464,7 @@ export function sanitizeStoryboardForBackend(
         const characterKeys = (shot.characterKeys ?? []).filter((k) =>
           validAssetKeys.has(k),
         );
-        const propKeys = boundPropKeys(shot).filter((k) =>
+        const propKeys = boundPropKeys(shot, validAssetKeys).filter((k) =>
           validAssetKeys.has(k),
         );
         const sceneKey =
