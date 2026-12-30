@@ -27,20 +27,20 @@ def image_outputs(config, profile):
     if profile == 'bailian-image':
         return [dict(aspectRatio='1:1', size='2048x2048')]
     if profile == 'qwen-token-plan-image':
-        outputs = [dict(aspectRatio=ratio, size=size) for ratio, size in [
-            ('1:1', '1024x1024'), ('1:1', '512x512'), ('1:1', '2048x2048'),
-            ('4:3', '1600x1200'), ('3:4', '1200x1600'),
-            ('16:9', '1920x1080'), ('9:16', '1080x1920'),
-            ('3:2', '1536x1024'), ('2:3', '1024x1536'), ('2:3', '512x768'),
-            ('21:9', '2240x960'), ('2:1', '2048x1024'),
-            ('5:4', '1600x1280'), ('4:5', '1280x1600'),
-        ]]
-        if config.get('modelId') in {'wan2.7-image', 'wan2.7-image-pro'}:
-            return [
-                item for item in outputs
-                if (lambda w, h: w * h >= 768 * 768)(*map(int, item['size'].split('x')))
-            ]
-        return outputs
+        min_pixels = 768 * 768 if config.get('modelId') in {'wan2.7-image', 'wan2.7-image-pro'} else 0
+        sizes = [
+            ('1:1', 1024, 1024), ('1:1', 512, 512), ('1:1', 2048, 2048),
+            ('4:3', 1600, 1200), ('3:4', 1200, 1600),
+            ('16:9', 1920, 1080), ('9:16', 1080, 1920),
+            ('3:2', 1536, 1024), ('2:3', 1024, 1536), ('2:3', 512, 768),
+            ('21:9', 2240, 960), ('2:1', 2048, 1024),
+            ('5:4', 1600, 1280), ('4:5', 1280, 1600),
+        ]
+        return [
+            dict(aspectRatio=ratio, size=f'{width}x{height}')
+            for ratio, width, height in sizes
+            if width * height >= min_pixels
+        ]
     if profile == 'vllm-omni-moss-image':
         return [dict(aspectRatio='1:1', size=size) for size in ('512x512', '1024x1024')]
     if profile == 'harness':
