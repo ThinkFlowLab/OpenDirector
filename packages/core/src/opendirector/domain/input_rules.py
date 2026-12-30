@@ -9,6 +9,7 @@ from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
 from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
 from .projects import ProjectError
+from .creation.contract_messages import contract_text
 from .providers.higgsfield import AUDIO_BYTES, IMAGE_BYTES, VIDEO_BYTES, PROFILE, RATIOS, validate_model
 from .providers import higgsfield, opendev_magi, runninghub_models
 from .providers.kling_models import KLING_MODELS, KLING_RATIOS, PREVIEW, PREVIEW_RATIOS, kling_capabilities
@@ -19,7 +20,21 @@ from .creation.harness_sources import HARNESS_PROTOCOL
 VideoMode = Literal['first_frame', 'reference', 'continuation', 'edit', 'extend']
 H3_KEYFRAMES = 8
 H3_REFERENCE_IMAGE_EDGES = {'min': 256, 'max': 5760}
-H3_IMAGE_PROFILES = frozenset({'minimax-h3-image', 'vllm-omni-minimax-h3-image'})
+H3_IMAGE_PROFILES = frozenset({'minimax-h3-image', 'vllm-omni-minimax-h3-image', 'comfyui-h3-image'})
+NATIVE_H3_INPUT_MODES = frozenset({'text', 'image', 'audio', 'first', 'continuation'})
+
+
+def normalize_video_inputs(config, *, profile=None):
+    plan = config.get('videoInputs')
+    if not plan:
+        return plan
+    plan = {'sampling': 'default', **plan}
+    if (profile or _adapter_rules(config)['profile']) != 'vllm-omni-h3':
+        return plan
+    modes = [mode for mode in plan['modes'] if mode in NATIVE_H3_INPUT_MODES]
+    if not modes or set(modes) == {'audio'}:
+        raise ProjectError(contract_text('video_input_modes'), 422, code='video_input_modes')
+    return {**plan, 'modes': modes}
 
 
 def _adapter_rules(config):
@@ -75,6 +90,15 @@ def _adapter_rules(config):
                      videoModes=['first_frame', 'reference'], frameRoles=['first_frame', 'last_frame'],
                      audioReferenceStandalone=True, aspectRatios=list(RATIOS))
         return rules
+    if config.get('protocol') == opendev_magi.SAND_PROTOCOL:
+        opendev_magi.validate_model(config)
+        rules.update(profile=opendev_magi.SAND_PROFILE, allowedKinds=['text', 'image', 'video', 'audio'],
+                     maxImages=10, maxVideos=5, maxAudios=5, imageBytes=29_999_999,
+                     videoBytes=200_000_000, audioBytes=15_000_000, requestBytes=1_375_000_000,
+                     referenceMediaMinSeconds=2, referenceMediaSeconds=30, audioReferenceStandalone=True,
+                     maxPromptCharacters=opendev_magi.PROMPT_LIMIT, videoModes=['first_frame', 'reference'],
+                     frameRoles=['first_frame', 'last_frame'], aspectRatios=list(RATIOS), generateAudioOptions=[True, False])
+        return rules
     if config.get('protocol') == opendev_magi.PROTOCOL:
         opendev_magi.validate_model(config)
         rules.update(profile=opendev_magi.PROFILE, allowedKinds=['text', 'image'] if config.get('nextLabsToken') else ['text'],
@@ -107,11 +131,19 @@ def _adapter_rules(config):
         rules.update(profile='vllm-omni-moss-image', allowedKinds=['text'], maxImages=0)
         return rules
     if kind == 'image' and config.get('protocol') == 'comfyui':
-        if model != 'OpenMOSS-Team/MOSS-Image-SFT' or host != '127.0.0.1' or config.get('connectionType') != 'self_hosted':
-            from .providers.local_models import local_error
+        from .providers.local_models import QWEN_COMFY_MAX_IMAGES, local_error
+        if host != '127.0.0.1' or config.get('connectionType') != 'self_hosted':
             raise local_error('local_model_recipe')
-        rules.update(profile='comfyui-moss-image', allowedKinds=['text'], maxImages=0,
-                     maxPromptCharacters=MOSS_IMAGE_PROMPT_CHARACTERS)
+        if model == 'MiniMaxAI/MiniMax-H3-Image':
+            rules.update(profile='comfyui-h3-image')
+        elif model == 'Qwen/Qwen-Image-2.1-Turbo':
+            rules.update(profile='comfyui-qwen-image', maxImages=QWEN_COMFY_MAX_IMAGES,
+                         imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024)
+        elif model == 'OpenMOSS-Team/MOSS-Image-SFT':
+            rules.update(profile='comfyui-moss-image', allowedKinds=['text'], maxImages=0,
+                         maxPromptCharacters=MOSS_IMAGE_PROMPT_CHARACTERS)
+        else:
+            raise local_error('local_model_recipe')
         return rules
     if is_moss_image(config):
         rules.update(profile='moss-image', allowedKinds=['text'], maxImages=0,
@@ -185,7 +217,7 @@ def _adapter_rules(config):
                      videoModes=['first_frame', 'reference'], frameRoles=list(KLING_MODELS[model]['frameRoles']),
                      aspectRatios=list(KLING_RATIOS))
         if model == PREVIEW:
-            rules.update(maxImages=2, videoModes=['first_frame'], aspectRatios=list(PREVIEW_RATIOS),
+            rules.update(maxImages=9, aspectRatios=list(PREVIEW_RATIOS),
                          maxPromptCharacters=52000, generateAudioOptions=[True], requestBytes=82 * 1024 * 1024)
         return rules
     if kind == 'video' and config.get('protocol') == 'minimax_video_v2':
@@ -221,7 +253,7 @@ def _adapter_rules(config):
                      outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES,
                      referenceImageEdges=H3_REFERENCE_IMAGE_EDGES)
         return rules
-    if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'fasth3', 'fasth3_dual'}:
+    if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'h3', 'fasth3', 'fasth3_dual'}:
         rules.update(profile='fasth3-omni', allowedKinds=['text', 'image', 'video', 'audio'],
                      maxImages=9, maxVideos=3, maxAudios=3, imageBytes=30 * 1024 * 1024,
                      requestBytes=160 * 1024 * 1024, videoModes=['reference', 'control', 'continuation'],
@@ -319,6 +351,19 @@ def _adapter_rules(config):
 
 def model_input_rules(config):
     rules = _adapter_rules(config)
+    if rules['profile'] in {'fasth3-omni', 'vllm-omni-h3'} and config.get('videoInputs'):
+        plan = normalize_video_inputs(config, profile=rules['profile'])
+        modes = set(plan['modes'])
+        slots = [role for key, role in [('first', 'first_frame'), ('last', 'last_frame')]
+                 if key in modes or 'pair' in modes]
+        allowed = ['reference'] if modes.intersection({'text', 'image', 'video', 'audio'}) else []
+        if slots:
+            allowed.append('first_frame')
+        allowed.extend(key for key in ('continuation', 'control') if key in modes)
+        rules.update(videoInputs=plan, videoModes=allowed, frameRoles=slots,
+                     maxImages=9 if 'image' in modes else len(slots),
+                     maxVideos=3 if 'video' in modes else int('control' in modes),
+                     maxAudios=3 if 'audio' in modes else 0)
     if config['kind'] == 'video':
         rules.setdefault('generateAudioOptions', [True, False] if config.get('protocol') in {'volcengine', 'bigmodel_video', 'higgsfield_open'} else [True])
     if config['kind'] == 'image' and rules['profile'] != 'vllm-omni-segmentation':

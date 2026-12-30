@@ -3,6 +3,10 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
+    'video_input_frames': ('当前模型不支持这个首尾帧组合，请检查服务能力设置。', 'This frame combination is disabled. Check the service settings.'),
+    'video_input_media': ('该模型未启用所选参考素材类型。', 'This reference type is disabled for this model.'),
+    'video_input_text': ('该模型未启用纯文字生成，请添加参考素材。', 'Text-only generation is disabled. Add reference media.'),
+    'video_input_modes': ('原生视频配置至少需要一种可用输入方式。', 'Native H3 configuration needs at least one supported input mode.'),
     'preview_expired': (
         '项目或方案已更改，请重新预览并确认后再提交。',
         'The project or plan changed. Preview again and confirm the new version before submitting.',
@@ -39,6 +43,18 @@ CONTRACT_MESSAGES = {
         '分镜节点超过单次批量操作上限，请按场次拆分。',
         'Too many nodes for one batch. Split the storyboard by scene.',
     ),
+    'csv_page_input': (
+        '请在项目中选择逗号分隔文件，或移除分页参数后重试。',
+        'Paging requires a CSV project asset. Choose a CSV file or remove the paging option.',
+    ),
+    'csv_cursor': (
+        '分页游标无效或文件版本已变化。请从第一页重新读取当前文件。',
+        'Invalid cursor or changed file version. Restart the current CSV from the first page.',
+    ),
+    'csv_record_limit': (
+        '单条记录超出分页容量。请拆分过长的记录后重试。',
+        'A single CSV record exceeds the page limit. Split the long record and retry.',
+    ),
     'csv_encoding': (
         '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
         'Cannot decode this CSV. Save it as UTF-8 and try again.',
@@ -66,6 +82,10 @@ CONTRACT_MESSAGES = {
     'xlsx_limit': (
         '工作簿超出读取限制。请拆分工作表或缩小数据范围后重试。',
         'Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.',
+    ),
+    'document_incomplete': (
+        '无法完整放入画布。请简化或拆分表格，保存公式计算结果后重试。',
+        'Cannot place the entire document. Simplify or split tables and save formula results before retrying.',
     ),
     'asset_not_readable': (
         '无法读取该素材。请选择支持的文档、工作簿、逗号分隔文件或不超过 65,536 字节的文本素材。',
@@ -237,6 +257,10 @@ CONTRACT_MESSAGES = {
     'result_not_adoptable': (
         '附加产物（音轨、字幕）不能替代主结果采用。',
         'A side artifact (audio track or subtitle) cannot replace the adopted result.',
+    ),
+    'result_not_rejectable': (
+        '附加产物（音轨、字幕）不能单独否决。',
+        'A side artifact (audio track or subtitle) cannot be rejected on its own.',
     ),
     'help_field_invalid': (
         '字段路径 {requested} 无效。最近的合法路径：{nearest}；{level} 层可用字段：{fields}；示例：{example}',
