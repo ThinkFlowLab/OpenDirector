@@ -417,7 +417,7 @@ def _extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dic
         payload = op['payload'] if isinstance(op, dict) else getattr(op, 'payload', None)
         if payload is None:
             continue
-        item = payload['item'] if isinstance(payload, dict) else getattr(payload, 'item', None)
+        item = payload.get('item') if isinstance(payload, dict) else getattr(payload, 'item', None)
         if item is None:
             continue
         binding = getattr(item, 'binding', None)
@@ -450,7 +450,7 @@ def _extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dic
                     else None
                 )
         elif op_type == 'canvas.createGeneration':
-            spec = payload['spec'] if isinstance(payload, dict) else getattr(payload, 'spec', None)
+            spec = payload.get('spec') if isinstance(payload, dict) else getattr(payload, 'spec', None)
             if spec is not None:
                 entry['specId'] = str(spec.id)
                 entry['specKind'] = spec.kind
