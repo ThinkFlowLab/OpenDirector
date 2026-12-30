@@ -9899,6 +9899,18 @@
       "InputRules": {
         "additionalProperties": false,
         "properties": {
+          "videoInputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoInputs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Per-model video input settings."
+          },
           "fractionalDuration": {
             "default": false,
             "description": "Accept fractional video seconds within each output duration range.",
@@ -12066,6 +12078,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -12270,6 +12283,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -12461,6 +12475,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -12669,6 +12684,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -22615,6 +22631,69 @@
           "kind"
         ],
         "title": "VideoGenerationSpec",
+        "type": "object"
+      },
+      "VideoInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "description": "Origin of the video input selection.",
+            "enum": [
+              "service",
+              "manual",
+              "preset",
+              "pending"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "interface": {
+            "description": "Selected interface family.",
+            "enum": [
+              "auto",
+              "h3"
+            ],
+            "title": "Interface",
+            "type": "string"
+          },
+          "sampling": {
+            "default": "default",
+            "description": "Sampling preset for this deployment.",
+            "enum": [
+              "default",
+              "eight"
+            ],
+            "title": "Sampling",
+            "type": "string"
+          },
+          "modes": {
+            "description": "Supported input combinations.",
+            "items": {
+              "enum": [
+                "text",
+                "image",
+                "video",
+                "audio",
+                "first",
+                "last",
+                "pair",
+                "continuation",
+                "control"
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Modes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "interface",
+          "modes"
+        ],
+        "title": "VideoInputs",
         "type": "object"
       },
       "VideoOutput": {
@@ -35339,6 +35418,18 @@
       "InputRules": {
         "additionalProperties": false,
         "properties": {
+          "videoInputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoInputs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Per-model video input settings."
+          },
           "fractionalDuration": {
             "default": false,
             "description": "Accept fractional video seconds within each output duration range.",
@@ -37575,6 +37666,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -37770,6 +37862,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -37967,6 +38060,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -38179,6 +38273,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -48483,6 +48578,70 @@
           "parameters"
         ],
         "title": "VideoGenerationSpec",
+        "type": "object"
+      },
+      "VideoInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "description": "Origin of the video input selection.",
+            "enum": [
+              "service",
+              "manual",
+              "preset",
+              "pending"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "interface": {
+            "description": "Selected interface family.",
+            "enum": [
+              "auto",
+              "h3"
+            ],
+            "title": "Interface",
+            "type": "string"
+          },
+          "sampling": {
+            "default": "default",
+            "description": "Sampling preset for this deployment.",
+            "enum": [
+              "default",
+              "eight"
+            ],
+            "title": "Sampling",
+            "type": "string"
+          },
+          "modes": {
+            "description": "Supported input combinations.",
+            "items": {
+              "enum": [
+                "text",
+                "image",
+                "video",
+                "audio",
+                "first",
+                "last",
+                "pair",
+                "continuation",
+                "control"
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Modes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "interface",
+          "sampling",
+          "modes"
+        ],
+        "title": "VideoInputs",
         "type": "object"
       },
       "VideoOutput": {
