@@ -967,6 +967,13 @@ class CreationStoryboardService:
         )
         warnings = check_storyboard_dialogue_timing(updated_sb)
         l5_gate = run_l5_gate_checklist(updated_sb, snapshot=snap, locale=ui_loc)
+        honest_verified = bool(
+            meta.harnessValidated
+            and rebreak_readback.passed
+            and self._is_l5_gate_honestly_verified(l5_gate)
+        )
+        if meta.harnessValidated != honest_verified:
+            meta = meta.model_copy(update={'harnessValidated': honest_verified})
         blast = compute_storyboard_blast_radius(updated_sb, snap)
         total_ms = sum(sh.durationMs for sc in updated_sb.scenes for sh in sc.shots)
         return dict(
@@ -1440,9 +1447,15 @@ class CreationStoryboardService:
                 if op.type in {'canvas.show', 'canvas.createGeneration'}
             ]
             extra['placedItemIds'] = created_canvas_ids
+            from opendirector.domain.creation.drama_canvas_projector import _extract_expected_node_contracts
+
+            readback_meta = {
+                **extra,
+                'expectedNodeContracts': _extract_expected_node_contracts(command.payload.operations),
+            }
             place_readback = verify_place_artifact_readback(
                 persisted_snap,
-                expected_meta=extra,
+                expected_meta=readback_meta,
                 mode=mode,
                 expected_item_ids=created_canvas_ids,
                 locale=_diagnostic_locale(storyboard, locale),

@@ -354,6 +354,16 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 hub.publish_edit_session(project_id)
             return JSONResponse(state, headers={'Cache-Control': 'no-store'})
 
+        @router.post('/projects/{project_id}/edit-session/handoffs/{handoff_id}/recover')
+        def recover_edit_handoff(project_id: UUID, handoff_id: str, x_opendirector_session: UUID = Header(),
+                                 x_opendirector_page: str = Header(min_length=1, max_length=64),
+                                 x_opendirector_client_partition: str = Header(min_length=1, max_length=64)):
+            state = projects.take_edit_ownership(
+                project_id, str(x_opendirector_session), page_id=x_opendirector_page,
+                client_partition=x_opendirector_client_partition, recovery_id=handoff_id)
+            hub.publish_edit_session(project_id)
+            return state
+
         @router.post('/projects/{project_id}/edit-session/handoffs/{handoff_id}/confirm')
         def confirm_edit_handoff(project_id: UUID, handoff_id: str, value: EditHandoffDecision,
                                  x_opendirector_session: UUID = Header(),

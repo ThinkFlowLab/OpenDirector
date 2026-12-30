@@ -671,14 +671,6 @@ export function parseEntityToken(
   for (const k of knownKeys ?? []) {
     if (typeof k === "string" && k.trim()) knownSet.add(k.trim());
   }
-  const compoundMatch = COMPOUND_DUP_ENTITY_KEY_RE.exec(cleaned);
-  if (compoundMatch) {
-    const innerKey = compoundMatch[1]!;
-    const innerState = cleanParsedStateKey(compoundMatch[2]);
-    if (knownSet.size === 0 || knownSet.has(innerKey) || !knownSet.has(cleaned)) {
-      return { key: innerKey, stateKey: innerState, revision: null };
-    }
-  }
   if (knownSet.has(cleaned)) {
     return { key: cleaned, stateKey: null, revision: null };
   }
@@ -696,6 +688,9 @@ export function parseEntityToken(
     const stPart = work.slice(colonIdx + 1);
     work = work.slice(0, colonIdx).trim();
     stateKey = cleanParsedStateKey(stPart);
+  }
+  if (knownSet.has(work)) {
+    return { key: work, stateKey, revision };
   }
   const revBase = ENTITY_REV_SUFFIX_RE.exec(work);
   if (revBase) {
@@ -981,18 +976,24 @@ function isSilentReaction(shot: TimedBeat): boolean {
   return shot.beatKind === "reaction" && !shot.propTransitions?.length && !spokenLine(shot);
 }
 
-function isReactionLeadIn(shot: DramaShot, next: DramaShot | undefined, maxMs: number) {
+function isReactionLeadIn(
+  shot: DramaShot,
+  next: DramaShot | undefined,
+  maxMs: number,
+  knownKeys?: Iterable<string>,
+) {
   if (maxMs <= 6000 || !next || !isSilentReaction(shot)) return false;
   const focus = (s: DramaShot) => stripAtRef(
     s.dominantSubjectKey || s.subjectRefs?.[0]?.assetKey || (s.characterKeys?.length === 1 ? s.characterKeys[0] : ""),
+    knownKeys,
   );
   const actor = focus(shot);
-  if (!actor || boundPropKeys(shot).includes(actor) || actor === shot.sceneKey) return false;
-  if (shot.sceneKey && next.sceneKey && shot.sceneKey !== next.sceneKey) return false;
+  if (!actor || boundPropKeys(shot, knownKeys).includes(actor) || actor === stripAtRef(shot.sceneKey, knownKeys)) return false;
+  if (shot.sceneKey && next.sceneKey && stripAtRef(shot.sceneKey, knownKeys) !== stripAtRef(next.sceneKey, knownKeys)) return false;
   if (next.dialogueSpec?.deliveryMode && next.dialogueSpec.deliveryMode !== "on_screen") return false;
-  if (spokenLine(next)) return trimSpeaker(next) === actor;
+  if (spokenLine(next)) return trimSpeaker(next, knownKeys) === actor;
   return next.beatKind === "action" &&
-    (focus(next) === actor || stripAtRef(next.subjectRefs?.[0]?.assetKey) === actor);
+    (focus(next) === actor || stripAtRef(next.subjectRefs?.[0]?.assetKey, knownKeys) === actor);
 }
 
 export function computeShotTightenFloorMs(
@@ -1106,9 +1107,9 @@ function spokenLine(shot: TimedBeat): string {
   return shot.dialogueSpec?.line?.trim() || shot.dialogue?.trim() || "";
 }
 
-function trimSpeaker(shot: DramaShot): string {
+function trimSpeaker(shot: DramaShot, knownKeys?: Iterable<string>): string {
   return (
-    stripAtRef(shot.dialogueSpec?.speakerRef || shot.speakerKey) ||
+    stripAtRef(shot.dialogueSpec?.speakerRef || shot.speakerKey, knownKeys) ||
     shot.dialogueSpec?.speakerLabel?.trim() ||
     ""
   );
@@ -1119,6 +1120,7 @@ export function trimMergeTargetMs(
   secondary: DramaShot,
   proposal: DramaStoryboardTrimProposal,
   maxClipMs: number,
+  knownKeys?: Iterable<string>,
 ): number | null {
   const a = spokenLine(primary);
   const b = spokenLine(secondary);
@@ -1126,7 +1128,8 @@ export function trimMergeTargetMs(
   if (
     a &&
     b &&
-    (!trimSpeaker(primary) || trimSpeaker(primary) !== trimSpeaker(secondary))
+    (!trimSpeaker(primary, knownKeys) ||
+      trimSpeaker(primary, knownKeys) !== trimSpeaker(secondary, knownKeys))
   ) {
     return null;
   }
@@ -1167,6 +1170,7 @@ export function applyTrimProposalToStoryboard(
         secondary,
         proposal,
         storyboardMaxClipMs(storyboard, modelMaxMs),
+        knownKeys,
       );
       if (proposedMs == null) return scene;
       const combinedDialogue = [spokenLine(primary), spokenLine(secondary)]
@@ -1260,7 +1264,7 @@ export function applyTrimProposalToStoryboard(
     );
     const tightenedShots = scene.shots.map((sh, index) => {
       if (!targets.includes(sh)) return sh;
-      const lead = isReactionLeadIn(sh, scene.shots[index + 1], storyboardMaxClipMs(storyboard, modelMaxMs));
+      const lead = isReactionLeadIn(sh, scene.shots[index + 1], storyboardMaxClipMs(storyboard, modelMaxMs), knownKeys);
       const speechFloor = lead ? MIN_REACTION_MS : computeShotTightenFloorMs(sh);
       const targetMs =
         targets.length === 1 && explicitTargetMs !== null

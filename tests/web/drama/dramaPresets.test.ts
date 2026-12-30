@@ -717,6 +717,28 @@ test("parseEntityToken, boundPropKeys and editDramaShots normalize hyphenated an
     stateKey: "used",
     revision: null,
   });
+  const compoundKnown = ["prop_01_prop_02_used", "prop_02"];
+  assert.deepEqual(parseEntityToken("@prop_01_prop_02_used", compoundKnown), {
+    key: "prop_01_prop_02_used",
+    stateKey: null,
+    revision: null,
+  });
+  assert.deepEqual(
+    parseEntityToken("@prop_01_prop_02_used@v2:cracked", compoundKnown),
+    {
+      key: "prop_01_prop_02_used",
+      stateKey: "cracked",
+      revision: 2,
+    },
+  );
+  assert.deepEqual(
+    parseEntityToken("@prop_01_prop_02_used-cracked", compoundKnown),
+    {
+      key: "prop_01_prop_02_used",
+      stateKey: "cracked",
+      revision: null,
+    },
+  );
   assert.equal(stripAtRef("@prop_red-cup-used", known), "prop_red-cup");
 
   const shot = {
@@ -778,6 +800,47 @@ test("parseEntityToken, boundPropKeys and editDramaShots normalize hyphenated an
   assert.deepEqual(afterCharDetach.pinnedAssetRevisions, {
     "@prop_01@v2-used": 2,
   });
+
+  const literalKnown = ["prop_01", "prop_01-used"];
+  const literalShot = {
+    number: "1-1-02",
+    durationMs: 2500,
+    text: "Two distinct cups",
+    sources: [{ assetId: "src_1", locator: "L2", excerpt: "Two cups" }],
+    propKeys: ["prop_01", "prop_01-used"],
+    dominantSubjectKey: "@prop_01",
+    propStateRefs: [
+      { assetKey: "@prop_01", stateKey: "clean" },
+      { assetKey: "@prop_01-used", stateKey: "worn" },
+    ],
+    propTransitions: [
+      { assetKey: "@prop_01", location: "placed" as const },
+      { assetKey: "@prop_01-used", location: "removed" as const },
+    ],
+    pinnedAssetRevisions: {
+      "@prop_01@v2": 2,
+      "@prop_01-used@v3": 3,
+    },
+  };
+  const detachedUsedOnly = editDramaShots(
+    [literalShot],
+    0,
+    { propKeys: ["prop_01"] },
+    literalKnown,
+  )[0]!;
+  assert.deepEqual(detachedUsedOnly.propKeys, ["prop_01"]);
+  assert.deepEqual(detachedUsedOnly.excludedPropKeys, ["prop_01-used"]);
+  assert.equal(detachedUsedOnly.dominantSubjectKey, "@prop_01");
+  assert.deepEqual(detachedUsedOnly.propStateRefs, [
+    { assetKey: "@prop_01", stateKey: "clean" },
+  ]);
+  assert.deepEqual(detachedUsedOnly.propTransitions, [
+    { assetKey: "@prop_01", location: "placed" },
+  ]);
+  assert.deepEqual(detachedUsedOnly.pinnedAssetRevisions, {
+    "@prop_01@v2": 2,
+  });
+  assert.deepEqual(boundPropKeys(detachedUsedOnly, literalKnown), ["prop_01"]);
 });
 
 test("trim merges reject different speakers, stale model limits and unreadable lines", () => {

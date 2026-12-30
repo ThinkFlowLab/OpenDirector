@@ -2675,6 +2675,131 @@ def verify_place_artifact_readback(
 
     asset_placements = list(expected_meta.get('assetPlacements') or expected_meta.get('assets') or ())
     shot_placements = list(expected_meta.get('shotPlacements') or expected_meta.get('shots') or ())
+    raw_expected_contracts = expected_meta.get('expectedNodeContracts')
+    expected_node_contracts: dict[str, dict[str, Any]] = (
+        dict(raw_expected_contracts) if isinstance(raw_expected_contracts, dict) else {}
+    )
+    checked_contract_node_ids: set[str] = set()
+
+    def _verify_node_contract(node_id_str: str, canvas_item: Any, label_str: str) -> None:
+        exp_contract = expected_node_contracts.get(node_id_str)
+        if not isinstance(exp_contract, dict):
+            return
+        checked_contract_node_ids.add(node_id_str)
+        item_binding = getattr(canvas_item, 'binding', None)
+        actual_role = getattr(item_binding, 'role', None)
+        exp_role_c = exp_contract.get('bindingRole')
+        if exp_role_c is not None and actual_role != exp_role_c:
+            discrepancies.append(
+                ReadbackDiscrepancy(
+                    code='place_shot_node_corrupted',
+                    targetId=node_id_str,
+                    expected=f'bindingRole={exp_role_c}',
+                    actual=f'bindingRole={actual_role}',
+                    message=(
+                        f"Readback check: node '{label_str}' ({node_id_str}) binding role changed from '{exp_role_c}' to '{actual_role}'."
+                        if is_en
+                        else f"画布回读核验：节点「{label_str}」（{node_id_str}）绑定角色与预期不一致。"
+                    ),
+                )
+            )
+            return
+        if actual_role == 'empty' and 'manualText' in exp_contract:
+            actual_text = getattr(item_binding, 'manualText', None)
+            if actual_text != exp_contract.get('manualText'):
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_shot_node_corrupted',
+                        targetId=node_id_str,
+                        expected=str(exp_contract.get('manualText') or '')[:120],
+                        actual=str(actual_text or '')[:120],
+                        message=(
+                            f"Readback check: text card '{label_str}' ({node_id_str}) text does not match prepared placement."
+                            if is_en
+                            else f"画布回读核验：文本节点「{label_str}」（{node_id_str}）内容与预期落图草稿不一致。"
+                        ),
+                    )
+                )
+        elif actual_role == 'editor' and exp_contract.get('editorId'):
+            actual_editor_id = str(getattr(getattr(item_binding, 'objectRef', None), 'id', ''))
+            if actual_editor_id != exp_contract['editorId']:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_anchor_node_corrupted',
+                        targetId=node_id_str,
+                        expected=str(exp_contract['editorId']),
+                        actual=actual_editor_id,
+                        message=(
+                            f"Readback check: subject node '{label_str}' ({node_id_str}) points to unexpected editor {actual_editor_id}."
+                            if is_en
+                            else f"画布回读核验：主体节点「{label_str}」（{node_id_str}）绑定的设定文档与预期不一致。"
+                        ),
+                    )
+                )
+        elif actual_role == 'material' and exp_contract.get('assetId'):
+            actual_asset_id = str(getattr(getattr(item_binding, 'objectRef', None), 'assetId', ''))
+            if actual_asset_id != exp_contract['assetId']:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_anchor_node_corrupted',
+                        targetId=node_id_str,
+                        expected=str(exp_contract['assetId']),
+                        actual=actual_asset_id,
+                        message=(
+                            f"Readback check: material node '{label_str}' ({node_id_str}) points to unexpected asset {actual_asset_id}."
+                            if is_en
+                            else f"画布回读核验：素材节点「{label_str}」（{node_id_str}）绑定的资产与预期不一致。"
+                        ),
+                    )
+                )
+        elif actual_role == 'generation' and exp_contract.get('specId'):
+            bound_spec_id = str(getattr(getattr(item_binding, 'objectRef', None), 'id', ''))
+            exp_spec_id = str(exp_contract['specId'])
+            if bound_spec_id != exp_spec_id:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_shot_node_corrupted',
+                        targetId=node_id_str,
+                        expected=f'specId={exp_spec_id}',
+                        actual=f'specId={bound_spec_id}',
+                        message=(
+                            f"Readback check: node '{label_str}' ({node_id_str}) is bound to generation spec {bound_spec_id}, expected {exp_spec_id}."
+                            if is_en
+                            else f"画布回读核验：节点「{label_str}」（{node_id_str}）绑定的生成配置为 {bound_spec_id}，与预期 {exp_spec_id} 不一致。"
+                        ),
+                    )
+                )
+                return
+            bound_spec = persisted_specs.get(bound_spec_id)
+            if bound_spec is None:
+                return
+            actual_model_id = (
+                str(bound_spec.modelConfigId) if getattr(bound_spec, 'modelConfigId', None) is not None else None
+            )
+            actual_params = (
+                bound_spec.parameters.model_dump(mode='json')
+                if hasattr(getattr(bound_spec, 'parameters', None), 'model_dump')
+                else None
+            )
+            if (
+                getattr(bound_spec, 'kind', None) != exp_contract.get('specKind')
+                or actual_model_id != exp_contract.get('modelConfigId')
+                or getattr(bound_spec, 'prompt', None) != exp_contract.get('prompt')
+                or ('parameters' in exp_contract and actual_params != exp_contract.get('parameters'))
+            ):
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_shot_node_corrupted',
+                        targetId=node_id_str,
+                        expected=f"{exp_contract.get('specKind')}:{str(exp_contract.get('prompt') or '')[:120]}",
+                        actual=f"{getattr(bound_spec, 'kind', None)}:{str(getattr(bound_spec, 'prompt', None) or '')[:120]}",
+                        message=(
+                            f"Readback check: generation spec {bound_spec_id} for '{label_str}' ({node_id_str}) does not match prepared prompt or parameters."
+                            if is_en
+                            else f"画布回读核验：节点「{label_str}」（{node_id_str}）关联生成配置 {bound_spec_id} 的提示词或参数与预期草稿不一致。"
+                        ),
+                    )
+                )
     checked_anchors = 0
     anchor_ref_id_by_key: dict[str, str] = {}
     for ap in asset_placements:
@@ -2850,6 +2975,8 @@ def verify_place_artifact_readback(
                             ),
                         )
                     )
+                else:
+                    _verify_node_contract(node_id, s_item, str(sp.get('shotNumber') or node_id))
             elif exp_role == 'generation':
                 spec_id_str = str(binding.objectRef.id)
                 placed_shot_spec_ids.add(spec_id_str)
@@ -2869,6 +2996,8 @@ def verify_place_artifact_readback(
                             ),
                         )
                     )
+                else:
+                    _verify_node_contract(node_id, s_item, str(sp.get('shotNumber') or node_id))
 
             if node_id == primary_id:
                 for tag in getattr(s_item, 'tags', ()) or ():
@@ -2931,6 +3060,17 @@ def verify_place_artifact_readback(
                             ),
                         )
                     )
+
+    for contract_node_id in expected_node_contracts:
+        if contract_node_id in checked_contract_node_ids:
+            continue
+        persisted_contract_item = persisted_items.get(contract_node_id)
+        if persisted_contract_item is not None:
+            _verify_node_contract(
+                contract_node_id,
+                persisted_contract_item,
+                str(getattr(persisted_contract_item, 'title', None) or contract_node_id),
+            )
 
     if persisted_shot_orders != sorted(persisted_shot_orders):
         discrepancies.append(
