@@ -1478,6 +1478,11 @@ export function NodeComposer({
         {showMagiLinks && (
           <MagiReferenceLinks
             links={settings.referenceMediaUrls ?? []}
+            limits={config?.protocol === "sandai_magi" ? {
+              image: config.inputRules.maxImages,
+              video: config.inputRules.maxVideos,
+              audio: config.inputRules.maxAudios,
+            } : undefined}
             disabled={settingsDisabled}
             onChange={(referenceMediaUrls) => updateSettings({ referenceMediaUrls })}
           />

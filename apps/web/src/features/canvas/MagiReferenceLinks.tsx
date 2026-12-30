@@ -2,15 +2,17 @@ import { useState } from "react";
 import type { VideoReferenceUrl } from "../../contracts/generated.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
 
-const limits = { image: 10, video: 5, audio: 5 } as const;
+const defaultLimits = { image: 10, video: 5, audio: 5 };
 const kinds = ["image", "video", "audio"] as const;
 
 export function MagiReferenceLinks({
   links,
+  limits = defaultLimits,
   disabled,
   onChange,
 }: {
   links: readonly VideoReferenceUrl[];
+  limits?: Record<VideoReferenceUrl["kind"], number>;
   disabled: boolean;
   onChange: (links: readonly VideoReferenceUrl[]) => void;
 }) {

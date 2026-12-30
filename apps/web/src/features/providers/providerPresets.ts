@@ -393,7 +393,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: "sandai_magi",
     connectionType: "api",
     authMode: "bearer",
-    modelsByKind: { video: ["magi-2"] },
+    modelsByKind: { video: ["magi-2", "magi-2-5"] },
   },
   {
     id: "opendev-magi-2",

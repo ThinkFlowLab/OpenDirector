@@ -92,11 +92,13 @@ def _adapter_rules(config):
         return rules
     if config.get('protocol') == opendev_magi.SAND_PROTOCOL:
         opendev_magi.validate_model(config)
+        limits = opendev_magi.reference_limits(model)
         rules.update(profile=opendev_magi.SAND_PROFILE, allowedKinds=['text', 'image', 'video', 'audio'],
-                     maxImages=10, maxVideos=5, maxAudios=5, imageBytes=29_999_999,
-                     videoBytes=200_000_000, audioBytes=15_000_000, requestBytes=1_375_000_000,
+                     maxImages=limits['image'], maxVideos=limits['video'], maxAudios=limits['audio'],
+                     imageBytes=29_999_999, videoBytes=200_000_000, audioBytes=15_000_000,
+                     requestBytes=limits['image'] * 30_000_000 + limits['video'] * 200_000_000 + limits['audio'] * 15_000_000,
                      referenceMediaMinSeconds=2, referenceMediaSeconds=30, audioReferenceStandalone=True,
-                     maxPromptCharacters=opendev_magi.PROMPT_LIMIT, videoModes=['first_frame', 'reference'],
+                     maxPromptCharacters=opendev_magi.prompt_limit(model), videoModes=['first_frame', 'reference'],
                      frameRoles=['first_frame', 'last_frame'], aspectRatios=list(RATIOS), generateAudioOptions=[True, False])
         return rules
     if config.get('protocol') == opendev_magi.PROTOCOL:

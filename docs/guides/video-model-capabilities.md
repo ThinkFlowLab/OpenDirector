@@ -84,11 +84,20 @@ Each request needs a prompt of up to 32,000 characters. Output is 720p and lasts
 
 Use MP4 video and WAV audio. Each clip must last at least 4 seconds. OpenDirector limits all input videos together, including the source, to 30 seconds. It also limits the total audio to 30 seconds. Arrange the source and the extension on the timeline to play them in sequence.
 
-### Sand AI MAGI-2
+### Sand AI MAGI-2 and MAGI-2.5
 
-Open **Settings → Model connections → Video model → Add service**. Select **Sand AI**, enter your Sand AI API key, enable `magi-2` and save. The service URL is `https://api.sandai.cn`. All new jobs from the canvas and assistant use the [Sand AI Ark-compatible API](https://platform.sandai.cn/docs/ark-generations/). No Volcengine account is required. OpenDirector offers 1080p, whole seconds from 4 to 30 (default 5), and an option to turn off generated audio.
+Open **Settings → Model connections → Video model → Add service**. Select **Sand AI**, enter your Sand AI API key, enable `magi-2`, `magi-2-5` or both, and save. `magi-2-5` is the API model ID for MAGI-2.5, which the [pricing page](https://platform.sandai.cn/docs/model-pricing/) lists as `magi-2.5`. Your organization needs access to each model you enable. Both models use the service URL `https://api.sandai.cn`. All new jobs from the canvas and assistant use the [Sand AI Ark-compatible API](https://platform.sandai.cn/docs/ark-generations/). No Volcengine account is required. OpenDirector offers 1080p, whole seconds from 4 to 30 (default 5), and an option to turn off generated audio.
 
-Text-only generation requires a prompt of up to 15,000 characters. With an image, video or audio file or a public HTTPS media link, the prompt is optional. An audio clip alone is sufficient. In reference mode, a single image remains an ordinary reference. OpenDirector [uploads local references to Sand AI](https://platform.sandai.cn/docs/upload-asset/) in reference order, followed by links in the request. Only use media you can share with this service. Files and links together may include up to 10 images, 5 videos and 5 audio clips. Each video or audio clip must last 2–30 seconds, with separate 30-second totals for video and audio. Sand AI validates the contents of remote links.
+| Limit | MAGI-2 (`magi-2`) | MAGI-2.5 (`magi-2-5`) |
+| --- | --- | --- |
+| Images | 10 | 50 |
+| Videos | 5 | 10 |
+| Audio clips | 5 | 10 |
+| Prompt characters | 15,000 | 20,000 |
+
+Media limits count files and links together. The pricing page (checked 2026-12-29) also charges MAGI-2.5 for input video, in addition to output video. Check current prices before generating.
+
+Text-only generation requires a prompt. With an image, video or audio file or a public HTTPS media link, the prompt is optional. An audio clip alone is sufficient. In reference mode, a single image remains an ordinary reference. OpenDirector [uploads local references to Sand AI](https://platform.sandai.cn/docs/upload-asset/) in reference order, followed by links in the request. Only use media you can share with this service. Each video or audio clip must last 2–30 seconds, with separate 30-second totals for video and audio. Sand AI validates the contents of remote links.
 
 - Local images can be JPEG, PNG, WebP or GIF under 30 MB each. For JPEG, PNG and WebP above 16 million pixels or 10,000 pixels on either side, OpenDirector scales down a copy before upload and keeps the original intact.
 - Local videos can be MP4 or MOV (H.264 or H.265) up to 200 MB each. Audio can be WAV or MP3 up to 15 MB each.

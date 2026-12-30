@@ -1,4 +1,4 @@
-"""Shared MAGI-2 v2 parameters for Sand AI and OpenDev."""
+"""Shared MAGI parameters for Sand AI and OpenDev."""
 import ipaddress
 from urllib.parse import urlsplit
 
@@ -13,18 +13,37 @@ PROFILE = 'opendev-magi-2'
 SAND_PROTOCOL = 'sandai_magi'
 SAND_PROFILE = 'sandai-magi-2'
 SAND_BASE = 'https://api.sandai.cn'
+SAND_MODEL_25 = 'magi-2-5'
+SAND_MODELS = (MODEL, SAND_MODEL_25)
 REFERENCE_LIMITS = {'image': 10, 'video': 5, 'audio': 5}
+REFERENCE_LIMITS_25 = {'image': 50, 'video': 10, 'audio': 10}
+MAX_REFERENCE_URLS = sum(REFERENCE_LIMITS_25.values())
 PROMPT_LIMIT = 15000
+PROMPT_LIMIT_25 = 20000
+
+
+def reference_limits(model):
+    return REFERENCE_LIMITS_25 if model == SAND_MODEL_25 else REFERENCE_LIMITS
+
+
+def prompt_limit(model):
+    return PROMPT_LIMIT_25 if model == SAND_MODEL_25 else PROMPT_LIMIT
+
+
+def prompt_error(model):
+    if model == SAND_MODEL_25:
+        return ProjectError('请填写 MAGI-2.5 提示词，最多 20,000 字。', 422, code='sandai_25_prompt')
+    return ProjectError('请填写 MAGI-2 提示词，最多 15,000 字。', 422, code='opendev_magi_prompt')
 
 
 def validate_model(config):
     sand = config.get('protocol') == SAND_PROTOCOL
-    if (config['kind'] != 'video' or config['modelId'] != MODEL
+    if (config['kind'] != 'video' or config['modelId'] not in (SAND_MODELS if sand else (MODEL,))
             or config['url'].rstrip('/') != (SAND_BASE if sand else BASE)
             or config.get('connectionType', 'api') != 'api'
             or config.get('authMode', 'bearer') != 'bearer'):
         if sand:
-            raise ProjectError('请选择 Sand AI MAGI-2 及其官方 API 地址。', 422, code='sandai_model')
+            raise ProjectError('请选择 Sand AI MAGI-2 或 MAGI-2.5 及其官方 API 地址。', 422, code='sandai_model')
         raise ProjectError('请选择 OpenDev MAGI-2 及其官方 API 地址。', 422, code='opendev_magi_model')
 
 
@@ -63,15 +82,20 @@ def sand_frames(mode, references, links):
     raise ProjectError('请提供一张首帧图，可另加一张尾帧图。首尾帧不能混用普通参考素材或链接。', 422, code='sandai_mode')
 
 
-def validate_sand_counts(kinds, links):
-    for kind, limit in REFERENCE_LIMITS.items():
+def validate_sand_counts(kinds, links, model):
+    for kind, limit in reference_limits(model).items():
         if kinds.count(kind) + sum(link['kind'] == kind for link in links) > limit:
+            if model == SAND_MODEL_25:
+                raise ProjectError('MAGI-2.5 最多支持 50 张图片、10 段视频和 10 段音频参考。', 422,
+                                   code='sandai_25_reference_count')
             raise ProjectError('MAGI-2 最多支持 10 张图片、5 段视频和 5 段音频参考。', 422,
                                code='higgsfield_reference_count')
 
 
-def validate_reference_urls(links):
-    if any(sum(link['kind'] == kind for link in links) > limit for kind, limit in REFERENCE_LIMITS.items()):
+def validate_reference_urls(links, model=MODEL):
+    if model == SAND_MODEL_25:
+        validate_sand_counts([], links, model)
+    elif any(sum(link['kind'] == kind for link in links) > limit for kind, limit in REFERENCE_LIMITS.items()):
         raise ProjectError('MAGI-2 最多支持 10 个图片链接、5 个视频链接和 5 个音频链接。', 422,
                            code='opendev_magi_reference_count')
     if any(link['kind'] not in REFERENCE_LIMITS or not public_https_url(link['url']) for link in links):
@@ -82,5 +106,5 @@ def parameters(config, intent):
     validate_model(config)
     output = higgsfield.normalize_output(higgsfield.MODEL, config.get('videoCapabilities'), intent)
     links = intent.get('referenceMediaUrls', ())
-    validate_reference_urls(links)
+    validate_reference_urls(links, config['modelId'])
     return {**output, 'referenceMediaUrls': list(links)}

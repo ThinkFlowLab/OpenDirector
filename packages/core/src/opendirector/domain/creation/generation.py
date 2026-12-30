@@ -93,8 +93,8 @@ class VideoParameters(Contract):
     aspectRatio: str | None = Field(default=None, pattern=r'^[1-9]\d?:[1-9]\d?$', description='Output width-to-height ratio.')
     resolution: str = Field(default='auto', pattern=r'^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$', description='Requested output resolution.')
     referenceMediaUrls: tuple[VideoReferenceUrl, ...] = Field(
-        default=(), max_length=sum(opendev_magi.REFERENCE_LIMITS.values()), exclude_if=lambda value: not value,
-        description='Sand AI and OpenDev MAGI-2 remote references, in the order supplied.')
+        default=(), max_length=opendev_magi.MAX_REFERENCE_URLS, exclude_if=lambda value: not value,
+        description='Sand AI and OpenDev MAGI remote references, in the order supplied.')
 
 
 # Music models count audio frames at 25 per second, between 200 and 9000 frames.
@@ -713,8 +713,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         if rules.profile == opendev_magi.SAND_PROFILE:
             urls = [link.model_dump() for link in links]
             kinds = [ref.asset.kind for ref in references if ref.transmission != 'context_only']
-            opendev_magi.validate_sand_counts(kinds, urls)
-            opendev_magi.validate_reference_urls(urls)
+            opendev_magi.validate_sand_counts(kinds, urls, model.modelId)
+            opendev_magi.validate_reference_urls(urls, model.modelId)
             opendev_magi.sand_frames(spec.parameters.videoMode, [
                 (str(ref.asset.assetId), ref.asset.kind, ref.role) for ref in references
                 if submitting or ref.transmission != 'context_only'], urls)

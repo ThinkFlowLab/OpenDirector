@@ -1,4 +1,4 @@
-"""Sand AI and OpenDev MAGI-2 creation, polling and credential-free result download."""
+"""Sand AI and OpenDev MAGI creation, polling and credential-free result download."""
 import asyncio
 import json
 import math
@@ -68,13 +68,13 @@ class MagiGeneration(VolcengineGeneration):
                             raise ProjectError('参考素材已变化，请重新核对后提交。', 409, code='higgsfield_reference_changed')
                         local_parts.append(await self.local_part(request, config, data, item, recovery_cache, record))
                     if ark:
-                        payload = _ark_payload(prepared, local_parts, parameters)
+                        payload = _ark_payload(config['modelId'], prepared, local_parts, parameters)
                     else:
                         parts = [{'type': 'text', 'text': prepared['prompt']}, *local_parts]
                         for link in parameters['referenceMediaUrls']:
                             kind = link['kind']
                             parts.append({'type': 'reference_' + kind, kind: {'url': link['url']}})
-                        payload = {'model': opendev_magi.MODEL, 'parts': parts, 'duration': parameters['duration'],
+                        payload = {'model': config['modelId'], 'parts': parts, 'duration': parameters['duration'],
                                    'resolution': parameters['resolution'].lower(), 'aspectRatio': parameters['ratio'],
                                    'generateAudio': parameters['generate_audio']}
                     if recovery_cache:
@@ -148,7 +148,7 @@ class OpenDevMagiGeneration(MagiGeneration):
         prepared = generation_references(self.store, {**task, 'projectId': project_id}, config, complete=complete)
         prompt = prepared['prompt']
         if complete and (not prompt.strip() or len(prompt) > opendev_magi.PROMPT_LIMIT):
-            raise ProjectError('请填写 MAGI-2 提示词，最多 15,000 字。', 422, code='opendev_magi_prompt')
+            raise opendev_magi.prompt_error(config['modelId'])
         media = []
         for data, meta, kind in references(self.store, project_id, task['referenceIds']):
             if kind == 'text':
@@ -234,7 +234,7 @@ def _sand_media(data, meta, kind, rules, totals):
     return mime
 
 
-def _ark_payload(prepared, parts, parameters):
+def _ark_payload(model, prepared, parts, parameters):
     content = [{'type': 'text', 'text': prepared['prompt']}] if prepared['prompt'].strip() else []
     if prepared['frames']:
         uploaded = {item['assetId']: part['image']['assetId']
@@ -249,7 +249,7 @@ def _ark_payload(prepared, parts, parameters):
         for kind, url in media:
             field = kind + '_url'
             content.append({'type': field, 'role': 'reference_' + kind, field: {'url': url}})
-    return {'model': opendev_magi.MODEL, 'content': content, 'duration': parameters['duration'],
+    return {'model': model, 'content': content, 'duration': parameters['duration'],
             'resolution': parameters['resolution'].lower(), 'ratio': parameters['ratio'],
             'generate_audio': parameters['generate_audio']}
 
@@ -281,8 +281,8 @@ class SandMagiGeneration(MagiGeneration):
             else:
                 media.append(dict(item, mimeType=_sand_media(data, meta, kind, rules, totals)))
         links = task.get('parameters', {}).get('referenceMediaUrls', [])
-        opendev_magi.validate_sand_counts([item['kind'] for item in media], links)
-        opendev_magi.validate_reference_urls(links)
+        opendev_magi.validate_sand_counts([item['kind'] for item in media], links, config['modelId'])
+        opendev_magi.validate_reference_urls(links, config['modelId'])
         bindings = task.get('referenceRoles') or []
         frames = opendev_magi.sand_frames(task.get('videoMode', 'first_frame'), [
             (item['assetId'], item['kind'], role) for item in media
@@ -305,7 +305,7 @@ class SandMagiGeneration(MagiGeneration):
         context = [f'{labels[asset]} {text}' if asset in mentioned else text for asset, text in texts.items()]
         prompt = '\n'.join([prompt, *context] if prompt.strip() else context)
         if complete and ((not media and not links and not prompt.strip()) or len(prompt) > rules['maxPromptCharacters']):
-            raise ProjectError('请填写 MAGI-2 提示词，最多 15,000 字。', 422, code='opendev_magi_prompt')
+            raise opendev_magi.prompt_error(config['modelId'])
         return dict(profile=rules['profile'], references=manifest, prompt=prompt, media=media, frames=frames or None)
 
     async def local_part(self, request, config, data, item, cache, record):

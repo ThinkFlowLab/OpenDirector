@@ -5745,6 +5745,8 @@
               "sandai_key",
               "sandai_mode",
               "sandai_media",
+              "sandai_25_reference_count",
+              "sandai_25_prompt",
               "opendev_magi_model",
               "opendev_magi_key",
               "opendev_magi_prompt",
@@ -22901,11 +22903,11 @@
           },
           "referenceMediaUrls": {
             "default": [],
-            "description": "Sand AI and OpenDev MAGI-2 remote references, in the order supplied.",
+            "description": "Sand AI and OpenDev MAGI remote references, in the order supplied.",
             "items": {
               "$ref": "#/$defs/VideoReferenceUrl"
             },
-            "maxItems": 20,
+            "maxItems": 70,
             "title": "Referencemediaurls",
             "type": "array"
           }
@@ -31109,6 +31111,8 @@
               "sandai_key",
               "sandai_mode",
               "sandai_media",
+              "sandai_25_reference_count",
+              "sandai_25_prompt",
               "opendev_magi_model",
               "opendev_magi_key",
               "opendev_magi_prompt",
@@ -48849,11 +48853,11 @@
           },
           "referenceMediaUrls": {
             "default": [],
-            "description": "Sand AI and OpenDev MAGI-2 remote references, in the order supplied.",
+            "description": "Sand AI and OpenDev MAGI remote references, in the order supplied.",
             "items": {
               "$ref": "#/$defs/VideoReferenceUrl"
             },
-            "maxItems": 20,
+            "maxItems": 70,
             "title": "Referencemediaurls",
             "type": "array"
           }

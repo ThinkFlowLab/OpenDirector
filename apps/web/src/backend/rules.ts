@@ -830,7 +830,9 @@ export function backendBlocker(
       const local = new Set(references.filter((ref) => ref.node.data.kind === kind)
         .map((ref) => ref.node.data.assetId ?? ref.node.id));
       const linked = settings.referenceMediaUrls?.filter((link) => link.kind === kind).length ?? 0;
-      if (local.size + linked > limit) return tNow("generation.magiLinks.combinedLimit");
+      if (local.size + linked > limit) return tNow("generation.magiLinks.combinedLimit", {
+        images: maxImages, videos: maxVideos, audios: maxAudios,
+      });
     }
   }
   if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(

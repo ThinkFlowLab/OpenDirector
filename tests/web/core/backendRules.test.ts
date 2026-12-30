@@ -609,6 +609,13 @@ import { sameJsonValue } from "../../../apps/web/src/backend/sameJsonValue.ts";
       assert.ok(backendBlocker(reference, [], [model]));
       assert.ok(backendBlocker({ ...settings, firstFrameNodeId: undefined, lastFrameNodeId: image.id }, [image], [model]));
       assert.ok(backendBlocker({ ...settings, referenceMediaUrls: [{ kind: "image", url: "https://example.org/a.png" }] }, [image], [model]));
+      const larger = { ...model, modelId: "magi-2-5",
+        inputRules: { ...model.inputRules, maxImages: 50, maxVideos: 10, maxAudios: 10 } };
+      const links = (count: number) => ({ ...reference, referenceMediaUrls: Array.from({ length: count },
+        (_, index) => ({ kind: "image" as const, url: `https://example.org/${index}.png` })) });
+      assert.match(backendBlocker(links(11), [], [model]) ?? "", /10.*5.*5/u);
+      assert.equal(backendBlocker(links(50), [], [larger]), null);
+      assert.match(backendBlocker(links(51), [], [larger]) ?? "", /50.*10.*10/u);
     }
     // OpenDev local images require upload credentials and share the linked-image budget
     {

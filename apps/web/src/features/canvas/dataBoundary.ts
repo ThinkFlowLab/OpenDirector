@@ -176,7 +176,7 @@ export function isGenerationSettings(
             Number(frame.seconds) >= 0,
         ))) &&
     (value.referenceMediaUrls === undefined ||
-      (Array.isArray(value.referenceMediaUrls) && value.referenceMediaUrls.length <= 20 &&
+      (Array.isArray(value.referenceMediaUrls) && value.referenceMediaUrls.length <= 70 &&
         value.referenceMediaUrls.every((link) => record(link) &&
           ["image", "video", "audio"].includes(String(link.kind)) &&
           typeof link.url === "string" && link.url.length <= 4096 &&
