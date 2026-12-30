@@ -52,6 +52,7 @@ export function parseEditHandoffNotice(value: unknown): EditHandoffNotice | unde
 }
 
 const REASON_KEYS: Record<string, MessageKey> = {
+  disconnected: "canvas.workspace.handoff.reason.disconnected",
   busy: "canvas.workspace.handoff.reason.busy",
   conflict: "canvas.workspace.handoff.reason.conflict",
   save_failed: "canvas.workspace.handoff.reason.saveFailed",
@@ -193,6 +194,21 @@ export async function cancelEditHandoff(projectId: string, handoffId: string) {
 
 const ownershipRequests = new Map<string, Promise<EditingState>>();
 
+export class DisconnectedEditor extends ApiError {
+  readonly handoffId: string;
+  constructor(handoffId: string) {
+    super(editHandoffFailureMessage("disconnected"), 409, "edit_handoff_disconnected");
+    this.handoffId = handoffId;
+  }
+}
+
+export async function recoverEditingOwnership(projectId: string, handoffId: string) {
+  return parseEditingState(await request<unknown>(
+    `/creation/projects/${projectId}/edit-session/handoffs/${encodeURIComponent(handoffId)}/recover`,
+    { method: "POST", signal: AbortSignal.timeout(15_000) },
+  ));
+}
+
 async function requestEditingOwnership(projectId: string, firstEdit?: AbortSignal): Promise<EditingState> {
   // Each takeover uses a fresh write identity, even when returning to the same tab.
   await rotateSession();
@@ -210,12 +226,15 @@ async function requestEditingOwnership(projectId: string, firstEdit?: AbortSigna
     for (;;) {
       const status = await readHandoffStatus(projectId, handoffId, signal);
       if (status.status === "applied") return { mode: "edit" as const };
+      if (status.status === "rejected" && status.reason === "disconnected")
+        throw new DisconnectedEditor(handoffId);
       if (status.status === "rejected")
         throw new ApiError(editHandoffFailureMessage(status.reason), 409,
           `edit_handoff_${status.reason || "rejected"}`, { reason: status.reason });
       await waitForPoll(HANDOFF_POLL_MS, signal);
     }
   } catch (error) {
+    if (error instanceof DisconnectedEditor) throw error;
     await cancelEditHandoff(projectId, handoffId);
     if (error instanceof ApiError && error.code.startsWith("edit_handoff_")) throw error;
     const reason = signal.aborted
