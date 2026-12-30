@@ -542,6 +542,7 @@ ENGLISH_BY_CODE = {
     "edit_handoff_in_progress": "Another window is already waiting to take over editing. Try again shortly.",
     "edit_handoff_missing": "This edit handoff request no longer exists or has expired. Try again.",
     "edit_handoff_forbidden": "This edit handoff request belongs to another window.",
+    "edit_handoff_changed": "Editing access has changed. Request it again.",
     "projects_directory_not_absolute": "The project save directory must be an absolute path.",
     "projects_directory_symlink": "The project save directory cannot be a symbolic link. Choose a regular folder.",
     "projects_directory_missing": "The project save directory does not exist. Choose another folder or restore the default and restart.",

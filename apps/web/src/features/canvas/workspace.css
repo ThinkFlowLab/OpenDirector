@@ -345,6 +345,23 @@
     transition: none;
   }
 }
+.cw-topbar .cw-home {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0 6px 0 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cw-topbar .cw-home:hover { background: rgb(128 128 140 / 18%); }
+@media (max-width: 1199px) {
+  html:not([data-desktop-chrome]) .cw-home span { display: none; }
+  .cw-topbar .cw-home { padding-right: 0; }
+}
 .cw-brand {
   width: 36px;
   height: 36px;
@@ -616,6 +633,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cw-project-code {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: .8;
+}
 .cw-project-option > svg {
   flex-shrink: 0;
 }
@@ -700,6 +727,13 @@
 .cw-project-dialog label {
   display: block;
   margin-bottom: 6px;
+}
+.cw-project-dialog textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  resize: vertical;
+  font: inherit;
 }
 .cw-project-dialog input {
   width: 100%;
