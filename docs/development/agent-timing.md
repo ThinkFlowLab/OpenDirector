@@ -34,6 +34,6 @@ Shares use the turn's wall clock, not the call count: batching already lowered t
 
 When more than half the turn is outside tool calls, fewer turns and fewer discovery probes pay before any transport change does. A runtime that reports no start-up at all leaves the question open rather than answered: unknown is not zero.
 
-Choosing a band needs launch timing on every call. A call that never reached the transport, such as a `--help` probe, still started a process whose start-up nobody saw, so when `startupCoverage` is below 1 the report calls the decision inconclusive instead of naming a band.
+Choosing a band requires launch timing on every call (`decomposedCalls == calls`). Even a `--help` probe that never reaches the transport starts a process. With timing for 2,000 of 2,001 calls, `startupCoverage` rounds to 1.0 for display, but the missing measurement makes the verdict inconclusive.
 
 These bands are advisory and stay out of CI. Timing assertions would inherit the flakiness of network, machine load and provider latency; recorded evidence belongs in reports, not in gates.
