@@ -74,6 +74,28 @@ def test_live_webm_without_container_duration_uses_packet_timestamps(tmp_path):
     assert 1.5 < metadata.durationSeconds < 2.5
 
 
+@pytest.mark.parametrize('packets, expected_ms', [
+    (b'0.494,0.007\n2.750,N/A\n', 2751),
+    (b'2.750,N/A\n0.494,0.007\n', 2751),
+    (b'2.500,0.250\n2.750,N/A\n', 2751),
+    (b'2.500,0.500\n2.750,N/A\n', 3000),
+    (b'2.750,0.000500\n', 2750),
+    (b'10.000,N/A\n10.208,N/A\n', 10209),
+])
+def test_missing_duration_keeps_late_packets_after_a_shorter_track(monkeypatch, packets, expected_ms):
+    from opendirector.media import probe
+
+    header = {'streams': [{'codec_type': 'video', 'width': 64, 'height': 48}, {'codec_type': 'audio'}]}
+
+    def ffprobe(args, **kwargs):
+        output = json.dumps(header).encode() if '-show_streams' in args else packets
+        return subprocess.CompletedProcess(args, 0, stdout=output)
+
+    monkeypatch.setattr(probe, 'require_ffprobe', lambda: None)
+    monkeypatch.setattr(probe.subprocess, 'run', ffprobe)
+    assert probe.probe_file(Path('trim.webm'), 'video')['durationMs'] == expected_ms
+
+
 def upload(storage, name='frame.png', data=None):
     projects, project_id, session = storage
     handle = uuid4()

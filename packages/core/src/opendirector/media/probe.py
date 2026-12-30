@@ -52,10 +52,12 @@ def _packet_duration(file: Path) -> float:
             continue
         if math.isfinite(packet_end):
             end = packet_end if end is None else max(end, packet_end)
-    if end is not None and end > 0:
+    if last is None:
+        return 0
+    if end is not None and end > last:
         return end
     # A final packet without a duration still has a useful presentation time.
-    return last + 0.001 if last is not None else 0
+    return last + 0.001
 
 
 def probe_file(file: Path, kind: str, *, include_container=False, include_codecs=False, verify_packets=False):
