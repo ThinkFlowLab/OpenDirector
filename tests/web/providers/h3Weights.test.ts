@@ -26,9 +26,13 @@ test("a connection whose every entry is refused keeps each entry's own reason", 
 test("model labels name the adapter and its steps in both languages", () => {
   setActiveLocale("en-US");
   assert.equal(modelLabel({ modelId: "MiniMaxAI/MiniMax-H3", videoWeights: pika }), "MiniMax-H3 · pika-4step · 4 steps");
+  const lite = { modelId: "minimax-h3-lite", connectionType: "self_hosted" as const, videoWeights: pika };
+  assert.equal(modelLabel(lite), "MiniMax H3 Lite · pika-4step · 4 steps");
+  assert.equal(modelLabel({ modelId: lite.modelId }), "MiniMax H3 Lite");
   assert.equal(weightsLabel({ partition: "fl2va" }), "Server weights");
   assert.equal(modelLabel({ modelId: "MiniMaxAI/MiniMax-H3" }), "MiniMax-H3");
   setActiveLocale("zh-CN");
   assert.equal(modelLabel({ modelId: "MiniMaxAI/MiniMax-H3", videoWeights: pika }), "MiniMax-H3 · pika-4step · 4 步");
+  assert.equal(modelLabel(lite), "MiniMax H3 轻量版 · pika-4step · 4 步");
   assert.equal(weightsLabel({ numInferenceSteps: 6 }), "服务端权重 · 6 步");
 });

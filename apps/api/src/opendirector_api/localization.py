@@ -48,7 +48,7 @@ ENGLISH_BY_CODE = {
     "h3_timeline_guides_source_limit": "Use exactly one source video for an H3 segment.",
     "h3_weights_invalid": "Invalid H3 weights. Check the partition, tasks, LoRA path and scale, and sampling values.",
     "h3_weights_connection": "H3 weights apply only to MiniMax-H3 or FastH3 video models on vLLM-Omni.",
-    "h3_weights_fasth3_sampling": "FastH3 runs a fixed step schedule; its weights may list ordinary LoRA adapters only.",
+    "h3_weights_fasth3_sampling": "FastH3 weight declarations allow only an ordinary LoRA. Omit sampling parameters here.",
     "h3_weights_single_model": "Configure H3 weights for one model at a time.",
     "h3_weights_fasth3_family": "FastH3 loads ordinary LoRA adapters only. Use a native MiniMax-H3 connection for Turbo, Pika, FlashGen or PAI acceleration adapters.",
     "h3_weights_task_partition": "The declared H3 tasks are outside the selected partition. Change the partition or the tasks.",

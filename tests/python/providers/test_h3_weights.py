@@ -640,6 +640,14 @@ def test_the_gate_and_the_request_share_one_task_rule(mode, images, audio):
     (['text', 'image', 'first', 'continuation'], ['ref2va'], ['reference', 'continuation']),
     (['image', 'first'], ['t2va'], []),
     (['text', 'image', 'continuation'], ['t2va'], ['reference', 'continuation']),
+    (['continuation'], ['ref2va'], []),
+    (['text', 'continuation'], ['ref2va'], []),
+    (['first', 'continuation'], ['ref2va'], []),
+    (['continuation'], ['t2va'], ['continuation']),
+    (['text', 'continuation'], ['t2va'], ['reference', 'continuation']),
+    (['image', 'continuation'], ['ref2va'], ['reference', 'continuation']),
+    (['audio', 'continuation'], ['ref2va'], ['continuation']),
+    (['first', 'continuation'], ['fl2va'], ['first_frame']),
 ])
 def test_native_saved_inputs_and_task_limits_both_narrow_the_modes(project, modes, tasks, offered):
     store, pid, session, configs = project
@@ -650,6 +658,20 @@ def test_native_saved_inputs_and_task_limits_both_narrow_the_modes(project, mode
     assert restored['videoWeights']['tasks'] == tasks
     assert restored['videoInputs']['modes'] == modes
     assert saved['inputRules']['videoModes'] == offered
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'plan': {'sampling': 'default', 'modes': ['image']}},
+    {'plan': {'sampling': 'default', 'modes': ['image']}, 'unified': True},
+    {'plan': {'sampling': 'default', 'modes': ['first']}, 'unified': True, 'first_frame': True},
+])
+def test_fasth3_weights_leave_service_default_sampling_unset(kwargs):
+    from opendirector.integrations.fasth3 import generation_fields
+    style = {'name': 'style', 'path': '/models/style.safetensors', 'scale': 0.8}
+    fields, extra = generation_fields({'duration': 5, 'h3Weights': {'lora': [style]}}, **kwargs)
+    assert json.loads(fields['lora']) == style
+    assert not {'num_inference_steps', 'guidance_scale', 'flow_shift'}.intersection(fields)
+    assert not {'sampler', 'audio_flow_shift'}.intersection(extra)
 
 
 def test_native_text_only_reference_plan_keeps_frozen_task_and_sampling(project):

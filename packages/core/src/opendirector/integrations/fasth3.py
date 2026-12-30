@@ -13,7 +13,10 @@ def generation_fields(parameters, *, frame_indices=None, continue_from=None, con
     from opendirector.integrations.vllm_omni import FPS, video_frame_parameters, weight_fields
     if unified and first_frame:
         from opendirector.integrations.vllm_omni import generation_fields as native_fields
-        return native_fields(parameters, 'first_frame', has_images=True)
+        frame = {key: value for key, value in parameters.items() if key not in {'seed', 'h3Weights'}}
+        fields, extra = native_fields(frame, 'first_frame', has_images=True)
+        weight_fields(parameters.get('h3Weights'), fields, extra, profile='fasth3-omni')
+        return fields, extra
     fields = {}
     duration = None
     if any(key in parameters for key in ('duration', 'seconds', 'num_frames')):

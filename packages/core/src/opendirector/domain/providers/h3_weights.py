@@ -79,7 +79,7 @@ def check_video_weights(kind, protocol, profile, weights):
 
 def check_weight_rules(profile, weights, *, task=None):
     if profile == 'fasth3-omni' and set(weights) - {'lora', 'id'}:
-        raise weights_error('FastH3 使用固定采样步数，权重配置只能填写普通 LoRA。', 'h3_weights_fasth3_sampling')
+        raise weights_error('FastH3 的权重声明只支持普通 LoRA，不能在此指定采样参数。', 'h3_weights_fasth3_sampling')
     served = served_tasks(weights)
     if not served:
         raise weights_error('H3 权重声明的任务不属于所选分区，请调整分区或任务。', 'h3_weights_task_partition')
@@ -105,12 +105,14 @@ def served_tasks(weights):
 def tasks_for_mode(mode, plan):
     if not plan:
         return MODE_TASKS.get(mode, set())
-    modes = set(plan['modes'])
-    if mode == 'reference':
-        return ({'ref2va'} if modes & {'image', 'video', 'audio'} else set()) | ({'t2va'} if 'text' in modes else set())
+    enabled = set(plan['modes'])
+    tasks = {'t2va'} if mode == 'continuation' or 'text' in enabled else set()
     if mode == 'first_frame':
-        return ({'fl2va'} if 'first' in modes else set()) | ({'t2va'} if 'text' in modes else set())
-    return MODE_TASKS.get(mode, set())
+        if 'first' in enabled:
+            tasks.add('fl2va')
+    elif enabled.intersection({'image', 'video'}) or (mode == 'continuation' and 'audio' in enabled):
+        tasks.add('ref2va')
+    return tasks
 
 
 def task_error(task):

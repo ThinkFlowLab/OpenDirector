@@ -6,7 +6,7 @@ The video gateway is a small local service that OpenDirector starts together wit
 
 ## When you need it
 
-Native MiniMax-H3 connections can [declare weights directly](h3-lora.md). For a request-selected adapter, set its LoRA and matching sampling parameters. For a server that already loads six-step Pika H3 Flex at startup, declare the matching sampling settings and task limits and omit the LoRA. FastH3 Omni keeps its fixed schedule and supports only ordinary LoRA adapters.
+Native MiniMax-H3 connections can [declare weights directly](h3-lora.md). For a request-selected adapter, set its LoRA and matching sampling parameters. For a server that already loads six-step Pika H3 Flex at startup, declare the matching sampling settings and task limits and omit the LoRA. FastH3 Omni supports only ordinary LoRA adapters. With service-default sampling it omits the step count and lets the server choose.
 
 Use the gateway to route model names at one address to different backends or to manage per-model parameters centrally. Avoid declaring the same LoRA in both places. The gateway overwrites the corresponding connection fields.
 

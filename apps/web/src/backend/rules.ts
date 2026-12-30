@@ -304,8 +304,7 @@ export function modelLabel(config: Pick<ModelConfig, "modelId"> & Partial<Pick<M
     if (config.modelId === "claude-agent") return tNow("models.harness.claudeText");
   }
   const local = LOCAL_MODEL_NAMES[config.modelId];
-  if (local) return tNow(local);
-  const name = config.modelId.split("/").at(-1) || config.modelId;
+  const name = local ? tNow(local) : config.modelId.split("/").at(-1) || config.modelId;
   return config.videoWeights ? `${name} · ${weightsLabel(config.videoWeights)}` : name;
 }
 

@@ -88,7 +88,7 @@ vLLM-Omni 已经让每一种 H3 权重都能使用这四项能力（vllm-project
 
 按请求选择 Pika Flex Turbo、LightX2V Turbo 或 PAI Acc 时，每个请求都带 `lora` 字段和对应的采样参数。固定加载 Pika H3 Flex 六步权重的服务使用启动时的适配器。请求填写 6 步、视频流偏移 12 和音频流偏移 3，省略 `lora` 和 `sampler`。
 
-- 模型配置上的可选声明 `videoWeights`：分区、可用任务、`lora`（名称、服务端路径、强度）、步数、流偏移、音频流偏移和采样器。原版 H3 根据声明和加载方式发送适用的字段。FastH3 仅支持普通 LoRA，多素材参考使用 8 步，首尾帧模式默认使用 20 步。字段和服务端前提见 [H3 LoRA 指南](../guides/h3-lora.zh-CN.md)。
+- 模型配置上的可选声明 `videoWeights`：分区、可用任务、`lora`（名称、服务端路径、强度）、步数、流偏移、音频流偏移和采样器。原版 H3 根据声明和加载方式发送适用的字段。FastH3 仅支持普通 LoRA。旧版多素材参考与首尾帧模式默认分别为 8 步和 20 步，选择服务默认采样时不发送步数。字段和服务端前提见 [H3 LoRA 指南](../guides/h3-lora.zh-CN.md)。
 - 更好的来源是服务自己声明。OpenDirector 已经会查询 `/v1/omni/capabilities`，vLLM-Omni 在提供能力发现（vllm-project/vllm-omni#10102）之前对它返回 404；提供该接口的服务会声明各任务档案是否支持，包括 `--task-type` 排除的任务，但不列出已加载的 LoRA 及其采样约定。因此 LoRA 和采样字段仍需手工声明；分区由服务声明和手工声明共同把关，服务未发布分区时手工声明作为兜底。
 
 ## 5. 互斥规则
