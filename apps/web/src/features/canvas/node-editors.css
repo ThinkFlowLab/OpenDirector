@@ -22,6 +22,24 @@
   background: #19141f;
   box-shadow: 0 30px 100px #0009;
 }
+:root .cw-workspace .cw-domain-overlay.cw-editor-loading-overlay {
+  background: var(--cw-control-surface, #0d0d0d);
+  backdrop-filter: none;
+}
+:root .cw-domain-overlay .cw-domain-dialog.cw-editor-loading {
+  width: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--cw-control-muted, #aaa);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cw-editor-loading p {
+  margin: 0;
+  text-align: center;
+}
 .cw-domain-dialog button,
 .cw-domain-dialog input,
 .cw-domain-dialog textarea,

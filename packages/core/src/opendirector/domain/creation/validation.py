@@ -17,9 +17,9 @@ from .replacement_prompts import PICTURE_MISMATCH, invalid_pictures
 
 
 class ContractError(ValueError):
-    def __init__(self, code, message, object_id=None, *, related_object_id=None):
+    def __init__(self, code, message, object_id=None, *, field=None, related_object_id=None, camera_move_conflicts=()):
         super().__init__(message)
-        self.issue = ContractIssue(code=code, message=message, objectId=object_id, relatedObjectId=related_object_id)
+        self.issue = ContractIssue(code=code, message=message, objectId=object_id, field=field, relatedObjectId=related_object_id, cameraMoveConflicts=camera_move_conflicts)
 
     @classmethod
     def from_error(cls, error: ValueError | ProjectError, object_id: UUID | None = None, *,
@@ -38,7 +38,7 @@ class BatchPreview(Contract):
     payload: BatchPayload = Field(description='Exact ordered operations for confirmation.')
 
 
-def validate_command(command: Command, project: ProjectSnapshot):
+def validate_command(command: Command, project: ProjectSnapshot, *, publishing_files: bool = False):
     """Validate scope, versions and role intent; C03/C06 execute and persist.
 
     Idempotent replay must be resolved by the command store before applying
@@ -79,6 +79,9 @@ def validate_command(command: Command, project: ProjectSnapshot):
         obj = index.get(key)
         if obj is None:
             raise ContractError('missing_object', 'Expected object does not exist', key[1])
+        if (publishing_files and command.type == 'director.render'
+                and key == ('editor_document', command.payload.documentId) and obj.revision > version):
+            continue
         if obj.revision != version:
             raise ContractError('revision_conflict', contract_text(
                 'revision_conflict', current=obj.revision, expected=version), key[1])
@@ -137,10 +140,12 @@ def validate_command(command: Command, project: ProjectSnapshot):
     if command.type == 'reference.update':
         if get('reference', payload.reference.id).targetSpecId != payload.reference.targetSpecId:
             raise ContractError('invalid_input', 'A reference cannot be moved to another generation spec', payload.reference.id)
-    if command.type == 'editor.save':
+    if command.type in {'editor.save', 'director.apply'}:
         current = get('editor_document', payload.document.id)
         if current.kind != payload.document.kind:
             raise ContractError('invalid_input', 'Editor document kind cannot change', current.id)
+        if command.type == 'director.apply' and current.kind != 'director':
+            raise ContractError('role_restricted', 'director.apply 只能保存 Director Stage 文档。 director.apply only accepts Director Stage documents.', current.id)
 
 
 def validate_published_plans(command: Command, before: ProjectSnapshot, after: ProjectSnapshot) -> None:

@@ -10,11 +10,12 @@ const runner = fileURLToPath(new URL("../../../scripts/run-browser-suite.mjs", i
 const run = (args: string[], cwd?: string) =>
   spawnSync(process.execPath, [runner, ...args], { cwd, encoding: "utf8", timeout: 10_000 });
 
-function list(args: string[]) {
+function list(args: string[], pathsOnly = false) {
   const result = run([...args, "--list"]);
   assert.equal(result.status, 0, result.stderr);
-  return (JSON.parse(result.stdout) as { script: string; scenario?: string }[])
-    .map(({ script, scenario }) => scenario ? `${script}#${scenario}` : script);
+  return (JSON.parse(result.stdout) as { script: string; scenario?: string; env?: Record<string, string> }[]).map(
+    ({ script, scenario, env }) => pathsOnly ? script : JSON.stringify([script, scenario, env?.DIRECTOR_STAGE_LOCALE ?? "en-US"]),
+  );
 }
 
 test("browser shards cover the lane exactly once and preserve order within each shard", () => {
@@ -40,7 +41,7 @@ test("browser shard reports a failed workflow and continues to the end", (t) => 
   const cwd = mkdtempSync(join(tmpdir(), "opendirector-browser-runner-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const shard = ["--shard", "1/16"];
-  const scripts = list(shard);
+  const scripts = list(shard, true);
   assert.ok(scripts.length > 1);
   for (const [index, script] of scripts.entries()) {
     const file = join(cwd, script);

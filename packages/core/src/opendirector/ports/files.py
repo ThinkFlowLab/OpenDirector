@@ -16,6 +16,7 @@ from opendirector.domain.projects import ProjectError
 
 CHUNK_BYTES = 1024 * 1024
 MAX_CREATION_TEXT_BYTES = 1024 * 1024
+MAX_STAGE_MODEL_BYTES = 100 * 1024 * 1024
 
 
 def decode_creation_text(content: bytes) -> str:

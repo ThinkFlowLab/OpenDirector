@@ -1,5 +1,6 @@
-
+import { flushSync } from "react-dom";
 import { pinnedReferenceAssets } from "../../library/pinnedReferenceAssets.ts";
+import { canvasFitPadding } from "../useSelectionPresentation";
 import { SaveQueue } from "../saveQueue.ts";
 import {
   canRunScheduledAutosave,
@@ -34,6 +35,7 @@ import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 
 export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const {
+    canvasRegion,
     doc,
     editing,
     editorOrigin,
@@ -391,11 +393,11 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       }
       if (fitAll) {
         requestAnimationFrame(() =>
-          void flow.fitView({ padding: 0.25, maxZoom: 1, duration: 250 }),
+          void flow.fitView({ padding: canvasFitPadding(canvasRegion.current, 0.25), maxZoom: 1, duration: 250 }),
         );
       }
     },
-    [flow, projectInstallVersion, setSaveStatus],
+    [canvasRegion, flow, projectInstallVersion, setSaveStatus],
   );
 
   const openDocument = useCallback((server: CanvasDocument, fit = false) => {
@@ -734,7 +736,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
             merged,
             invalidateScheduledAutosave,
           );
-          setHistory((history) => ({ ...history, present: merged }));
+          flushSync(() => setHistory((history) => ({ ...history, present: merged })));
           const created = next.nodes.filter((node) => !known.has(node.id));
           if (created.length) requestAnimationFrame(() => {
             // Installing the refresh restarts this listener. Its viewport work

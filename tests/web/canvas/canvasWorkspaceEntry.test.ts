@@ -1,3 +1,4 @@
+import { CANVAS_CREATION_TOOLS } from "../../../apps/web/src/features/media-tools/creationTools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
@@ -505,4 +506,10 @@ test("Project Management — project / snapshot", async () => {
     assert.equal(failures.length, 1);
     assert.match(String(failures[0]), /next canvas unavailable/);
   }
+});
+
+test("director stage is enabled in the shared creation entry list", () => {
+  const stage = CANVAS_CREATION_TOOLS.find((tool) => tool.kind === "external");
+  assert.ok(stage);
+  assert.equal(stage.unavailable, undefined);
 });

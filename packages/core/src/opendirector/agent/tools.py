@@ -1625,14 +1625,18 @@ class AgentTools:
                 else:
                     receipt = await asyncio.to_thread(canvas.execute, command, session=session, source='agent',
                                                       preferred_image_model=preferred_image_model, assignment_models=assignment_models)
-            elif command.type in {'asset.writeText', 'artifact.publish'}:
+            elif command.type in {'asset.writeText', 'artifact.publish', 'director.render'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,
                         modelSnapshot=ModelSnapshot(modelConfigId=config['id'], kind='agent', modelId=config['modelId'],
                             url=config['url'], protocol=config['protocol'], connectionType=config['connectionType']))
                 else:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id, agentRuntime=native_runtime)
-                if command.type == 'artifact.publish':
+                if command.type == 'director.render':
+                    from opendirector.application.director_render import render_director
+                    receipt = await asyncio.to_thread(render_director, self.projects, command,
+                        session=session, source='agent', provenance=provenance)
+                elif command.type == 'artifact.publish':
                     work = self._execution_work_dir(project_id, turn_id, execution_directory)
                     with _execution_file_input():
                         receipt = await asyncio.to_thread(publish_artifact, self.assets, command,

@@ -70,30 +70,25 @@ try {
         .click();
   }
   async function lock(value) {
-    await page.evaluate(
-      async ({ pid, id, value }) => {
-        const { request, json } = await import("/src/backend/api.ts");
-        const s = await request(`/creation/projects/${pid}`),
-          i = s.canvasItems.find((i) => i.id === id);
-        const receipt = await request(
-          `/creation/projects/${pid}/commands`,
-          json("POST", {
-            projectId: pid,
-            commandId: crypto.randomUUID(),
-            type: "canvas.update",
-            expectedVersions: [
-              { objectType: "canvas_item", id, revision: i.revision },
-            ],
-            payload: { itemId: id, locked: value },
-          }),
-        );
-        if (receipt.status !== "applied") throw Error(JSON.stringify(receipt));
-        const { creationClient } =
-          await import("/src/backend/creationClient.ts");
-        await creationClient(pid).refresh();
+    const headers = await page.evaluate(async () => (await import("/src/backend/api.ts")).headers);
+    const current = (await state()).canvasItems.find((node) => node.id === item.id);
+    const response = await page.request.post(base + `/api/creation/projects/${pid}/commands`, {
+      headers,
+      data: {
+        projectId: pid,
+        commandId: crypto.randomUUID(),
+        type: "canvas.update",
+        expectedVersions: [
+          { objectType: "canvas_item", id: item.id, revision: current.revision },
+        ],
+        payload: { itemId: item.id, locked: value },
       },
-      { pid, id: item.id, value },
-    );
+    });
+    assert.equal(response.ok(), true, await response.text());
+    const receipt = await response.json();
+    assert.equal(receipt.status, "applied", JSON.stringify(receipt));
+    const stored = (await state()).canvasItems.find((node) => node.id === item.id);
+    assert.equal(stored.locked, value);
     await page.waitForFunction(({id, value}) => {
       const node = document.querySelector(`.react-flow__node[data-id="${id}"] .cw-node`);
       return node && node.classList.contains("cw-node-locked") === value;

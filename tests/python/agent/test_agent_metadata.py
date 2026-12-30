@@ -2,6 +2,8 @@ from test_creation_canvas_service import make_project_case
 import asyncio
 import json
 import os
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4, uuid5
@@ -64,6 +66,12 @@ def check_all_exposed_tools_have_metadata():
     for tool in tools():
         function = tool['function']
         assert function['description'].strip(), function['name']
+
+
+def test_cli_imports_without_invalid_help_examples():
+    result = subprocess.run([sys.executable, '-c', 'import opendirector.cli'],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.cpu

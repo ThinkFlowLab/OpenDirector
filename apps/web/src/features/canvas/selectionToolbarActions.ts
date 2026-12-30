@@ -1,7 +1,7 @@
+import { type CanvasToolId, isStagePreviewOutput, STAGE_PREVIEW_EXCLUDED_VIDEO_TOOLS } from "../media-tools/toolCatalog.ts";
 import type { CanvasNode, CanvasNodeKind } from "../providers/model";
 import { hasWebMotionContent } from "../motion/motionWebDoc.ts";
 import type { GroupLayout } from "./operations";
-import type { CanvasToolId } from "../media-tools/toolCatalog";
 import type { ToolGlyphName } from "../media-tools/toolGlyphs";
 import type { MessageKey } from "../../i18n/messages";
 
@@ -249,6 +249,10 @@ export function buildSelectionToolbarModel(
     options: ToolbarMenuOption[],
     extra?: { glyph?: ToolGlyphName; iconOnly?: boolean; lockMenu?: boolean },
   ) => {
+    if (node.type === "video" && isStagePreviewOutput(node)) {
+      const excluded: ReadonlySet<string> = STAGE_PREVIEW_EXCLUDED_VIDEO_TOOLS;
+      options = options.filter(option => !excluded.has(option.id));
+    }
     if (!options.length) return;
     if (extra?.lockMenu) {
       if (!options.some((option) => !option.disabled || option.lockedDisabled)) {

@@ -119,6 +119,11 @@ function motionThreeBundlePlugin(): Plugin {
       server.middlewares.use(serveBundle);
     },
     async generateBundle() {
+      const director = await esbuild({
+        entryPoints: ["apps/web/src/features/media-tools/directorRender.ts"], bundle: true, minify: true,
+        format: "iife", globalName: "DirectorRender", platform: "browser", target: "es2022", write: false,
+      });
+      this.emitFile({ type: "asset", fileName: "assets/director-render.js", source: director.outputFiles[0]!.contents });
       const [bytes, licenseBytes] = await Promise.all([
         buildMotionThreeBundle(),
         Promise.resolve(readMotionThreeLicense()),
