@@ -10,9 +10,10 @@ onto OpenDirector Canvas batch operations with:
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 import math
 import re
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid5
 
 from ..input_rules import input_rules
@@ -407,6 +408,57 @@ def _build_pinned_rev_tags(pinned_map: dict[str, int]) -> list[str]:
     if cur_pairs:
         pinned_tags.append(prefix + ','.join(cur_pairs))
     return pinned_tags
+
+
+def _extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dict[str, Any]]:
+    contracts: dict[str, dict[str, Any]] = {}
+    for op in operations:
+        op_type = op['type'] if isinstance(op, dict) else getattr(op, 'type', '')
+        payload = op['payload'] if isinstance(op, dict) else getattr(op, 'payload', None)
+        if payload is None:
+            continue
+        item = payload['item'] if isinstance(payload, dict) else getattr(payload, 'item', None)
+        if item is None:
+            continue
+        binding = getattr(item, 'binding', None)
+        role = getattr(binding, 'role', None)
+        if isinstance(binding, dict):
+            role = binding.get('role')
+        entry: dict[str, Any] = {
+            'kind': getattr(item, 'kind', None),
+            'title': getattr(item, 'title', None),
+            'parentId': str(item.parentId) if getattr(item, 'parentId', None) else None,
+            'bindingRole': role,
+        }
+        if op_type == 'canvas.show':
+            if role == 'empty':
+                entry['manualText'] = (
+                    binding.get('manualText') if isinstance(binding, dict) else getattr(binding, 'manualText', None)
+                )
+            elif role == 'editor':
+                obj_ref = binding.get('objectRef') if isinstance(binding, dict) else getattr(binding, 'objectRef', None)
+                entry['editorId'] = (
+                    str(obj_ref.get('id') if isinstance(obj_ref, dict) else getattr(obj_ref, 'id', ''))
+                    if obj_ref is not None
+                    else None
+                )
+            elif role == 'material':
+                obj_ref = binding.get('objectRef') if isinstance(binding, dict) else getattr(binding, 'objectRef', None)
+                entry['assetId'] = (
+                    str(obj_ref.get('assetId') if isinstance(obj_ref, dict) else getattr(obj_ref, 'assetId', ''))
+                    if obj_ref is not None
+                    else None
+                )
+        elif op_type == 'canvas.createGeneration':
+            spec = payload['spec'] if isinstance(payload, dict) else getattr(payload, 'spec', None)
+            if spec is not None:
+                entry['specId'] = str(spec.id)
+                entry['specKind'] = spec.kind
+                entry['modelConfigId'] = str(spec.modelConfigId) if spec.modelConfigId is not None else None
+                entry['prompt'] = spec.prompt
+                entry['parameters'] = spec.parameters.model_dump(mode='json')
+        contracts[str(item.id)] = entry
+    return contracts
 
 
 def _prepare_workbench_storyboard(
@@ -1560,6 +1612,7 @@ def _prepare_workbench_storyboard(
             audioDraftCount=audio_draft_count,
             mediaJobsSubmitted=0,
         ),
+        expectedNodeContracts=_extract_expected_node_contracts(operations),
     )
 
 
@@ -1696,4 +1749,5 @@ def prepare_storyboard(
         l5Checklist=run_l5_gate_checklist(
             plan, snapshot=project, locale=normalize_drama_locale(locale) or infer_drama_locale(plan.title, plan.overview),
         ).model_dump(mode='json'),
+        expectedNodeContracts=_extract_expected_node_contracts(batch.payload.operations),
     )

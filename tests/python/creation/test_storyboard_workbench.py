@@ -1935,6 +1935,54 @@ def test_locked_subject_pinned_source_version_direct_video_mode_and_place_readba
     assert missing_edge_report.passed is False
     assert any(d.code == 'place_reference_edge_missing' for d in missing_edge_report.discrepancies)
 
+    vid_item_obj = next(it for it in after_wb.canvasItems if it.id == vid_id)
+    vid_spec_id = vid_item_obj.binding.objectRef.id
+    tampered_prompt_snap = after_wb.model_copy(
+        update={
+            'generationSpecs': tuple(
+                sp.model_copy(update={'prompt': 'Non-empty but incorrect replacement prompt.'})
+                if sp.id == vid_spec_id
+                else sp
+                for sp in after_wb.generationSpecs
+            )
+        }
+    )
+    tampered_prompt_report = verify_place_artifact_readback(
+        tampered_prompt_snap,
+        expected_meta=wb_preview,
+        mode='workbench_workflow',
+        locale='en-US',
+    )
+    assert tampered_prompt_report.passed is False
+    assert any(
+        d.code == 'place_shot_node_corrupted' and d.targetId == str(vid_id)
+        for d in tampered_prompt_report.discrepancies
+    )
+
+    img_id = UUID(wb_preview['shots'][0]['imageItemId'])
+    img_item_obj = next(it for it in after_wb.canvasItems if it.id == img_id)
+    wrong_bound_snap = after_wb.model_copy(
+        update={
+            'canvasItems': tuple(
+                it.model_copy(update={'binding': img_item_obj.binding})
+                if it.id == vid_id
+                else it
+                for it in after_wb.canvasItems
+            )
+        }
+    )
+    wrong_bound_report = verify_place_artifact_readback(
+        wrong_bound_snap,
+        expected_meta=wb_preview,
+        mode='workbench_workflow',
+        locale='en-US',
+    )
+    assert wrong_bound_report.passed is False
+    assert any(
+        d.code == 'place_shot_node_corrupted' and d.targetId == str(vid_id)
+        for d in wrong_bound_report.discrepancies
+    )
+
     text_node_id = UUID(wb_preview['shots'][0]['textItemId'])
     diff_res = storyboard_diff(
         after_wb,
