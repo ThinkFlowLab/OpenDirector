@@ -29,7 +29,7 @@ pytestmark = pytest.mark.cpu
     ('claude', '{"loggedIn":false}', 1, 'needs_login'),
     ('claude', 'invalid output', 0, 'unknown'),
     ('workbuddy', 'Authentication required. Please use /login command to sign in to your account', 0, 'needs_login'),
-    ('workbuddy', 'Logged in as user@example.com', 0, 'ready'),
+    ('workbuddy', 'Logged in as user@example.com', 0, 'unknown'),
     ('workbuddy', '', 1, 'unknown'),
 ])
 @requires_posix()

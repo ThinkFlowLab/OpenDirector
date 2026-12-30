@@ -11,7 +11,7 @@ from opendirector.agent import catalog, cli_discovery, native, runtime, workbudd
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
-from process_helpers import python_cli
+from process_helpers import assert_process_exited, python_cli
 
 pytestmark = pytest.mark.cpu
 
@@ -28,6 +28,55 @@ def isolated_xdg(tmp_path, monkeypatch):
                  'CODEBUDDY_API_KEY_HELPER_DISABLED', 'CODEBUDDY_AUTH_FILE_PATH',
                  'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_CONFIG_DIR'):
         monkeypatch.delenv(name, raising=False)
+
+
+def workbuddy_cli(tmp_path, authenticated=True, *, serve=True, probe_stdout='', probe_stderr='', probe_code=0):
+    record = tmp_path / 'codebuddy-calls.jsonl'
+    response_body = json.dumps({'data': {'authenticated': authenticated}})
+    source = f'''import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+args = sys.argv[1:]
+with open({str(record)!r}, 'a', encoding='utf-8') as file:
+    file.write(json.dumps({{'args': args, 'pid': os.getpid()}}) + '\\n')
+if '--serve' in args:
+    if not {serve!r}:
+        raise SystemExit(1)
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def do_GET(self):
+            assert self.path == '/api/v1/auth/account/status'
+            assert self.headers.get('x-codebuddy-request') == '1'
+            assert self.headers.get('Authorization') == 'Bearer test-password'
+            body = {response_body!r}.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    server = HTTPServer(('127.0.0.1', 0), Handler)
+    print('  Endpoint    http://127.0.0.1:' + str(server.server_port), flush=True)
+    print('  Password    test-password', flush=True)
+    server.serve_forever()
+else:
+    sys.stdout.write({probe_stdout!r})
+    sys.stderr.write({probe_stderr!r})
+    raise SystemExit({probe_code})
+'''
+    return python_cli(tmp_path / 'codebuddy', source), record
+
+
+def recorded_calls(record):
+    return [json.loads(line) for line in record.read_text(encoding='utf-8').splitlines()]
+
+
+def default_auth_dir(tmp_path):
+    home = tmp_path / 'home'
+    if sys.platform == 'darwin':
+        return home / 'Library/Application Support/CodeBuddyExtension/Data/Public/auth'
+    if sys.platform == 'win32':
+        return home / 'AppData/Local/CodeBuddyExtension/Data/Public/auth'
+    return home / '.local/share/CodeBuddyExtension/Data/Public/auth'
 
 
 def test_command_pins_permission_policy_and_turn_skills(tmp_path, monkeypatch):
@@ -122,16 +171,35 @@ def test_workbuddy_stream_accepts_normal_text_and_does_not_misread_401_prose():
         assert native.text_events('workbuddy', raw) == [{'type': 'delta', 'text': text}]
 
 
+def test_readiness_uses_cli_auth_status_with_user_setting_sources(tmp_path, monkeypatch):
+    cli, record = workbuddy_cli(tmp_path, True)
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+    calls = recorded_calls(record)
+    assert len(calls) == 1
+    assert calls[0]['args'] == ['--serve', '--setting-sources', 'user', '--port', '0', '--host', '127.0.0.1']
+    assert_process_exited(calls[0]['pid'])
+
+
+def test_readiness_detects_unauthenticated_cli_status(tmp_path, monkeypatch):
+    cli, record = workbuddy_cli(tmp_path, False, probe_stderr='Max turns (0) exceeded\n')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+    calls = recorded_calls(record)
+    assert len(calls) == 1
+    assert calls[0]['args'][calls[0]['args'].index('--setting-sources') + 1] == 'user'
+    assert_process_exited(calls[0]['pid'])
+
+
 @pytest.mark.parametrize(('auth', 'logged_out', 'expected'), [
-    ({'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''}, False, 'ready'),
-    ({'accessToken': 'token', 'expiresAt': 1, 'refreshToken': ''}, False, 'needs_login'),
-    ({'accessToken': 'token', 'expiresAt': 1, 'refreshToken': 'refresh', 'refreshExpiresAt': 1}, False, 'needs_login'),
-    ({'accessToken': 'token', 'expiresAt': 1, 'refreshToken': 'refresh'}, False, 'ready'),
-    ({'accessToken': '', 'expiresAt': 4102444800000, 'refreshToken': 'refresh'}, False, 'needs_login'),
-    ({'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''}, True, 'needs_login'),
-], ids=['active', 'expired-access', 'expired-refresh', 'refreshable', 'missing-access', 'logged-out-marker'])
+    ({'expiresAt': 4102444800000, 'refreshToken': ''}, False, 'ready'),
+    ({'expiresAt': 1000, 'refreshToken': ''}, False, 'needs_login'),
+    ({'expiresAt': 1000, 'refreshToken': 'refresh', 'refreshExpiresAt': 1000}, False, 'needs_login'),
+    ({'expiresAt': 1000, 'refreshToken': 'refresh'}, False, 'ready'),
+    ({'expiresAt': 4102444800000, 'refreshToken': ''}, True, 'needs_login'),
+], ids=['active', 'expired-access', 'expired-refresh', 'refreshable', 'logged-out-marker'])
 def test_readiness_validates_workbuddy_auth_file(tmp_path, monkeypatch, auth, logged_out, expected):
-    cli = python_cli(tmp_path / 'codebuddy', "import sys\nprint('Max turns (0) exceeded', file=sys.stderr)\n")
+    cli, _ = workbuddy_cli(tmp_path, True)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     path = tmp_path / 'auth.info'
     path.write_text(json.dumps({'auth': auth, 'account': {'uid': 'user-1', 'nickname': 'User'}}), encoding='utf-8')
@@ -139,16 +207,6 @@ def test_readiness_validates_workbuddy_auth_file(tmp_path, monkeypatch, auth, lo
     if logged_out:
         (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == expected
-
-
-def test_readiness_zero_turn_exit_without_credentials_is_not_ready(tmp_path, monkeypatch):
-    cli = python_cli(tmp_path / 'codebuddy', "import sys\n"
-        "args = sys.argv\n"
-        "assert args[args.index('--max-turns') + 1] == '0'\n"
-        "assert args[args.index('--setting-sources') + 1] == 'user'\n"
-        "print('Max turns (0) exceeded', file=sys.stderr)\n")
-    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
-    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
 
 
 @pytest.mark.parametrize('probe_output', [
@@ -162,7 +220,7 @@ def test_readiness_zero_turn_exit_without_credentials_is_not_ready(tmp_path, mon
                                  'details': '401 Unauthorized'}]}) + '\n',
 ], ids=['required', 'failed', 'error-401', 'json-error-401', 'json-result-401', 'json-errors-info'])
 def test_readiness_detects_probe_login_failure_even_with_valid_auth_file(tmp_path, monkeypatch, probe_output):
-    cli = python_cli(tmp_path / 'codebuddy', f"import sys\nsys.stderr.write({probe_output!r})\n")
+    cli, record = workbuddy_cli(tmp_path, serve=False, probe_stderr=probe_output)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     path = tmp_path / 'auth.info'
     path.write_text(json.dumps({'auth': {
@@ -170,54 +228,107 @@ def test_readiness_detects_probe_login_failure_even_with_valid_auth_file(tmp_pat
         'account': {'uid': 'user-1'}}), encoding='utf-8')
     monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+    calls = recorded_calls(record)
+    assert len(calls) == 2
+    probe = calls[1]['args']
+    assert probe[probe.index('--max-turns') + 1] == '0'
+    assert probe[probe.index('--setting-sources') + 1] == 'user'
+    assert_process_exited(calls[1]['pid'])
 
 
-def test_readiness_accepts_workbuddy_environment_and_user_settings_credentials(tmp_path, monkeypatch):
-    cli = python_cli(tmp_path / 'codebuddy', "import sys\nprint('Max turns (0) exceeded', file=sys.stderr)\n")
+@pytest.mark.parametrize('probe_output', [
+    'Logged in as user@example.com\n',
+    '',
+], ids=['logged-in-text', 'empty-output'])
+def test_readiness_does_not_accept_zero_turn_probe_as_ready(tmp_path, monkeypatch, probe_output):
+    cli, record = workbuddy_cli(tmp_path, serve=False, probe_stdout=probe_output)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
-    monkeypatch.setenv('CODEBUDDY_API_KEY', 'env-api-key')
-    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {
+        'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
+        'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'unknown'
+    calls = recorded_calls(record)
+    assert len(calls) == 2
+    assert_process_exited(calls[1]['pid'])
 
-    monkeypatch.delenv('CODEBUDDY_API_KEY')
-    monkeypatch.setenv('CODEBUDDY_API_KEY_DISABLED', '1')
-    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
 
-    monkeypatch.delenv('CODEBUDDY_API_KEY_DISABLED')
+@pytest.mark.parametrize('helper_kind', ['missing', 'failing'])
+def test_readiness_does_not_treat_api_key_helper_as_credential(tmp_path, monkeypatch, helper_kind):
+    helper = (str(python_cli(tmp_path / 'failing-helper', 'raise SystemExit(1)\n'))
+              if helper_kind == 'failing' else str(tmp_path / 'missing-helper'))
     settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({'env': {'CODEBUDDY_AUTH_TOKEN': 'settings-token'}}), encoding='utf-8')
-    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+    settings.write_text(json.dumps({'apiKeyHelper': helper}), encoding='utf-8')
+    cli, record = workbuddy_cli(tmp_path, False, probe_stderr='Max turns (0) exceeded\n')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+    calls = recorded_calls(record)
+    assert len(calls) == 1
+    assert_process_exited(calls[0]['pid'])
 
-    settings.write_text(json.dumps({'apiKeyHelper': '/bin/get-codebuddy-token'}), encoding='utf-8')
-    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+def test_readiness_ignores_unrelated_valid_auth_file_when_selected_logged_out(tmp_path, monkeypatch):
+    auth_dir = default_auth_dir(tmp_path)
+    auth_dir.mkdir(parents=True)
+    payload = json.dumps({'auth': {'expiresAt': 4102444800000, 'refreshToken': ''},
+                          'account': {'uid': 'user-1'}})
+    (auth_dir / 'Tencent-Cloud.coding-copilot.info').write_text(payload, encoding='utf-8')
+    (auth_dir / 'Tencent-Cloud.coding-copilot.info.logged-out').write_text('logged out', encoding='utf-8')
+    (auth_dir / 'Other-Provider.info').write_text(payload, encoding='utf-8')
+    cli, _ = workbuddy_cli(tmp_path, True)
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
 
 
-def test_workbuddy_has_valid_credentials_uses_default_auth_path_and_ignores_backups(tmp_path):
+def test_workbuddy_stale_credentials_uses_selected_auth_file_and_ignores_backups(tmp_path):
     env = {'HOME': str(tmp_path)}
     auth_dir = tmp_path / '.local/share/CodeBuddyExtension/Data/Public/auth'
     auth_dir.mkdir(parents=True)
-    payload = json.dumps({'auth': {'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
-                          'account': {'uid': 'user-1'}})
-    (auth_dir / 'Tencent-Cloud.coding-copilot.2026-12-30T04-17-20-000Z.1.uuid.info').write_text(payload, encoding='utf-8')
-    assert not workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
-    (auth_dir / 'Tencent-Cloud.coding-copilot.info').write_text(payload, encoding='utf-8')
-    assert workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
+    selected = auth_dir / 'Tencent-Cloud.coding-copilot.info'
+    selected.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                    'account': {'uid': 'user-1'}}), encoding='utf-8')
+    active = json.dumps({'auth': {'expiresAt': 4102444800000, 'refreshToken': ''},
+                         'account': {'uid': 'user-1'}})
+    (auth_dir / 'Tencent-Cloud.coding-copilot.2026-12-30T04-17-20-000Z.1.uuid.info').write_text(active, encoding='utf-8')
+    (auth_dir / 'Other-Provider.info').write_text(active, encoding='utf-8')
+    assert workbuddy.stale_credentials(env=env, platform='linux', now=2)
+    selected.write_text(active, encoding='utf-8')
+    assert not workbuddy.stale_credentials(env=env, platform='linux', now=2)
 
 
-def test_workbuddy_has_valid_credentials_checks_expiry_and_logout_marker(tmp_path):
-    env = {'HOME': str(tmp_path)}
+@pytest.mark.parametrize(('auth', 'logged_out', 'expected'), [
+    ({'expiresAt': 4102444800000, 'refreshToken': ''}, False, False),
+    ({'expiresAt': 1000, 'refreshToken': ''}, False, True),
+    ({'expiresAt': 1000, 'refreshToken': 'refresh', 'refreshExpiresAt': 1000}, False, True),
+    ({'expiresAt': 1000, 'refreshToken': 'refresh'}, False, False),
+    ({'expiresAt': 4102444800000, 'refreshToken': ''}, True, True),
+    ({'expiresAt': 'unknown', 'refreshToken': ''}, False, False),
+], ids=['active', 'expired-access', 'expired-refresh', 'refreshable', 'logged-out-marker', 'malformed-expiry'])
+def test_workbuddy_stale_credentials_checks_expiry_refresh_and_logout_marker(tmp_path, auth, logged_out, expected):
     path = tmp_path / 'auth.info'
-    env['CODEBUDDY_AUTH_FILE_PATH'] = str(path)
-    path.write_text(json.dumps({'auth': {
-        'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
-        'account': {'uid': 'user-1'}}), encoding='utf-8')
-    assert workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
-    assert not workbuddy.has_valid_credentials(env=env, platform='linux', now=4102444801)
-    path.write_text(json.dumps({'auth': {
-        'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
-        'account': {'uid': 'user-1'}}), encoding='utf-8')
-    (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
-    assert not workbuddy.has_valid_credentials(env=env, platform='linux', now=0)
+    path.write_text(json.dumps({'auth': auth, 'account': {'uid': 'user-1'}}), encoding='utf-8')
+    if logged_out:
+        (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
+    env = {'CODEBUDDY_AUTH_FILE_PATH': str(path)}
+    assert workbuddy.stale_credentials(env=env, platform='linux', now=2) is expected
+
+
+def test_workbuddy_stale_credentials_uses_product_auth_id(tmp_path):
+    bundle = tmp_path / 'bundle'
+    bundle.mkdir()
+    executable = bundle / 'codebuddy'
+    executable.write_text('', encoding='utf-8')
+    (bundle / 'product.json').write_text(json.dumps({'authentication': {'id': 'Custom-Auth'}}), encoding='utf-8')
+    auth_dir = tmp_path / '.local/share/CodeBuddyExtension/Data/Public/auth'
+    auth_dir.mkdir(parents=True)
+    expired = json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''}, 'account': {'uid': 'user-1'}})
+    active = json.dumps({'auth': {'expiresAt': 4102444800000, 'refreshToken': ''}, 'account': {'uid': 'user-1'}})
+    (auth_dir / 'Custom-Auth.info').write_text(expired, encoding='utf-8')
+    (auth_dir / 'Tencent-Cloud.coding-copilot.info').write_text(active, encoding='utf-8')
+    env = {'HOME': str(tmp_path)}
+    assert workbuddy.stale_credentials(str(executable), env=env, platform='linux', now=2)
 
 
 def test_stream_events_translate_like_claude_protocol():

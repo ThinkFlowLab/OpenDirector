@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -9,9 +10,14 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
+import httpx
+
+from opendirector.agent.process import terminate
+
 SETTING_SOURCES = 'user'
 DEFAULT_AUTH_ID = 'Tencent-Cloud.coding-copilot'
-_AUTH_BACKUP_MARKER = re.compile(r'\.\d{4}-\d{2}-\d{2}T\d{2}[-:]\d{2}')
+_SERVE_ENDPOINT = re.compile(r'^Endpoint\s+(http://127\.0\.0\.1:\d+)$')
+_SERVE_PASSWORD = re.compile(r'^Password\s+(\S+)$')
 _LOGIN_GATES = (
     'authentication required. please use /login command to sign in to your account',
     'authentication failed. please use /login command to sign in to your account',
@@ -76,10 +82,6 @@ def _error_login_text(text: str) -> bool:
     if _LOGIN_PROMPT in normalized:
         return True
     return bool(_UNAUTHORIZED_PHRASE.search(normalized))
-
-
-def logged_in_text(text: str) -> bool:
-    return isinstance(text, str) and 'logged in as' in text.casefold()
 
 
 def probe_login_failure(text: str) -> bool:
@@ -152,13 +154,11 @@ def login_failure(raw: dict) -> bool:
     return False
 
 
-def _encrypted_wrapper(value: Any) -> bool:
+def _present_credential(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
     return (isinstance(value, dict) and bool(value.get('$wbEncrypted'))
             and isinstance(value.get('envelope'), str) and bool(value['envelope']))
-
-
-def _present_credential(value: Any) -> bool:
-    return (isinstance(value, str) and bool(value.strip())) or _encrypted_wrapper(value)
 
 
 def _read_json(path: Path) -> dict | None:
@@ -176,9 +176,8 @@ def _product_json(executable: str | None) -> dict | None:
         resolved = Path(executable).resolve()
     except OSError:
         resolved = Path(executable)
-    candidates = [resolved, *resolved.parents]
     seen: set[Path] = set()
-    for parent in candidates[:7]:
+    for parent in [resolved, *resolved.parents][:7]:
         path = parent / 'product.json'
         if path in seen:
             continue
@@ -199,19 +198,6 @@ def _env_home(env: Mapping[str, str], platform: str) -> Path:
         return Path('')
 
 
-def _user_config_dir(executable: str | None, env: Mapping[str, str], platform: str) -> Path:
-    configured = env.get('CODEBUDDY_CONFIG_DIR', '').strip()
-    if configured:
-        return Path(configured)
-    product = _product_json(executable)
-    layout = product.get('dataLayout') if isinstance(product, dict) else None
-    config = layout.get('configDir') if isinstance(layout, dict) else None
-    name = config.get('userDirName') if isinstance(config, dict) else None
-    if isinstance(name, str) and name.strip():
-        return _env_home(env, platform) / name.strip()
-    return _env_home(env, platform) / '.codebuddy'
-
-
 def _user_data_dir(env: Mapping[str, str], platform: str) -> Path:
     home = _env_home(env, platform)
     if platform == 'darwin':
@@ -223,113 +209,119 @@ def _user_data_dir(env: Mapping[str, str], platform: str) -> Path:
     return base
 
 
-def _is_auth_backup(path: Path) -> bool:
-    return bool(_AUTH_BACKUP_MARKER.search(path.name))
-
-
-def _auth_candidates(executable: str | None, env: Mapping[str, str], platform: str) -> list[Path]:
+def _selected_auth_file(executable: str | None, env: Mapping[str, str], platform: str) -> Path:
     override = env.get('CODEBUDDY_AUTH_FILE_PATH', '').strip()
     if len(override) >= 2 and override[0] == override[-1] == '"':
         override = override[1:-1].strip()
     if override and os.path.isabs(override):
-        return [Path(override)]
-    directory = _user_data_dir(env, platform) / 'auth'
-    ids: list[str] = []
+        return Path(os.path.normpath(override))
     product = _product_json(executable)
     auth = product.get('authentication') if isinstance(product, dict) else None
     product_id = auth.get('id') if isinstance(auth, dict) else None
-    if isinstance(product_id, str) and product_id.strip():
-        ids.append(product_id.strip())
-    if DEFAULT_AUTH_ID not in ids:
-        ids.append(DEFAULT_AUTH_ID)
-    candidates = [directory / f'{item}.info' for item in ids]
-    def mtime(path: Path) -> float:
+    auth_id = product_id.strip() if isinstance(product_id, str) and product_id.strip() else DEFAULT_AUTH_ID
+    return _user_data_dir(env, platform) / 'auth' / f'{auth_id}.info'
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
         try:
-            return path.stat().st_mtime
-        except OSError:
-            return 0.0
-    try:
-        extra = sorted((path for path in directory.glob('*.info') if not _is_auth_backup(path)),
-                       key=mtime, reverse=True)
-    except OSError:
-        extra = []
-    for path in extra:
-        if path not in candidates:
-            candidates.append(path)
-    return candidates
+            value = float(value)
+        except ValueError:
+            return None
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return value
 
 
-def _valid_auth_file(path: Path, now_ms: float) -> bool:
-    if Path(f'{path}.logged-out').exists():
-        return False
-    data = _read_json(path)
-    if data is None:
-        return False
-    auth, account = data.get('auth'), data.get('account')
-    if not isinstance(auth, dict) or not isinstance(account, dict):
-        return False
-    if not _present_credential(auth.get('accessToken')):
-        return False
-    expires = auth.get('expiresAt')
-    if expires is not None:
-        if isinstance(expires, bool):
-            return False
-        if isinstance(expires, str):
-            try:
-                expires = float(expires)
-            except ValueError:
-                return False
-        if not isinstance(expires, (int, float)) or not math.isfinite(expires):
-            return False
-        if expires <= now_ms:
-            if not _present_credential(auth.get('refreshToken')):
-                return False
-            refresh_expires = auth.get('refreshExpiresAt')
-            if refresh_expires is not None:
-                if isinstance(refresh_expires, bool):
-                    return False
-                if isinstance(refresh_expires, str):
-                    try:
-                        refresh_expires = float(refresh_expires)
-                    except ValueError:
-                        return False
-                if (not isinstance(refresh_expires, (int, float))
-                        or not math.isfinite(refresh_expires)
-                        or refresh_expires <= now_ms):
-                    return False
-    return True
-
-
-def _credentials_from_settings(executable: str | None, env: Mapping[str, str], platform: str) -> bool:
-    data = _read_json(_user_config_dir(executable, env, platform) / 'settings.json')
-    if data is None:
-        return False
-    settings_env = data.get('env')
-    if isinstance(settings_env, dict):
-        if _present_credential(settings_env.get('CODEBUDDY_AUTH_TOKEN')):
-            return True
-        if (not env.get('CODEBUDDY_API_KEY_DISABLED')
-                and _present_credential(settings_env.get('CODEBUDDY_API_KEY'))):
-            return True
-    helper = data.get('apiKeyHelper')
-    if (not env.get('CODEBUDDY_API_KEY_HELPER_DISABLED')
-            and isinstance(helper, str) and bool(helper.strip())):
-        return True
-    return False
-
-
-def has_valid_credentials(executable: str | None = None, *,
-                          env: Mapping[str, str] | None = None,
-                          platform: str | None = None,
-                          now: float | None = None) -> bool:
+def stale_credentials(executable: str | None = None, *,
+                      env: Mapping[str, str] | None = None,
+                      platform: str | None = None,
+                      now: float | None = None) -> bool:
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
     now_ms = (time.time() if now is None else now) * 1000
-    if _present_credential(env.get('CODEBUDDY_AUTH_TOKEN')):
+    path = _selected_auth_file(executable, env, platform)
+    if Path(f'{path}.logged-out').exists():
         return True
-    if (not env.get('CODEBUDDY_API_KEY_DISABLED')
-            and _present_credential(env.get('CODEBUDDY_API_KEY'))):
+    data = _read_json(path)
+    auth = data.get('auth') if isinstance(data, dict) else None
+    if not isinstance(auth, dict):
+        return False
+    expires = _number(auth.get('expiresAt'))
+    if expires is None or expires > now_ms:
+        return False
+    if not _present_credential(auth.get('refreshToken')):
         return True
-    if _credentials_from_settings(executable, env, platform):
-        return True
-    return any(_valid_auth_file(path, now_ms) for path in _auth_candidates(executable, env, platform))
+    refresh_expires = _number(auth.get('refreshExpiresAt'))
+    return refresh_expires is not None and refresh_expires <= now_ms
+
+
+async def auth_status(executable: str) -> bool | None:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            executable, '--serve', '--setting-sources', SETTING_SOURCES,
+            '--port', '0', '--host', '127.0.0.1',
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return None
+    endpoint = password = None
+    try:
+        async with asyncio.timeout(15):
+            while endpoint is None or password is None:
+                line = await process.stdout.readline()
+                if not line:
+                    return None
+                text = line.decode('utf-8', 'replace').strip()
+                if endpoint is None:
+                    match = _SERVE_ENDPOINT.fullmatch(text)
+                    if match:
+                        endpoint = match.group(1)
+                if password is None:
+                    match = _SERVE_PASSWORD.fullmatch(text)
+                    if match:
+                        password = match.group(1)
+            async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+                response = await client.get(
+                    f'{endpoint}/api/v1/auth/account/status',
+                    headers={'x-codebuddy-request': '1', 'Authorization': f'Bearer {password}'})
+            if response.status_code != 200:
+                return None
+            data = response.json()
+            state = data.get('data') if isinstance(data, dict) else None
+            authenticated = state.get('authenticated') if isinstance(state, dict) else None
+            return authenticated if isinstance(authenticated, bool) else None
+    except (OSError, TimeoutError, ValueError, httpx.HTTPError):
+        return None
+    finally:
+        await terminate(process, group=True)
+
+
+async def _probe_login_failure(executable: str) -> bool:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            executable, '-p', '--max-turns', '0', '--output-format', 'json',
+            '--no-session-persistence', '--setting-sources', SETTING_SOURCES, 'ping',
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, start_new_session=True)
+    except OSError:
+        return False
+    try:
+        async with asyncio.timeout(30):
+            output, error = await process.communicate()
+    except TimeoutError:
+        return False
+    finally:
+        await terminate(process, group=True)
+    return probe_login_failure((output + error).decode('utf-8', 'replace'))
+
+
+async def readiness(executable: str) -> str:
+    status = await auth_status(executable)
+    if status is False:
+        return 'needs_login'
+    if status is True:
+        return 'needs_login' if stale_credentials(executable) else 'ready'
+    return 'needs_login' if await _probe_login_failure(executable) else 'unknown'
