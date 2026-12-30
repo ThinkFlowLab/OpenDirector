@@ -971,6 +971,7 @@ export interface ImageParametersInput extends ContractInput {
 }
 
 export interface InputRulesInput extends ContractInput {
+  readonly videoInputs?: VideoInputsInput | null;
   readonly fractionalDuration?: boolean;
   readonly profile: string;
   readonly voiceLibrary?: VoiceLibraryCapabilitiesInput | null;
@@ -1191,7 +1192,7 @@ export interface ModelConnectionInput extends ContractInput {
   readonly authMode: "none" | "bearer";
   readonly proxyMode?: "system" | "direct";
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
-  readonly videoAdapter?: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
+  readonly videoAdapter?: "auto" | "h3" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly videoCapabilities?: VideoCapabilitiesInput | null;
 }
 
@@ -1209,7 +1210,7 @@ export interface ModelSnapshotInput extends ContractInput {
   readonly connectionType: "api" | "self_hosted" | "harness";
   readonly proxyMode?: "system" | "direct";
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
-  readonly videoAdapter?: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
+  readonly videoAdapter?: "auto" | "h3" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly inputRules?: InputRulesInput | null;
 }
 
@@ -2374,6 +2375,13 @@ export interface VideoGenerationSpecInput extends GenerationSpecBaseInput {
   readonly kind: "video";
   readonly parameters?: VideoParametersInput;
   readonly arkReferenceAssetIds?: Readonly<Record<string, string>>;
+}
+
+export interface VideoInputsInput extends ContractInput {
+  readonly source: "service" | "manual" | "preset" | "pending";
+  readonly interface: "auto" | "h3";
+  readonly sampling?: "default" | "eight";
+  readonly modes: ReadonlyArray<"text" | "image" | "video" | "audio" | "first" | "last" | "pair" | "continuation" | "control">;
 }
 
 export interface VideoOutputInput {
@@ -3588,6 +3596,7 @@ export interface ImageParameters extends Contract {
 }
 
 export interface InputRules extends Contract {
+  readonly videoInputs?: VideoInputs | null;
   readonly fractionalDuration?: boolean;
   readonly profile: string;
   readonly voiceLibrary?: VoiceLibraryCapabilities | null;
@@ -3807,7 +3816,7 @@ export interface ModelConnection extends Contract {
   readonly authMode: "none" | "bearer";
   readonly proxyMode: "system" | "direct";
   readonly inputModalities: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
-  readonly videoAdapter: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
+  readonly videoAdapter: "auto" | "h3" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly videoCapabilities: VideoCapabilities | null;
 }
 
@@ -3825,7 +3834,7 @@ export interface ModelSnapshot extends Contract {
   readonly connectionType: "api" | "self_hosted" | "harness";
   readonly proxyMode?: "system" | "direct";
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
-  readonly videoAdapter: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
+  readonly videoAdapter: "auto" | "h3" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly inputRules: InputRules | null;
 }
 
@@ -4990,6 +4999,13 @@ export interface VideoGenerationSpec extends GenerationSpecBase {
   readonly kind: "video";
   readonly parameters: VideoParameters;
   readonly arkReferenceAssetIds?: Readonly<Record<string, string>>;
+}
+
+export interface VideoInputs extends Contract {
+  readonly source: "service" | "manual" | "preset" | "pending";
+  readonly interface: "auto" | "h3";
+  readonly sampling: "default" | "eight";
+  readonly modes: ReadonlyArray<"text" | "image" | "video" | "audio" | "first" | "last" | "pair" | "continuation" | "control">;
 }
 
 export interface VideoOutput {
