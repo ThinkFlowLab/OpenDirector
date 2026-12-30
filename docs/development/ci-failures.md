@@ -145,6 +145,12 @@ The toolbar top-bar test timed out on both main and PR #689 at 50% zoom. The cen
 
 The core shard failed on both main and PR #698 because the Ark availability test was missing from the shard manifest. Register each new test module in one shard and run the existing inventory test. [Main run](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47460479983/job/145484772476) · [PR run](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47484854000/job/145564214390)
 
+## Markdown resize after history replay / Markdown 尺寸历史回放
+
+[Issue #776](https://github.com/ThinkFlowLab/OpenDirector/issues/776) tracks intermittent rollback-size assertions in Nightly and Release checks. A controlled delay of the browser's snapshot refresh after redo reproduced the outside-release timeout while the server already had the resized dimensions. Before taking a new grip position, wait for the persisted size, the rendered node size and the history control to become available. Retain the cancellation no-write assertions and the single-write outside-release assertion. The controlled reproduction does not establish a production rollback defect or explain every earlier cancellation failure.
+
+[Issue #776](https://github.com/ThinkFlowLab/OpenDirector/issues/776) 记录了 Nightly 与 Release checks 中偶发的尺寸回退断言。受控延迟重做后的浏览器快照刷新，在服务端已保存新尺寸时复现了拖出手柄后释放的等待超时。重新获取手柄位置前，同时确认持久化尺寸、画布渲染尺寸及历史操作控件可用。保留取消不写入和拖出手柄释放仅写入一次的断言。这一复现不能证明产品存在尺寸回退缺陷，也不能解释此前所有取消失败。
+
 ## Running generation and assistant drafts
 
 PR #741's auxiliary-panels browser test saw the generation job become
@@ -188,6 +194,12 @@ reload before opening history and checking the persisted inactive title.
 A successful analysis means GitHub processed the results. Also check the open alerts on the PR merge ref. [PR #750](https://github.com/ThinkFlowLab/OpenDirector/pull/750) had two exception exposure alerts in legacy migration detection while the workflow was green. Return codes from a fixed catalog and test both the top-level failure and the issues reported for individual projects.
 
 分析成功表示 GitHub 已处理扫描结果。还要检查 PR 合并引用上仍开启的告警。[PR #750](https://github.com/ThinkFlowLab/OpenDirector/pull/750) 的迁移检测接口在工作流通过时仍有两条异常信息暴露告警。接口应从固定目录返回错误代码，并测试检测整体失败与单个工程问题这两条路径。
+
+## Local H3 stale runtime test depends on host PIDs / 本地 H3 过期运行时测试依赖宿主 PID
+
+[PR #1422 creation job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52081414706/job/161039399416) failed `test_stop_all_clears_state_and_stops_orphans`: the fixture writes a legacy record with PID 999 and port 18998, and `_classify_record` treats a live PID or listener for an unmatched record as `foreign`, so `_forget()` preserves the state file. Stub `_pid_on_port` and `_pid_exists` in the test so the record is deterministically stale regardless of host state.
+
+[PR #1422 的 creation job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52081414706/job/161039399416) 在 `test_stop_all_clears_state_and_stops_orphans` 失败：夹具写入 PID 999、端口 18998 的旧格式记录，而 `_classify_record` 会在无法匹配归属时把仍存活的 PID 或监听进程视为 `foreign`，因此 `_forget()` 保留状态文件。测试应桩掉 `_pid_on_port` 与 `_pid_exists`，让记录在任意宿主状态下都稳定判定为过期。
 
 ## 历史注记
 

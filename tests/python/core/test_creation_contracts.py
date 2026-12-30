@@ -522,6 +522,15 @@ def test_native_h3_takes_reference_videos_beside_a_latent_continuation_source():
     tracks = tuple(video(number) for number in (82, 83, 84))
     validate_generation(video_spec(videoMode='reference'), native, tracks)
     validate_generation(video_spec(videoMode='continuation'), native, (source, *tracks))
+    service = native.model_dump(exclude={'inputRules'})
+    service['videoInputs'] = dict(source='manual', interface='h3', modes=['video', 'continuation'])
+    configured = ModelConfigPublic.from_service(service, input_rules(service))
+    validate_generation(video_spec(videoMode='continuation'), configured, (source, *tracks), submitting=True)
+    service['videoInputs']['modes'] = ['continuation']
+    restricted = ModelConfigPublic.from_service(service, input_rules(service))
+    validate_generation(video_spec(videoMode='continuation'), restricted, (source,), submitting=True)
+    with pytest.raises(ValueError, match='视频续写'):
+        validate_generation(video_spec(videoMode='continuation'), restricted, (source, tracks[0]), submitting=True)
     with pytest.raises(ValueError, match='数量超过上限'):
         validate_generation(video_spec(videoMode='continuation'), native, (source, *tracks, video(85)))
     with pytest.raises(ValueError, match='视频续写'):
@@ -611,6 +620,22 @@ def test_saved_native_h3_jobs_keep_their_fingerprints_beside_continuation_video_
     saved['inputSnapshot']['model']['inputRules']['maxContinuationVideos'] = 3
     with pytest.raises(ValidationError, match='fingerprint'):
         Job.model_validate_json(json.dumps(saved, default=str))
+
+
+def test_native_segment_source_does_not_enable_ordinary_video_or_text():
+    from opendirector.domain.creation.generation import H3Segment, ResolvedReference
+    from opendirector.domain.projects import ProjectError
+    service = model('video', videoAdapter='minimax_h3').model_dump(exclude={'inputRules'})
+    service['videoInputs'] = dict(source='manual', interface='h3', modes=['image', 'audio'])
+    config = ModelConfigPublic.from_service(service, input_rules(service))
+    source = ResolvedReference(**resolved('video'))
+    spec = video_spec(videoMode='reference', durationSeconds=5)
+    segment = video_spec(videoMode='reference', durationSeconds=5, h3Segment=H3Segment())
+    validate_generation(segment, config, (source,), submitting=True)
+    with pytest.raises(ValueError, match='视频参考素材数量超过上限'):
+        validate_generation(spec, config, (source,), submitting=True)
+    with pytest.raises(ProjectError, match='Text-only generation is disabled'):
+        validate_generation(spec, config, (), submitting=True)
 
 
 def check_transmitted_text_reference_implicitly_supplies_a_blank_prompt():

@@ -34,6 +34,8 @@ assert.equal((await call("/api/creation-test-health")).isolated, true);
 const [model] = await call("/api/model-configs/batch", {
   kind: "video", url: "http://127.0.0.1:9/v1", modelIds: ["MiniMaxAI/MiniMax-H3"], apiKey: "",
   connectionType: "self_hosted", protocol: "vllm_omni", authMode: "none", capabilityAutoCheck: false,
+  videoAdapter: "minimax_h3",
+  videoInputs: { source: "manual", interface: "h3", modes: ["text", "first", "video", "continuation"] },
 });
 assert.equal(model.inputRules.profile, "vllm-omni-h3");
 assert.equal(model.inputRules.maxContinuationVideos, 3);

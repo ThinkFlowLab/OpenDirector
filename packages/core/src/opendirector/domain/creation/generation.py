@@ -623,7 +623,7 @@ def execution_spec(spec, references, rules):
         return spec
     mode = effective_video_mode({
         'mode': spec.parameters.videoMode,
-        'allowedModes': rules.videoModes,
+        'allowedModes': rules.videoModes, 'profile': rules.profile,
         'hasNonTextMedia': bool(spec.parameters.referenceMediaUrls or (spec.parameters.seedance and spec.parameters.seedance.arkMedia)) or any(
             ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
         'configured': True,
@@ -754,6 +754,7 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('提示词引用了未解析的参考素材。')
     h3_segment = spec.parameters.h3Segment if spec.kind == 'video' else None
     guide_id = h3_segment.guideReferenceId if h3_segment else None
+    guide = None
     if h3_segment is not None:
         timeline_guides = rules.videoCapabilities is not None and rules.videoCapabilities.timelineGuides
         if not supports_h3_segments(rules.profile, timeline_guides) or spec.parameters.videoMode != 'reference':
@@ -781,7 +782,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
                  else rules.audioBytes if ref.asset.kind == 'audio' and rules.audioBytes is not None else rules.requestBytes)
         if ref.metadata.size > limit:
             raise ValueError('参考文件超过模型的单文件大小限制。')
-    kinds = [ref.asset.kind for ref in references if ref.transmission != 'context_only']
+    kinds = [ref.asset.kind for ref in references
+             if ref.transmission != 'context_only' and ref.referenceId != guide_id]
     if spec.kind == 'audio' and rules.profile == 'vllm-omni-music':
         # Count connected recordings even where the policy would leave them
         # unsent: a music piece silently ignoring its reference would mislead.
@@ -891,6 +893,21 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError(f'首尾帧模式最多连接 {FRAME_IMAGE_LIMIT} 个图片节点，请先断开多余连线。')
     if params.videoMode not in rules.videoModes:
         raise ValueError(f"当前模型不支持视频模式 {params.videoMode}；允许值：{', '.join(rules.videoModes)}。")
+    if submitting and rules.videoInputs:
+        enabled = set(rules.videoInputs.modes)
+        if params.videoMode == 'reference':
+            media = {ref.asset.kind for ref in transmitted if ref.asset.kind != 'text'}
+            if h3_segment is not None and rules.profile == 'vllm-omni-h3':
+                enabled.add('video')
+            if not media and 'text' not in enabled and guide is None:
+                raise ProjectError('Text-only generation is disabled. Add reference media.', 422, code='video_input_text')
+            if media.difference(enabled):
+                raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
+        if params.videoMode == 'first_frame':
+            roles = {ref.role for ref in transmitted if ref.asset.kind == 'image'}
+            choice = 'pair' if len(roles) > 1 else 'last' if 'last_frame' in roles else 'first' if roles else 'text'
+            if choice not in enabled:
+                raise ProjectError('This frame combination is disabled. Check the service settings.', 422, code='video_input_frames')
     if submitting and model.videoAdapter == 'fasth3_dual' and params.videoMode == 'first_frame':
         # Both anchors are the point of this adapter; a lone anchor or a
         # text-to-video request belongs to another adapter or mode. Auxiliary
