@@ -558,7 +558,7 @@ def test_windows_runtime_process_match_requires_directory_boundary(monkeypatch):
         20: r'python.exe ComfyUI\main.py --user-directory D:\models\local-moss-sft\user',
     }
 
-    def query(args, *, env, timeout):
+    def query(args, *, env, timeout, **kwargs):
         prefix = env['OPENDIRECTOR_COMFYUI_ROOT']
         return json.dumps([pid for pid, cmd in commands.items() if prefix in cmd])
 

@@ -87,7 +87,7 @@ def _remaining(seconds: float) -> float:
 
 
 def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = None, *,
-                    operation: str = 'command', ok_codes: tuple[int, ...] = (0,)) -> str:
+                    operation: str = 'command', ok_codes: tuple[int, ...] = (0,)) -> str | None:
     """Read diagnostic command output as bytes; console codepages vary."""
     executable = args[0] if args else ''
     try:
@@ -95,7 +95,7 @@ def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = N
                                    stdin=subprocess.DEVNULL, env=env)
     except OSError as error:
         logger.warning('%s failed to start %s: %s', operation, executable, error)
-        return ''
+        return None
     try:
         data, _ = process.communicate(timeout=_remaining(timeout))
     except subprocess.TimeoutExpired:
@@ -103,18 +103,21 @@ def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = N
         with suppress(subprocess.TimeoutExpired):
             process.communicate(timeout=_remaining(1))
         logger.warning('%s timed out after %s seconds: %s', operation, timeout, executable)
-        return ''
+        return None
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning('%s failed: %s', operation, error)
-        return ''
+        return None
     code = getattr(process, 'returncode', 0)
     if code not in ok_codes:
         logger.warning('%s exited with code %s: %s', operation, code, executable)
+        return None
     return _decode_output(data)
 
 
 def _pid_on_port(port: int) -> int:
     output = _command_output(['netstat', '-ano', '-p', 'tcp'])
+    if output is None:
+        return 0
     suffix = f':{port}'
     for line in output.splitlines():
         parts = line.split()
@@ -736,6 +739,8 @@ class Supervisor:
             return self._windows_pids(f' {list2cmdline(user)} ', f' {list2cmdline(entry)} ')
         output = _command_output(['ps', '-axww', '-o', 'pid=,command='], timeout=10,
                                  operation='local runtime process enumeration')
+        if output is None:
+            return None
         if not output.strip():
             logger.warning('local runtime process enumeration returned no output')
             return None
@@ -757,6 +762,8 @@ class Supervisor:
         if os.name != 'nt':
             output = _command_output(['pgrep', '-f', rf'{re.escape(str(root))}/.*main[.]py'], timeout=10,
                                      operation='runtime root process enumeration', ok_codes=(0, 1))
+            if output is None:
+                return None
             return [int(value) for value in output.split() if value.isdigit()]
         return Supervisor._windows_pids(ntpath.join(str(root), ''), 'main.py')
 
@@ -772,6 +779,8 @@ class Supervisor:
                                  env={**os.environ, 'OPENDIRECTOR_COMFYUI_ROOT': root,
                                       'OPENDIRECTOR_COMFYUI_ENTRY': entry},
                                  operation='local runtime process enumeration')
+        if output is None:
+            return None
         if not output.strip():
             logger.warning('local runtime process enumeration returned no output')
             return None
