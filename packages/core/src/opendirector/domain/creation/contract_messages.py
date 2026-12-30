@@ -116,7 +116,7 @@ CONTRACT_MESSAGES = {
         'Model stream ended unexpectedly before returning valid breakdown output.',
     ),
     'chat_stream_invalid_payload': (
-        '模型返回了无法识别的流式数据，请检查 Chat Completions 兼容性。',
+        '模型返回了无法识别的流式数据，请检查对话补全接口兼容性。',
         'Model returned unrecognized streaming data. Check Chat Completions compatibility.',
     ),
     'command_conflict': (
