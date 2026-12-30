@@ -115,6 +115,27 @@ def test_png_transparent_color_is_resolved_before_resampling(mode, key, foregrou
         assert 0 < alpha.getpixel((63, 32)) < 255
 
 
+@pytest.mark.parametrize('key', [0, 32768])
+def test_16bit_png_matches_the_transparent_sample_before_scaling_gray_levels(key):
+    from random import Random
+    row = b''.join(value.to_bytes(2, 'little') * 64 for value in (key, 32769, 16448))
+    random = Random(7)
+    pixels = b''.join(row + random.randbytes(128) for _ in range(128))
+    source = Image.frombytes('I;16', (256, 128), pixels)
+    buffer = BytesIO()
+    source.save(buffer, 'PNG', transparency=key)
+
+    result = normalize_reference_image(buffer.getvalue(), 'image/png', 256, 128, {'min': 16, 'max': 128}, max_bytes=30 << 20)
+
+    assert result.mime == 'image/png'
+    with Image.open(BytesIO(result.data)) as image:
+        assert image.size == (128, 64)
+        assert image.getchannel('A').getpixel((16, 32)) == 0
+        assert 0 < image.getchannel('A').getpixel((31, 32)) < 255
+        assert image.getpixel((48, 32)) == (128, 255)
+        assert image.getpixel((80, 32)) == (64, 255)
+
+
 def photo_like(size=1600):
     """A smooth gradient with a few shapes: compressible like a real photograph."""
     import math
