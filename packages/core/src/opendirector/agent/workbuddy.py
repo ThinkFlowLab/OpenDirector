@@ -139,7 +139,18 @@ def _contains_auth_failure(value: Any) -> bool:
     return False
 
 
-def login_failure(raw: dict) -> bool:
+def assistant_echo(raw: dict) -> bool:
+    if not isinstance(raw, dict) or raw.get('type') != 'assistant':
+        return False
+    message = raw.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    return any(
+        isinstance(part, dict) and part.get('type') == 'text'
+        and isinstance(part.get('text'), str) and login_failure_text(part['text'])
+        for part in content or [])
+
+
+def structured_login_failure(raw: dict) -> bool:
     if not isinstance(raw, dict):
         return False
     kind = raw.get('type')
@@ -149,12 +160,6 @@ def login_failure(raw: dict) -> bool:
     if error == 'authentication_failed' or _contains_auth_failure(error):
         return True
     if kind == 'assistant':
-        message = raw.get('message')
-        content = message.get('content') if isinstance(message, dict) else None
-        for part in content or []:
-            if (isinstance(part, dict) and part.get('type') == 'text'
-                    and isinstance(part.get('text'), str) and login_failure_text(part['text'])):
-                return True
         return False
     if kind in {'result', 'error'} or raw.get('is_error'):
         if _status_401(raw.get('status')) or _status_401(raw.get('statusCode')):
@@ -169,6 +174,27 @@ def login_failure(raw: dict) -> bool:
             elif _contains_auth_failure(value):
                 return True
     return False
+
+
+def login_failure(raw: dict) -> bool:
+    return assistant_echo(raw) or structured_login_failure(raw)
+
+
+def _diagnostic(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_diagnostic(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_diagnostic(item) for item in value)
+    return value is not None
+
+
+def failed_result_without_diagnostic(raw: dict) -> bool:
+    if not isinstance(raw, dict) or raw.get('type') != 'result' or not raw.get('is_error'):
+        return False
+    return not any(_diagnostic(raw.get(key)) for key in (
+        'result', 'message', 'details', 'error', 'errors', 'errors_info', 'status', 'statusCode'))
 
 
 def _present_credential(value: Any) -> bool:

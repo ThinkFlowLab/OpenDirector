@@ -121,14 +121,6 @@ def test_auth_failure_maps_to_login_error_code():
 
 
 @pytest.mark.parametrize('event', [
-    {'type': 'assistant', 'message': {'content': [
-        {'type': 'text', 'text': 'Authentication required. Please use /login command to sign in to your account'}]}},
-    {'type': 'assistant', 'message': {'content': [
-        {'type': 'text', 'text': 'Authentication failed. Please use /login command to sign in to your account'}]}},
-    {'type': 'assistant', 'message': {'content': [
-        {'type': 'text', 'text': 'Error: Authentication failed. Please use /login command to sign in to your account'}]}},
-    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '401 Unauthorized'}]}},
-    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Error: 401 Unauthorized'}]}},
     {'type': 'result', 'is_error': True,
      'errors': ['Authentication required. Please use /login command to sign in to your account']},
     {'type': 'result', 'is_error': True,
@@ -141,8 +133,7 @@ def test_auth_failure_maps_to_login_error_code():
     {'type': 'error', 'message': '401 Unauthorized'},
     {'type': 'error', 'error': 'Error: 401 Unauthorized'},
     {'type': 'error', 'message': 'Authentication failed. Please use /login command to sign in to your account'},
-], ids=['assistant-login-required', 'assistant-login-failed', 'assistant-error-login-failed', 'assistant-401', 'assistant-error-401',
-        'result-errors-required', 'result-errors-failed', 'result-result-401', 'result-error-401',
+], ids=['result-errors-required', 'result-errors-failed', 'result-result-401', 'result-error-401',
         'result-errors-info', 'error-message-401', 'error-field-401', 'error-message-login-failed'])
 def test_workbuddy_login_and_401_events_classify_as_login_failure(event):
     with pytest.raises(ProjectError) as error:
@@ -150,6 +141,62 @@ def test_workbuddy_login_and_401_events_classify_as_login_failure(event):
     assert error.value.code == 'agent_cli_login'
     assert error.value.status == 401
     assert 'codebuddy' in str(error.value) and '/login' in str(error.value)
+
+
+ASSISTANT_ECHO_TEXTS = [
+    ('Authentication required. Please use /login command to sign in to your account', 'login-required'),
+    ('Authentication failed. Please use /login command to sign in to your account', 'login-failed'),
+    ('Error: Authentication failed. Please use /login command to sign in to your account', 'error-login-failed'),
+    ('401 Unauthorized', 'exact-401'),
+    ('Error: 401 Unauthorized', 'error-401'),
+]
+
+
+@pytest.mark.parametrize(('text', 'name'), ASSISTANT_ECHO_TEXTS, ids=[name for _, name in ASSISTANT_ECHO_TEXTS])
+def test_workbuddy_assistant_login_echo_defers_delta_until_success(text, name):
+    state = {}
+    event = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}
+    assert native.text_events('workbuddy', event, state) == []
+    result = {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': text}
+    assert native.text_events('workbuddy', result, state) == [{'type': 'delta', 'text': text}]
+    assert native.text_events('workbuddy', result, state) == []
+
+
+@pytest.mark.parametrize(('text', 'name'), [
+    ASSISTANT_ECHO_TEXTS[0],
+    ASSISTANT_ECHO_TEXTS[3],
+], ids=[ASSISTANT_ECHO_TEXTS[0][1], ASSISTANT_ECHO_TEXTS[3][1]])
+def test_workbuddy_assistant_login_echo_fails_on_empty_failed_result(text, name):
+    state = {}
+    event = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}
+    assert native.text_events('workbuddy', event, state) == []
+    with pytest.raises(ProjectError) as error:
+        native.text_events('workbuddy', {'type': 'result', 'is_error': True}, state)
+    assert error.value.code == 'agent_cli_login'
+    assert error.value.status == 401
+
+
+def test_workbuddy_pending_echo_keeps_generic_failed_result():
+    state = {}
+    echo = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'HTTP 401 Unauthorized'}]}}
+    assert native.text_events('workbuddy', echo, state) == []
+    with pytest.raises(ProjectError) as error:
+        native.text_events('workbuddy',
+            {'type': 'result', 'is_error': True, 'errors': ['model unavailable']}, state)
+    assert error.value.code == 'operation_rejected'
+    assert error.value.status == 502
+
+
+def test_workbuddy_deferred_echo_preserves_following_text_order():
+    state = {}
+    echo = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'HTTP 401 Unauthorized'}]}}
+    follow = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'follow-up'}]}}
+    assert native.text_events('workbuddy', echo, state) == []
+    assert native.text_events('workbuddy', follow, state) == []
+    assert native.text_events('workbuddy', {'type': 'result', 'is_error': False}, state) == [
+        {'type': 'delta', 'text': 'HTTP 401 Unauthorized'},
+        {'type': 'delta', 'text': 'follow-up'},
+    ]
 
 
 def test_non_login_workbuddy_result_keeps_generic_failure():
@@ -220,8 +267,14 @@ def test_probe_login_failure_ignores_successful_json_results_with_401_prose():
     json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2)
     + '\nAuthentication failed. Please use /login command to sign in to your account\n',
     json.dumps([{'type': 'result', 'is_error': True, 'result': 'HTTP 401 Unauthorized'}], indent=2),
+    json.dumps({'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'HTTP 401 Unauthorized'}]}}),
+    json.dumps({'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'Authentication required. Please use /login command to sign in to your account'}]}},
+        indent=2),
 ], ids=['plain-401', 'plain-login-gate', 'compact-failed-result', 'pretty-failed-result',
-        'pretty-success-plus-plain-failed', 'pretty-failed-array'])
+        'pretty-success-plus-plain-failed', 'pretty-failed-array', 'assistant-json-401',
+        'assistant-pretty-login-gate'])
 def test_probe_login_failure_detects_plain_and_failed_json_errors(output):
     assert workbuddy.probe_login_failure(output) is True
 
@@ -709,6 +762,66 @@ def test_workbuddy_successful_result_with_401_prose_completes_turn(tmp_path, mon
         assert reply['status'] == 'complete'
         assert reply.get('errorCode') in (None, '')
         assert 'HTTP 401 Unauthorized' in reply['text']
+
+
+@pytest.mark.parametrize('reply_text', [
+    'HTTP 401 Unauthorized',
+    'Authentication required. Please use /login command to sign in to your account',
+], ids=['exact-401', 'exact-login-gate'])
+def test_workbuddy_exact_assistant_echo_completes_successful_turn(tmp_path, monkeypatch, reply_text):
+    local = LocalProjects(tmp_path)
+    script = tmp_path / 'echo_cli.py'
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        f"text = {reply_text!r}\n"
+        "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': text}))\n",
+        encoding='utf-8')
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    monkeypatch.setattr(native, 'command', lambda kind, work, socket, token, model, model_url, catalog, **kwargs: (
+        [sys.executable, str(script)], {**os.environ, **(kwargs.get('bridge_env') or {})}))
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        pid = str(uuid4())
+        path = f'/api/creation/projects/{pid}'
+        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'WorkBuddy exact echo'}}).status_code == 200
+        assert client.post(path + '/open').status_code == 200
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': 'workbuddy', 'runtimeModel': 'hy4flash-free', 'text': 'Reply exactly.'})
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        reply = events[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'complete'
+        assert reply.get('errorCode') in (None, '')
+        assert reply['text'] == reply_text
+
+
+def test_workbuddy_exact_401_echo_with_empty_failed_result_is_login_failure(tmp_path, monkeypatch):
+    local = LocalProjects(tmp_path)
+    script = tmp_path / 'empty_failed_cli.py'
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'HTTP 401 Unauthorized'}]}}))\n"
+        "print(json.dumps({'type': 'result', 'is_error': True}))\n",
+        encoding='utf-8')
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    monkeypatch.setattr(native, 'command', lambda kind, work, socket, token, model, model_url, catalog, **kwargs: (
+        [sys.executable, str(script)], {**os.environ, **(kwargs.get('bridge_env') or {})}))
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        pid = str(uuid4())
+        path = f'/api/creation/projects/{pid}'
+        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'WorkBuddy empty failed echo'}}).status_code == 200
+        assert client.post(path + '/open').status_code == 200
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': 'workbuddy', 'runtimeModel': 'hy4flash-free', 'text': 'Reply exactly.'})
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        reply = events[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'interrupted'
+        assert reply['errorCode'] == 'agent_cli_login'
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows npm shim layout')

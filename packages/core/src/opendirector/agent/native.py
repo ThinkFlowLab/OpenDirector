@@ -338,22 +338,58 @@ def codex_terminal_failure(raw: dict) -> str | None:
     return None
 
 
+def _workbuddy_login_error() -> ProjectError:
+    return ProjectError('WorkBuddy 未登录或登录已过期，请在终端运行 codebuddy 并执行 /login 后重试。', 401,
+                        code='agent_cli_login')
+
+
 def check_cli_login(runtime: str, raw: dict) -> None:
     if runtime == 'codex' and codex_terminal_failure(raw) == 'harness_authentication':
         raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
         raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401,
                            code='agent_cli_login')
-    if runtime == 'workbuddy' and workbuddy.login_failure(raw):
-        raise ProjectError('WorkBuddy 未登录或登录已过期，请在终端运行 codebuddy 并执行 /login 后重试。', 401,
-                           code='agent_cli_login')
+    if runtime == 'workbuddy' and workbuddy.structured_login_failure(raw):
+        raise _workbuddy_login_error()
 
 
 def cli_turn_failed(raw: dict) -> bool:
     return raw.get('type') == 'turn.failed' or (raw.get('type') == 'result' and bool(raw.get('is_error')))
 
 
-def text_events(runtime: str, raw: dict) -> list[dict]:
+def _workbuddy_events(raw: dict, state: dict) -> list[dict]:
+    kind = raw.get('type')
+    pending = state.get('pending')
+    if kind == 'assistant':
+        if workbuddy.structured_login_failure(raw):
+            raise _workbuddy_login_error()
+        message = raw.get('message')
+        content = message.get('content') if isinstance(message, dict) else None
+        deltas = [{'type': 'delta', 'text': part['text']} for part in content or []
+                  if isinstance(part, dict) and part.get('type') == 'text'
+                  and isinstance(part.get('text'), str)]
+        if pending is not None or workbuddy.assistant_echo(raw):
+            state['pending'] = (pending or []) + deltas
+            return []
+        return deltas
+    if kind == 'result':
+        if not raw.get('is_error'):
+            state.pop('pending', None)
+            return pending or []
+        if workbuddy.login_failure(raw) or (
+                pending and workbuddy.failed_result_without_diagnostic(raw)):
+            raise _workbuddy_login_error()
+        raise ProjectError('workbuddy 运行失败，请检查登录、模型或原生轨迹。', 502)
+    if workbuddy.login_failure(raw):
+        raise _workbuddy_login_error()
+    if kind == 'error':
+        raise ProjectError('workbuddy 运行失败，请检查登录、模型或原生轨迹。', 502)
+    return []
+
+
+def text_events(runtime: str, raw: dict, state: dict | None = None) -> list[dict]:
+    if runtime == 'workbuddy':
+        return _workbuddy_events(raw, state if state is not None else {})
     check_cli_login(runtime, raw)
     kind = raw.get('type')
     if runtime == 'codex' and kind == 'error':
@@ -739,6 +775,7 @@ class NativeRuntime:
                 native_calls = {}
                 workspace_blocked = False
                 pi_state = {}
+                workbuddy_state = {}
                 antigravity_state = {'redact': lambda text: redacted(text, config, token)}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
@@ -752,6 +789,7 @@ class NativeRuntime:
                             for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek'
                                     else pi.events(event['native'], pi_state) if runtime == 'pi'
                                     else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
+                                    else text_events(runtime, event['native'], workbuddy_state) if runtime == 'workbuddy'
                                     else text_events(runtime, event['native'])):
                                 if runtime == 'deepseek' and item['type'] == 'tool':
                                     workspace_blocked = deepseek.workspace_denied(event['native'], work)
@@ -765,6 +803,11 @@ class NativeRuntime:
                                 workspace_blocked = False
                             yield event
                     completed_session = await pump
+                    if runtime == 'workbuddy':
+                        buffered = workbuddy_state.pop('pending', None)
+                        if buffered:
+                            for item in buffered:
+                                yield item
                     if runtime == 'pi':
                         pi.finish(pi_state)
                     if workspace_blocked:
