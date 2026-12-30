@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { launchBrowser } from "../engine.mjs";
+import { createDeliveryEvidence } from "../support/delivery-evidence.mjs";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8043";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5193";
-const output = process.env.DELIVERY_EVIDENCE ?? "/tmp/opendirector-minimax-delivery-evidence";
+const output = await createDeliveryEvidence(process.env.DELIVERY_EVIDENCE);
+console.log(`MiniMax delivery evidence: ${output}`);
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
 async function call(path, body) {
   const r = await fetch(api + path, { headers, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
@@ -27,7 +29,6 @@ assert.ok(model);
 const original = { emotion: "calm", speed: .9, pitch: -2, volume: .8 };
 const selection = { connectionId: model.inputRules.voiceLibrary.connectionId, voiceId: "male-qn-qingse",
   name: "Narrator", source: "builtin", hasReferenceAudio: false };
-await mkdir(output, { recursive: true });
 const results = [];
 const sessions = [];
 const browser = await launchBrowser();
