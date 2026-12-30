@@ -31,7 +31,7 @@ import type { MessageKey } from "../../i18n/types.ts";
 import type { CanvasNode, CanvasNodeData, GenerationSettings } from "../providers/model";
 import { LOCAL_DEMO_MODEL, usableVideoNode } from "../providers/model";
 import { CanvasIcon } from "./CanvasIcon";
-import { TooltipButton } from "./TooltipButton";
+import { TooltipButton, TooltipRegion } from "./TooltipButton";
 import { ComposerPopover } from "./ComposerPopover";
 import type { ComposerPreviewSpace } from "./composerPopoverGeometry";
 import { DubbingControls } from "./DubbingControls";
@@ -780,9 +780,26 @@ export function NodeComposer({
           )
         : [];
   const hasDurationPicker = supportsControl || happywan || durationValues.length > 0;
+  const omni = config?.protocol === "vllm_omni";
+  const dual = config?.videoAdapter === "fasth3_dual";
+  const inputs = config?.inputRules.videoInputs?.modes;
+  const single = omni && serviceModes.includes("first_frame") && !config?.inputRules.frameRoles?.includes("last_frame");
+  const frameHint = inputs ? (["first","last","pair"] as const).filter(k => inputs.includes(k)).map(k =>
+    t(k==="first" ? "generation.mode.onlyFirst" : k==="last" ? "generation.mode.onlyLast" : "generation.mode.both")).join(" / ") : "";
+  const modeHint = (value: ComposerSettings["videoMode"]) => {
+    if (!omni) return undefined;
+    if (value === "first-last")
+      return frameHint || t(dual ? "generation.mode.dualHint" : "generation.mode.singleHint");
+    if (value === "control") return t("generation.mode.controlHint");
+    if (value === "continuation") return t("generation.mode.continueHint");
+    return t(inputs && !inputs.includes("text") ? "generation.mode.needsMedia" : "generation.mode.referenceHint");
+  };
+  const selectedModeHint = modeHint(settings.videoMode);
   const videoModes = [
-    ["reference", t(muse ? "generation.mode.museReference" : "generation.mode.reference")],
-    ...(!muse ? [["first-last", t("generation.mode.firstLast")] as const] : []),
+    ...(!omni || serviceModes.includes("reference")
+      ? [["reference", t(muse ? "generation.mode.museReference" : "generation.mode.reference")] as const] : []),
+    ...(!muse && (!omni || serviceModes.includes("first_frame"))
+      ? [["first-last", t("generation.mode.firstLast")] as const] : []),
     ...(serviceModes.includes("edit") ? [["edit", t("generation.mode.edit")] as const] : []),
     ...(serviceModes.includes("extend") ? [["extend", t("generation.mode.extend")] as const] : []),
     ...(serviceModes.includes("continuation")
@@ -880,9 +897,17 @@ export function NodeComposer({
     if (preview || mode !== "video" || !config) return;
     const modes = config.inputRules.videoModes;
     const current = settings.videoMode ?? "reference";
-    if (current === "reference" && !modes.includes("reference") && modes.includes("first_frame"))
+    if (omni && config.inputRules.videoInputs && modes.length &&
+        !modes.some(item => (item === "first_frame" ? "first-last" : item) === current)) {
+      const next = modes[0];
+      if (next) updateSettings({ videoMode: next === "first_frame" ? "first-last" : next });
+      return;
+    }
+    if (omni && current === "first-last" && !modes.includes("first_frame") && modes.includes("reference"))
+      updateSettings({ videoMode: "reference" });
+    else if (current === "reference" && !modes.includes("reference") && modes.includes("first_frame"))
       updateSettings({ videoMode: "first-last" });
-  }, [config?.id, settings.videoMode, mode, preview]);
+  }, [config?.id, config?.videoAdapter, settings.videoMode, mode, omni, serviceModes.join(","), preview]);
   const presetHelp = activePreset ? PRESET_HELP[activePreset.value] : undefined;
   const availableRatios = config
     ? backendAspectRatios(settings, config, hasFrame)
@@ -988,6 +1013,8 @@ export function NodeComposer({
                 backend &&
                 field === "lastFrameNodeId" &&
                 !config?.inputRules.frameRoles?.includes("last_frame");
+              if (inputs && !inputs.includes("pair") && !inputs.includes(index ? "last" : "first") && !id) return null;
+              if (single && blocked && !id) return null;
               const frameDisabled = preview || running || (blocked && !id);
               const unavailable = Boolean(
                 id && (!node?.data.src || node.data.assetState === "missing"),
@@ -1079,7 +1106,7 @@ export function NodeComposer({
                 </div>
               );
             })}
-            <TooltipButton
+            {!single && (!inputs || inputs.includes("pair") || (inputs.includes("first") && inputs.includes("last"))) && <TooltipButton
               type="button"
               className="cw-frame-swap"
               aria-label={t("generation.frame.swap")}
@@ -1106,7 +1133,7 @@ export function NodeComposer({
               }
             >
               <CanvasIcon name="swapHorizontal" size={16} />
-            </TooltipButton>
+            </TooltipButton>}
           </div>
         )}
         {pinnableFrames && (
@@ -1336,9 +1363,9 @@ export function NodeComposer({
                 : mode === "image"
                   ? t("generation.prompt.imagePlaceholder")
                   : mode === "video"
-                    ? firstLast
-                      ? t("generation.prompt.videoPlaceholder")
-                      : t("generation.prompt.videoReferencePlaceholder")
+                    ? selectedModeHint
+                      ? `${t("generation.prompt.videoPlaceholder")} ${selectedModeHint}`
+                      : t(firstLast ? "generation.prompt.videoPlaceholder" : "generation.prompt.videoReferencePlaceholder")
                     : reading
                       ? t("generation.prompt.readingPlaceholder")
                       : music
@@ -1673,42 +1700,45 @@ export function NodeComposer({
               </span>
             )}
             {mode === "video" && config?.protocol !== "opendev_magi" && (
-              <select
-                aria-label={t("generation.videoMode")}
-                value={settings.videoMode ?? "reference"}
-                disabled={settingsDisabled}
-                onChange={(event) =>
-                  updateSettings({
-                    videoMode: event.target
-                      .value as ComposerSettings["videoMode"],
-                  })
-                }
-              >
-                {videoModes.map(([value, label]) => (
-                  <option
-                    key={value}
-                    value={value}
-                    disabled={modeUnsupported(value)}
-                    title={
-                      value === "first-last" &&
+              <TooltipRegion className="cw-generation-mode-tooltip" label={selectedModeHint ?? ""}>
+                <select
+                  aria-label={t("generation.videoMode")}
+                  aria-description={selectedModeHint}
+                  value={settings.videoMode ?? "reference"}
+                  disabled={settingsDisabled}
+                  onChange={(event) =>
+                    updateSettings({
+                      videoMode: event.target
+                        .value as ComposerSettings["videoMode"],
+                    })
+                  }
+                >
+                  {videoModes.map(([value, label]) => (
+                    <option
+                      key={value}
+                      value={value}
+                      disabled={modeUnsupported(value)}
+                      aria-description={
+                        value === "first-last" &&
+                        frameImageLimitIssue(
+                          { ...settings, videoMode: "first-last" },
+                          incomingNodes,
+                        )
+                          ? frameImageLimitMessage()
+                          : modeHint(value)
+                      }
+                    >
+                      {value === "first-last" &&
                       frameImageLimitIssue(
                         { ...settings, videoMode: "first-last" },
                         incomingNodes,
                       )
-                        ? frameImageLimitMessage()
-                        : undefined
-                    }
-                  >
-                    {value === "first-last" &&
-                    frameImageLimitIssue(
-                      { ...settings, videoMode: "first-last" },
-                      incomingNodes,
-                    )
-                      ? t("generation.frame.limitTwo", { label })
-                      : label}
-                  </option>
-                ))}
-              </select>
+                        ? t("generation.frame.limitTwo", { label })
+                        : label}
+                    </option>
+                  ))}
+                </select>
+              </TooltipRegion>
             )}
             {followsReference && (
               <select
