@@ -199,6 +199,33 @@ def test_workbuddy_failed_result_with_401_prose_classifies_as_login_failure():
     assert error.value.status == 401
 
 
+def test_probe_login_failure_ignores_successful_json_results_with_401_prose():
+    events = [
+        json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}),
+        json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2),
+        'INFO workbuddy startup\n' + json.dumps(
+            {'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2)
+        + '\nMax turns (0) exceeded\n',
+        json.dumps([{'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}], indent=2),
+    ]
+    for output in events:
+        assert workbuddy.probe_login_failure(output) is False
+
+
+@pytest.mark.parametrize('output', [
+    'Error: 401 Unauthorized\n',
+    'Authentication required. Please use /login command to sign in to your account\n',
+    json.dumps({'type': 'result', 'is_error': True, 'result': 'HTTP 401 Unauthorized'}),
+    json.dumps({'type': 'result', 'is_error': True, 'result': 'HTTP 401 Unauthorized'}, indent=2),
+    json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2)
+    + '\nAuthentication failed. Please use /login command to sign in to your account\n',
+    json.dumps([{'type': 'result', 'is_error': True, 'result': 'HTTP 401 Unauthorized'}], indent=2),
+], ids=['plain-401', 'plain-login-gate', 'compact-failed-result', 'pretty-failed-result',
+        'pretty-success-plus-plain-failed', 'pretty-failed-array'])
+def test_probe_login_failure_detects_plain_and_failed_json_errors(output):
+    assert workbuddy.probe_login_failure(output) is True
+
+
 def test_readiness_uses_cli_auth_status_with_user_setting_sources(tmp_path, monkeypatch):
     cli, record = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
@@ -443,10 +470,12 @@ def test_readiness_validates_workbuddy_auth_file(tmp_path, monkeypatch, auth, lo
     'Error: 401 Unauthorized\n',
     json.dumps({'type': 'error', 'message': '401 Unauthorized'}) + '\n',
     json.dumps({'type': 'result', 'is_error': True, 'result': 'Error: 401 Unauthorized'}) + '\n',
+    json.dumps({'type': 'result', 'is_error': True, 'result': 'HTTP 401 Unauthorized'}, indent=2) + '\n',
     json.dumps({'type': 'result', 'is_error': True,
                 'errors_info': [{'status': 401, 'category': 'custom_model_auth',
                                  'details': '401 Unauthorized'}]}) + '\n',
-], ids=['required', 'failed', 'error-401', 'json-error-401', 'json-result-401', 'json-errors-info'])
+], ids=['required', 'failed', 'error-401', 'json-error-401', 'json-result-401', 'json-result-401-pretty',
+        'json-errors-info'])
 def test_readiness_detects_probe_login_failure_even_with_valid_auth_file(tmp_path, monkeypatch, probe_output):
     cli, record = workbuddy_cli(tmp_path, serve=False, probe_stderr=probe_output)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
@@ -467,7 +496,8 @@ def test_readiness_detects_probe_login_failure_even_with_valid_auth_file(tmp_pat
 @pytest.mark.parametrize('probe_output', [
     'Logged in as user@example.com\n',
     '',
-], ids=['logged-in-text', 'empty-output'])
+    json.dumps({'type': 'result', 'is_error': False, 'result': 'HTTP 401 Unauthorized'}, indent=2) + '\n',
+], ids=['logged-in-text', 'empty-output', 'pretty-success-result'])
 def test_readiness_does_not_accept_zero_turn_probe_as_ready(tmp_path, monkeypatch, probe_output):
     cli, record = workbuddy_cli(tmp_path, serve=False, probe_stdout=probe_output)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
