@@ -91,6 +91,30 @@ def test_transparency_survives_normalisation():
         assert image.getchannel('A').getextrema()[0] < 255
 
 
+@pytest.mark.parametrize('mode, key, foreground', [
+    ('RGB', (0, 255, 0), (255, 0, 0)),
+    ('L', 0, 255),
+    ('1', 0, 255),
+])
+def test_png_transparent_color_is_resolved_before_resampling(mode, key, foreground):
+    with Image.open(BytesIO(noise(256, 128))) as texture:
+        source = texture.convert(mode)
+    source.paste(key, (0, 0, 128, 128))
+    source.paste(foreground, (128, 0, 160, 128))
+    buffer = BytesIO()
+    source.save(buffer, 'PNG', transparency=key)
+
+    result = normalize_reference_image(buffer.getvalue(), 'image/png', 256, 128, {'min': 16, 'max': 128}, max_bytes=30 << 20)
+
+    assert result.mime == 'image/png'
+    with Image.open(BytesIO(result.data)) as image:
+        assert image.size == (128, 64)
+        alpha = image.convert('RGBA').getchannel('A')
+        assert alpha.getpixel((0, 32)) == 0
+        assert alpha.getpixel((72, 32)) == 255
+        assert 0 < alpha.getpixel((63, 32)) < 255
+
+
 def photo_like(size=1600):
     """A smooth gradient with a few shapes: compressible like a real photograph."""
     import math

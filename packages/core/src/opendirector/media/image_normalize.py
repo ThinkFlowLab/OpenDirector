@@ -85,6 +85,8 @@ def _transmit(data, mime, target, max_bytes, floor):
     try:
         with Image.open(BytesIO(data)) as opened:
             image = ImageOps.exif_transpose(opened)
+            if image.mode in {'1', 'L', 'RGB'} and 'transparency' in image.info:
+                image = image.convert('RGBA' if image.mode == 'RGB' else 'LA')
             size = target or image.size
             for _ in range(MAX_SHRINK_STEPS):
                 scaled = image.resize(size, Image.Resampling.LANCZOS) if size != image.size else image
