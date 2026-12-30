@@ -52,6 +52,7 @@ export interface WorkspaceTopbarProps {
   onChangeWorkspaceMode: (mode: WorkspaceMode) => void;
   onRequestCanvasEntry: () => boolean | Promise<boolean>;
   onSelectProject: (read: () => ReturnType<typeof openWorkspaceProject>) => Promise<boolean>;
+  onHome: () => void;
   onCreateProject: () => void;
   onOpenExamples: () => void;
   onRenameCurrent: (name: string) => Promise<void>;
@@ -101,6 +102,7 @@ export function WorkspaceTopbar({
   onChangeWorkspaceMode,
   onRequestCanvasEntry,
   onSelectProject,
+  onHome,
   onCreateProject,
   onOpenExamples,
   onRenameCurrent,
@@ -118,12 +120,12 @@ export function WorkspaceTopbar({
   return (
     <header className="cw-topbar">
       <div className="cw-project-heading">
-        <img
-          className="cw-brand"
-          src={openDirectorLogoAnimation}
-          alt="OpenDirector"
-          draggable={false}
-        />
+        <button type="button" className="cw-home" onClick={onHome}
+          disabled={!ready || switching || projectRenaming}
+          title={t("home.title")} aria-label={t("home.title")}>
+          <img className="cw-brand" src={openDirectorLogoAnimation} alt="OpenDirector" draggable={false} />
+          <span>{t("home.title")}</span>
+        </button>
         <ProjectSelector
           currentId={docId}
           editNameForId={editProjectNameId}
@@ -172,13 +174,33 @@ export function WorkspaceTopbar({
             <button
               type="button"
               className="cw-edit-request"
-              disabled={editSession.working}
-              onClick={() => void editSession.request()}
+              disabled={editSession.working && !editSession.cancel}
+              onClick={editSession.cancel ?? editSession.request}
             >
-              {t("canvas.workspace.preview.request")}
+              {t(editSession.cancel ? "common.cancel" : "canvas.workspace.preview.request")}
             </button>
-            {editSession.error && <span role="alert">{editSession.error}</span>}
+            {editSession.working && (
+              <span
+                className="cw-handoff-status"
+                role="status"
+                title={t("canvas.workspace.handoff.waiting")}
+              >
+                <span>{t("canvas.workspace.handoff.waiting")}</span>
+              </span>
+            )}
+            {editSession.recover && (
+              <button type="button" className="cw-edit-request" onClick={() => {
+                if (window.confirm(t("canvas.workspace.handoff.recoverConfirm"))) void editSession.recover?.();
+              }}>
+                {t("canvas.workspace.handoff.recover")}
+              </button>
+            )}
+            {editSession.error && <span className="cw-handoff-error" role="alert">{editSession.error}</span>}
           </>
+        ) : editSession.handoffBusy ? (
+          <span className="cw-handoff-status" role="status">
+            <span>{t("canvas.workspace.handoff.preparing")}</span>
+          </span>
         ) : (
           <span className="cw-save-status" title={saveStatusText}>
             <i className={saveStatus.state === "saved" ? "saved" : ""} />

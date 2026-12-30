@@ -1,6 +1,10 @@
 export const errors = {
   "errors.generationFailure.higgsfieldAccount": "The Higgsfield API Key ID changed. Restore the original connection before recovering this task.",
   "errors.rules.referenceDuration": "Each reference video or audio clip must be {minimum}–{maximum} seconds. The total for each media type cannot exceed {maximum} seconds.",
+  "errors.rules.qwenReference": "Connect a previous result or another base image for consistent editing.",
+  "errors.rules.qwenModel": "These settings require Qwen-Image 3.5.",
+  "errors.rules.qwenBounds": "Use a valid reference image with sides up to 8000 pixels and an aspect ratio between 1:10 and 10:1.",
+  "errors.rules.qwenRatio": "Qwen-Image 3.5 requires an output aspect ratio between 1:8 and 8:1.",
   "errors.rules.imageQualityUnsupported": "The selected model does not support this image quality. Choose Auto or another model.",
   "errors.generationFailure.policy": "The provider rejected the prompt or reference images under its content policy. Adjust the input before generating again.",
   "errors.archive.identityConflict":
@@ -662,6 +666,9 @@ export const errors = {
   "errors.read.csvInvalid": "Invalid CSV. Check for unclosed quotes or export the file again as comma-separated text.",
   "errors.read.csvEmpty": "This CSV has no readable content. Add data and try again.",
   "errors.read.csvLimit": "The CSV file or its read result exceeds 64 KiB. Split it into smaller files and try again.",
+  "errors.read.csvPageInput": "Paging requires a CSV project asset. Choose a CSV file or remove the paging option.",
+  "errors.read.csvCursor": "Invalid cursor or changed file version. Restart the current CSV from the first page.",
+  "errors.read.csvRecordLimit": "A single CSV record exceeds the page limit. Split the long record and retry.",
   "errors.read.xlsxInvalid": "Cannot read this workbook. Check for damage, save an unencrypted copy and try again.",
   "errors.read.xlsxEmpty": "No readable cells in visible sheets. Check the contents or unhide the required sheet.",
   "errors.read.xlsxLimit": "Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.",

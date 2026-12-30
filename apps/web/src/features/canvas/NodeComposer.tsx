@@ -31,7 +31,7 @@ import type { MessageKey } from "../../i18n/types.ts";
 import type { CanvasNode, CanvasNodeData, GenerationSettings } from "../providers/model";
 import { LOCAL_DEMO_MODEL, usableVideoNode } from "../providers/model";
 import { CanvasIcon } from "./CanvasIcon";
-import { TooltipButton } from "./TooltipButton";
+import { TooltipButton, TooltipRegion } from "./TooltipButton";
 import { ComposerPopover } from "./ComposerPopover";
 import type { ComposerPreviewSpace } from "./composerPopoverGeometry";
 import { DubbingControls } from "./DubbingControls";
@@ -127,6 +127,8 @@ export interface NodeComposerProps {
     token: string;
   } | null;
   promptFocusBlocked?: boolean;
+  preview?: boolean;
+  handoffPending?: boolean;
   onFocusRequestHandled?: (request: {
     projectId: string;
     nodeId: string;
@@ -226,6 +228,8 @@ export function NodeComposer({
   projectId,
   focusRequest = null,
   promptFocusBlocked = false,
+  preview = false,
+  handoffPending = false,
   onFocusRequestHandled,
   previewSpace,
   incomingNodes,
@@ -280,13 +284,13 @@ export function NodeComposer({
   const [presetHint, setPresetHint] = useState<HTMLElement | null>(null);
   const presetHintId = useId();
   const presetHintElement = useRef<HTMLDivElement>(null);
-  const presetHintEnabled =
-    selectedNode?.type === "image" && !running && !optimizing;
+  const settingsDisabled = running || optimizing || handoffPending;
+  const presetHintEnabled = selectedNode?.type === "image" && !settingsDisabled;
   const presetValue =
     selectedNode?.type === "image"
       ? (selectedNode.data.settings?.imagePreset ?? "none")
       : "none";
-  const panel = running || optimizing ? null : openPanel;
+  const panel = settingsDisabled ? null : openPanel;
   const [optimizedText, setOptimizedText] = useState(lastOptimizedText);
   const latestRunning = useRef(running);
   latestRunning.current = running;
@@ -330,7 +334,7 @@ export function NodeComposer({
   }, [focusRequest, projectId, promptFocusBlocked, selectedNode?.id]);
   useEffect(() => {
     setPanel(null);
-  }, [selectedNode?.id, running]);
+  }, [selectedNode?.id, settingsDisabled]);
   useEffect(() => {
     setPresetHint(null);
   }, [selectedNode?.id, presetHintEnabled]);
@@ -354,7 +358,7 @@ export function NodeComposer({
   useEffect(() => {
     setPresetPromptAnchor(null);
     setPresetTuneAnchor(null);
-  }, [selectedNode?.id, presetValue, running]);
+  }, [selectedNode?.id, presetValue, settingsDisabled]);
 
   if (
     !selectedNode ||
@@ -476,6 +480,7 @@ export function NodeComposer({
   const config = backendModel(settings, backendModels);
   const voiceRequired = Boolean(config?.inputRules.voiceRequired);
   const voiceLibrary = config?.inputRules.voiceLibrary;
+  const qwen = settings.qwenImage ?? { mode: "standard", rewrite: "agent", thinking: true, seed: null };
   const imageQualities =
     mode === "image" ? config?.inputRules.imageQualities : undefined;
   const serviceModels = backendModels.filter(
@@ -776,9 +781,26 @@ export function NodeComposer({
           )
         : [];
   const hasDurationPicker = supportsControl || happywan || durationValues.length > 0;
+  const omni = config?.protocol === "vllm_omni";
+  const dual = config?.videoAdapter === "fasth3_dual";
+  const inputs = config?.inputRules.videoInputs?.modes;
+  const single = omni && serviceModes.includes("first_frame") && !config?.inputRules.frameRoles?.includes("last_frame");
+  const frameHint = inputs ? (["first","last","pair"] as const).filter(k => inputs.includes(k)).map(k =>
+    t(k==="first" ? "generation.mode.onlyFirst" : k==="last" ? "generation.mode.onlyLast" : "generation.mode.both")).join(" / ") : "";
+  const modeHint = (value: ComposerSettings["videoMode"]) => {
+    if (!omni) return undefined;
+    if (value === "first-last")
+      return frameHint || t(dual ? "generation.mode.dualHint" : "generation.mode.singleHint");
+    if (value === "control") return t("generation.mode.controlHint");
+    if (value === "continuation") return t("generation.mode.continueHint");
+    return t(inputs && !inputs.includes("text") ? "generation.mode.needsMedia" : "generation.mode.referenceHint");
+  };
+  const selectedModeHint = modeHint(settings.videoMode);
   const videoModes = [
-    ["reference", t(muse ? "generation.mode.museReference" : "generation.mode.reference")],
-    ...(!muse ? [["first-last", t("generation.mode.firstLast")] as const] : []),
+    ...(!omni || serviceModes.includes("reference")
+      ? [["reference", t(muse ? "generation.mode.museReference" : "generation.mode.reference")] as const] : []),
+    ...(!muse && (!omni || serviceModes.includes("first_frame"))
+      ? [["first-last", t("generation.mode.firstLast")] as const] : []),
     ...(serviceModes.includes("edit") ? [["edit", t("generation.mode.edit")] as const] : []),
     ...(serviceModes.includes("extend") ? [["extend", t("generation.mode.extend")] as const] : []),
     ...(serviceModes.includes("continuation")
@@ -827,7 +849,7 @@ export function NodeComposer({
     updateSettings(selected);
   };
   const updateSettings = (patch: Partial<ComposerSettings>) => {
-    if (pendingOptimization.current) return;
+    if (handoffPending || pendingOptimization.current) return;
     const next = changeGenerationSettings(settings, patch);
     const target = backendModel(next, backendModels);
     const changed: Partial<CanvasNodeData> = {
@@ -873,12 +895,20 @@ export function NodeComposer({
     );
   };
   useEffect(() => {
-    if (mode !== "video" || !config) return;
+    if (preview || mode !== "video" || !config) return;
     const modes = config.inputRules.videoModes;
     const current = settings.videoMode ?? "reference";
-    if (current === "reference" && !modes.includes("reference") && modes.includes("first_frame"))
+    if (omni && config.inputRules.videoInputs && modes.length &&
+        !modes.some(item => (item === "first_frame" ? "first-last" : item) === current)) {
+      const next = modes[0];
+      if (next) updateSettings({ videoMode: next === "first_frame" ? "first-last" : next });
+      return;
+    }
+    if (omni && current === "first-last" && !modes.includes("first_frame") && modes.includes("reference"))
+      updateSettings({ videoMode: "reference" });
+    else if (current === "reference" && !modes.includes("reference") && modes.includes("first_frame"))
       updateSettings({ videoMode: "first-last" });
-  }, [config?.id, settings.videoMode, mode]);
+  }, [config?.id, config?.videoAdapter, settings.videoMode, mode, omni, serviceModes.join(","), preview]);
   const presetHelp = activePreset ? PRESET_HELP[activePreset.value] : undefined;
   const availableRatios = config
     ? backendAspectRatios(settings, config, hasFrame)
@@ -984,6 +1014,9 @@ export function NodeComposer({
                 backend &&
                 field === "lastFrameNodeId" &&
                 !config?.inputRules.frameRoles?.includes("last_frame");
+              if (inputs && !inputs.includes("pair") && !inputs.includes(index ? "last" : "first") && !id) return null;
+              if (single && blocked && !id) return null;
+              const frameDisabled = preview || running || (blocked && !id);
               const unavailable = Boolean(
                 id && (!node?.data.src || node.data.assetState === "missing"),
               );
@@ -996,7 +1029,7 @@ export function NodeComposer({
               return (
                 <div
                   key={field}
-                  className={`cw-frame-slot${index === 1 ? " cw-frame-last" : ""}${unavailable ? " cw-frame-unavailable" : ""}${blocked && !id ? " cw-frame-disabled" : ""}${offCanvas ? " is-off-canvas" : ""}`}
+                  className={`cw-frame-slot${index === 1 ? " cw-frame-last" : ""}${unavailable ? " cw-frame-unavailable" : ""}${frameDisabled ? " cw-frame-disabled" : ""}${offCanvas ? " is-off-canvas" : ""}`}
                   title={
                     offCanvas ? t("generation.frame.offCanvas") : undefined
                   }
@@ -1016,7 +1049,7 @@ export function NodeComposer({
                   <select
                     aria-label={t("generation.frame.select", { label })}
                     value={id ?? ""}
-                    disabled={running || (blocked && !id)}
+                    disabled={frameDisabled}
                     title={
                       blocked
                         ? t("generation.frame.onlyFirst")
@@ -1074,13 +1107,13 @@ export function NodeComposer({
                 </div>
               );
             })}
-            <TooltipButton
+            {!single && (!inputs || inputs.includes("pair") || (inputs.includes("first") && inputs.includes("last"))) && <TooltipButton
               type="button"
               className="cw-frame-swap"
               aria-label={t("generation.frame.swap")}
               label={t("generation.frame.swapHint")}
               disabled={
-                running ||
+                preview || running ||
                 !settings.firstFrameNodeId ||
                 !settings.lastFrameNodeId ||
                 [settings.firstFrameNodeId, settings.lastFrameNodeId].some(
@@ -1101,7 +1134,7 @@ export function NodeComposer({
               }
             >
               <CanvasIcon name="swapHorizontal" size={16} />
-            </TooltipButton>
+            </TooltipButton>}
           </div>
         )}
         {pinnableFrames && (
@@ -1147,7 +1180,7 @@ export function NodeComposer({
                     value={pinned?.seconds ?? ""}
                     placeholder={t("generation.keyframes.placeholder")}
                     aria-label={t("generation.keyframes.time", { title: name })}
-                    disabled={running || !usable}
+                    disabled={settingsDisabled || !usable}
                     onChange={(event) => {
                       const text = event.target.value.trim();
                       const seconds = Number(text);
@@ -1185,7 +1218,7 @@ export function NodeComposer({
               <TooltipButton
                 type="button"
                 className="cw-add-reference"
-                disabled={running || optimizing}
+                disabled={settingsDisabled || referenceControls?.uploadDisabled}
                 onClick={openReferenceUpload}
                 aria-label={t("generation.reference.add")}
                 label={t("generation.reference.add")}
@@ -1203,7 +1236,7 @@ export function NodeComposer({
                   disabled={
                     running || optimizing || Boolean(referenceIssue(node))
                   }
-                  removalDisabled={running || optimizing}
+                  removalDisabled={settingsDisabled}
                   title={`${t("generation.reference.title", {
                     role: generationReferenceRole(node, t),
                     title: node.data.title,
@@ -1224,7 +1257,7 @@ export function NodeComposer({
                   }}
                   title={`${asset.name} ${t("assistant.reference.pinned")}`}
                   disabled={running || optimizing}
-                  removalDisabled={running || optimizing}
+                  removalDisabled={settingsDisabled}
                   onInsert={() => mentions.current?.insertPinned(asset)}
                   onRemove={() =>
                     mentions.current?.removePinned(asset.referenceId)
@@ -1298,7 +1331,7 @@ export function NodeComposer({
                 : translateToolText(locale, activePreset.label)
               : undefined
           }
-          presetTunable={supportsFaceEmphasis(activePreset)}
+          presetTunable={!handoffPending && supportsFaceEmphasis(activePreset)}
           presetTuneOpen={Boolean(presetTuneAnchor)}
           onPresetAction={(action, element) => {
             setPresetCopied(false);
@@ -1313,7 +1346,7 @@ export function NodeComposer({
             }
           }}
           onRun={() => {
-            if (canRun && !running && !pendingOptimization.current) onRun();
+            if (canRun && !settingsDisabled && !pendingOptimization.current) onRun();
           }}
           label={
             reading
@@ -1331,9 +1364,9 @@ export function NodeComposer({
                 : mode === "image"
                   ? t("generation.prompt.imagePlaceholder")
                   : mode === "video"
-                    ? firstLast
-                      ? t("generation.prompt.videoPlaceholder")
-                      : t("generation.prompt.videoReferencePlaceholder")
+                    ? selectedModeHint
+                      ? `${t("generation.prompt.videoPlaceholder")} ${selectedModeHint}`
+                      : t(firstLast ? "generation.prompt.videoPlaceholder" : "generation.prompt.videoReferencePlaceholder")
                     : reading
                       ? t("generation.prompt.readingPlaceholder")
                       : music
@@ -1403,8 +1436,7 @@ export function NodeComposer({
             <div className="cw-preset-popover-body">{presetPromptText}</div>
           </ComposerPopover>
         )}
-        {!running &&
-          !optimizing &&
+        {!settingsDisabled &&
           presetTuneAnchor?.isConnected &&
           activePreset &&
           supportsFaceEmphasis(activePreset) && (
@@ -1447,7 +1479,7 @@ export function NodeComposer({
         {showMagiLinks && (
           <MagiReferenceLinks
             links={settings.referenceMediaUrls ?? []}
-            disabled={running || optimizing}
+            disabled={settingsDisabled}
             onChange={(referenceMediaUrls) => updateSettings({ referenceMediaUrls })}
           />
         )}
@@ -1457,7 +1489,7 @@ export function NodeComposer({
             aria-label={t("generation.lyrics")}
             value={settings.lyrics ?? ""}
             maxLength={5000}
-            disabled={running || optimizing}
+            disabled={settingsDisabled}
             spellCheck={false}
             placeholder={
               followsReference
@@ -1490,7 +1522,7 @@ export function NodeComposer({
           <span>{t("generation.dubbing.audioReferenceConflict")}</span>
           <button
             type="button"
-            disabled={running || optimizing}
+            disabled={settingsDisabled}
             onClick={() =>
               updateSettings({
                 audioTask: "text2audio",
@@ -1503,7 +1535,7 @@ export function NodeComposer({
         </p>
       )}
       {currentDraft && onFinalizeDraft && (
-        <KlingDraft job={currentDraft} disabled={running || optimizing}
+        <KlingDraft job={currentDraft} disabled={settingsDisabled}
           onFinalize={() => onFinalizeDraft(currentDraft.id)} onHistory={onDraftHistory} />
       )}
       {supportsDraft && (
@@ -1522,7 +1554,7 @@ export function NodeComposer({
             <button
               type="button"
               className="cw-parameter-trigger cw-model-setup-trigger"
-              disabled={running || optimizing}
+              disabled={settingsDisabled}
               onClick={() => setup?.missing.length ? setPanel("setup") : onConfigureModel(mode)}
             >
               <CanvasIcon name="model" size={15} />
@@ -1544,7 +1576,7 @@ export function NodeComposer({
               value={
                 backend ? `config:${settings.modelConfigId}` : "unconfigured"
               }
-              disabled={running || optimizing || serviceModels.length === 0}
+              disabled={settingsDisabled || serviceModels.length === 0}
               onChange={chooseModel}
               options={[
                 ...(!serviceModels.length
@@ -1596,7 +1628,7 @@ export function NodeComposer({
                 ? t("generation.field.signature")
                 : undefined
             }
-            disabled={running || optimizing}
+            disabled={settingsDisabled}
             aria-expanded={panel === "parameters"}
             onClick={(event) => togglePanel("parameters", event.currentTarget)}
           >
@@ -1640,7 +1672,7 @@ export function NodeComposer({
                     presetHint && presetHintEnabled ? presetHintId : undefined
                   }
                   value={presetValue}
-                  disabled={running || optimizing}
+                  disabled={settingsDisabled}
                   onFocus={(event) => {
                     if (
                       presetHintEnabled &&
@@ -1669,48 +1701,51 @@ export function NodeComposer({
               </span>
             )}
             {mode === "video" && config?.protocol !== "opendev_magi" && (
-              <select
-                aria-label={t("generation.videoMode")}
-                value={settings.videoMode ?? "reference"}
-                disabled={running || optimizing}
-                onChange={(event) =>
-                  updateSettings({
-                    videoMode: event.target
-                      .value as ComposerSettings["videoMode"],
-                  })
-                }
-              >
-                {videoModes.map(([value, label]) => (
-                  <option
-                    key={value}
-                    value={value}
-                    disabled={modeUnsupported(value)}
-                    title={
-                      value === "first-last" &&
+              <TooltipRegion className="cw-generation-mode-tooltip" label={selectedModeHint ?? ""}>
+                <select
+                  aria-label={t("generation.videoMode")}
+                  aria-description={selectedModeHint}
+                  value={settings.videoMode ?? "reference"}
+                  disabled={settingsDisabled}
+                  onChange={(event) =>
+                    updateSettings({
+                      videoMode: event.target
+                        .value as ComposerSettings["videoMode"],
+                    })
+                  }
+                >
+                  {videoModes.map(([value, label]) => (
+                    <option
+                      key={value}
+                      value={value}
+                      disabled={modeUnsupported(value)}
+                      aria-description={
+                        value === "first-last" &&
+                        frameImageLimitIssue(
+                          { ...settings, videoMode: "first-last" },
+                          incomingNodes,
+                        )
+                          ? frameImageLimitMessage()
+                          : modeHint(value)
+                      }
+                    >
+                      {value === "first-last" &&
                       frameImageLimitIssue(
                         { ...settings, videoMode: "first-last" },
                         incomingNodes,
                       )
-                        ? frameImageLimitMessage()
-                        : undefined
-                    }
-                  >
-                    {value === "first-last" &&
-                    frameImageLimitIssue(
-                      { ...settings, videoMode: "first-last" },
-                      incomingNodes,
-                    )
-                      ? t("generation.frame.limitTwo", { label })
-                      : label}
-                  </option>
-                ))}
-              </select>
+                        ? t("generation.frame.limitTwo", { label })
+                        : label}
+                    </option>
+                  ))}
+                </select>
+              </TooltipRegion>
             )}
             {followsReference && (
               <select
                 aria-label={t("generation.referenceMode")}
                 value={settings.scoreMode ?? "melody"}
-                disabled={running || optimizing}
+                disabled={settingsDisabled}
                 onChange={(event) =>
                   updateSettings({
                     scoreMode: event.target
@@ -1731,7 +1766,7 @@ export function NodeComposer({
                 <select
                   aria-label={t("generation.audioType")}
                   value={settings.audioCreationType ?? "audio"}
-                  disabled={running || optimizing}
+                  disabled={settingsDisabled}
                   onChange={(event) =>
                     updateSettings({
                       audioCreationType: event.target
@@ -1750,7 +1785,7 @@ export function NodeComposer({
                   <select
                     aria-label={t("generation.audioMode")}
                     value={settings.audioMode ?? "unified"}
-                    disabled={running || optimizing}
+                    disabled={settingsDisabled}
                     onChange={(event) =>
                       updateSettings({
                         audioMode: event.target
@@ -1775,7 +1810,7 @@ export function NodeComposer({
                 composer={rootRef.current}
                 tasks={audioTasks}
                 value={audioTask}
-                disabled={running || optimizing}
+                disabled={settingsDisabled}
                 open={panel === "task"}
                 onOpenChange={(open) => setFloatingPanel("task", open)}
                 onChange={setAudioTask}
@@ -1785,7 +1820,7 @@ export function NodeComposer({
               <DubbingControls
                 composer={rootRef.current}
                 settings={settings}
-                disabled={running || optimizing}
+                disabled={settingsDisabled}
                 open={panel === "dubbing"}
                 onOpenChange={(open) => setFloatingPanel("dubbing", open)}
                 updateSettings={updateSettings}
@@ -1801,7 +1836,7 @@ export function NodeComposer({
                   value={settings.videoUrl}
                   connectedVideo={referencedVideo}
                   required={dubbing}
-                  disabled={running || optimizing}
+                  disabled={settingsDisabled}
                   open={panel === "videoLink"}
                   onOpenChange={(open) => setFloatingPanel("videoLink", open)}
                   onChange={(videoUrl) => updateSettings({ videoUrl })}
@@ -1823,7 +1858,7 @@ export function NodeComposer({
                       composer={rootRef.current}
                       label={t("generation.field.seedVoice")}
                       options={seedVoiceOptions}
-                      disabled={running || optimizing}
+                      disabled={settingsDisabled}
                       open={panel === "voiceMenu"}
                       onOpenChange={(open) =>
                         setFloatingPanel("voiceMenu", open)
@@ -1854,7 +1889,7 @@ export function NodeComposer({
                       ? "generation.field.voiceIdPlaceholder"
                       : "generation.field.defaultVoice",
                   )}
-                  disabled={running || optimizing}
+                  disabled={settingsDisabled}
                   spellCheck={false}
                   onChange={(event) =>
                     updateSettings({
@@ -1872,7 +1907,7 @@ export function NodeComposer({
                 <select
                   aria-label={t("generation.field.speechSubject")}
                   value={speechSubject?.id ?? ""}
-                  disabled={running || optimizing}
+                  disabled={settingsDisabled}
                   onChange={(event) => {
                     const id = event.target.value;
 
@@ -1895,13 +1930,13 @@ export function NodeComposer({
                 {speechSubject && onSetSubjectVoice && currentVoice &&
                   inheritedSubjectVoice(currentVoice, config) && (
                   <button type="button" className="cw-voice-pick-trigger nodrag"
-                    disabled={running || optimizing}
+                    disabled={settingsDisabled}
                     onClick={() => onSetSubjectVoice(speechSubject.id, currentVoice)}
                   >{t("generation.field.saveSubjectVoice")}</button>
                 )}
                 {speechSubject && defaultVoice && onSetSubjectVoice && (
                   <button type="button" className="cw-voice-pick-trigger nodrag"
-                    disabled={running || optimizing}
+                    disabled={settingsDisabled}
                     onClick={() => onSetSubjectVoice(speechSubject.id, undefined)}
                   >{t("generation.field.clearSubjectVoice")}</button>
                 )}
@@ -1915,7 +1950,7 @@ export function NodeComposer({
                 type="button"
                 className="cw-voice-pick-trigger cw-voice-trigger nodrag"
                 aria-label={t("generation.field.voiceLibrary")}
-                disabled={running || optimizing}
+                disabled={settingsDisabled}
                 aria-expanded={panel === "voices"}
                 onClick={(event) => togglePanel("voices", event.currentTarget)}
               >
@@ -1943,7 +1978,7 @@ export function NodeComposer({
                   ? t("generation.reference.addMusic")
                   : t("generation.reference.add")
               }
-              disabled={running || optimizing}
+              disabled={settingsDisabled || referenceControls?.uploadDisabled}
               onClick={openReferenceUpload}
             >
               <CanvasIcon name="plus" size={16} />
@@ -1956,7 +1991,7 @@ export function NodeComposer({
               aria-label={t("generation.duration")}
               aria-haspopup="dialog"
               aria-expanded={panel === "duration"}
-              disabled={running || optimizing || !hasDurationPicker}
+              disabled={settingsDisabled || !hasDurationPicker}
               title={
                 followsControl
                   ? t("generation.duration.followsControl")
@@ -2040,7 +2075,7 @@ export function NodeComposer({
                 : "Ctrl Enter"
               : undefined
           }
-          disabled={optimizing || (!running && !canRun)}
+          disabled={handoffPending || optimizing || (!running && !canRun)}
           onClick={
             running
               ? onCancel
@@ -2224,6 +2259,49 @@ export function NodeComposer({
               {settings.videoMode === "extend" && (
                 <p className="cw-model-note">{t("generation.extendOutput")}</p>
               )}
+            </div>
+          )}
+          {mode === "image" && config?.inputRules.profile === "bailian-qwen35" && (
+            <div className="cw-parameter-section cw-qwen-options">
+              <span className="cw-field-label">{t("generation.qwen.mode")}</span>
+              <div className="cw-segment-options">
+                {(["standard", "consistent", "rgba"] as const).map((value) => (
+                  <button type="button" key={value} aria-pressed={qwen.mode === value}
+                    className={qwen.mode === value ? "cw-is-active" : ""}
+                    onClick={() => updateSettings({ qwenImage: { ...qwen, mode: value } })}>
+                    {t(`generation.qwen.${value}`)}
+                  </button>
+                ))}
+              </div>
+              {qwen.mode === "consistent" && <p className="cw-model-note">{t("generation.qwen.hint")}</p>}
+              <span className="cw-field-label">{t("generation.qwen.rewrite")}</span>
+              <div className="cw-segment-options">
+                {(["agent", "direct", "off"] as const).map((value) => (
+                  <button type="button" key={value} aria-pressed={qwen.rewrite === value}
+                    className={qwen.rewrite === value ? "cw-is-active" : ""}
+                    onClick={() => updateSettings({ qwenImage: { ...qwen, rewrite: value } })}>
+                    {t(`generation.qwen.${value}`)}
+                  </button>
+                ))}
+              </div>
+              <div className="cw-qwen-details">
+                {qwen.rewrite !== "off" && (
+                  <label className="cw-audio-toggle">
+                    {t("generation.qwen.thinking")}
+                    <input type="checkbox" checked={qwen.thinking}
+                      onChange={(event) => updateSettings({ qwenImage: { ...qwen, thinking: event.target.checked } })} />
+                  </label>
+                )}
+                <label className="cw-audio-toggle">
+                  {t("generation.qwen.seed")}
+                  <input type="number" min={0} max={2147483647} value={qwen.seed ?? ""}
+                    placeholder={t("generation.qwen.random")}
+                    onChange={(event) => {
+                      if (event.target.validity.valid)
+                        updateSettings({ qwenImage: { ...qwen, seed: event.target.value === "" ? null : event.target.valueAsNumber } });
+                    }} />
+                </label>
+              </div>
             </div>
           )}
           {Boolean(imageQualities?.length) && (

@@ -5,6 +5,7 @@ entire transaction once, including versions, receipt and outbox event.
 """
 import asyncio
 from functools import cache, partial
+import os
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
@@ -19,8 +20,9 @@ from opendirector.domain.creation.commands import (
 )
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference, ResultFeedback
 from opendirector.domain.creation.harness_sources import HARNESS_CONFIG_KINDS
-from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
+from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, visible_item_ids, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
+from opendirector.domain.creation.history import owned_assets
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.validation import ContractError
@@ -68,21 +70,6 @@ def prompt_projection(data, spec):
             source = items.get(ref['source']['id']) if ref['binding'] == 'follow_current' else assets.get(ref['source']['assetId'])
             result.append('@' + ((source.get('title') or source.get('name') or '参考') if source else '参考'))
     return ''.join(result)
-
-
-def visible_item_ids(snapshot):
-    items = {item.id: item for item in snapshot.canvasItems}
-    states = {}
-    for item in snapshot.canvasItems:
-        chain, current = [], item
-        while current is not None and current.id not in states:
-            chain.append(current)
-            current = items.get(current.parentId)
-        visible = states[current.id] if current else True
-        for value in reversed(chain):
-            visible = visible and value.visible
-            states[value.id] = visible
-    return {key for key, visible in states.items() if visible}
 
 
 def asset_ref(asset):
@@ -349,7 +336,28 @@ class CreationCanvas:
 
     def execute(self, command, *, session=None, source='ui', preferred_image_model=None, assignment_models=None):
         service = self
+        render_key = None
         if self.projects.media_bindings is not None:
+            if command.type == 'timeline.publishRender':
+                replay = self.projects.replay(command)
+                if replay is not None:
+                    return replay
+                render_key = (command.projectId, session, command.commandId)
+                render = self.projects.media_bindings.renders.publication(render_key, command.payload)
+                if render is not None:
+                    service = CreationCanvas(self.projects)
+                    service.render = render
+                    service.assets._prepared.update(render.evidence)
+                else:
+                    snapshot = self.projects.snapshot(command.projectId)
+                    doc = next((d for d in snapshot.editorDocuments if d.id == command.payload.editorId), None)
+                    if doc is not None and doc.kind == 'timeline':
+                        from ..timeline.creation_timeline import timeline_source_refs
+                        path, _ = self.projects._published_manifest(command.projectId)
+                        for ref in timeline_source_refs(doc.data):
+                            asset = CreationAssets._reference(snapshot, ref)
+                            if not os.path.lexists(path / asset.path):
+                                raise ProjectError('时间线或输入已变化，请重新导出。', 409, code='render_stale')
             operations = command.payload.operations if command.type == 'creation.batch' else (command,)
             ids, references, editors = set(), [], set()
             shown_subjects = {}
@@ -399,7 +407,11 @@ class CreationCanvas:
                 service.assets.prepare_references(snapshot, ids)
         apply = partial(service.apply, command=command, source=source, preferred_image_model=preferred_image_model,
                         assignment_models=assignment_models)
-        return self.projects.commit(command, apply, session=session, source=source)
+        try:
+            return self.projects.commit(command, apply, session=session, source=source)
+        finally:
+            if render_key:
+                self.projects.media_bindings.renders.release(key=render_key)
 
     def apply(self, before, command, *, source='ui', preferred_image_model=None, assignment_models=None):
         data = before.model_dump(mode='json')
@@ -630,6 +642,8 @@ class CreationCanvas:
         doc = next((d for d in snapshot.editorDocuments if d.id == payload.editorId), None)
         if doc is None or doc.kind != 'timeline':
             raise ContractError('reference_invalid', '合成来源不是当前时间线。', payload.itemId)
+        if getattr(self, 'render', None) is not None:
+            self.render.validate(self.projects, snapshot)
         self._validate_timeline(doc, snapshot, staged=staged)
         output = self.assets._reference(snapshot, payload.asset)
         if output.kind != 'video' or output.provenance.source != 'upload' or any(r.assetId == output.id for r in asset_references(snapshot)):

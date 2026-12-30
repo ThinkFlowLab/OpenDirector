@@ -20,6 +20,14 @@ from opendirector.media import heif_type
 from opendirector.media.image_normalize import normalize_reference_image
 
 
+IMAGE_LABELS = {
+    'bailian-qwen35': '图{}',
+    'vllm-omni-minimax-h3-image': '第{}张参考图',
+    'comfyui-h3-image': '<Picture {}>',
+    'comfyui-qwen-image': '<image{}>',
+}
+
+
 def reference_text(data):
     if len(data) > TEXT_REFERENCE_BYTES:
         raise ProjectError('文本参考文件应不超过 64 KB，请缩短文件后重新添加。')
@@ -34,6 +42,26 @@ def image_type(data):
             'image/jpeg' if data.startswith(b'\xff\xd8\xff') else
             'image/gif' if data.startswith((b'GIF87a', b'GIF89a')) else
             'image/webp' if data[:4] == b'RIFF' and data[8:12] == b'WEBP' else None)
+
+
+def prepare_qwen_reference(data, *, consistent=False):
+    try:
+        with Image.open(BytesIO(data)) as image:
+            short, long = sorted(image.size)
+            if long <= 8000 and long <= 10 * short:
+                if consistent and image.mode != 'RGB':
+                    rgba = ImageOps.exif_transpose(image).convert('RGBA')
+                    rgb = Image.new('RGB', rgba.size, 'white')
+                    rgb.paste(rgba, mask=rgba.getchannel('A'))
+                    with BytesIO() as stream:
+                        rgb.save(stream, format='PNG')
+                        return stream.getvalue()
+                image.verify()
+                return data
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        pass
+    raise ProjectError('请使用边长不超过 8000 像素、宽高比在 1:10 至 10:1 之间的有效参考图。', 422,
+                       code='qwen_image_bounds')
 
 
 def letterbox_fasth3_reference(data, width, height):
@@ -259,9 +287,9 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     kind = task['kind']
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
-    h3_image = rules['profile'] == 'vllm-omni-minimax-h3-image'
+    image_label = IMAGE_LABELS.get(rules['profile'])
     content = task.get('promptContent')
-    prompt = project_content(content, speech=kind == 'audio')[0] if content is not None and not h3_image else task['prompt']
+    prompt = project_content(content, speech=kind == 'audio')[0] if content is not None and not image_label else task['prompt']
     result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'videoUrls': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'adjustments': [], 'uploads': [], 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
     media_seconds = rules.get('referenceMediaSeconds') or REFERENCE_MEDIA_SECONDS
     ark_video = kind == 'video' and rules['profile'] in {'seedance-2.0', 'seedance-2.5', 'seedance-2.6'}
@@ -294,7 +322,10 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             rules['profile'], (rules.get('videoCapabilities') or {}).get('timelineGuides'))):
         raise unsupported_h3_segment()
     segment_video_limit = 1 if segment else rules.get('maxVideos', 0)
-    dual_frames = kind == 'video' and mode == 'first_frame' and config.get('videoAdapter') == 'fasth3_dual'
+    single_frame = (config.get('videoAdapter') == 'h3' and mode == 'first_frame'
+                    and not any(item['role'] == 'last_frame' for item in task.get('referenceRoles') or ()))
+    dual_frames = (not single_frame and kind == 'video' and mode == 'first_frame' and rules['profile'] == 'fasth3-omni'
+                   and (config.get('videoAdapter') == 'fasth3_dual' or bool(rules.get('videoInputs'))))
     total_audio_ms, total_video_ms, media_bytes = 0, 0, 0
     source_metadata, text_context = [], []
     image_labels = {}
@@ -385,6 +416,13 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             if mime is None:
                 raise ProjectError(f'“{meta["name"]}”不是已支持的参考图片格式。')
             width, height = meta.get('width'), meta.get('height')
+            if rules['profile'] == 'bailian-qwen35':
+                consistent = (task.get('parameters') or {}).get('qwenImage', {}).get('mode') == 'consistent'
+                prepared = prepare_qwen_reference(data, consistent=consistent)
+                if prepared is not data:
+                    media_bytes += len(prepared) - len(data)
+                    data, mime = prepared, 'image/png'
+                    entry['adjustment'] = 'rgb_white_background'
             normalised = normalize_reference_image(
                 data, mime, width, height, rules.get('referenceImageEdges'), max_bytes=rules['imageBytes'])
             if normalised is not None:
@@ -438,8 +476,8 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 result['images'].append(uri)
                 result['imageRoles'].append(role)
                 number = len(result['images'])
-                if h3_image:
-                    image_labels[str(meta['id'])] = f'第{number}张参考图'
+                if image_label:
+                    image_labels[str(meta['id'])] = image_label.format(number)
                 elif not dual_frames:
                     result['prompt'] += f'\n参考{index}：{meta["name"]}，对应第{number}张参考图片（图片{number}，<Picture {number}>）。'
                 result['manifest'].append({**entry, 'role': role, 'number': number})
@@ -487,7 +525,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     # first frame stay at one.
     frame_limit = 2 if 'last_frame' in (rules.get('frameRoles') or ()) else 1
     maximum = frame_limit if kind == 'video' and mode == 'first_frame' else rules['maxImages']
-    if dual_frames:
+    if dual_frames and result['images']:
         # The service takes the anchors in first/last order whatever order the
         # canvas listed them, and records which upload is the tail anchor.
         order = [i for i, role in enumerate(result['imageRoles']) if role == 'first_frame']
@@ -521,10 +559,10 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         raise ProjectError('参考素材合计超过 100 MB，请缩小文件。', 413)
     if complete and not rules.get('audioReferenceStandalone') and result['audios'] and not (result['images'] or result['videos']) and mode != 'continuation':
         raise ProjectError('音频参考须搭配至少一张参考图片或一段参考视频。')
-    if rules['profile'] == 'fasth3-omni' and not dual_frames:
+    if rules['profile'] == 'fasth3-omni' and not dual_frames and not single_frame:
         from opendirector.integrations.fasth3 import native_prompt
         result['prompt'] = native_prompt(task, source_metadata) + ''.join(text_context)
-    if h3_image and content is not None:
+    if image_label and content is not None:
         prompt = project_content(content, reference_labels=image_labels)[0]
         result['prompt'] = prompt + ''.join(text_context)
     if not prompt.strip():

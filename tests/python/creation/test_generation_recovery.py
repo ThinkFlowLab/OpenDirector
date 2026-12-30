@@ -141,7 +141,7 @@ def test_known_video_requeries_same_id_after_exhausted_poll_retries(context, vid
 
 
 def test_invalid_video_stream_recovers_original_job_without_resubmission(tmp_path_factory, video):
-    for failure in ['empty', 'truncated', 'faststart', 'short', 'partial', 'image']:
+    for failure in ['empty', 'truncated', 'faststart', 'short', 'partial', 'image', 'timeout']:
         tmp_path = tmp_path_factory.mktemp('case')
         context = make_context_case(tmp_path)
         check_invalid_video_stream_recovers_original_job_without_resubmission(context, video, failure, tmp_path)
@@ -170,6 +170,8 @@ def check_invalid_video_stream_recovers_original_job_without_resubmission(contex
             return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': url}})
         calls.append('download')
         if calls.count('download') == 1:
+            if failure == 'timeout':
+                raise TimeoutError
             if failure == 'short':
                 return httpx.Response(200, content=video, headers={'Content-Length': str(len(video) + 1)})
             if failure == 'partial':
@@ -193,6 +195,8 @@ def check_invalid_video_stream_recovers_original_job_without_resubmission(contex
         snapshot = store.snapshot(project['id'])
         job, = snapshot.jobs
         assert job.recovery == 'remote' and job.resumeAllowed and job.errorDetails.stage == 'download'
+        if failure == 'timeout':
+            assert job.status == 'interrupted' and job.errorDetails.message == '下载生成结果时，等待超过允许时长。'
         assert not snapshot.assets and not snapshot.results and url not in job.model_dump_json()
         restarted = CreationGeneration(store, configs, provider)
         await restarted.start()
@@ -960,3 +964,22 @@ def check_generated_video_stream_checkpoint(tmp_path, video, result):
         assert cache.metadata()['url'] == 'https://gpu.test/result'
 
     asyncio.run(run())
+
+
+def test_undispatched_video_recovers_with_accepted_input_plan(context, monkeypatch):
+    store, session, project, configs = context
+    plan = dict(source='manual', interface='h3', sampling='eight', modes=['text', 'first'])
+    def save(inputs, config_id=None):
+        return configs.save('video', 'https://omni.test/v1', 'custom', 'private', config_id,
+                            protocol='vllm_omni', connection_type='self_hosted', video_adapter='fasth3',
+                            video_inputs=inputs, inputs_supplied=True)
+    original = save(plan)
+    runner = CreationGeneration(store, configs, GenerationProviders(store))
+    task, _, _ = prepared(runner, project, session, original, 'video')
+    changed = dict(plan, sampling='default', modes=['image'])
+    save(changed, original['id'])
+    dispatched = []
+    monkeypatch.setattr(runner, '_launch', lambda task, path, config, mode: dispatched.append(config['videoInputs']))
+    asyncio.run(runner.recover(project['id'], task['id'], queued_only=True))
+    assert dispatched == [plan]
+    assert configs.resolve(original['id'], 'video')['videoInputs'] == changed

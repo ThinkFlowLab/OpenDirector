@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { errorMessage } from "../../../backend/api.ts";
+import { errorMessage, request, sessionId } from "../../../backend/api.ts";
+import { desktopExportStarted } from "../../../desktop.ts";
 
 import {
   canvasSources,
@@ -9,7 +10,7 @@ import {
   type CanvasSource,
 } from "../../../backend/canvasSources";
 import { creationClient } from "../../../backend/creationClient.ts";
-import { getEditingState } from "../../../backend/editSession.ts";
+import { getEditingState, isHandoffLocked } from "../../../backend/editSession.ts";
 import { fingerprint } from "../../../backend/generation.ts";
 
 import {
@@ -34,7 +35,7 @@ import { applyCommand, createNode, nextNodeTitle, type CanvasCommand, type Canva
 import { copySelection, cutSelection, deleteSelection, groupDescendants, groupSelection, pasteFragment, ungroupSelection, type CanvasFragment } from "../operations";
 import { createZip } from "../../library/zipArchive";
 
-import { buildCanvasArchive, readCanvasArchive } from "../../library/canvasArchive.ts";
+import { buildCanvasArchive, planCanvasArchive, readCanvasArchive } from "../../library/canvasArchive.ts";
 import {
   canvasClipboardFormats,
   canvasClipboardId,
@@ -69,6 +70,7 @@ import {
 import { subjectWithResource, type SubjectMediaSlot } from "../../library/subjectMedia.ts";
 import { importedNodeIds, uploadPickerPlan, uploadTargetUnchanged } from "./entryPoints.ts";
 import { importLinkedVideo } from "./linkImport.ts";
+import { saveAndPublishCanvas } from "./editHandoff.ts";
 
 import { assertUpload } from "../../library/uploadPolicy.ts";
 import { prefetchLibrary } from "../../library/libraryPrefetch";
@@ -101,7 +103,6 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     resultBinding,
     resultInput,
     root,
-    saveError,
     selectedEdges,
     selectedRef,
     setMenu,
@@ -131,6 +132,11 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     if (ready && panel === "assets") prefetchLibrary(doc.id);
   }, [ready, panel, doc.id]);
 
+  const commitImport = (current: typeof doc, next: typeof doc, failureMessage: string, targetId?: string) =>
+    saveAndPublishCanvas(rt, next,
+      () => change(latest => mergeLibrarySubjectImport(latest, current, next, targetId)),
+      failureMessage);
+
   /** Copies a picked resource onto the current canvas as independent nodes. */
   const importCanvasResource = async (resource: CanvasResource, pickFrame?: (source: CanvasNode) => void) => {
     const current = historyRef.current.present;
@@ -142,10 +148,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     );
     if (pickFrame) return pickFrame(node);
     const next = applyCommand(current, { type: "add-nodes", nodes: [node] });
-    if (!(await persist(next)))
-      throw new Error(saveError.current || t("canvas.workspace.error.importUnsaved"));
-    if (historyRef.current.present.id !== current.id) return;
-    change((latest) => mergeLibrarySubjectImport(latest, current, next));
+    await commitImport(current, next, t("canvas.workspace.error.importUnsaved"));
     setSelected([node.id]);
     referenceTarget.current = null;
     setPanel(null);
@@ -251,13 +254,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
           ),
       );
       const next = applyCommand(current, operation);
-      // Publish the complete subject only after its project transaction succeeds.
-      if (!(await persist(next)))
-        throw new Error(
-          saveError.current || t("canvas.workspace.error.subjectImportUnsaved"),
-        );
-      if (historyRef.current.present.id !== projectId) return;
-      change((latest) => mergeLibrarySubjectImport(latest, current, next));
+      await commitImport(current, next, t("canvas.workspace.error.subjectImportUnsaved"));
       const previousIds = new Set(current.nodes.map((node) => node.id));
       setSelected(
         next.nodes
@@ -350,12 +347,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
             ),
         ),
       );
-      if (!(await persist(next)))
-        throw new Error(saveError.current || t("canvas.workspace.error.subjectImportFailed"));
-      if (historyRef.current.present.id === intent.projectId)
-        change((latest) =>
-          mergeLibrarySubjectImport(latest, current, next, node.id),
-        );
+      await commitImport(current, next, t("canvas.workspace.error.subjectImportFailed"), node.id);
       notify(t("canvas.workspace.toast.subjectImported"));
     } finally {
       setSubjectLibraryBusy(false);
@@ -410,9 +402,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
             ),
         ),
       );
-      if (!(await persist(next)))
-        throw new Error(saveError.current || t("canvas.workspace.error.importFailed"));
-      change((latest) => mergeLibrarySubjectImport(latest, current, next));
+      await commitImport(current, next, t("canvas.workspace.error.importFailed"));
     } else await importCanvasResource(copied.resource, pickFrame);
   };
 
@@ -585,7 +575,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   type PasteDestination = ReturnType<typeof pasteDestination>;
   const canPasteInto = ({ id, installedAt }: PasteDestination) =>
     mounted.current && !switchPending.current && projectInstallVersion.current === installedAt &&
-    historyRef.current.present.id === id && getEditingState(id)?.mode !== "preview";
+    historyRef.current.present.id === id && getEditingState(id)?.mode !== "preview" && !isHandoffLocked(id);
   const requirePasteDestination = (visit: PasteDestination) => {
     if (!canPasteInto(visit)) throw new DOMException("Clipboard destination changed", "AbortError");
   };
@@ -679,6 +669,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     ids: string[],
     mode: "paste" | "duplicate" = "paste",
   ) => {
+    if (isHandoffLocked(before.id)) return;
     if (mode === "paste") flushSync(() => change(() => after));
     else change(() => after);
     void persist(before, false);
@@ -778,29 +769,55 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     }
   };
   const exportDocument = async () => {
+    const finish = desktopExportStarted();
     try {
       const document = historyRef.current.present;
-      const archive = await buildCanvasArchive(document, {
-        read: (src, mimeType) => creationClient(document.id).originalMedia(src, mimeType),
-      });
+      const client = creationClient(document.id);
+      const read = (src: string, mimeType?: string) => client.originalMedia(src, mimeType);
+      const save = window.opendirectorDesktop?.saveCanvas;
+      if (save) {
+        const plan = await planCanvasArchive(document, { read }, (src) => {
+          const api = /^\/api\/creation\/projects\/([^/]+)\/assets\/([^/]+)\/(content|browser-image)$/.exec(src);
+          const asset = client.assetForSource(api ? assetSource(api[1]!, api[2]!) : src);
+          if (!asset) {
+            if (api || parseAssetSource(src)) throw new Error(t("errors.archive.readMedia"));
+            return;
+          }
+          return { assetId: asset.id, sha256: asset.fingerprint.slice(7),
+            byteSize: asset.metadata.size, mimeType: asset.metadata.mimeType };
+        });
+        const result = await save({ project: document.id, session: sessionId }, plan);
+        if (!result || result.errorCode) throw new Error(result?.message || t("errors.archive.readMedia"));
+        return;
+      }
+      const archive = await buildCanvasArchive(document, { read });
       downloadFile(archive.blob, archive.filename);
     } catch (error) {
       notify(errorMessage(error));
+    } finally {
+      finish();
     }
   };
   /** Reads an archive and lands it as a new project. Throws so callers can classify. */
   const importCanvasArchive = async (archive: Blob) => {
-    const contents = await readCanvasArchive(archive);
-    const switched = await switchDocument(
-      () => importWorkspaceDocument(contents.document),
-      true,
-      true,
-    );
-    return {
-      title: contents.document.title,
-      assets: contents.assets,
-      switched,
-    };
+    const project = historyRef.current.present.id;
+    const staged = archive instanceof File && /\.canvas$/i.test(archive.name)
+      ? await window.opendirectorDesktop?.openCanvas?.({ project, session: sessionId }, archive)
+      : undefined;
+    if (staged && "errorCode" in staged)
+      throw new Error(staged.message || t("errors.archive.integrity"));
+    try {
+      const contents = await readCanvasArchive(staged ?? archive);
+      const switched = await switchDocument(
+        () => importWorkspaceDocument(contents.document),
+        true,
+        true,
+      );
+      return { title: contents.document.title, assets: contents.assets, switched };
+    } finally {
+      if (staged) await request(`/creation/projects/${project}/canvas-archives/${staged.operationId}`,
+        { method: "DELETE" }).catch(() => {});
+    }
   };
   const importDocument = async (file: File) => {
     try {
@@ -1136,7 +1153,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
 
   useEffect(() => {
     const belongsToCanvas = (event: ClipboardEvent) => {
-      if (!rt.canvasVisible || event.defaultPrevented || !ready || switchPending.current ||
+      if (!rt.canvasVisible || event.defaultPrevented || !ready || switchPending.current || isHandoffLocked(doc.id) ||
           editing || preview || rt.activeAction || rt.rename || rt.settingsOpen || rt.help)
         return false;
       const active = document.activeElement;
