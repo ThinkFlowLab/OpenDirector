@@ -105,6 +105,9 @@ async def _bailian_native_models(config, transport=None):
 
 
 async def read_service_models(config, transport=None):
+    if config.get('protocol') == 'qwen_token_plan_image':
+        from opendirector.domain.providers import qwen_token_plan
+        return [{'id': name} for name in qwen_token_plan.IMAGE_MODELS]
     if config.get('protocol') in {'bailian_image', 'bailian_audio'} or (
             config.get('kind') == 'agent' and bailian.is_bailian_url(config.get('url'))):
         return await _bailian_native_models(config, transport)

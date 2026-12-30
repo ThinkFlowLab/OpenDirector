@@ -26,6 +26,15 @@ def image_outputs(config, profile):
         ]]
     if profile == 'bailian-image':
         return [dict(aspectRatio='1:1', size='2048x2048')]
+    if profile == 'qwen-token-plan-image':
+        return [dict(aspectRatio=ratio, size=size) for ratio, size in [
+            ('1:1', '1024x1024'), ('1:1', '512x512'), ('1:1', '2048x2048'),
+            ('4:3', '1600x1200'), ('3:4', '1200x1600'),
+            ('16:9', '1920x1080'), ('9:16', '1080x1920'),
+            ('3:2', '1536x1024'), ('2:3', '1024x1536'), ('2:3', '512x768'),
+            ('21:9', '2240x960'), ('2:1', '2048x1024'),
+            ('5:4', '1600x1280'), ('4:5', '1280x1600'),
+        ]]
     if profile == 'vllm-omni-moss-image':
         return [dict(aspectRatio='1:1', size=size) for size in ('512x512', '1024x1024')]
     if profile == 'harness':

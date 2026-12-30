@@ -76,6 +76,22 @@ BAILIAN_WORKSPACE_URL_PATTERN = (
     rf'^https://(?:llm|ws)-[a-z0-9]{{1,59}}\.(?:{_BAILIAN_REGION_ATOM})\.maas\.aliyuncs\.com'
     rf'(?::443)?(?:/(?:compatible-mode/v1|apps/anthropic|api/v1))?/*$'
 )
+QWEN_TOKEN_PLAN_HOST = 'token-plan.maas.qianwenaiapi.com'
+QWEN_TOKEN_PLAN_PATHS = ('', '/compatible-mode/v1', '/api/v1')
+_QWEN_TOKEN_PLAN_HOST_ATOM = QWEN_TOKEN_PLAN_HOST.replace('.', r'\.')
+QWEN_TOKEN_PLAN_URL_PATTERN = (
+    rf'^https://{_QWEN_TOKEN_PLAN_HOST_ATOM}(?::443)?(?:/(?:compatible-mode/v1|api/v1))?/*$'
+)
+QWEN_TOKEN_PLAN_IMAGE_MODELS = (
+    'qwen-image-3.0-pro',
+    'wan2.7-image-pro',
+    'wan2.7-image',
+)
+QWEN_TOKEN_PLAN_MODEL_LIMITS = {
+    'qwen-image-3.0-pro': {'maxImages': 3, 'maxPromptCharacters': 8000},
+    'wan2.7-image-pro': {'maxImages': 9, 'maxPromptCharacters': 5000},
+    'wan2.7-image': {'maxImages': 9, 'maxPromptCharacters': 5000},
+}
 
 
 def bailian_url_parts(url):
@@ -116,6 +132,35 @@ def bailian_url_parts(url):
     return None
 
 
+def qwen_token_plan_url_parts(url):
+    if not isinstance(url, str):
+        return None
+    text = url.strip()
+    if not text or any(character.isspace() or ord(character) < 0x20 or ord(character) == 0x7f for character in text):
+        return None
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return None
+    if (parsed.scheme.lower() != 'https' or not parsed.netloc or '@' in parsed.netloc
+            or parsed.query or parsed.fragment):
+        return None
+    authority = parsed.netloc
+    if ':' in authority:
+        host, _, port = authority.rpartition(':')
+        if port != '443' or '[' in host or ']' in host:
+            return None
+    else:
+        host = authority
+        if '[' in host or ']' in host:
+            return None
+    hostname = host.lower()
+    path = parsed.path.rstrip('/')
+    if hostname == QWEN_TOKEN_PLAN_HOST and path in QWEN_TOKEN_PLAN_PATHS:
+        return {'host': hostname}
+    return None
+
+
 def facts_payload():
     return {
         'timelineFontLimit': TIMELINE_FONT_LIMIT,
@@ -151,6 +196,11 @@ def facts_payload():
         'bailianWorkspacePaths': list(BAILIAN_WORKSPACE_PATHS),
         'bailianCanonicalPattern': BAILIAN_CANONICAL_URL_PATTERN,
         'bailianWorkspacePattern': BAILIAN_WORKSPACE_URL_PATTERN,
+        'qwenTokenPlanHost': QWEN_TOKEN_PLAN_HOST,
+        'qwenTokenPlanPaths': list(QWEN_TOKEN_PLAN_PATHS),
+        'qwenTokenPlanPattern': QWEN_TOKEN_PLAN_URL_PATTERN,
+        'qwenTokenPlanImageModels': list(QWEN_TOKEN_PLAN_IMAGE_MODELS),
+        'qwenTokenPlanModelLimits': QWEN_TOKEN_PLAN_MODEL_LIMITS,
     }
 
 
@@ -256,6 +306,7 @@ DERIVATIONS = {
     'referenceByteLimit': reference_byte_limit,
     'promptOptionalWithMedia': prompt_optional_with_media,
     'bailianUrlParts': bailian_url_parts,
+    'qwenTokenPlanUrlParts': qwen_token_plan_url_parts,
 }
 
 _CASES = (
@@ -618,6 +669,32 @@ export function bailianUrlParts(input: string): {
     if (workspace) {
       return { kind: "workspace", id: workspace[1] + "-" + workspace[2], host: hostname, region: workspace[3] };
     }
+  }
+  return null;
+}
+
+export function qwenTokenPlanUrlParts(input: string): {
+  readonly host: string;
+} | null {
+  const text = input.trim();
+  if (!text || /[\\s\\x00-\\x1f\\x7f]/.test(text)) return null;
+  const match = /^https:\\/\\/([^/?#]*)([^?#]*)(?:\\?([^#]*))?(?:#(.*))?$/i.exec(text);
+  if (!match) return null;
+  const [, authority, rawPath, query, fragment] = match;
+  if (!authority || authority.includes("@") || (query ?? "") !== "" || (fragment ?? "") !== "") return null;
+  let host = authority;
+  if (authority.includes(":")) {
+    const split = authority.lastIndexOf(":");
+    host = authority.slice(0, split);
+    if (authority.slice(split + 1) !== "443" || host.includes("[") || host.includes("]")) return null;
+  } else if (authority.includes("[") || authority.includes("]")) {
+    return null;
+  }
+  const hostname = host.toLowerCase();
+  const path = rawPath.replace(/\\/+$/, "");
+  const tokenPlanPaths = RULE_FACTS.qwenTokenPlanPaths as readonly string[];
+  if (hostname === RULE_FACTS.qwenTokenPlanHost && tokenPlanPaths.includes(path)) {
+    return { host: hostname };
   }
   return null;
 }

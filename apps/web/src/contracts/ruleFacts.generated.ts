@@ -71,7 +71,33 @@ export const RULE_FACTS = {
     "/apps/anthropic"
   ],
   "bailianCanonicalPattern": "^https://(?:dashscope\\.aliyuncs\\.com|dashscope-intl\\.aliyuncs\\.com)(?::443)?(?:/(?:compatible-mode/v1|api/v1))?/*$",
-  "bailianWorkspacePattern": "^https://(?:llm|ws)-[a-z0-9]{1,59}\\.(?:cn-beijing|ap-southeast-1|ap-northeast-1|eu-central-1|us-east-1|cn-hongkong)\\.maas\\.aliyuncs\\.com(?::443)?(?:/(?:compatible-mode/v1|apps/anthropic|api/v1))?/*$"
+  "bailianWorkspacePattern": "^https://(?:llm|ws)-[a-z0-9]{1,59}\\.(?:cn-beijing|ap-southeast-1|ap-northeast-1|eu-central-1|us-east-1|cn-hongkong)\\.maas\\.aliyuncs\\.com(?::443)?(?:/(?:compatible-mode/v1|apps/anthropic|api/v1))?/*$",
+  "qwenTokenPlanHost": "token-plan.maas.qianwenaiapi.com",
+  "qwenTokenPlanPaths": [
+    "",
+    "/compatible-mode/v1",
+    "/api/v1"
+  ],
+  "qwenTokenPlanPattern": "^https://token-plan\\.maas\\.qianwenaiapi\\.com(?::443)?(?:/(?:compatible-mode/v1|api/v1))?/*$",
+  "qwenTokenPlanImageModels": [
+    "qwen-image-3.0-pro",
+    "wan2.7-image-pro",
+    "wan2.7-image"
+  ],
+  "qwenTokenPlanModelLimits": {
+    "qwen-image-3.0-pro": {
+      "maxImages": 3,
+      "maxPromptCharacters": 8000
+    },
+    "wan2.7-image-pro": {
+      "maxImages": 9,
+      "maxPromptCharacters": 5000
+    },
+    "wan2.7-image": {
+      "maxImages": 9,
+      "maxPromptCharacters": 5000
+    }
+  }
 } as const;
 
 function unique(values: readonly string[]): string[] {
@@ -260,6 +286,32 @@ export function bailianUrlParts(input: string): {
     if (workspace) {
       return { kind: "workspace", id: workspace[1] + "-" + workspace[2], host: hostname, region: workspace[3] };
     }
+  }
+  return null;
+}
+
+export function qwenTokenPlanUrlParts(input: string): {
+  readonly host: string;
+} | null {
+  const text = input.trim();
+  if (!text || /[\s\x00-\x1f\x7f]/.test(text)) return null;
+  const match = /^https:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(text);
+  if (!match) return null;
+  const [, authority, rawPath, query, fragment] = match;
+  if (!authority || authority.includes("@") || (query ?? "") !== "" || (fragment ?? "") !== "") return null;
+  let host = authority;
+  if (authority.includes(":")) {
+    const split = authority.lastIndexOf(":");
+    host = authority.slice(0, split);
+    if (authority.slice(split + 1) !== "443" || host.includes("[") || host.includes("]")) return null;
+  } else if (authority.includes("[") || authority.includes("]")) {
+    return null;
+  }
+  const hostname = host.toLowerCase();
+  const path = rawPath.replace(/\/+$/, "");
+  const tokenPlanPaths = RULE_FACTS.qwenTokenPlanPaths as readonly string[];
+  if (hostname === RULE_FACTS.qwenTokenPlanHost && tokenPlanPaths.includes(path)) {
+    return { host: hostname };
   }
   return null;
 }

@@ -1605,3 +1605,28 @@ test("Seedance 2.6 uses standard Ark and checks the edit source before submissio
   const other = config("video", "other");
   assert.equal(serviceGenerationSettings(settings, other, [], true).seedance, undefined);
 });
+
+test("Provider Presets — Qwen Token Plan uses qwen_token_plan_image and stays distinct from Model Studio", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === "qwen-token-plan");
+  assert.ok(preset);
+  assert.deepEqual(preset.kinds, ["agent", "image"]);
+  assert.equal(preset.url, "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1");
+  assert.equal(presetProtocol(preset, "agent"), "openai");
+  assert.equal(presetProtocol(preset, "image"), "qwen_token_plan_image");
+  assert.deepEqual(preset.modelsByKind?.image, [
+    "qwen-image-3.0-pro",
+    "wan2.7-image-pro",
+    "wan2.7-image",
+  ]);
+  const model = config("image", "qwen-image-3.0-pro", {
+    protocol: "qwen_token_plan_image",
+    connectionType: "api",
+    authMode: "bearer",
+    url: preset.url,
+  });
+  assert.equal(providerPresetFor(model), "qwen-token-plan");
+  assert.deepEqual(servicePreset([], "image", preset.url), {
+    protocol: "qwen_token_plan_image",
+    url: preset.url,
+  });
+});

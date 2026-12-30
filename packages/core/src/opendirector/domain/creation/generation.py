@@ -757,6 +757,18 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         bailian.validate_image_input(text, model=model.modelId,
             mode=(spec.parameters.qwenImage or QwenImageOptions()).mode,
             has_images=any(ref.asset.kind == 'image' and ref.transmission != 'context_only' for ref in references))
+    elif rules.profile == 'qwen-token-plan-image':
+        from opendirector.domain.providers import qwen_token_plan
+        image_refs = [ref for ref in references if ref.asset.kind == 'image' and ref.transmission != 'context_only']
+        if spec.promptContent is not None:
+            labels = {str(ref.referenceId): f'图{index}' for index, ref in enumerate(image_refs, 1)}
+            text = ''.join(
+                part.text if isinstance(part, PromptText) else labels.get(str(part.referenceId), '')
+                for part in spec.promptContent
+            )
+        else:
+            text = spec.prompt
+        qwen_token_plan.validate_image_input(text, image_count=len(image_refs), model_id=model.modelId)
     elif rules.profile == 'bailian-speech':
         from opendirector.domain.providers import bailian
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')

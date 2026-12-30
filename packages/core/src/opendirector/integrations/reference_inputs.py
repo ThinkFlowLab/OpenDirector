@@ -22,6 +22,7 @@ from opendirector.media.image_normalize import normalize_reference_image
 
 IMAGE_LABELS = {
     'bailian-qwen35': '图{}',
+    'qwen-token-plan-image': '图{}',
     'vllm-omni-minimax-h3-image': '第{}张参考图',
     'comfyui-h3-image': '<Picture {}>',
     'comfyui-qwen-image': '<image{}>',
