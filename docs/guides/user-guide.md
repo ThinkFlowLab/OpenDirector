@@ -269,6 +269,18 @@ To change only the second line, open the audio node containing that line and cho
 
 Changing or clearing the character default affects future character selections. Saved dialogue keeps its own voice. Deleting the character node from the canvas hides that node; voices saved in existing dialogue are retained. Check the current line's voice settings when selecting another character or voice.
 
+### Delivery directions for dialogue
+
+In an audio node, choose the dialogue character and enter **Character delivery directions**, such as “warm and unhurried,” then save. These directions are separate from the spoken words. New lines copy the character default. Under **Delivery for this line**, choose the default, write separate directions, or select **No directions**. Saving a line in default mode copies the current character directions; changing the character default alone does not rewrite other saved lines or existing audio.
+
+Project commands use the same fields: `SubjectData.defaultSpeechInstructions`, and audio parameters `deliveryMode` (`inherit`, `override`, `none`) and `deliveryInstructions`. Accepted tasks retain the directions in their execution record. Unsupported models can store the configuration but cannot generate with nonempty directions; choose **No directions** or a supported model. Initial support covers the OpenAI Speech API for `gpt-4o-mini-tts` and explicitly listed dated versions. Compatible endpoints are not assumed to support the parameter. This feature does not animate faces or bodies.
+
+### MiniMax emotion, speed and pitch
+
+For MiniMax speech models, **Speech delivery controls** offers emotion (or automatic), speed from 0.5 to 2, and pitch from -12 to 12 semitones. Volume is under **Advanced settings**, from above 0 to 10. Expand **Character default delivery controls** to save or clear a character default. New lines inherit it; existing lines keep their saved controls. Choose **Adjust this line** to override, or **Use service defaults** to omit the controls. Selecting the character default again copies its current values. Changing settings does not regenerate existing audio.
+
+The emotion list follows the selected MiniMax model: `fluent` is available on 2.6/2.8, and `whisper` only on 2.6. Directions in free text are not guessed or inserted into the spoken words. Project commands use `defaultSpeechDelivery` on the character and `speechDeliveryMode` (`inherit`, `override`, `none`) plus `speechDelivery` (`emotion`, `speed`, `pitch`, `volume`) on the line. Tasks freeze the controls actually submitted in their execution record.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.

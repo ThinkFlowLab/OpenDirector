@@ -7,7 +7,7 @@ from opendirector.domain.providers.video_capabilities import capability_fields, 
 from .providers import bailian, happywan, openrouter
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
-from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
+from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech, minimax_speech_emotions
 from .projects import ProjectError
 from .creation.contract_messages import contract_text
 from .providers.higgsfield import AUDIO_BYTES, IMAGE_BYTES, VIDEO_BYTES, PROFILE, RATIOS, validate_model
@@ -157,6 +157,7 @@ def _adapter_rules(config):
         if config['modelId'] not in MINIMAX_SPEECH_MODELS:
             raise ProjectError('不支持该 MiniMax 语音型号，请选择预设中的型号。', 422, code='minimax_speech_model')
         rules.update(profile='minimax-speech', allowedKinds=[], maxImages=0, voiceRequired=True,
+                     speechEmotions=minimax_speech_emotions(config['modelId']),
                      referencesAllowed=False, maxPromptCharacters=MINIMAX_SPEECH_TEXT_CHARACTERS)
         return rules
     if is_zhipu_speech(config):
@@ -364,6 +365,10 @@ def model_input_rules(config):
                      maxImages=9 if 'image' in modes else len(slots),
                      maxVideos=3 if 'video' in modes else int('control' in modes),
                      maxAudios=3 if 'audio' in modes else 0)
+    if (config['kind'] == 'audio' and config.get('protocol') == 'openai'
+            and urlsplit(config['url']).hostname == 'api.openai.com'
+            and config['modelId'] in {'gpt-4o-mini-tts', 'gpt-4o-mini-tts-2025-03-20', 'gpt-4o-mini-tts-2025-12-15'}):
+        rules['speechInstructions'] = True
     if config['kind'] == 'video':
         rules.setdefault('generateAudioOptions', [True, False] if config.get('protocol') in {'volcengine', 'bigmodel_video', 'higgsfield_open'} else [True])
     if config['kind'] == 'image' and rules['profile'] != 'vllm-omni-segmentation':

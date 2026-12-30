@@ -189,6 +189,8 @@ class VideoEditRequest:
 class SpeechRequest:
     text: str
     voice: str | None = None
+    instructions: str = ''
+    delivery: dict | None = None
 
 
 ScoreMode = Literal['melody', 'full']

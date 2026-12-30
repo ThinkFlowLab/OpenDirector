@@ -449,6 +449,8 @@ class CreationGeneration(GenerationRuntime):
             params = dict(voice=intent.get('voice') or bailian.DEFAULT_VOICE)
         elif spec.kind == 'audio' and intent.get('voice'):
             params['voice' if config['protocol'] == 'openai' else 'speaker'] = intent['voice']
+        if spec.kind == 'audio' and intent.get('deliveryInstructions'):
+            params['instructions'] = intent['deliveryInstructions']
         if spec.kind == 'video':
             rules = input_rules(config)
             if config['protocol'] == 'volcengine':
@@ -540,6 +542,8 @@ class CreationGeneration(GenerationRuntime):
             params = dict(voice=intent['voice'], response_format='mp3', delivery_method='url', stream=False)
         if spec.kind == 'audio' and input_rules(config)['profile'] == 'minimax-speech':
             params = dict(voice=intent['voice'], format='mp3', output_format='url', stream=False)
+            if intent.get('speechDelivery') is not None:
+                params['speech_delivery'] = intent['speechDelivery']
         if spec.kind == 'audio' and input_rules(config)['profile'] == 'zhipu-speech':
             params = dict(voice=intent['voice'], response_format='wav', stream=False,
                           watermark_enabled=not self.settings.get()['removeWatermark'])
@@ -581,10 +585,12 @@ class CreationGeneration(GenerationRuntime):
             if input_rules(config)['profile'] == 'bailian-speech':
                 return dict(kind=kind, voice=parameters['voice'], format='wav', sampleRate=24000)
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
-                return dict(kind=kind, voice=parameters['voice'], format='mp3')
+                return dict(kind=kind, voice=parameters['voice'], format='mp3',
+                            speechDelivery=parameters.get('speech_delivery'))
             if input_rules(config)['profile'] == 'zhipu-speech':
                 return dict(kind=kind, voice=parameters['voice'], format='wav', sampleRate=24000)
             return dict(kind=kind, voice=parameters.get('voice') or ('default' if config['connectionType'] == 'self_hosted' else 'alloy') if config['protocol'] == 'openai' else None,
+                deliveryInstructions=parameters.get('instructions'),
                 speaker=parameters.get('speaker') if config['protocol'] != 'openai' else None,
                 format='mp3', sampleRate=24000 if config['protocol'] != 'openai' else None)
         if config['protocol'] == 'happywan_video':

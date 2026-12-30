@@ -72,6 +72,10 @@ class VideoInputs(Contract):
 
 class InputRules(Contract):
     videoInputs: VideoInputs | None = Field(description='Per-model video input settings.', default=None, exclude_if=lambda value: value is None)
+    speechEmotions: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value,
+        description='Supported structured speech emotions; omitted when structured delivery is unsupported.')
+    speechInstructions: bool = Field(default=False, exclude_if=lambda value: not value,
+        description='Speech adapter accepts separate natural-language delivery instructions.')
     fractionalDuration: bool = Field(default=False, exclude_if=lambda value: not value, description="Accept fractional video seconds within each output duration range.")
     profile: str = Field(min_length=1, max_length=100, description='Model capability profile.')
     voiceLibrary: VoiceLibraryCapabilities | None = Field(default=None, exclude_if=lambda value: value is None,

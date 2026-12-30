@@ -529,6 +529,8 @@ export class CreationProjection {
           subject: {
             description: doc.data.description,
             category: doc.data.category,
+            ...(doc.data.defaultSpeechDelivery ? { defaultSpeechDelivery: doc.data.defaultSpeechDelivery } : {}),
+            ...(doc.data.defaultSpeechInstructions ? { defaultSpeechInstructions: doc.data.defaultSpeechInstructions } : {}),
             ...(doc.data.defaultSpeechVoice ? { defaultSpeechVoice: doc.data.defaultSpeechVoice } : {}),
             ...(doc.data.librarySource
               ? { librarySource: { ...doc.data.librarySource } }
@@ -1054,6 +1056,10 @@ export class CreationProjection {
               ...(spec.kind === "audio"
                 ? {
                     speechSubjectId: spec.parameters.speechSubjectId ?? undefined,
+                    speechDeliveryMode: spec.parameters.speechDeliveryMode ?? "inherit",
+                    speechDelivery: spec.parameters.speechDelivery ?? undefined,
+                    deliveryMode: spec.parameters.deliveryMode ?? "inherit",
+                    deliveryInstructions: spec.parameters.deliveryInstructions ?? "",
                     voiceName: spec.parameters.voice ?? undefined,
                     voiceSelection: spec.parameters.voiceSelection ?? undefined,
                     audioCreationType: spec.parameters.creationType,
@@ -1333,6 +1339,10 @@ export class CreationProjection {
           kind: "audio",
           parameters: {
             voice: node.data.settings?.voiceName ?? null,
+            speechDeliveryMode: node.data.settings?.speechDeliveryMode ?? "inherit",
+            speechDelivery: node.data.settings?.speechDelivery ?? null,
+            deliveryMode: node.data.settings?.deliveryMode ?? "inherit",
+            deliveryInstructions: node.data.settings?.deliveryInstructions ?? "",
             ...(node.data.settings?.speechSubjectId
               ? { speechSubjectId: node.data.settings.speechSubjectId }
               : {}),
@@ -1601,6 +1611,8 @@ export class CreationProjection {
             category: data.category,
             librarySource: data.librarySource ?? null,
             defaultSpeechVoice: data.defaultSpeechVoice ?? null,
+            defaultSpeechInstructions: data.defaultSpeechInstructions ?? "",
+            defaultSpeechDelivery: data.defaultSpeechDelivery ?? null,
             main: data.main ? await ref(data.main) : null,
             auxiliaries: await Promise.all(data.auxiliaries.map(ref)),
             voice: data.voice ? await ref(data.voice) : null,

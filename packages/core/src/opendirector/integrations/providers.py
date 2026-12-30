@@ -293,7 +293,8 @@ class GenerationProviders(VolcengineGeneration):
             return result.suffix, result.data
         if input_rules(config)['profile'] == 'minimax-speech':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
-            result = await self.minimax_speech.speech(config, SpeechRequest(prepared['prompt'], task['parameters'].get('voice')),
+            result = await self.minimax_speech.speech(config, SpeechRequest(prepared['prompt'], task['parameters'].get('voice'),
+                delivery=task['parameters'].get('speech_delivery')),
                 result_ready=result_ready)
             return result.suffix, result.data
         if input_rules(config)['profile'] == 'zhipu-speech':
@@ -395,7 +396,8 @@ class GenerationProviders(VolcengineGeneration):
                         score_mode=params.get('score_mode', 'melody'), seed=params.get('seed')))
                     return result.suffix, result.data
                 if kind == 'audio':
-                    result = await OpenAISpeech(self.transport).speech(config, SpeechRequest(task['prompt'], task['parameters'].get('voice')))
+                    result = await OpenAISpeech(self.transport).speech(config, SpeechRequest(
+                        task['prompt'], task['parameters'].get('voice'), task['parameters'].get('instructions', '')))
                     return result.suffix, result.data
                 if kind == 'image':
                     prepared = await asyncio.to_thread(generation_references, self.store, task, config)

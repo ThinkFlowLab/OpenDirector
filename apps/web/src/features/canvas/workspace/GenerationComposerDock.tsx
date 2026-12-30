@@ -360,6 +360,20 @@ export function GenerationComposerDock({
             }
             incomingNodes={composerIncoming}
             speechSubjects={doc.nodes.filter((node) => node.type === "subject" && node.data.subject)}
+            onSetSubjectDelivery={readOnly ? undefined : (id, defaultSpeechDelivery) => {
+              const subject = doc.nodes.find((node) => node.id === id)?.data.subject;
+              if (subject && !lockedIds.has(id)) command({
+                type: "update-node", id,
+                patch: { data: { subject: { ...subject, defaultSpeechDelivery } } },
+              });
+            }}
+            onSetSubjectInstructions={readOnly ? undefined : (id, defaultSpeechInstructions) => {
+              const subject = doc.nodes.find((node) => node.id === id)?.data.subject;
+              if (subject && !lockedIds.has(id)) command({
+                type: "update-node", id,
+                patch: { data: { subject: { ...subject, defaultSpeechInstructions } } },
+              });
+            }}
             onSetSubjectVoice={readOnly ? undefined : (id, defaultSpeechVoice) => {
               const subject = doc.nodes.find((node) => node.id === id)?.data.subject;
               if (subject && !lockedIds.has(id)) command({
