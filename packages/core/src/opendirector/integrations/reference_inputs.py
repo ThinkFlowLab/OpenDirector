@@ -14,7 +14,7 @@ from opendirector.domain.rule_facts import (
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.h3_weights import check_weight_rules, frozen_weights_id, video_weights_id
-from opendirector.domain.providers.video_capabilities import h3_task, supports_h3_segments, unsupported_h3_segment
+from opendirector.domain.providers.video_capabilities import h3_task, supports_h3_segments, unsupported_h3_segment, validate_reference_media
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
 from opendirector.domain.references import project_content
 from opendirector.media import heif_type
@@ -351,6 +351,8 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             entry.update(role='continuation_source', transmission='latent')
             result['manifest'].append(entry)
             continue
+        if mode == 'continuation' and rules['profile'] == 'vllm-omni-h3' and rules.get('videoInputs'):
+            validate_reference_media(rules['videoInputs']['modes'], [source_kind])
         media_bytes += len(data)
         if source_kind == 'video' and kind == 'video' and mode == 'control':
             # The structure video travels as control_reference: no <Video N> tag, and its length is the output's.

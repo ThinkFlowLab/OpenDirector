@@ -985,9 +985,10 @@ export function backendBlocker(
     )
       return tNow("errors.rules.videoMode");
     const enabled = rules.videoInputs?.modes;
-    if (enabled && settings.videoMode === "reference") {
-      const media = references.filter(item => item.node.data.kind !== "text");
-      if (!media.length && !enabled.includes("text")) return tNow("generation.mode.needsMedia");
+    const nativeContinuation = settings.videoMode === "continuation" && rules.profile === "vllm-omni-h3";
+    if (enabled && (settings.videoMode === "reference" || nativeContinuation)) {
+      const media = references.filter(item => item.role !== "continuation" && item.node.data.kind !== "text");
+      if (!nativeContinuation && !media.length && !enabled.includes("text")) return tNow("generation.mode.needsMedia");
       if (media.some(item => !enabled.includes(item.node.data.kind as VideoInput)))
         return tNow("generation.mode.unsupportedMedia");
     }

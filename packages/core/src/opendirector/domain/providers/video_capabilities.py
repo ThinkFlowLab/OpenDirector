@@ -251,6 +251,11 @@ def check_video_config(kind, protocol, adapter, capabilities, model_id=None):
     return capabilities
 
 
+def validate_reference_media(modes, media):
+    if any(kind != 'text' and kind not in modes for kind in media):
+        raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
+
+
 def validate_video_duration(config, seconds, resolution=None):
     from opendirector.domain.input_rules import input_rules
     rules = input_rules(config)

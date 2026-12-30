@@ -20,7 +20,7 @@ from opendirector.domain.rule_facts import (
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
 )
 from opendirector.domain.providers.h3_weights import MODE_TASKS, check_weight_rules, served_tasks, task_error
-from opendirector.domain.providers.video_capabilities import h3_task, mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
+from opendirector.domain.providers.video_capabilities import h3_task, mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment, validate_reference_media
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
 from .harness_sources import HARNESS_PROTOCOL
@@ -919,14 +919,13 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError(f"当前模型不支持视频模式 {params.videoMode}；允许值：{', '.join(rules.videoModes)}。")
     if submitting and rules.videoInputs:
         enabled = set(rules.videoInputs.modes)
-        if params.videoMode == 'reference':
+        if params.videoMode == 'reference' or (params.videoMode == 'continuation' and rules.profile == 'vllm-omni-h3'):
             media = {ref.asset.kind for ref in transmitted if ref.asset.kind != 'text'}
             if h3_segment is not None and rules.profile == 'vllm-omni-h3':
                 enabled.add('video')
-            if not media and 'text' not in enabled and guide is None:
+            if params.videoMode == 'reference' and not media and 'text' not in enabled and guide is None:
                 raise ProjectError('Text-only generation is disabled. Add reference media.', 422, code='video_input_text')
-            if media.difference(enabled):
-                raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
+            validate_reference_media(enabled, media)
         if params.videoMode == 'first_frame':
             roles = {ref.role for ref in transmitted if ref.asset.kind == 'image'}
             choice = 'pair' if len(roles) > 1 else 'last' if 'last_frame' in roles else 'first' if roles else 'text'

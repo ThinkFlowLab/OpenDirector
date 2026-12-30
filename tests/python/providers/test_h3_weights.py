@@ -686,6 +686,65 @@ def test_native_text_only_reference_plan_keeps_frozen_task_and_sampling(project)
     assert json.loads(fields['extra_params']) == {'task': 't2va', 'aspect_ratio': '16:9'}
 
 
+@requires_ffmpeg()
+def test_native_continuation_does_not_turn_a_first_frame_slot_into_a_reference(project, tmp_path):
+    from generation_helpers import tasks
+    from opendirector.integrations.reference_inputs import generation_references
+
+    store, pid, session, configs = project
+    clip = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x48:d=1',
+                    '-pix_fmt', 'yuv420p', str(clip)], check=True)
+
+    def save(modes, config_id=None):
+        return configs.save('video', H3['url'], H3['modelId'], 'token', config_id, video_adapter='minimax_h3',
+                            video_weights={'tasks': ['t2va', 'ref2va'], 'numInferenceSteps': 6}, weights_supplied=True,
+                            video_inputs=dict(source='manual', interface='h3', modes=modes), inputs_supplied=True, **SELF_HOSTED)
+
+    server = FakeOmni(clip.read_bytes())
+    manager = CreationGeneration(store, configs)
+    manager.provider = GenerationProviders(manager.store, httpx.MockTransport(server), poll_interval=0)
+
+    async def generate(config, mode, references=()):
+        task, pinned, private = prepared(manager, (store, pid, session), config, parameters={'videoMode': mode}, references=references)
+        manager._launch(task, pinned, private)
+        await settled(manager)
+        result = tasks(manager, pid)[-1]
+        assert result['status'] == 'succeeded'
+        return result
+
+    async def run():
+        initial = save(['text'])
+        config_id = initial['id']
+        source = (await generate(initial, 'reference'))['assetId']
+        image = picture(project)
+        config = save(['first', 'continuation'], config_id)
+        task = await generate(config, 'continuation', [source])
+        fields, files = server.posts[-1]
+        assert not files and json.loads(fields['extra_params']) == {'task': 't2va', 'continue_from': 'video_gen_1'}
+        saved = store.snapshot(pid).jobs
+        for modes in (['first', 'continuation'], ['text', 'first', 'audio', 'continuation']):
+            config = save(modes, config_id)
+            command = generation_command((store, pid, session), config, parameters={'videoMode': 'continuation'}, references=[source, image])
+            receipt = manager.prepare(command, session=session)
+            assert receipt.status == 'rejected' and receipt.issues[0].code == 'video_input_media', receipt.issues
+            issue = receipt.issues[0]
+            assert localized_error_for_language('zh-CN', chinese=issue.message, status=422, code=issue.code) == '该模型未启用所选参考素材类型。'
+            assert localized_error_for_language('en-US', chinese=issue.message, status=422, code=issue.code) == (
+                'This reference type is disabled for this model.')
+            assert store.snapshot(pid).jobs == saved
+            with pytest.raises(ProjectError) as refused:
+                generation_references(manager.store, {**task, 'referenceIds': [source, image]}, configs.resolve(config_id, 'video'))
+            assert refused.value.code == 'video_input_media'
+        config = save(['first', 'image', 'continuation'], config_id)
+        await generate(config, 'continuation', [source, image])
+        fields, files = server.posts[-1]
+        assert len(files) == 1 and json.loads(fields['extra_params']) == {'task': 'ref2va', 'continue_from': 'video_gen_1'}
+        await manager.close()
+
+    asyncio.run(run())
+
+
 def test_continuation_is_refused_across_weight_sets():
     from opendirector.integrations.reference_inputs import continuation_source
     from opendirector.domain.providers.h3_weights import frozen_video_weights

@@ -706,7 +706,8 @@ def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'posi
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
 IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_required', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'result_not_rejectable', 'history_model_restore_required', 'image_input_count', 'image_quality_unsupported',
-                    'harness_text_selection_changed', 'h3_timeline_guides_source_limit', 'h3_weights_invalid', 'h3_weights_fasth3_sampling', 'h3_weights_fasth3_family', 'h3_weights_task_partition', 'h3_weights_task_unsupported', 'h3_weights_continuation_mismatch', 'keyframe_unsupported',
+                    'harness_text_selection_changed', 'h3_timeline_guides_source_limit', 'video_input_media',
+                    'h3_weights_invalid', 'h3_weights_fasth3_sampling', 'h3_weights_fasth3_family', 'h3_weights_task_partition', 'h3_weights_task_unsupported', 'h3_weights_continuation_mismatch', 'keyframe_unsupported',
                     'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
