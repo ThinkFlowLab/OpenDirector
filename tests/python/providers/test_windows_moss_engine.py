@@ -505,6 +505,7 @@ def test_shutdown_interrupts_stalled_comfy_download(tmp_path, monkeypatch, stall
 
     manager = MossManager(tmp_path)
     monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [])
     waiting, release = threading.Event(), threading.Event()
 
     def progress(done, total):
