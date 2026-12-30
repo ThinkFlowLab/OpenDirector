@@ -923,3 +923,22 @@ def test_runtime_enumeration_failure_is_fail_closed_with_distinguishable_diagnos
             runtime.stop_all() if action == 'stop_all' else managed_comfy.shutdown()
     assert failed.value.code == 'local_model_busy'
     assert any(expected in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize(('code', 'warns'), [(1, False), (2, True)])
+def test_pids_in_accepts_pgrep_no_match_exit_code(tmp_path, monkeypatch, caplog, code, warns):
+    class Finished:
+        returncode = code
+
+        def communicate(self, *, timeout):
+            return b'', None
+
+    monkeypatch.setattr(supervisor.subprocess, 'Popen', lambda *args, **kwargs: Finished())
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='posix'))
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert Supervisor.pids_in(tmp_path) == []
+    messages = [record.getMessage() for record in caplog.records]
+    if warns:
+        assert any(f'exited with code {code}' in message for message in messages)
+    else:
+        assert not messages

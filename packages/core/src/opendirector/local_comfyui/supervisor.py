@@ -86,7 +86,8 @@ def _remaining(seconds: float) -> float:
     return max(0, min(seconds, deadline - time.monotonic()))
 
 
-def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = None, *, operation: str = 'command') -> str:
+def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = None, *,
+                    operation: str = 'command', ok_codes: tuple[int, ...] = (0,)) -> str:
     """Read diagnostic command output as bytes; console codepages vary."""
     executable = args[0] if args else ''
     try:
@@ -107,7 +108,7 @@ def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = N
         logger.warning('%s failed: %s', operation, error)
         return ''
     code = getattr(process, 'returncode', 0)
-    if code:
+    if code not in ok_codes:
         logger.warning('%s exited with code %s: %s', operation, code, executable)
     return _decode_output(data)
 
@@ -755,7 +756,7 @@ class Supervisor:
     def pids_in(root: Path) -> list[int] | None:
         if os.name != 'nt':
             output = _command_output(['pgrep', '-f', rf'{re.escape(str(root))}/.*main[.]py'], timeout=10,
-                                     operation='runtime root process enumeration')
+                                     operation='runtime root process enumeration', ok_codes=(0, 1))
             return [int(value) for value in output.split() if value.isdigit()]
         return Supervisor._windows_pids(ntpath.join(str(root), ''), 'main.py')
 
