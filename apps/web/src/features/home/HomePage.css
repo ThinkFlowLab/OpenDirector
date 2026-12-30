@@ -1,0 +1,394 @@
+.od-home {
+  --od-studio-width: 880px;
+  --home-bg: #121213;
+  --home-surface: #202022;
+  --home-ink: #ededee;
+  --home-muted: #b2b2bb;
+  --home-line: #ffffff16;
+  --home-hover: #ffffff10;
+  --home-active: #ffffff19;
+  --home-side: linear-gradient(155deg, #252635, #1c2029);
+  --home-icon: #a8b9df;
+  --home-accent: #ccb2f3;
+  display: grid;
+  grid-template: 44px minmax(0, 1fr) / 220px minmax(0, 1fr);
+  height: 100dvh;
+  color: var(--home-ink);
+  background: var(--home-bg);
+  font-size: 14px;
+}
+:root[data-theme="light"] .od-home {
+  --home-bg: #fff;
+  --home-surface: #f7f7f9;
+  --home-ink: #292b34;
+  --home-muted: #5e6270;
+  --home-line: #24243220;
+  --home-hover: #2626380a;
+  --home-active: #484e7018;
+  --home-side: linear-gradient(155deg, #e9e9f5, #f0f1f5);
+  --home-icon: #586c99;
+  --home-accent: #5b469a;
+  color-scheme: light;
+}
+.od-home button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 9px;
+  padding: 0 12px;
+  min-width: 0;
+  min-height: 34px;
+}
+.od-home button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 2px; }
+.od-home button:enabled:hover { background-color: var(--home-hover); }
+.od-home button:disabled { opacity: .6; }
+.od-home-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--home-line);
+  font-size: 13px;
+  -webkit-app-region: drag;
+}
+.od-home-bar button { -webkit-app-region: no-drag; }
+html[data-desktop-platform="darwin"]:not([data-desktop-fullscreen]) .od-home-bar { padding-left: 92px; }
+html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .od-home-bar {
+  padding-right: max(156px, calc(12px + 100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+}
+.od-home :where(.od-home-bar, .od-home-side, .od-library-tools) button:is([aria-current], [aria-pressed="true"]),
+.od-home :where(.od-home-bar, .od-home-side, .od-library-tools) button:is([aria-current], [aria-pressed="true"]):enabled:hover { background: var(--home-active); font-weight: 550; }
+.od-home-language { display: flex; margin-left: auto; }
+.od-home-language button { padding: 0 9px; min-height: 30px; }
+.od-home-side {
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px;
+  border-right: 1px solid var(--home-line);
+  background: var(--home-side);
+}
+.od-home-side > button[aria-current="page"] svg { color: var(--home-accent); }
+.od-home-brand { display: flex; align-items: center; gap: 10px; padding: 22px 7px 26px; font-size: 18px; letter-spacing: -.03em; font-weight: 600; }
+.od-home-brand img { width: 28px; height: 28px; }
+.od-home-side h2 {
+  margin: 18px 6px 5px;
+  padding: 18px 6px 4px;
+  border-top: 1px solid var(--home-line);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--home-muted);
+}
+.od-home-side nav { overflow-y: auto; padding: 4px; margin: 0 -4px; }
+.od-home-side button { width: 100%; min-height: 40px; gap: 12px; }
+.od-home-side nav svg { color: var(--home-icon); }
+
+.od-home-side button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.od-home main {
+  position: relative;
+  isolation: isolate;
+  overflow: auto;
+  padding: clamp(50px, 7vh, 80px) max(32px, (100% - 1200px) / 2) 48px;
+}
+.od-home main::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(260px, 31vh, 340px);
+  z-index: -1;
+  background: url("./coast.webp") 82% 58% / cover no-repeat;
+  mask-image: linear-gradient(#000 58%, transparent);
+}
+:root[data-theme="light"] .od-home main::before { filter: grayscale(1) invert(1); opacity: .58; }
+.od-home h1 {
+  margin: 0 0 16px;
+  text-align: center;
+  text-wrap: balance;
+  font-size: clamp(26px, 3vw, 36px);
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+.od-home-composer {
+  max-width: var(--od-studio-width);
+  margin: auto;
+  padding: 20px 16px 16px;
+  border: 1px solid #8daed474;
+  border-radius: 20px;
+  box-shadow: 0 8px 30px #00000018;
+  background: var(--home-surface);
+}
+.od-home-composer:focus-within { border-color: var(--home-accent); }
+.od-home textarea {
+  width: 100%;
+  display: block;
+  height: 78px;
+  padding: 0 5px;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 26px;
+}
+.od-home textarea::placeholder, .od-home small, .od-home p { color: var(--home-muted); }
+.od-home-composer > div, .od-home-composer span, .od-home small,
+.od-home main [role="alert"], .od-home main [role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--home-muted);
+}
+.od-home-composer > div { margin-top: 8px; justify-content: space-between; padding-left: 4px; }
+.od-home button.od-home-create {
+  padding: 0 18px;
+  min-height: 40px;
+  font-weight: 600;
+  flex: none;
+  background: var(--home-ink);
+  color: var(--home-surface);
+}
+.od-home button.od-home-create:enabled:hover { background: var(--home-ink); opacity: .88; }
+.od-home main [role="alert"], .od-home main [role="status"] { justify-content: center; flex-wrap: wrap; margin-top: 14px; overflow-wrap: anywhere; }
+.od-home [role="alert"] button { flex: none; background: var(--home-active); color: var(--home-ink); }
+
+.od-home section { margin-top: 34px; }
+.od-home main h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 14px; font-size: 18px; font-weight: 600; }
+.od-home-examples, .od-home-projects { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.od-home button.od-home-example {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: flex-end;
+  justify-content: space-between;
+  height: clamp(128px, 11vw, 164px);
+  padding: 16px;
+  border-radius: 13px;
+  color: #fff;
+  background: #24242a;
+  font-size: 17px;
+  font-weight: 600;
+}
+.od-home-example img, .od-home-example::after { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
+.od-home-example::after { content: ""; z-index: -1; background: linear-gradient(transparent 32%, #000c); }
+.od-home-example:enabled:hover img { transform: scale(1.045); }
+@media (prefers-reduced-motion: no-preference) {
+  .od-home-example img { transition: transform .24s ease; }
+}
+.od-home-projects { gap: 12px; }
+.od-home-more { margin: 12px auto 0; }
+.od-home main > p, .od-home main > section > p { padding: 24px; text-align: center; border: 1px dashed var(--home-line); border-radius: 12px; }
+
+@media (max-width: 1080px) {
+  .od-home { grid-template-columns: 190px minmax(0, 1fr); }
+  .od-home-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 850px) {
+  .od-home { grid-template-columns: minmax(0, 1fr); }
+  .od-home-side { display: none; }
+  .od-home main { padding: 38px 18px; }
+  .od-home main::before { height: 220px; background-position: 92% center; }
+}
+@media (max-width: 600px) {
+  .od-home-bar { padding: 0 6px; }
+  .od-home-bar button { padding: 0 7px; gap: 4px; }
+  .od-home main { padding: 34px 14px; }
+  .od-home h1 { font-size: 24px; margin: 0 auto 22px; max-width: 78%; }
+  .od-home-composer { padding: 14px 10px 10px; }
+  .od-home-composer span { font-size: 12px; }
+  .od-home-composer span svg { display: none; }
+  .od-home-examples, .od-home-projects { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .od-home button.od-home-example { height: 110px; }
+}
+
+.od-home-modes {
+  display: flex;
+  width: fit-content;
+  margin: 0 auto 18px;
+  padding: 3px;
+  border: 1px solid var(--home-line);
+  border-radius: 24px;
+  background: var(--home-surface);
+}
+.od-home-modes button {
+  min-width: 112px;
+  justify-content: center;
+  border-radius: 20px;
+  color: var(--home-muted);
+}
+.od-home-modes button[aria-pressed="true"],
+.od-home-modes button[aria-pressed="true"]:enabled:hover {
+  color: var(--home-bg);
+  background: linear-gradient(110deg, #fff6e8, #f3effc 44%, #dcd0fa);
+}
+:root[data-theme="light"] .od-home-modes button[aria-pressed="true"] {
+  background: linear-gradient(110deg, #363143, #52406f);
+}
+.od-home-composer[data-canvas="true"], .od-home button.od-canvas-new {
+  background: radial-gradient(circle, var(--home-line) 1px, transparent 1px) 0 0 / 16px 16px var(--home-surface);
+}
+.od-home .od-canvas-library::before { display: none; }
+.od-home .od-canvas-library h1 { text-align: left; font-size: 28px; }
+.od-home button.od-canvas-new {
+  width: 100%;
+  min-height: 120px;
+  border-radius: 16px;
+  border: 1px dashed var(--home-icon);
+  flex-direction: column;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 550;
+}
+.od-canvas-new svg { color: var(--home-accent); }
+.od-home button.od-canvas-new:enabled:hover { border-color: var(--home-accent); }
+
+@media (min-width: 851px) {
+  .od-home-bar .od-home-canvases { display: none; }
+  .od-home main.od-canvas-library { padding-top: clamp(32px, 5vh, 56px); }
+  .od-home main:not(.od-canvas-library) { padding-top: clamp(30px, 5vh, 60px); }
+}
+@media (max-width: 600px) {
+  .od-home-bar .od-home-canvases svg, .od-home-bar > button:first-child svg { display: none; }
+  .od-home-language button { padding: 0 5px; }
+  .od-home-bar > button { white-space: nowrap; }
+  .od-home .od-canvas-library h1 { max-width: none; }
+  .od-home-composer > div { flex-wrap: wrap; }
+  .od-home button.od-home-create { margin-left: auto; }
+}
+
+.od-home button.od-all-projects {
+  margin-left: auto;
+  color: var(--home-muted);
+  font-size: 14px;
+  font-weight: 400;
+  gap: 4px;
+}
+.od-library header, .od-library-tools, .od-library-search, .od-library-tools div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.od-library header { flex-wrap: wrap; }
+.od-library header h1 { margin: 0 auto 0 0; }
+.od-library-search {
+  position: relative;
+  width: min(300px, 34%);
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--home-line);
+  background: var(--home-surface);
+  color: var(--home-muted);
+}
+.od-library-search > svg { position: absolute; left: 12px; pointer-events: none; }
+.od-library-search input, .od-home dialog input {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  color: var(--home-ink);
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.od-library-search input { height: 100%; padding: 0 38px 0 36px; }
+.od-library-search input::placeholder, .od-home dialog input::placeholder { color: var(--home-muted); }
+.od-library-search input::-webkit-search-cancel-button { display: none; }
+.od-library-search button { position: absolute; right: 4px; padding: 0 7px; min-height: 30px; }
+.od-library-search:focus-within, .od-home dialog input:focus { outline: 2px solid var(--home-accent); }
+.od-library-tools, .od-library details {
+  color: var(--home-muted);
+  font-size: 14px;
+  margin: 24px 0 18px;
+}
+.od-library summary { cursor: pointer; }
+.od-library details div { margin: 8px 16px; overflow-wrap: anywhere; }
+.od-library-tools span { margin-right: auto; }
+.od-library-tools div { border: 1px solid var(--home-line); padding: 3px; border-radius: 10px; gap: 2px; }
+.od-library-tools div button { padding: 0 10px; min-height: 30px; border-radius: 7px; }
+.od-library-tools [aria-pressed="true"] { color: var(--home-ink); }
+.od-library-empty { text-align: center; padding: 60px 0; color: var(--home-muted); }
+.od-home dialog {
+  width: min(408px, 94vw);
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--home-line);
+  border-radius: 16px;
+  color: var(--home-ink);
+  background: var(--home-surface);
+  box-shadow: 0 20px 70px #0006;
+  font: inherit;
+}
+.od-home dialog::backdrop { background: #0008; }
+.od-home dialog h2 { margin: 0 0 16px; font-size: 18px; font-weight: 600; }
+.od-home dialog label { display: block; margin-bottom: 8px; font-size: 13px; color: var(--home-muted); }
+.od-home dialog input { padding: 10px; background: var(--home-bg); border: 1px solid var(--home-line); border-radius: 8px; }
+.od-home dialog p { padding: 0; text-align: left; font-size: 13px; line-height: 1.5; border: none; margin: 12px 0; }
+.od-home dialog p[role="alert"] { color: var(--home-ink); justify-content: start; }
+.od-home .cw-project-dialog-actions { display: flex; gap: 10px; justify-content: end; margin-top: 20px; }
+.od-home dialog button.cw-light-button { color: var(--home-bg); background: var(--home-ink); }
+.od-home dialog button.cw-light-button:enabled:hover { background: var(--home-ink); opacity: .88; }
+
+@media (min-width: 851px) {
+  .od-home-bar .od-project-tab { display: none; }
+}
+@media (max-width: 670px) {
+  .od-library-search { order: 1; width: 100%; }
+  .od-home-bar .od-project-tab svg { display: none; }
+  .od-library-tools { gap: 4px; flex-wrap: wrap; font-size: 13px; }
+  .od-library-tools button { padding: 0 7px; }
+}
+@media (max-width: 470px) {
+  .od-home-bar .od-home-blank { font-size: 0; gap: 0; }
+}
+
+.od-home .od-home-progress[role="status"] {
+  position: fixed;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  border-radius: 12px;
+  padding: 8px 14px;
+  color: var(--home-ink);
+  background: var(--home-surface);
+  border: 1px solid var(--home-line);
+  box-shadow: 0 5px 20px #0002;
+  pointer-events: none;
+}
+.od-home button.od-canvas-new:is(:enabled:hover, :focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--home-accent);
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--home-accent) 9%, var(--home-surface));
+}
+@media (min-width: 851px) and (max-height: 770px) {
+  .od-home main:not(.od-canvas-library) { padding-top: clamp(14px, 3vh, 24px); }
+  .od-home main::before { height: 217px; }
+  .od-home h1 { margin-bottom: 10px; font-size: 29px; }
+  .od-home-modes { margin-bottom: 12px; }
+  .od-home section { margin-top: 20px; }
+  .od-home main h2 { margin-bottom: 9px; font-size: 17px; }
+  .od-home button.od-home-example { height: clamp(108px, 17vh, 132px); padding: 12px 14px; }
+}
+
+.od-canvases-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.od-home .od-canvases-header h1 { margin: 0; }
+.od-canvas-script-title {
+  max-width: var(--od-studio-width);
+  margin: 26px auto 11px;
+  font-weight: 550;
+  font-size: 15px;
+}
+.od-canvas-script-title + .od-home-composer[data-canvas="true"] { margin-top: 0; }
+@media (max-height: 770px) {
+  .od-canvas-script-title { margin-block: 17px 8px; }
+}

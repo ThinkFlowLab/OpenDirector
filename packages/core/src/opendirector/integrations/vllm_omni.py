@@ -20,7 +20,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
-from opendirector.integrations.generation_errors import _VIDEO_FAILURE_STATUSES, checked, polled_task_id, protocol_failure, provider_failure, transport_failure
+from opendirector.integrations.generation_errors import _VIDEO_FAILURE_STATUSES, checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.reference_inputs import generation_references, references
 from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, bounded, endpoint, retry_poll
 from opendirector.media.async_work import blocking
@@ -36,7 +36,7 @@ def video_frame_parameters(seconds: float, fps: int = FPS, num_frames: int | Non
     return {'fps': fps, 'num_frames': num_frames if num_frames is not None else round(seconds * fps)}
 
 
-def generation_fields(parameters, mode, *, has_images=False, has_audio=False, continue_size=None):
+def generation_fields(parameters, mode, *, has_images=False, has_audio=False, has_videos=False, has_guides=False, continue_size=None):
     """Prepare the same non-media fields for admission and multipart execution."""
     fields = video_frame_parameters(parameters.get('duration', 5), parameters.get('fps', FPS), parameters.get('num_frames'))
     if parameters.get('resolution') and parameters.get('size'):
@@ -47,7 +47,7 @@ def generation_fields(parameters, mode, *, has_images=False, has_audio=False, co
         width, height = continue_size or (None, None)
         if width and height:
             fields['size'] = f'{width}x{height}'
-    elif mode == 'reference':
+    elif mode == 'reference' and (has_images or has_audio or has_videos or has_guides):
         extra['task'] = 'ref2va'
     elif has_images:
         extra['task'] = 'fl2va'
@@ -111,22 +111,18 @@ def _continuation_failure(stage):
 
 
 async def continuation_rejection(response, stage, secrets):
-    body = bytearray()
-    async for chunk in response.aiter_bytes():
-        body.extend(chunk[:max(0, 65536 - len(body))])
-        if len(body) >= 65536:
-            break
+    missing = False
+
+    def inspect_rejection(status, value):
+        nonlocal missing
+        missing = _missing_latents(value)
+
     try:
-        value = json.loads(body)
-    except (ValueError, UnicodeError):
-        value = None
-    if stage == 'poll':
-        failure = provider_failure(value, stage=stage, headers=response.headers, http_status=response.status_code,
-            secrets=secrets, expected_task_id=polled_task_id(response, stage, secrets))
-        if failure.details.providerStatus != 'failed' or not _missing_latents(value):
-            raise failure
-    raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
-        value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
+        await checked(response, stage=stage, secrets=secrets, on_rejection=inspect_rejection)
+    except GenerationError as error:
+        if missing and (stage == 'submit' or error.details.providerStatus == 'failed'):
+            raise _continuation_failure(stage) from error
+        raise
 
 
 async def download_omni_video(response, cache, *, secrets=()):
@@ -157,10 +153,13 @@ class VllmOmniGeneration:
     def form(self, config, task, prepared):
         mode = task.get('videoMode', 'first_frame')
         if (prepared.get('rules') or {}).get('profile') == 'fasth3-omni':
-            values, extra = fasth3_generation_fields(task['parameters'])
+            values, extra = fasth3_generation_fields(task['parameters'], plan=config.get('videoInputs'),
+                                                     unified=config.get('videoAdapter') == 'h3')
         else:
             values, extra = generation_fields(task['parameters'], mode, has_images=bool(prepared['images']),
-                                             has_audio=bool(prepared['audios']), continue_size=prepared['continueSize'])
+                                             has_audio=bool(prepared['audios']), continue_size=prepared['continueSize'],
+                                             has_videos=bool(prepared.get('videos')),
+                                             has_guides=bool(prepared.get('guides') or task.get('h3Guide')))
         fields = {'model': config['modelId'], 'prompt': prepared['prompt'],
                   **{key: str(value) for key, value in values.items()}}
         files = []

@@ -9,7 +9,7 @@ import time
 # as start-up.
 STARTED = time.monotonic()
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from enum import Enum
 import errno
 from hashlib import sha256
@@ -874,7 +874,8 @@ def _enrich_motion_publish_receipt(client, value: dict) -> dict:
     enriched = {**value, "canvasItems": []}
     try:
         for item_id, revision in canvas_versions.items():
-            item = client.query("object.get", objectId=item_id, revision=revision)
+            with client.tolerating("*"):
+                item = client.query("object.get", objectId=item_id, revision=revision)
             enriched["canvasItems"].append(
                 {
                     **{
@@ -1203,11 +1204,22 @@ class _CliCallError(ProjectError):
         self.receipt_command = receipt_command
 
 
+MAX_FRAME = 4 * 1024 * 1024
+
+
+def _fingerprint(words):
+    value = 0x811C9DC5
+    for byte in "\0".join(words).encode("utf-8", "replace"):
+        value = (value ^ byte) * 0x01000193 & 0xFFFFFFFF
+    return f"{value:08x}"
+
+
 class Client:
     def __init__(self, project, url, session, operation_id, take_over=False):
         self.project = project
         self.take_over = take_over
         self.command = "opendirector"
+        self.invocation = {"id": str(uuid4()), "command": _fingerprint(sys.argv[1:])}
         self.session = str(session or uuid4())
         self.operation_id = operation_id
         self.gateway = dict(os.environ)
@@ -1273,10 +1285,14 @@ class Client:
                 connection.connect(self.gateway["OPENDIRECTOR_AGENT_SOCKET"])
             first = not _STARTUP_REPORTED
             _STARTUP_REPORTED = True
-            connection.sendall((json.dumps({
+            request = {
                 "id": str(identity or uuid4()), "cliCommand": self.command, "projectId": str(self.project) if self.project else None, "name": name, "arguments": arguments,
                 "timing": {"startedAt": STARTED, "sentAt": time.monotonic(), "firstCall": first},
-            }) + "\n").encode())
+            }
+            frame = json.dumps({**request, "invocation": self.invocation})
+            if len(frame) >= MAX_FRAME:
+                frame = json.dumps(request)
+            connection.sendall((frame + "\n").encode())
             with connection.makefile("rb") as reader:
                 response = json.loads(reader.readline(64 * 1024 * 1024))
         if response.get("error"):
@@ -1288,6 +1304,14 @@ class Client:
                                     guidance=guidance, receipt_command=receipt_command)
             raise ProjectError(response["error"], code=response.get('code'))
         return response["value"]
+
+    @contextmanager
+    def tolerating(self, *codes):
+        self.invocation["tolerate"] = codes
+        try:
+            yield
+        finally:
+            del self.invocation["tolerate"]
 
     def models(self, *, identity=None):
         return (_call_with_identity(self.call, "read_project", {}, identity=identity)["models"] if self.live else
@@ -1304,7 +1328,9 @@ class Client:
     def open(self):
         if not self.live and not self.opened:
             if self.take_over:
-                self.request("POST", self.path("/edit-session"), headers={"X-OpenDirector-Persistent": "false"})
+                self.request("POST", self.path("/edit-session"), headers={
+                    "X-OpenDirector-Client-Kind": "cli", "X-OpenDirector-Persistent": "false",
+                })
             elif self.owns_session or self.request("GET", self.path("/edit-session"))["mode"] != "edit":
                 self.request("POST", self.path("/open"), headers={"X-OpenDirector-Client-Kind": "cli"})
             self.opened = True
@@ -1354,7 +1380,8 @@ class Client:
             value = {**value, "canvasItems": []}
             try:
                 for item_id, revision in canvas_versions.items():
-                    item = self.query("object.get", objectId=item_id, revision=revision)
+                    with self.tolerating("*"):
+                        item = self.query("object.get", objectId=item_id, revision=revision)
                     value["canvasItems"].append({
                         **{field: item[field] for field in
                            ("id", "kind", "revision", "parentId", "position", "width", "height", "visible")},
@@ -1830,7 +1857,8 @@ def _receipt_asset(client, created):
 
 def _verify_live_import_replay(client, file, operation):
     try:
-        receipt = client.query("receipt.get", objectId=str(operation))
+        with client.tolerating("missing_receipt"):
+            receipt = client.query("receipt.get", objectId=str(operation))
     except ProjectError as error:
         if error.code == "missing_receipt":
             return
@@ -1960,13 +1988,16 @@ def optimize_prompt(ctx: typer.Context,
 
 
 @group("asset").command("read", help="Read project text, DOCX, XLSX or CSV as JSON without downloading a file.")
-def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")]) -> None:
+def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")],
+               csv_page: Annotated[str | None, typer.Option(
+                   help="CSV only. Start with first, then pass nextCursor until null. Up to 100 records per page.")] = None) -> None:
     client = ctx.obj
     client.command = ctx.command_path
+    params = {"csvPage": csv_page} if csv_page is not None else {}
     if client.live:
-        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}"}, identity=client.operation_id)
+        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}", **params}, identity=client.operation_id)
     else:
-        value = client.request("GET", client.path(f"/assets/{id}/text"))
+        value = client.request("GET", client.path(f"/assets/{id}/text"), params=params)
     emit(value, compact=True)
 
 

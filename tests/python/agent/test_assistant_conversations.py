@@ -66,6 +66,18 @@ async def empty_skills(*args):
     return []
 
 
+_ASSISTANT_CONFIG = {
+    'id': '00000000-0000-4000-8000-000000000001',
+    'modelId': 'test-model',
+    'kind': 'agent',
+    'url': 'http://models.test/v1',
+    'connectionType': 'api',
+    'protocol': 'openai',
+    'authMode': 'none',
+    'apiKey': '',
+}
+
+
 @contextmanager
 def make_assistant_case(tmp_path, monkeypatch):
     contexts = []
@@ -81,8 +93,7 @@ def make_assistant_case(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
     from opendirector.infrastructure.model_configs import ModelConfigs
-    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
-              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    config = dict(_ASSISTANT_CONFIG)
 
     def resolve(self, config_id, kind, *, include_harness=True):
         return dict(config, id=str(config_id) if config_id not in (None, 'None', '') else config['id'])
@@ -2400,6 +2411,91 @@ def test_context_budget_does_not_resume_native_session_after_trimming(assistant,
     assert resumed == [None, None, None]
 
 
+@pytest.mark.parametrize('action', ['delete', 'suppress'])
+def test_native_session_reuse_resets_when_memory_changes(tmp_path_factory, action):
+    tmp_path = tmp_path_factory.mktemp(action)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch, tmp_path, action)
+
+
+def check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch, tmp_path, action):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Native {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    record = _seed_preference(directory, pid)
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'fingerprint': run.memory_fingerprint,
+            'resumed': saved['sessionId'] if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    first = frames(_memory_turn(client, path, cid, 'first turn'))
+    assert first[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    second = frames(_memory_turn(client, path, cid, 'second turn'))
+    assert second[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert '<memory' in calls[0]['messages'][-1]['content']
+    assert 'image → Model X' in calls[0]['messages'][-1]['content']
+    assert calls[0]['fingerprint'] and calls[0]['fingerprint'].startswith('sha256:')
+    assert calls[0]['resumed'] is None
+    assert calls[1]['fingerprint'] == calls[0]['fingerprint']
+    assert calls[1]['resumed'] == 'native-session'
+    if action == 'delete':
+        removed = client.delete(root + f'/memory/{record.id}')
+    else:
+        removed = client.post(root + f'/memory/{record.id}/suppress')
+    assert removed.status_code == 200, removed.text
+    third = frames(_memory_turn(client, path, cid, 'third turn'))
+    assert third[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert calls[2]['fingerprint'] is None
+    assert calls[2]['resumed'] is None
+    assert all('<memory' not in str(item.get('content', '')) for item in calls[2]['messages'])
+    assert calls[2]['messages'][-1]['content'].endswith('third turn')
+    assert len(calls[2]['messages']) > len(calls[0]['messages'])
+    saved = json.loads((directory / 'agent-runs' / 'default-sessions' / cid / 'session.json').read_text())
+    assert saved['memoryFingerprint'] is None
+
+
+def test_legacy_native_session_without_memory_fingerprint_is_not_resumed(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'resumed': saved['sessionId'] if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    first = frames(send(client, path, cid, 'first turn'))
+    assert first[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    directory, _ = _memory_directory(tmp_path, path.removesuffix('/assistant'))
+    session_file = directory / 'agent-runs' / 'default-sessions' / cid / 'session.json'
+    saved = json.loads(session_file.read_text(encoding='utf-8'))
+    saved.pop('memoryFingerprint')
+    session_file.write_text(json.dumps(saved), encoding='utf-8')
+    second = frames(send(client, path, cid, 'second turn'))
+    assert second[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert calls[0]['resumed'] is None
+    assert calls[1]['resumed'] is None
+    assert calls[1]['messages'][-1]['content'].endswith('second turn')
+    assert len(calls[1]['messages']) > len(calls[0]['messages'])
+
+
 @pytest.mark.parametrize('sender,reader', [('zh-CN', 'en-US'), ('en-US', 'zh-CN')])
 @pytest.mark.parametrize('mode', ['auto', 'ask'])
 def test_turn_failure_follows_reader_language(assistant, monkeypatch, sender, reader, mode):
@@ -2497,7 +2593,16 @@ def _memory_records(directory):
 
 
 def _seed_preference(directory, project_id, text='image → Model X'):
+    from opendirector.agent import capabilities as agent_capabilities
+    from opendirector.agent.memory import turn_config_fingerprint
     from opendirector.domain.memory import MemoryEvidence, MemoryRecord, MemoryScope
+
+    fingerprint = turn_config_fingerprint(
+        'default', dict(_ASSISTANT_CONFIG),
+        model_config_id=_ASSISTANT_CONFIG['id'],
+        selected_skills=[], available_skills=[],
+        capability=agent_capabilities.turn_capability('default', _ASSISTANT_CONFIG),
+    )
     record = MemoryRecord(
         seq=1,
         id=uuid4(),
@@ -2511,11 +2616,11 @@ def _seed_preference(directory, project_id, text='image → Model X'):
         evidence=(MemoryEvidence(
             turnId=uuid4(),
             conversationId=uuid5(project_id, 'assistant'),
-            configFingerprint='sha256:' + 'a' * 64,
+            configFingerprint=fingerprint,
             source='preference-change',
         ),),
         confidence=0.9,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt='2026-01-01T00:00:00Z',
     )
@@ -2696,6 +2801,79 @@ def check_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(
                         store.read_state().conversations[cid].lastInjectedVersion is not None)
     auto_events = [event for event in _memory_events(store) if event.get('type') == 'auto_envelope']
     assert auto_events and auto_events[-1]['injected'] is True
+
+
+def test_memory_prepare_timeout_dispatches_without_memory(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_prepare_timeout_dispatches_without_memory(assistant, monkeypatch, tmp_path)
+
+
+def check_memory_prepare_timeout_dispatches_without_memory(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Prepare Timeout {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    _seed_preference(directory, pid)
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'fingerprint': run.memory_fingerprint,
+            'resumed': saved['sessionId'] if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    first = frames(_memory_turn(client, path, cid, 'first turn'))
+    assert first[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert '<memory' in calls[0]['messages'][-1]['content']
+    assert calls[0]['fingerprint'] and calls[0]['fingerprint'].startswith('sha256:')
+    assert calls[0]['resumed'] is None
+
+    from opendirector.agent import memory as agent_memory
+    monkeypatch.setattr(agent_memory, 'PREPARE_TIMEOUT_SECONDS', 0.02, raising=False)
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def slow_prepare(*args, **kwargs):
+        entered.set()
+        release.wait(3)
+        finished.set()
+        return agent_memory.MemoryContext(
+            '<memory>slow fallback</memory>', 30, 'slow', {'version': 'slow'},
+            event={'type': 'auto_envelope'},
+        )
+
+    monkeypatch.setattr(agent_memory, 'prepare_memory_context', slow_prepare)
+    turn_id = str(uuid4())
+    try:
+        response = _memory_turn(client, path, cid, 'second turn', turn_id=turn_id)
+        assert entered.wait(1)
+        assert not finished.is_set()
+    finally:
+        release.set()
+        assert finished.wait(1)
+    events = frames(response)
+    assert events[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert calls[1]['fingerprint'] is None
+    assert calls[1]['resumed'] is None
+    assert all('<memory' not in str(item.get('content', '')) for item in calls[1]['messages'])
+    assert calls[1]['messages'][-1]['content'].endswith('second turn')
+    timing = json.loads((directory / 'agent-runs' / 'timing' / f'{turn_id}.json').read_text(encoding='utf-8'))
+    assert timing['memory']['envelope']['injected'] is False
+    assert not [event for event in _memory_events(_memory_store(directory))
+                if event.get('type') == 'auto_envelope' and event.get('turnId') == turn_id]
+    session = json.loads((directory / 'agent-runs' / 'default-sessions' / cid / 'session.json')
+                         .read_text(encoding='utf-8'))
+    assert session['memoryFingerprint'] is None
 
 
 def test_memory_media_cards_render_from_live_references_with_snapshot_parity(tmp_path_factory):

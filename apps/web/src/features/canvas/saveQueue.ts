@@ -8,7 +8,7 @@ export interface SaveQueueEntryOptions {
 export class SaveQueue<T> {
   private tail = Promise.resolve(true);
   private queued = 0;
-  private saving = false;
+  private saving?: { value: T };
   private idleMerging = false;
   private pending?: {
     value: T;
@@ -28,7 +28,11 @@ export class SaveQueue<T> {
   }
 
   get inFlight() {
-    return this.saving || this.idleMerging;
+    return this.saving !== undefined || this.idleMerging;
+  }
+
+  get activeSave() {
+    return this.saving?.value;
   }
 
   get hasQueuedSave() {
@@ -71,11 +75,11 @@ export class SaveQueue<T> {
         .then(async () => {
           if (this.pending === task) this.pending = undefined;
           if (task.automatic && task.isCurrent && !task.isCurrent()) return true;
-          this.saving = true;
+          this.saving = task;
           try {
             return await this.save(task.value);
           } finally {
-            this.saving = false;
+            this.saving = undefined;
           }
         })
         .finally(() => {

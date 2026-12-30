@@ -587,6 +587,18 @@
   font-size: 11px;
   text-decoration: underline;
 }
+.cw-assistant-draft-conflict {
+  flex-wrap: wrap;
+}
+.cw-assistant-draft-conflict > span {
+  flex-basis: 100%;
+}
+.cw-assistant-draft-conflict textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+}
 .cw-document-actions {
   display: grid;
   gap: 4px;

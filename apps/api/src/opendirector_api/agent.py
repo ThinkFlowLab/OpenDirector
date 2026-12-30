@@ -11,6 +11,7 @@ from pathlib import Path
 import threading
 import time
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -203,7 +204,7 @@ def inherited_jobs(messages, revision_of, jobs=(), *, receipt_ids=()):
     by_call = {str(job.agentCallId): job for job in jobs if str(job.agentRunId) == revision_of}
     receipts = {str(value) for value in receipt_ids}
     snapshot = []
-    for tool in reply.get('tools', []):
+    for tool in {tool.get('id'): tool for tool in reply.get('tools', [])}.values():
         job = by_call.get(str(tool.get('id')))
         snapshot.append({'commandId': str(_job_command_id(turn, tool.get('id'), job, receipt_ids=receipts)),
                          'callId': tool.get('id'), 'name': tool.get('name'),
@@ -1764,7 +1765,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         text, status, error = '', 'complete', None
         activities: list[dict] = []
         edited_documents: dict[str, int] = {}
-        positions: dict[str, int] = {}
+        positions: dict[tuple, int] = {}
         sources: dict = {}
         previous_sources: dict = {}
         steps = None
@@ -1948,15 +1949,23 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 memory_store = None
                 try:
                     memory_store = MemoryStore(plan['directory'])
-                    memory_context = await asyncio.to_thread(
-                        agent_memory.prepare_memory_context,
-                        memory_store,
-                        memory_mode_value,
-                        references=references,
-                        assets=assets,
-                        conversation_id=chain.conversation_id,
-                        turn_id=turn_id,
+                    memory_context = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            agent_memory.prepare_memory_context,
+                            memory_store,
+                            memory_mode_value,
+                            references=references,
+                            assets=assets,
+                            conversation_id=chain.conversation_id,
+                            turn_id=turn_id,
+                            config_fingerprint=config_fingerprint_value,
+                            project_id=project_id,
+                        ),
+                        timeout=agent_memory.PREPARE_TIMEOUT_SECONDS,
                     )
+                except TimeoutError:
+                    logger.warning(f'agent.memory.context.timeout project_id={project_id} turn_id={turn_id}')
+                    memory_context = agent_memory.MemoryContext('', 0, None, {})
                 except Exception:
                     logger.exception(f'agent.memory.context.failed project_id={project_id} turn_id={turn_id}')
                     memory_context = agent_memory.MemoryContext('', 0, None, {})
@@ -1981,6 +1990,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
+            memory_fingerprint = (
+                'sha256:' + sha256(memory_prefix.encode('utf-8')).hexdigest()
+                if memory_prefix else None
+            )
             if memory_event and memory_prefix:
                 schedule_memory_event(project_id, memory_event)
             check_dispatch = segment_meta is not None or bool(task_record and task_record.get('referencedAssetIds'))
@@ -2010,6 +2023,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
                 config_fingerprint=config_fingerprint_value,
+                memory_fingerprint=memory_fingerprint,
                 image_capability=image_capability,
                 image_attachments=tuple(attachment_plan.selected),
                 observation_audit=observation_audit,
@@ -2052,13 +2066,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         # Measurement is a side ledger: the per-call numbers must
                         # not become part of the tool call the turn persists.
                         agent_timing.note(timing, event)
-                        position = positions.get(event['id'])
+                        request = (event['id'], event.get('invocationId'))
+                        position = positions.get(request)
                         previous = activities[position] if position is not None else None
                         activity = {**{key: item for key, item in event.items()
                                        if key not in {'type', 'timing'}},
                                     'textOffset': previous['textOffset'] if previous else len(text)}
                         if position is None:
-                            positions[event['id']] = len(activities)
+                            positions[request] = len(activities)
                             activities.append(activity)
                         else:
                             activities[position] = activity
