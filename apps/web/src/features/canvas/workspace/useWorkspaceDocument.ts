@@ -31,6 +31,7 @@ import { type CanvasCommand, type CanvasDocument, type CanvasNode } from "../../
 import { deleteOpenProject, persistCurrentDocument } from "../projectManagement";
 import type { ModelConfig } from "../../../backend/rules.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
+import { railSafeFitPadding } from "./useWorkspaceInteraction.tsx";
 
 export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const {
@@ -391,7 +392,11 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       }
       if (fitAll) {
         requestAnimationFrame(() =>
-          void flow.fitView({ padding: 0.25, maxZoom: 1, duration: 250 }),
+          void flow.fitView({
+            padding: railSafeFitPadding(rt.root.current, 0.25),
+            maxZoom: 1,
+            duration: 250,
+          }),
         );
       }
     },

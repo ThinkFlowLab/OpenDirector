@@ -1419,22 +1419,25 @@ export function ShortDramaStudioModal({
 
   const removeAsset = (key: string) => {
     setPreviewExpiredBanner(false);
-    setStoryboard((prev) => ({
-      ...prev,
-      assets: (prev.assets ?? []).filter((item) => item.key !== key),
-      scenes: prev.scenes.map((scene) => ({
-        ...scene,
-        shots: scene.shots.map((shot) => ({
-          ...shot,
-          characterKeys: shot.characterKeys?.filter((k) => k !== key),
-          excludedPropKeys: shot.excludedPropKeys?.filter((k) => k !== key),
-          propKeys: shot.propKeys?.filter((k) => k !== key),
-          ...omitShotDirectionAsset(shot, key),
-          sceneKey: shot.sceneKey === key ? null : shot.sceneKey,
-          speakerKey: shot.speakerKey === key ? null : shot.speakerKey,
+    setStoryboard((prev) => {
+      const prevKnownKeys = (prev.assets ?? []).map((item) => item.key);
+      return {
+        ...prev,
+        assets: (prev.assets ?? []).filter((item) => item.key !== key),
+        scenes: prev.scenes.map((scene) => ({
+          ...scene,
+          shots: scene.shots.map((shot) => ({
+            ...shot,
+            characterKeys: shot.characterKeys?.filter((k) => k !== key),
+            excludedPropKeys: shot.excludedPropKeys?.filter((k) => k !== key),
+            propKeys: shot.propKeys?.filter((k) => k !== key),
+            ...omitShotDirectionAsset(shot, key, prevKnownKeys),
+            sceneKey: shot.sceneKey === key ? null : shot.sceneKey,
+            speakerKey: shot.speakerKey === key ? null : shot.speakerKey,
+          })),
         })),
-      })),
-    }));
+      };
+    });
   };
 
   const resolveProjectImageAssetRef = (assetId: string) => {
