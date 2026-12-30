@@ -10,6 +10,8 @@ import subprocess
 import time
 from urllib.parse import quote
 
+from select_checks import desktop_input, documentation
+
 
 PREFIX = 'ci-review-first/'
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -20,6 +22,10 @@ STATIC_JOB = 'checks / static'
 AGGREGATE = 'checks / checks'
 STATUS_ACTOR = 'github-actions[bot]'
 HEAVY_LANES = ('python', 'python-native', 'windows-cli', 'frontend', 'browser', 'desktop')
+PYTHON_SHARDS = ('core', 'creation', 'agent-decisions', 'agent-cli', 'agent-core', 'media')
+BROWSER_CASES = ('voice-fixture', 'assistant-fixtures-1', 'assistant-fixtures-2',
+                 *(f'isolated, {shard}/6' for shard in range(1, 7)))
+DESKTOP_JOBS = ('macos', 'windows', 'windows-arm64')
 
 
 def workflow_path(run):
@@ -272,17 +278,76 @@ def heavy_skipped(jobs):
                for lane in HEAVY_LANES)
 
 
-def heavy_success(jobs):
-    for lane in HEAVY_LANES[:-1]:
-        name = f'checks / {lane}'
-        matrix = [job for job in jobs if job['name'].startswith(name + ' (')]
-        candidates = matrix or [job for job in jobs if job['name'] == name]
-        if not candidates or any(job.get('conclusion') != 'success' for job in candidates):
-            return False
-    return True
+def heavy_success(jobs, *, desktop_required):
+    required = [*(f'checks / python ({shard})' for shard in PYTHON_SHARDS),
+                'checks / python-native', 'checks / windows-cli', 'checks / frontend',
+                *(f'checks / browser ({case})' for case in BROWSER_CASES)]
+    if desktop_required:
+        required.extend(f'checks / desktop / {job}' for job in DESKTOP_JOBS)
+    elif (unique_job(jobs, 'checks / desktop') or {}).get('conclusion') != 'skipped':
+        return False
+    return all((unique_job(jobs, name) or {}).get('conclusion') == 'success' for name in required)
 
 
-def status_result(repo, pr, run, *, read=api):
+def tree_leaves(repo, tree_sha, *, read=api):
+    tree = read(f'repos/{repo}/git/trees/{tree_sha}?recursive=1')
+    if tree.get('sha') != tree_sha or tree.get('truncated') is not False:
+        raise ValueError('Incomplete tree')
+    entries = tree['tree']
+    if not isinstance(entries, list):
+        raise ValueError('Missing tree entries')
+    leaves, seen = {}, set()
+    for entry in entries:
+        path, mode, kind, sha = (entry[key] for key in ('path', 'mode', 'type', 'sha'))
+        if (not isinstance(path, str) or path in seen or '\\' in path or '\0' in path
+                or any(part in {'', '.', '..'} for part in path.split('/'))
+                or not SHA.fullmatch(sha)):
+            raise ValueError('Invalid tree entry')
+        seen.add(path)
+        if (kind, mode) == ('tree', '040000'):
+            continue
+        if (kind, mode) not in {('blob', '100644'), ('blob', '100755'), ('blob', '120000'),
+                                ('commit', '160000')}:
+            raise ValueError('Unknown tree entry')
+        leaves[path] = (mode, kind, sha)
+    return leaves
+
+
+def trusted_main_sha(repo, *, read=api):
+    try:
+        ref = read(f'repos/{repo}/git/ref/heads/main')
+        target = ref['object']
+        sha = target['sha']
+        if ref['ref'] == 'refs/heads/main' and target['type'] == 'commit' and SHA.fullmatch(sha):
+            return sha
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def candidate_changed_paths(repo, pr, base, *, read=api):
+    try:
+        head, merge = pr['head']['sha'], pr['merge_commit_sha']
+        if not all(SHA.fullmatch(sha or '') for sha in (base, head, merge)):
+            return None
+        candidate = read(f'repos/{repo}/git/commits/{merge}')
+        if (candidate.get('sha') != merge
+                or [parent['sha'] for parent in candidate['parents']] != [base, head]):
+            return None
+        original = read(f'repos/{repo}/git/commits/{base}')
+        if original.get('sha') != base:
+            return None
+        before_sha, after_sha = original['tree']['sha'], candidate['tree']['sha']
+        if not all(SHA.fullmatch(sha) for sha in (before_sha, after_sha)):
+            return None
+        before = tree_leaves(repo, before_sha, read=read)
+        after = tree_leaves(repo, after_sha, read=read)
+        return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def status_result(repo, pr, run, *, base_sha=None, read=api):
     run_id, attempt = run['id'], run['run_attempt']
     pending = ('pending', waiting_description(pr['merge_commit_sha'], run_id))
     if run['status'] == 'in_progress':
@@ -307,9 +372,15 @@ def status_result(repo, pr, run, *, read=api):
     if not static_success(jobs):
         return 'pending', 'Successful static check unavailable'
     admission = (unique_job(jobs, ADMISSION_JOB) or {}).get('conclusion')
-    if admission == 'skipped' and heavy_skipped(jobs):
-        return 'success', 'Documentation-only Release checks passed'
-    if (attempt < 2 or admission != 'success' or not heavy_success(jobs)
+    paths = candidate_changed_paths(repo, pr, base_sha, read=read)
+    if paths is None:
+        return 'pending', 'Exact candidate change scope unavailable'
+    if paths and all(documentation(path) for path in paths):
+        if admission == 'skipped' and heavy_skipped(jobs):
+            return 'success', 'Documentation-only Release checks passed'
+        return 'pending', 'Documentation-only check evidence unavailable'
+    desktop_required = not paths or any(desktop_input(path) for path in paths)
+    if (attempt < 2 or admission != 'success' or not heavy_success(jobs, desktop_required=desktop_required)
             or not any(item['id'] == run_id for item in eligible_runs(repo, pr, 'started', read=read))):
         return 'pending', 'Full checks or admission evidence unavailable'
     return 'success', 'Full Release checks passed'
@@ -345,7 +416,9 @@ def status_target(event, repo, *, read=api):
                  'workflow_runs', read=read)
     if max((item['id'] for item in runs if matching_run(item, pr)), default=0) != run_id:
         return None
-    result = status_result(repo, pr, run, read=read)
+    base_sha = (trusted_main_sha(repo, read=read)
+                if run['status'] == 'completed' and run['conclusion'] == 'success' else None)
+    result = status_result(repo, pr, run, base_sha=base_sha, read=read)
     current = read(f'repos/{repo}/pulls/{pr["number"]}')
     latest = read(run_path)
     if (not result or not live_candidate(current, head, merge_sha, include_drafts=True)
@@ -353,6 +426,8 @@ def status_target(event, repo, *, read=api):
             or latest['run_attempt'] != run['run_attempt']):
         return None
     state, description = result
+    if state == 'success' and trusted_main_sha(repo, read=read) != base_sha:
+        return None
     return head, state, description, run_url(repo, run_id)
 
 

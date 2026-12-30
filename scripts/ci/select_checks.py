@@ -39,6 +39,10 @@ def documentation(path):
     return PurePosixPath(path).suffix.lower() in DOCUMENT_SUFFIXES
 
 
+def desktop_input(path):
+    return path.startswith(DESKTOP_INPUT_DIRS) or path in DESKTOP_INPUT_FILES
+
+
 def changed_paths(event, base, *, head=None, repository=None):
     """Return all changed paths, or None when the range cannot be proven."""
     if not re.fullmatch(r'[0-9a-f]{40}', base or ''):
@@ -80,7 +84,7 @@ def select(event, base, *, head=None, repository=None):
     if not paths:
         result['scope-reason'] = 'empty_diff'
     else:
-        if not any(path.startswith(DESKTOP_INPUT_DIRS) or path in DESKTOP_INPUT_FILES for path in paths):
+        if not any(desktop_input(path) for path in paths):
             result['run-desktop'] = 'false'
         if event != 'push' and all(documentation(path) for path in paths):
             result.update({'run-heavy': 'false', 'scope-reason': 'docs_only'})
