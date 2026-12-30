@@ -258,7 +258,7 @@ def stale_credentials(executable: str | None = None, *,
     return refresh_expires is not None and refresh_expires <= now_ms
 
 
-async def auth_status(executable: str) -> bool | None:
+async def auth_status(executable: str) -> tuple[bool, str] | None:
     try:
         process = await asyncio.create_subprocess_exec(
             executable, '--serve', '--setting-sources', SETTING_SOURCES,
@@ -292,7 +292,11 @@ async def auth_status(executable: str) -> bool | None:
             data = response.json()
             state = data.get('data') if isinstance(data, dict) else None
             authenticated = state.get('authenticated') if isinstance(state, dict) else None
-            return authenticated if isinstance(authenticated, bool) else None
+            if not isinstance(authenticated, bool):
+                return None
+            account = state.get('account') if isinstance(state, dict) else None
+            user_id = account.get('userId') if isinstance(account, dict) else None
+            return authenticated, user_id if isinstance(user_id, str) else ''
     except (OSError, TimeoutError, ValueError, httpx.HTTPError):
         return None
     finally:
@@ -320,8 +324,11 @@ async def _probe_login_failure(executable: str) -> bool:
 
 async def readiness(executable: str) -> str:
     status = await auth_status(executable)
-    if status is False:
+    if status is None:
+        return 'needs_login' if await _probe_login_failure(executable) else 'unknown'
+    authenticated, user_id = status
+    if not authenticated:
         return 'needs_login'
-    if status is True:
-        return 'needs_login' if stale_credentials(executable) else 'ready'
-    return 'needs_login' if await _probe_login_failure(executable) else 'unknown'
+    if user_id.startswith('anonymous'):
+        return 'ready'
+    return 'needs_login' if stale_credentials(executable) else 'ready'

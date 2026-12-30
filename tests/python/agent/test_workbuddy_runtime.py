@@ -30,9 +30,12 @@ def isolated_xdg(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def workbuddy_cli(tmp_path, authenticated=True, *, serve=True, probe_stdout='', probe_stderr='', probe_code=0):
+def workbuddy_cli(tmp_path, authenticated=True, *, user_id=None, serve=True, probe_stdout='', probe_stderr='', probe_code=0):
     record = tmp_path / 'codebuddy-calls.jsonl'
-    response_body = json.dumps({'data': {'authenticated': authenticated}})
+    state = {'authenticated': authenticated}
+    if user_id is not None:
+        state['account'] = {'userId': user_id}
+    response_body = json.dumps({'data': state})
     source = f'''import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 args = sys.argv[1:]
@@ -172,7 +175,7 @@ def test_workbuddy_stream_accepts_normal_text_and_does_not_misread_401_prose():
 
 
 def test_readiness_uses_cli_auth_status_with_user_setting_sources(tmp_path, monkeypatch):
-    cli, record = workbuddy_cli(tmp_path, True)
+    cli, record = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
     calls = recorded_calls(record)
@@ -191,6 +194,41 @@ def test_readiness_detects_unauthenticated_cli_status(tmp_path, monkeypatch):
     assert_process_exited(calls[0]['pid'])
 
 
+@pytest.mark.parametrize(('user_id', 'expected'), [
+    (None, ''),
+    ('anonymous_test-key', 'anonymous_test-key'),
+    ('user-1', 'user-1'),
+], ids=['missing', 'anonymous', 'signed-in'])
+def test_auth_status_reads_cli_account_identity(tmp_path, user_id, expected):
+    cli, _ = workbuddy_cli(tmp_path, True, user_id=user_id)
+    assert asyncio.run(workbuddy.auth_status(str(cli))) == (True, expected)
+
+
+@pytest.mark.parametrize(('auth', 'logged_out'), [
+    ({'expiresAt': 1000, 'refreshToken': ''}, False),
+    ({'expiresAt': 4102444800000, 'refreshToken': ''}, True),
+], ids=['expired', 'logged-out-marker'])
+def test_readiness_trusts_anonymous_cli_credentials_over_stale_selected_auth_file(tmp_path, monkeypatch, auth, logged_out):
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='anonymous_test-key')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': auth, 'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    if logged_out:
+        (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+
+def test_readiness_rejects_stale_selected_auth_file_for_signed_in_account(tmp_path, monkeypatch):
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='user-1')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+
 @pytest.mark.parametrize(('auth', 'logged_out', 'expected'), [
     ({'expiresAt': 4102444800000, 'refreshToken': ''}, False, 'ready'),
     ({'expiresAt': 1000, 'refreshToken': ''}, False, 'needs_login'),
@@ -199,7 +237,7 @@ def test_readiness_detects_unauthenticated_cli_status(tmp_path, monkeypatch):
     ({'expiresAt': 4102444800000, 'refreshToken': ''}, True, 'needs_login'),
 ], ids=['active', 'expired-access', 'expired-refresh', 'refreshable', 'logged-out-marker'])
 def test_readiness_validates_workbuddy_auth_file(tmp_path, monkeypatch, auth, logged_out, expected):
-    cli, _ = workbuddy_cli(tmp_path, True)
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     path = tmp_path / 'auth.info'
     path.write_text(json.dumps({'auth': auth, 'account': {'uid': 'user-1', 'nickname': 'User'}}), encoding='utf-8')
@@ -277,7 +315,7 @@ def test_readiness_ignores_unrelated_valid_auth_file_when_selected_logged_out(tm
     (auth_dir / 'Tencent-Cloud.coding-copilot.info').write_text(payload, encoding='utf-8')
     (auth_dir / 'Tencent-Cloud.coding-copilot.info.logged-out').write_text('logged out', encoding='utf-8')
     (auth_dir / 'Other-Provider.info').write_text(payload, encoding='utf-8')
-    cli, _ = workbuddy_cli(tmp_path, True)
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
 
