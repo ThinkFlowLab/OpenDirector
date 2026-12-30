@@ -759,15 +759,27 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             has_images=any(ref.asset.kind == 'image' and ref.transmission != 'context_only' for ref in references))
     elif rules.profile == 'qwen-token-plan-image':
         from opendirector.domain.providers import qwen_token_plan
-        image_refs = [ref for ref in references if ref.asset.kind == 'image' and ref.transmission != 'context_only']
-        if spec.promptContent is not None:
-            labels = {str(ref.referenceId): f'图{index}' for index, ref in enumerate(image_refs, 1)}
-            text = ''.join(
-                part.text if isinstance(part, PromptText) else labels.get(str(part.referenceId), '')
-                for part in spec.promptContent
+        from opendirector.domain.references import expand_prompt_text, format_text_reference_context
+        transmitted_refs = [ref for ref in references if ref.transmission != 'context_only']
+        image_refs = [ref for ref in transmitted_refs if ref.asset.kind == 'image']
+        labels = {str(ref.referenceId): f'图{index}' for index, ref in enumerate(image_refs, 1)}
+        mentioned = {part.referenceId for part in spec.promptContent or () if isinstance(part, PromptReference)}
+        text_contexts = [
+            format_text_reference_context(
+                index,
+                ref.name or ref.asset.name,
+                'x' * ref.metadata.size,
+                mentioned=ref.referenceId in mentioned,
             )
-        else:
-            text = spec.prompt
+            for index, ref in enumerate(transmitted_refs, 1)
+            if ref.asset.kind == 'text'
+        ]
+        text = expand_prompt_text(
+            spec.prompt,
+            prompt_content=spec.promptContent,
+            reference_labels=labels,
+            text_contexts=text_contexts,
+        )
         qwen_token_plan.validate_image_input(text, image_count=len(image_refs), model_id=model.modelId)
     elif rules.profile == 'bailian-speech':
         from opendirector.domain.providers import bailian

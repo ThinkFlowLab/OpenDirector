@@ -91,6 +91,16 @@ def _image_ref(asset_id=None, size=1024):
     )
 
 
+def _text_ref(size=24, name='notes.txt'):
+    return ResolvedReference(
+        referenceId=uuid4(),
+        role='reference',
+        name=name,
+        asset={'assetId': uuid4(), 'revision': 1, 'fingerprint': 'sha256:' + '2' * 64, 'kind': 'text'},
+        metadata=MediaMetadata(mimeType='text/plain', size=size),
+    )
+
+
 @pytest.fixture
 def api(tmp_path):
     store = LocalProjects(tmp_path)
@@ -146,9 +156,16 @@ def test_input_rules_and_adapter_for_documented_models(model_id, expected_max_im
     assert rules['allowedKinds'] == ['text', 'image']
     assert rules['maxImages'] == expected_max_images
     assert rules['maxPromptCharacters'] == expected_max_prompt
-    assert {'aspectRatio': '2:3', 'size': '512x768'} in rules['imageOutputs']
     assert {'aspectRatio': '16:9', 'size': '1920x1080'} in rules['imageOutputs']
-    assert resolve_image_output(config, rules, {'aspectRatio': '2:3', 'size': '512x768'}) == '512x768'
+    if model_id == 'qwen-image-3.0-pro':
+        assert {'aspectRatio': '2:3', 'size': '512x768'} in rules['imageOutputs']
+        assert resolve_image_output(config, rules, {'aspectRatio': '2:3', 'size': '512x768'}) == '512x768'
+    else:
+        assert {'aspectRatio': '1:1', 'size': '512x512'} not in rules['imageOutputs']
+        assert {'aspectRatio': '2:3', 'size': '512x768'} not in rules['imageOutputs']
+        for aspect_ratio, size in (('1:1', '512x512'), ('2:3', '512x768')):
+            with pytest.raises(ProjectError):
+                resolve_image_output(config, rules, {'aspectRatio': aspect_ratio, 'size': size})
     adapter = adapter_for(config)
     assert isinstance(adapter, QwenTokenPlanImages)
     assert adapter.capabilities == {'image.generate', 'image.edit'}
@@ -190,24 +207,65 @@ def test_precheck_enforces_per_model_limits_and_non_square_outputs():
         _image_spec(
             wan_model,
             'x' * 5000,
-            parameters={'aspectRatio': '2:3', 'size': '512x768'},
+            parameters={'aspectRatio': '2:3', 'size': '1024x1536'},
         ),
         wan_model,
         wan_refs_9,
     )
+
+    with pytest.raises(ProjectError):
+        validate_generation(
+            _image_spec(
+                wan_model,
+                'A lake',
+                parameters={'aspectRatio': '2:3', 'size': '512x768'},
+            ),
+            wan_model,
+        )
+
+    with pytest.raises(ProjectError):
+        validate_generation(
+            _image_spec(
+                wan_model,
+                'A lake',
+                parameters={'aspectRatio': '1:1', 'size': '512x512'},
+            ),
+            wan_model,
+        )
 
     with pytest.raises(ProjectError) as wan_prompt_fail:
         validate_generation(
             _image_spec(
                 wan_model,
                 'x' * 5001,
-                parameters={'aspectRatio': '2:3', 'size': '512x768'},
+                parameters={'aspectRatio': '2:3', 'size': '1024x1536'},
             ),
             wan_model,
         )
     assert wan_prompt_fail.value.code == 'qwen_token_plan_image_prompt'
 
-    # PromptContent reference expansion ("图1" = 2 chars) counts toward the 5,000-char limit.
+    validate_generation(
+        _image_spec(
+            wan_model,
+            '',
+            parameters={'aspectRatio': '1:1', 'size': '1024x1024'},
+        ),
+        wan_model,
+        (_text_ref(size=24),),
+    )
+
+    with pytest.raises(ProjectError) as wan_text_overflow:
+        validate_generation(
+            _image_spec(
+                wan_model,
+                'x' * 4995,
+                parameters={'aspectRatio': '1:1', 'size': '1024x1024'},
+            ),
+            wan_model,
+            (_text_ref(size=10),),
+        )
+    assert wan_text_overflow.value.code == 'qwen_token_plan_image_prompt'
+
     ref = _image_ref()
     with pytest.raises(ProjectError) as wan_expanded_fail:
         validate_generation(

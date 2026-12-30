@@ -15,7 +15,7 @@ from opendirector.domain.rule_facts import (
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.video_capabilities import supports_h3_segments, unsupported_h3_segment
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
-from opendirector.domain.references import project_content
+from opendirector.domain.references import expand_prompt_text, format_text_reference_context, project_content
 from opendirector.media import heif_type
 from opendirector.media.image_normalize import normalize_reference_image
 
@@ -379,7 +379,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             # Only an @-mentioned text keeps its label, so the inline mention
             # still points at its body; a connected text joins the prompt as is.
             body = reference_text(data)
-            context = f'\n\n参考{index}：{meta["name"]}\n{body}' if str(meta['id']) in mentioned else f'\n\n{body}'
+            context = format_text_reference_context(index, meta['name'], body, mentioned=str(meta['id']) in mentioned)
             result['prompt'] += context
             text_context.append(context)
             entry['role'] = 'text'
@@ -564,11 +564,14 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         from opendirector.integrations.fasth3 import native_prompt
         result['prompt'] = native_prompt(task, source_metadata) + ''.join(text_context)
     if image_label and content is not None:
-        prompt = project_content(content, reference_labels=image_labels)[0]
-        result['prompt'] = prompt + ''.join(text_context)
-    if not prompt.strip():
-        # A blank prompt is implicitly the connected text reference itself.
+        result['prompt'] = expand_prompt_text(
+            prompt, prompt_content=content, reference_labels=image_labels, text_contexts=text_context,
+        )
+    elif not prompt.strip():
         result['prompt'] = result['prompt'].lstrip()
+    if rules['profile'] == 'qwen-token-plan-image':
+        from opendirector.domain.providers.qwen_token_plan import validate_image_input
+        validate_image_input(result['prompt'], image_count=len(result['images']), model_id=config.get('modelId'))
     if rules['profile'] in {'moss-image', 'comfyui-moss-image'}:
         from opendirector.domain.providers.moss_image import validate_moss_image_prompt
         validate_moss_image_prompt(result['prompt'])
