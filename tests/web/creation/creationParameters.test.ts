@@ -1,3 +1,4 @@
+import { ApiError } from "../../../apps/web/src/backend/api.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -918,6 +919,127 @@ import projectFixture from "../../fixtures/creation-project.json" with { type: "
       assert.equal(attempts, change === "move" ? 2 : 1, change);
     }
   });
+
+  test("HTTP refusal preserves the command ID only for an identical editor retry", async (t) => {
+    const saved = sessionStore(t);
+    const { client, document, item } = await fixture();
+    const session = new CreationEditorSession(client, document, item.id);
+    const timeline = structuredClone(document.nodes.find((n) => n.id === item.id)!.data.timeline!);
+    const calls: Parameters<typeof client.command>[] = [];
+    client.command = async (...args) => {
+      calls.push(structuredClone(args));
+      if (calls.length < 3) throw new ApiError("refused", 422, "invalid_input");
+      return { status: "applied" } as CommandReceipt;
+    };
+    timeline.width += 2;
+    await assert.rejects(session.apply({ timeline }), /refused/);
+    assert.equal(saved.size, 0);
+    await assert.rejects(session.apply({ timeline }), /refused/);
+    assert.deepEqual(calls[1], calls[0]);
+    timeline.width += 2;
+    await session.apply({ timeline });
+    assert.notEqual(calls[2]![4], calls[0]![4]);
+    assert.equal(saved.size, 0);
+  });
+
+  test("a definitively refused stored delivery is replanned, never replayed forever", async (t) => {
+    const original = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "sessionStorage",
+    );
+    const saved = new Map<string, string>();
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => saved.get(k) ?? null,
+        setItem: (k: string, v: string) => saved.set(k, v),
+        removeItem: (k: string) => saved.delete(k),
+      },
+    });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+      else Reflect.deleteProperty(globalThis, "sessionStorage");
+    });
+    const { client, document, item } = await fixture();
+    const timeline = structuredClone(
+      document.nodes.find((n) => n.id === item.id)!.data.timeline!,
+    );
+    timeline.width += 2;
+    saved.set(
+      `opendirector.editor.delivery:${client.id}:${item.id}`,
+      JSON.stringify({
+        id: crypto.randomUUID(),
+        key: JSON.stringify({ timeline }),
+        data: { timeline },
+        plan: {
+          operations: [
+            {
+              type: "editor.save",
+              payload: { document: { id: item.id, projectId: client.id, kind: "timeline", data: { legacyJunk: true } } },
+            },
+          ],
+          versions: [],
+        },
+      }),
+    );
+    const posts: { junk: boolean }[] = [];
+    client.command = async (_type, payload) => {
+      const junk = JSON.stringify(payload).includes("legacyJunk");
+      posts.push({ junk });
+      if (junk)
+        throw new ApiError(
+          "The request is invalid. Check the required fields and their formats.",
+          422,
+          "invalid_input",
+        );
+      return { status: "applied" } as CommandReceipt;
+    };
+    const session = new CreationEditorSession(client, document, item.id);
+    await assert.rejects(session.apply({ timeline }), /invalid/i);
+    assert.deepEqual(posts, [{ junk: true }]);
+    await session.apply({ timeline });
+    assert.deepEqual(posts, [{ junk: true }, { junk: false }]);
+    assert.equal(saved.size, 0);
+  });
+  test('a confirmed editor save is retired before a later session restores the same draft value', async (t) => {
+    sessionStore(t);
+    const {client,document,item}=await fixture();
+    const session=new CreationEditorSession(client,document,item.id);
+    const timeline=structuredClone(document.nodes.find(node=>node.id===item.id)!.data.timeline!);
+    timeline.width+=2;
+    const documentId=item.binding.role==='editor'?item.binding.objectRef.id:'';
+    const calls: unknown[][]=[];
+    client.command=async(...args)=>{
+      calls.push(structuredClone(args));
+      const current=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!;
+      const updated={...current,revision:current.revision+1};
+      client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?updated:doc)});
+      const commandId=args[4];
+      assert.ok(commandId);
+      const receipt: CommandReceipt = {
+        commandId,
+        projectId: client.id,
+        inputFingerprint: `sha256:${'0'.repeat(64)}`,
+        status: 'applied',
+        changed: [{objectType:'editor_document',id:documentId,revision:updated.revision}],
+        jobIds: [],
+        issues: [],
+        eventCursor: client.snapshot.eventCursor,
+      };
+      return receipt;
+    };
+    await session.apply({timeline});
+    const external=structuredClone(session.projection.baseline);
+    external.nodes.find(node=>node.id===item.id)!.data.timeline!.width+=8;
+    client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?{...doc,revision:doc.revision+1}:doc)});
+    const revision=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!.revision;
+    const reopened=new CreationEditorSession(client,external,item.id);
+    await reopened.apply({timeline});
+    assert.equal(calls.length,2);
+    assert.notEqual(calls[0]![4],calls[1]![4],'a confirmed old operation must never be replayed as a new restoration');
+    assert.equal((calls[1]![2] as {id:string;revision:number}[]).find(version=>version.id===documentId)!.revision,revision);
+    assert.equal(reopened.projection.baseline.nodes.find(node=>node.id===item.id)!.data.timeline!.width,timeline.width);
+  });
 }
 
 // Media Publication
@@ -1278,6 +1400,124 @@ import projectFixture from "../../fixtures/creation-project.json" with { type: "
     assert.ok(linkedEdge, "Expected projected linked edge from motion node to rendered video node");
     assert.equal(linkedEdge.id, `publication:${videoItemId}:${videoAssetId}`);
     assert.equal(linkedEdge.intent, "post_edit_result");
+  });
+
+  test("reloading during output preparation resumes only the unfinished slot", async (t) => {
+    const original = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "sessionStorage",
+    );
+    const saved = new Map<string, string>();
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => saved.get(k) ?? null,
+        setItem: (k: string, v: string) => saved.set(k, v),
+        removeItem: (k: string) => saved.delete(k),
+      },
+    });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+      else Reflect.deleteProperty(globalThis, "sessionStorage");
+    });
+    const { client, snapshot, item } = setup(t);
+    t.mock.restoreAll();
+    const handles: string[] = [];
+    const reference = assetReference(
+      snapshot.assets.find((candidate) => candidate.kind === "image")!,
+    );
+    client.importBlob = async (_blob, _name, _kind, handle) => {
+      handles.push(handle!);
+      if (handles.length === 2) throw Error("lost import reply");
+      return { ...reference, assetId: crypto.randomUUID() };
+    };
+    const outputs = [...output, { ...output[0], title: "Second" }];
+    const first = new MediaPublication(client, snapshot, item.id);
+    await assert.rejects(first.publish(outputs), /lost import reply/);
+    assert.equal(saved.size, 1);
+
+    const calls: unknown[][] = [];
+    client.command = async (...args) => {
+      calls.push(structuredClone(args));
+      return { status: "applied" } as CommandReceipt;
+    };
+    const reopened = new MediaPublication(client, snapshot, item.id);
+    await reopened.publish(outputs);
+    assert.equal(handles.length, 3, "the completed first slot is not uploaded again");
+    assert.equal(handles[1], handles[2], "the unfinished slot keeps its handle");
+    assert.equal((calls[0]![1] as { outputs: unknown[] }).outputs.length, 2);
+    assert.equal(saved.size, 0);
+  });
+  test("a director stage publication freezes the director document as its source", async (t) => {
+    const snapshot = JSON.parse(
+      readFileSync(
+        new URL("../../fixtures/creation-project.json", import.meta.url),
+        "utf8",
+      ),
+    ) as ProjectSnapshot;
+    const document = snapshot.editorDocuments.find(
+      (candidate) => candidate.kind === "director",
+    )!;
+    const item = snapshot.canvasItems.find(
+      (candidate) => candidate.kind === "external",
+    )!;
+    const client = new CreationClient(snapshot.project.id);
+    client.install(snapshot);
+    t.mock.method(CreationProjection.prototype, "importResource", async () => ({
+      ...assetReference(
+        snapshot.assets.find((asset) => asset.kind === "image")!,
+      ),
+      assetId: crypto.randomUUID(),
+    }));
+    const calls: unknown[][] = [];
+    client.command = async (...args) => {
+      calls.push(structuredClone(args));
+      return { status: "applied" } as CommandReceipt;
+    };
+    const publication = new MediaPublication(client, snapshot, item.id);
+    const ids = await publication.publish(output);
+    assert.equal(ids.length, 1);
+    const payload = calls[0]![1]! as {
+      source: unknown;
+      sourceEditorId: string;
+      document: { id: string; kind: string; data: typeof document.data };
+    };
+    assert.equal(payload.source, null);
+    assert.equal(payload.sourceEditorId, document.id);
+    assert.equal(payload.document.kind, "director");
+    assert.notEqual(payload.document.id, document.id);
+    assert.deepEqual(payload.document.data, document.data);
+  });
+
+
+  test("accepted director video retains historical source without requiring the edited revision", async (t) => {
+    const snapshot = structuredClone(projectFixture) as ProjectSnapshot;
+    const document = snapshot.editorDocuments.find(entry => entry.kind === "director")!;
+    const item = snapshot.canvasItems.find(entry => entry.kind === "external")!;
+    const client = new CreationClient(snapshot.project.id);
+    client.install(snapshot);
+    t.mock.method(CreationProjection.prototype, "importResource", async () => ({
+      ...assetReference(snapshot.assets.find(entry => entry.kind === "video")!),
+      assetId: crypto.randomUUID(),
+    }));
+    const publication = new MediaPublication(client, snapshot, item.id);
+    client.install({...snapshot, eventCursor: snapshot.eventCursor + 1,
+      editorDocuments: snapshot.editorDocuments.map(entry => entry.id === document.id
+        ? {...entry, revision: entry.revision + 1} : entry)});
+    client.command = async (type, payload, versions) => {
+      assert.equal(type, "canvas.publishMedia");
+      assert.ok("directorAcceptedAt" in payload);
+      assert.equal(payload.directorAcceptedAt, snapshot.eventCursor);
+      assert.deepEqual(payload.document.data, document.data);
+      assert.equal(versions?.some(version => version.objectType === "editor_document"), false);
+      assert.ok(versions?.some(version => version.objectType === "canvas_item" && version.id === item.id));
+      return {commandId: crypto.randomUUID(), projectId: snapshot.project.id,
+        inputFingerprint: "sha256:" + "0".repeat(64), status: "applied", changed: [],
+        jobIds: [], issues: [], eventCursor: snapshot.eventCursor + 2};
+    };
+    await publication.publish([{...output[0], kind: "video", mimeType: "video/mp4"}], undefined,
+      {cameraSource: "camera", cameraId: "camera-1", width: 640, height: 360,
+        durationSeconds: 6, frameRate: 30});
   });
 }
 

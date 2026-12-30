@@ -383,6 +383,11 @@ class CreationHistory:
             owner = binding.get('objectRef') if binding['role'] == 'editor' else None
             if (owner and owner['id'] in changed) or any(editor['id'] in changed for editor in item.get('editors', [])):
                 CreationCanvas._editable(current, item['id'])
+        previous_docs = {str(doc.id): doc.model_dump(mode='json') for doc in before.editorDocuments}
+        for document in data['editorDocuments']:
+            old = previous_docs.get(document['id'])
+            if old and old.get('kind') == 'director' and old != document:
+                CreationCanvas._validate_director_locks(old, document)
 
     def version_counts(self, project_id):
         snapshot, facts, _ = self.projects.snapshot_with_history_facts(project_id)

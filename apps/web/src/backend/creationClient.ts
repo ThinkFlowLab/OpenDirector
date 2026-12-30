@@ -97,10 +97,57 @@ export class CreationCommandError extends Error {
   }
 }
 
+export class CreationDeliveryUnknownError extends Error {
+  readonly commandId: string;
+  constructor(commandId: string, cause: unknown) {
+    super(tNow("errors.backend.deliveryUnresolved", { operation: commandId }), { cause });
+    this.name = "CreationDeliveryUnknownError";
+    this.commandId = commandId;
+  }
+}
+
+export class CreationEditSupersededError extends Error {
+  constructor() {
+    super(tNow("errors.backend.editChangedAfterSave"));
+    this.name = "CreationEditSupersededError";
+  }
+}
+
+export function assertEditorReadback(
+  stored: Pick<ObjectVersion, "id" | "revision">,
+  receipt: Pick<CommandReceipt, "changed">,
+  expectedRevision: number,
+) {
+  const change = receipt.changed.find(
+    (version) => version.objectType === "editor_document" && version.id === stored.id,
+  );
+  if (stored.revision !== (change?.revision ?? expectedRevision))
+    throw new CreationEditSupersededError();
+}
+
+export class CreationPriorOperationResolvedError extends Error {
+  readonly receipt: CommandReceipt;
+  constructor(receipt: CommandReceipt) {
+    super(tNow("errors.backend.priorEditSaved"));
+    this.name = "CreationPriorOperationResolvedError";
+    this.receipt = receipt;
+  }
+}
+
 type ReferenceEdgeEvidence = {
   referenceId: string;
   state: "used" | "pending" | "unknown" | "unavailable";
 };
+
+type PendingDelivery = CommandBaseInput & { readonly payload: unknown };
+
+function recoverableDelivery(type: unknown) {
+  return typeof type === "string" && (
+    type === "generation.submit" || type === "asset.import" ||
+    type.startsWith("director.cameraMove.") ||
+    type === "history.undo" || type === "history.redo"
+  );
+}
 
 /** One server snapshot and one command queue per open project. No writable
  * business graph, browser result ownership or generation history is persisted. */
@@ -151,7 +198,7 @@ export class CreationClient {
     this.activity.add(listener);
     return () => this.activity.delete(listener);
   }
-  private deliveries = new Map<string, CommandBaseInput>();
+  private deliveries = new Map<string, PendingDelivery>();
   private viewState: ViewState | undefined;
   private viewPersisted = false;
   private viewRead: Promise<ViewState> | undefined;
@@ -286,12 +333,12 @@ export class CreationClient {
     // This is a transport outbox, not a second job store. A page reload must
     // retain the original command ID when a paid submission's reply is lost.
     try {
-      const pending: [string, CommandBaseInput][] = JSON.parse(
+      const pending: [string, PendingDelivery][] = JSON.parse(
         sessionStorage.getItem(this.deliveryKey()) ?? "[]",
       );
       for (const [intent, body] of pending)
         if (
-          body.type === "generation.submit" &&
+          recoverableDelivery(body.type) &&
           body.projectId === id &&
           typeof body.commandId === "string"
         )
@@ -305,8 +352,8 @@ export class CreationClient {
   }
   private saveDeliveries() {
     try {
-      const pending = [...this.deliveries].filter(
-        ([, body]) => body.type === "generation.submit",
+      const pending = [...this.deliveries].filter(([, body]) =>
+        recoverableDelivery(body.type),
       );
       if (pending.length)
         sessionStorage.setItem(this.deliveryKey(), JSON.stringify(pending));
@@ -315,7 +362,7 @@ export class CreationClient {
       /* Transport state is never required for reading project facts. */
     }
   }
-  private retireDelivery(intent: string, body: CommandBaseInput) {
+  private retireDelivery(intent: string, body: PendingDelivery) {
     if (this.deliveries.get(intent) !== body) return;
     this.deliveries.delete(intent);
     this.saveDeliveries();
@@ -640,8 +687,11 @@ export class CreationClient {
     importedFrom?: "generated" | "edited",
     executionSlot?: number,
   ) {
-    const intent =
-      type === "generation.submit"
+    const cameraOperation = type.startsWith("director.cameraMove.");
+    const movement = payload as { documentId?: string; cameraId?: string; clipId?: string; clip?: { id: string } };
+    const intent = cameraOperation
+      ? JSON.stringify({type,documentId:movement.documentId,cameraId:movement.cameraId,clipId:movement.clipId ?? movement.clip?.id})
+      : type === "generation.submit"
         ? (() => {
             const p = payload as GenerationSubmitInput;
             if (p.sourceDraftJobId) return `${type}:${p.specId}:draft:${p.sourceDraftJobId}`;
@@ -662,7 +712,9 @@ export class CreationClient {
         payload = { ...payload, harnessModelId: this.activeHarnessModel ?? undefined };
       }
     }
-    const body = (!commandId && this.deliveries.get(intent)) || {
+    const pending = this.deliveries.get(intent);
+    const resolvingPrevious = cameraOperation && pending && JSON.stringify(pending.payload) !== JSON.stringify(payload);
+    const body = ((!commandId || cameraOperation) && pending) || {
       commandId: commandId ?? crypto.randomUUID(),
       projectId: this.id,
       type,
@@ -702,6 +754,8 @@ export class CreationClient {
               (error.status === 409 && error.code !== "storage_busy"))
           ) {
             this.retireDelivery(intent, body);
+          } else if (type.startsWith("director.cameraMove.") || type === "history.undo" || type === "history.redo") {
+            throw new CreationDeliveryUnknownError(String(body.commandId), error);
           }
           throw error;
         }
@@ -715,6 +769,7 @@ export class CreationClient {
       }
       if (type !== "project.rename") await this.refreshAfterCommand(type, receipt);
       this.retireDelivery(intent, body);
+      if (resolvingPrevious) throw new CreationPriorOperationResolvedError(receipt);
       return receipt;
     };
     return perform;
