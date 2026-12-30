@@ -175,7 +175,7 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
             stderr=asyncio.subprocess.STDOUT if engine == 'codex' else asyncio.subprocess.PIPE,
             start_new_session=True)
     except OSError:
-        return 'launch_failed' if engine == 'workbuddy' else 'unknown'
+        return 'unknown'
     try:
         if engine == 'codex':
             async with asyncio.timeout(5):
