@@ -679,3 +679,157 @@ def test_ten_column_and_rule_stream_report_unverified_when_l5_has_blockers_and_e
     transport_complete = next(ev for ev in transport_events if ev.get('type') == 'complete')
     transport_notes = ' '.join(transport_complete['response']['breakdownMeta']['notes'])
     assert not any('\u4e00' <= ch <= '\u9fff' for ch in transport_notes)
+
+    ctx_transport_llm_en = svc_transport_en.prepare_draft_context(
+        pid, asset_id=en_src.id, parse_mode='llm', session=session, locale='en-US',
+    )
+    with pytest.raises(ProjectError) as exc_llm_en:
+        asyncio.run(collect(svc_transport_en, ctx_transport_llm_en))
+    assert exc_llm_en.value.code == 'storyboard_llm_failed'
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in str(exc_llm_en.value))
+
+    with pytest.raises(ProjectError) as exc_sync_llm_en:
+        svc_transport_en.draft_from_script(
+            pid, asset_id=en_src.id, parse_mode='llm', session=session, locale='en-US',
+        )
+    assert exc_sync_llm_en.value.code == 'storyboard_llm_failed'
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in str(exc_sync_llm_en.value))
+
+    zh_src = import_project_file(store, pid, session, 'zh.md', '## 第一场 书房\n林夏：把灯点亮。\n'.encode('utf-8'))
+    with pytest.raises(ProjectError) as exc_sync_llm_zh:
+        svc_transport_en.draft_from_script(
+            pid, asset_id=zh_src.id, parse_mode='llm', session=session, locale='zh-CN',
+        )
+    assert exc_sync_llm_zh.value.code == 'storyboard_llm_failed'
+    assert str(exc_sync_llm_zh.value).startswith('导演模型（')
+
+    from opendirector.application.creation.creation_storyboard import StoryboardRebreakSegmentRequest
+
+    zh_rule_draft = service.draft_from_script(pid, asset_id=zh_src.id, parse_mode='rule', session=session, locale='zh-CN')
+    zh_sb = Storyboard.model_validate(zh_rule_draft['storyboard'])
+    seg_id = zh_sb.l3Segments[0].id
+    rebroken_en = svc_transport_en.rebreak_segment(
+        pid,
+        StoryboardRebreakSegmentRequest(storyboard=zh_sb, segmentId=seg_id, parseMode='auto'),
+        locale='en-US',
+    )
+    assert rebroken_en['breakdownMeta']['engine'] == 'rule_fallback'
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in ' '.join(rebroken_en['breakdownMeta']['notes']))
+    assert not any(
+        '\u4e00' <= ch <= '\u9fff'
+        for item in rebroken_en['l5Checklist']['items']
+        for ch in item['message']
+    )
+    saved_draft_state = svc_transport_en._read_state_json(f'draft-{pid}.json')
+    assert saved_draft_state['sourceAssetIds'] == [str(zh_src.id)]
+
+    with pytest.raises(ProjectError) as exc_rebreak_llm_en:
+        svc_transport_en.rebreak_segment(
+            pid,
+            StoryboardRebreakSegmentRequest(storyboard=zh_sb, segmentId=seg_id, parseMode='llm'),
+            locale='en-US',
+        )
+    assert exc_rebreak_llm_en.value.code == 'storyboard_llm_failed'
+    assert not any('\u4e00' <= ch <= '\u9fff' for ch in str(exc_rebreak_llm_en.value))
+
+
+def test_slow_token_stream_uses_geometric_character_stride_throttling(tmp_path, monkeypatch):
+    from opendirector.application.creation import drama_llm_harness
+
+    store, pid, session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+
+    lines = ['## Scene 1-1 Vault', 'Cast: Lin, Zhou']
+    for idx in range(1, 16):
+        speaker = 'Lin' if idx % 2 == 1 else 'Zhou'
+        lines.append(f'{speaker}: Signal {idx} locked on the dial.')
+    script_asset = import_project_file(store, pid, session, 'vault.md', '\n'.join(lines).encode('utf-8'))
+
+    fake_clock = {'now': 100.0}
+
+    def advancing_monotonic() -> float:
+        fake_clock['now'] += 0.085
+        return fake_clock['now']
+
+    monkeypatch.setattr(drama_llm_harness.time, 'monotonic', advancing_monotonic)
+
+    pass_idx = 0
+    total_batch_chunks = 0
+
+    async def slow_streamer(_cfg: dict, _req):
+        nonlocal pass_idx, total_batch_chunks
+        pass_idx += 1
+        if pass_idx == 1:
+            payload = {
+                'episodeId': '1',
+                'title': 'Vault Signal',
+                'overview': 'Lin and Zhou lock signals.',
+                'assets': [
+                    llm_asset('scene_01', 'scene', 'Vault', anchor='Steel vault room'),
+                    llm_asset('char_01', 'character', 'Lin', anchor='Engineer'),
+                    llm_asset('char_02', 'character', 'Zhou', anchor='Operator'),
+                ],
+                'l3Segments': [
+                    {
+                        'id': '1-1-seg1',
+                        'sceneId': '1-1',
+                        'sceneTitle': 'Scene 1-1 Vault',
+                        'function': 'setup',
+                        'event': 'Lin and Zhou lock signals',
+                        'budgetSec': 50,
+                        'segmentIds': [f'seg_{i:03d}' for i in range(1, 18)],
+                    }
+                ],
+            }
+        else:
+            shots = []
+            for idx in range(1, 16):
+                seg_id = f'seg_{idx + 2:03d}'
+                speaker_ref = '@char_01' if idx % 2 == 1 else '@char_02'
+                shots.append(
+                    {
+                        'number': f'1-1-{idx:02d}',
+                        'segmentId': '1-1-seg1',
+                        'segmentIds': [seg_id],
+                        'durationMs': 3500,
+                        'shotSizeAndAngle': 'Medium Shot · Eye Level' if idx % 2 == 1 else 'Close-Up · Slight Low Angle',
+                        'cameraMove': 'Static',
+                        'subjectRefs': [{'assetKey': speaker_ref}],
+                        'environmentRef': {'assetKey': '@scene_01'},
+                        'firstFrame': f'@scene_01 frame {idx} with {speaker_ref} by the steel dial.',
+                        'actionAndLanding': f'{speaker_ref} turns the dial to notch {idx}.',
+                        'dialogueSpec': {
+                            'speakerRef': speaker_ref,
+                            'deliveryMode': 'on_screen',
+                            'line': f'Signal {idx} locked on the dial.',
+                        },
+                    }
+                )
+            payload = {'shots': shots}
+
+        encoded = json.dumps(payload, ensure_ascii=False)
+        for pos in range(0, len(encoded), 4):
+            if pass_idx > 1:
+                total_batch_chunks += 1
+            yield {'type': 'delta', 'text': encoded[pos:pos + 4]}
+
+    batch_scans = 0
+    orig_scan = drama_llm_harness._scan_batch_shots_stream
+
+    def counted_scan(*args, **kwargs):
+        nonlocal batch_scans
+        batch_scans += 1
+        return orig_scan(*args, **kwargs)
+
+    monkeypatch.setattr(drama_llm_harness, '_scan_batch_shots_stream', counted_scan)
+
+    service = CreationStoryboardService(store, configs, llm_stream=slow_streamer)
+    ctx = service.prepare_draft_context(pid, asset_id=script_asset.id, parse_mode='llm', session=session, locale='en-US')
+    async def collect_slow():
+        return [ev async for ev in service.stream_prepared_draft(ctx)]
+
+    events = asyncio.run(collect_slow())
+    assert any(ev.get('type') == 'complete' for ev in events)
+    assert total_batch_chunks > 400
+    assert batch_scans < 35
