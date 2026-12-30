@@ -469,6 +469,10 @@ def _localize_harness_issue(msg: str, locale: str) -> str:
     return f'模型输出未通过结构核验（{cleaned[:120]}）'
 
 
+def _next_stream_scan_stride(last_scan_chars: int) -> int:
+    return max(48, last_scan_chars // 4 if last_scan_chars < 600 else last_scan_chars // 3)
+
+
 def _localize_harness_reason(issues_or_msg: Sequence[str] | str, locale: str) -> str:
     if isinstance(issues_or_msg, str):
         parts = [p.strip() for p in issues_or_msg.split(';') if p.strip()] or [issues_or_msg]
@@ -3255,7 +3259,7 @@ async def _stream_multipass_storyboard_harness(
             now = time.monotonic()
             if (
                 last_p1_scan_chars > 0
-                and (cumulative_chars - last_p1_scan_chars) < max(140, last_p1_scan_chars // 4)
+                and (cumulative_chars - last_p1_scan_chars) < _next_stream_scan_stride(last_p1_scan_chars)
             ):
                 continue
             last_p1_scan_time = now
@@ -3481,7 +3485,7 @@ async def _stream_multipass_storyboard_harness(
                     now = time.monotonic()
                     if (
                         last_b_scan_chars > 0
-                        and (b_chars - last_b_scan_chars) < max(140, last_b_scan_chars // 4)
+                        and (b_chars - last_b_scan_chars) < _next_stream_scan_stride(last_b_scan_chars)
                     ):
                         continue
                     last_b_scan = now
@@ -3950,7 +3954,7 @@ async def stream_llm_storyboard_harness(
                 now = time.monotonic()
                 if (
                     last_scan_chars > 0
-                    and (received_chars - last_scan_chars) < max(140, last_scan_chars // 4)
+                    and (received_chars - last_scan_chars) < _next_stream_scan_stride(last_scan_chars)
                 ):
                     continue
                 last_scan_time = now
