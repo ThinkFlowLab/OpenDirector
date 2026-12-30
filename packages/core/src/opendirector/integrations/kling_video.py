@@ -20,6 +20,7 @@ from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_heade
 from opendirector.integrations.reference_inputs import image_type, references, reference_text, request_size
 from opendirector.integrations.volcengine import _public_result_url, bounded
 from opendirector.media.probe import require_ffprobe
+from opendirector.ports.execution import report_generation_activity
 
 
 class KlingVideoGeneration:
@@ -80,6 +81,8 @@ class KlingVideoGeneration:
                                  kind=kind, role=role, transmission='content'))
         if frames and 'first_frame' not in frames:
             raise ProjectError('可灵首尾帧需明确指定图片槽位，尾帧必须搭配首帧，每个槽位仅限一张图片。', 422, code='kling_frames')
+        if len(images) > rules['maxImages'] and config['modelId'] == PREVIEW:
+            raise ProjectError('可灵 4.5 Preview 最多支持 9 张参考图。', 422, code='kling_preview_mode')
         if len(images) > rules['maxImages']:
             raise ProjectError('可灵当前仅支持文本和图片参考。', 422, code='kling_image')
         operation = kling_operation(mode, bool(images))
@@ -116,7 +119,7 @@ class KlingVideoGeneration:
         settings = dict(duration=normalized['duration'], resolution=normalized['resolution'].lower())
         if prepared['operation'] != 'frames':
             settings['aspect_ratio'] = normalized['ratio']
-        if prepared['operation'] == 'reference':
+        if prepared['operation'] == 'reference' and config['modelId'] != PREVIEW:
             settings['audio'] = 'native'
         content = {'prompt': prepared['prompt']} if prepared['operation'] == 'text' else {'contents': prepared['contents']}
         payload = {**content, 'settings': settings, 'options': {'external_task_id': task['id']}}
@@ -214,6 +217,7 @@ class KlingVideoGeneration:
                         return await self.resume_result(config, 'mp4', url)
                     if remote['status'] not in {'submitted', 'processing'}:
                         raise protocol_failure(stage)
+                    report_generation_activity(stage='queued' if remote['status'] == 'submitted' else 'running')
                     await asyncio.sleep(self.poll_interval)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None

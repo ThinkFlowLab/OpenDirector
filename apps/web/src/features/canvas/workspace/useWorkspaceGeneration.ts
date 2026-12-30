@@ -33,7 +33,7 @@ import {
   type ResultSource,
 } from "../linkedResults";
 import { type CanvasNode } from "../../providers/model";
-import { incomingReferenceNodes } from "../generationReferenceContent.ts";
+import { generationInputNodes, incomingReferenceNodes } from "../generationReferenceContent.ts";
 import { getNodeGenerationSettings } from "../NodeComposer";
 import {
   configureServiceGenerationDocument,
@@ -49,7 +49,7 @@ import { CANVAS_TOOLS, toolModelConfigIds, type CanvasToolTask } from "../../med
 
 import { translateToolText } from "../../media-tools/toolText.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
-import { toolOutputKind, jobTime, incomingNodes } from "./workspaceChrome.tsx";
+import { toolOutputKind, jobTime } from "./workspaceChrome.tsx";
 import type { ServiceRun } from "./workspaceChrome.tsx";
 
 export type PipelineCachePolicy = "reuse" | "force_from_node" | "force_all";
@@ -539,6 +539,10 @@ export function useWorkspaceGeneration(
         (item) => item.id === (job.targetNodeId ?? job.nodeId),
       );
       const name = node?.data.title ?? job.targetTitle ?? job.title;
+      if (job.videoIssue) {
+        notify(t("generation.videoIssue.notice", { name, title: job.videoIssue.title, detail: job.videoIssue.detail }), { error: true });
+        continue;
+      }
       // Tool jobs keep their reason in `message`; generation jobs have a phase
       // there, so only the explicit failure text may be shown.
       const detail = (
@@ -759,7 +763,7 @@ export function useWorkspaceGeneration(
     )
       return none;
     if (!node) return none;
-    const incoming = incomingNodes(current, nodeId);
+    const incoming = generationInputNodes(current, node);
     if (node.type === "text") {
       const plan = textGenerationPlan({
         document: current,

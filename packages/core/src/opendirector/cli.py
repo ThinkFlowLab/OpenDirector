@@ -9,7 +9,7 @@ import time
 # as start-up.
 STARTED = time.monotonic()
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from enum import Enum
 import errno
 from hashlib import sha256
@@ -94,7 +94,7 @@ def group(name: str) -> typer.Typer:
 
 # Discovery must not fall behind the parser: commands that are not built from a
 # command model are described from the registered click command itself.
-HIDDEN_COMMANDS = frozenset({"capabilities", "serve", "dev", "desktop", "migration", "update", "version"})
+HIDDEN_COMMANDS = frozenset({"mcp", "capabilities", "serve", "dev", "desktop", "migration", "update", "version"})
 
 
 def registered_commands():
@@ -874,7 +874,8 @@ def _enrich_motion_publish_receipt(client, value: dict) -> dict:
     enriched = {**value, "canvasItems": []}
     try:
         for item_id, revision in canvas_versions.items():
-            item = client.query("object.get", objectId=item_id, revision=revision)
+            with client.tolerating("*"):
+                item = client.query("object.get", objectId=item_id, revision=revision)
             enriched["canvasItems"].append(
                 {
                     **{
@@ -1203,11 +1204,22 @@ class _CliCallError(ProjectError):
         self.receipt_command = receipt_command
 
 
+MAX_FRAME = 4 * 1024 * 1024
+
+
+def _fingerprint(words):
+    value = 0x811C9DC5
+    for byte in "\0".join(words).encode("utf-8", "replace"):
+        value = (value ^ byte) * 0x01000193 & 0xFFFFFFFF
+    return f"{value:08x}"
+
+
 class Client:
     def __init__(self, project, url, session, operation_id, take_over=False):
         self.project = project
         self.take_over = take_over
         self.command = "opendirector"
+        self.invocation = {"id": str(uuid4()), "command": _fingerprint(sys.argv[1:])}
         self.session = str(session or uuid4())
         self.operation_id = operation_id
         self.gateway = dict(os.environ)
@@ -1273,10 +1285,14 @@ class Client:
                 connection.connect(self.gateway["OPENDIRECTOR_AGENT_SOCKET"])
             first = not _STARTUP_REPORTED
             _STARTUP_REPORTED = True
-            connection.sendall((json.dumps({
+            request = {
                 "id": str(identity or uuid4()), "cliCommand": self.command, "projectId": str(self.project) if self.project else None, "name": name, "arguments": arguments,
                 "timing": {"startedAt": STARTED, "sentAt": time.monotonic(), "firstCall": first},
-            }) + "\n").encode())
+            }
+            frame = json.dumps({**request, "invocation": self.invocation})
+            if len(frame) >= MAX_FRAME:
+                frame = json.dumps(request)
+            connection.sendall((frame + "\n").encode())
             with connection.makefile("rb") as reader:
                 response = json.loads(reader.readline(64 * 1024 * 1024))
         if response.get("error"):
@@ -1288,6 +1304,14 @@ class Client:
                                     guidance=guidance, receipt_command=receipt_command)
             raise ProjectError(response["error"], code=response.get('code'))
         return response["value"]
+
+    @contextmanager
+    def tolerating(self, *codes):
+        self.invocation["tolerate"] = codes
+        try:
+            yield
+        finally:
+            del self.invocation["tolerate"]
 
     def models(self, *, identity=None):
         return (_call_with_identity(self.call, "read_project", {}, identity=identity)["models"] if self.live else
@@ -1304,7 +1328,9 @@ class Client:
     def open(self):
         if not self.live and not self.opened:
             if self.take_over:
-                self.request("POST", self.path("/edit-session"), headers={"X-OpenDirector-Persistent": "false"})
+                self.request("POST", self.path("/edit-session"), headers={
+                    "X-OpenDirector-Client-Kind": "cli", "X-OpenDirector-Persistent": "false",
+                })
             elif self.owns_session or self.request("GET", self.path("/edit-session"))["mode"] != "edit":
                 self.request("POST", self.path("/open"), headers={"X-OpenDirector-Client-Kind": "cli"})
             self.opened = True
@@ -1354,7 +1380,8 @@ class Client:
             value = {**value, "canvasItems": []}
             try:
                 for item_id, revision in canvas_versions.items():
-                    item = self.query("object.get", objectId=item_id, revision=revision)
+                    with self.tolerating("*"):
+                        item = self.query("object.get", objectId=item_id, revision=revision)
                     value["canvasItems"].append({
                         **{field: item[field] for field in
                            ("id", "kind", "revision", "parentId", "position", "width", "height", "visible")},
@@ -1391,7 +1418,8 @@ def options(ctx: typer.Context,
             return
         client = Client(None, url, None, None)
     else:
-        client = Client(project, url or workspace_server_url(), session, operation_id, take_over)
+        client = Client(project, url if ctx.invoked_subcommand == "mcp" else url or workspace_server_url(),
+                        session, operation_id, take_over)
     ctx.obj = client
 
     def close():
@@ -1686,6 +1714,33 @@ def model_local(ctx: typer.Context, action: Literal['list', 'start', 'stop'] = '
          client.request('POST', '/api/local-models/control', json=arguments))
 
 
+def _managed_status(ctx, recipe):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        raise typer.BadParameter('Use model local in an agent session. / 在智能体会话中请使用 model local。')
+    status = client.request('GET', '/api/local-models')
+    status['runtime'].pop('directory', None)
+    if recipe is not None:
+        status['recipes'] = [item for item in status['recipes'] if item['id'] == recipe]
+        if not status['recipes']:
+            raise typer.BadParameter('Choose a recipe from model preflight. / 请从 model preflight 中选择配方。')
+        status['deployments'] = [item for item in status['deployments'] if item['recipeId'] == recipe]
+    return status
+
+
+@group('model').command('preflight', help='Inspect host hardware, runtime pins and download estimates. / 查看主机硬件、运行时版本和下载估算。')
+def model_preflight(ctx: typer.Context, recipe: str | None = None, json_output: JsonOutput = False):
+    status = _managed_status(ctx, recipe)
+    emit({key: status[key] for key in ('device', 'runtime', 'recipes')}, compact=json_output)
+
+
+@group('model').command('status', help='Read managed deployments and progress. / 查看托管部署及其进度。')
+def model_status(ctx: typer.Context, recipe: str | None = None, json_output: JsonOutput = False):
+    status = _managed_status(ctx, recipe)
+    emit({key: status[key] for key in ('revision', 'runtime', 'deployments')}, compact=json_output)
+
+
 @group('model').command('availability', help='Read model operation availability; optionally refresh declarations without running models.')
 def model_availability(ctx: typer.Context,
                        refresh: Annotated[bool, typer.Option(help='Query configured services using automatic-check preferences.')] = False,
@@ -1729,6 +1784,51 @@ def model_show(ctx: typer.Context,
     emit(selected)
 
 
+@group("asset").command("linked", help="Manage linked originals on the Desktop Host. Selection opens the desktop file picker.")
+def linked_media(ctx: typer.Context,
+                 action: Annotated[str, typer.Argument(help="status, select, cancel, retry, relink, folder, consolidate or operation")],
+                 targets: Annotated[str, typer.Option(help="JSON array of assetId, commandId, bindingVersion and operationId.")] = "[]",
+                 import_id: Annotated[UUID | None, typer.Option()] = None,
+                 operation_id: Annotated[UUID | None, typer.Option()] = None):
+    from opendirector.application.library.linked_changes import LinkedRequest
+    client = ctx.obj
+    try:
+        value = LinkedRequest(action=action, targets=json.loads(targets), importId=import_id, operationId=operation_id)
+    except ValueError as error:
+        raise ProjectError("Invalid linked media request.", 422, code="invalid_input") from error
+    body = value.model_dump(mode="json")
+    if client.live:
+        emit(_call_with_identity(client.call, "linked_media", body, identity=client.operation_id))
+        return
+    if action not in {"status", "operation"}:
+        client.open()
+    def request(payload):
+        return client.request("POST", client.path("/linked-media/actions"), json=payload)
+    result = request(body)
+    if client.opened and client.owns_session:
+        renew_at = time.monotonic()
+        def wait(receipt):
+            nonlocal renew_at
+            while receipt.get("status") in {"queued", "running", "preparing", "ready", "registering", "registered"} and not receipt.get("errorCode"):
+                if time.monotonic() >= renew_at:
+                    if client.take_over:
+                        client.request("PUT", f"/api/creation/sessions/{client.session}", json={"projectId": str(client.project)})
+                    else:
+                        client.request("POST", client.path("/open"), headers={"X-OpenDirector-Client-Kind": "cli"})
+                    renew_at = time.monotonic() + 20
+                time.sleep(1)
+                if receipt.get("importId"):
+                    receipt = client.request("GET", client.path("/linked-imports/" + receipt["importId"]))
+                else:
+                    receipt = request(dict(action="operation", operationId=receipt["operationId"]))
+            return receipt
+        for key in ("tasks", "operations"):
+            if key in result:
+                result[key] = [wait(entry) for entry in result[key]]
+        result = wait(result)
+    emit(result)
+
+
 @group("asset").command("import", help="Register a local file as a project asset.")
 def asset_import(ctx: typer.Context,
                  file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True, help="Path of a downloaded local file in the execution directory.")],
@@ -1757,7 +1857,8 @@ def _receipt_asset(client, created):
 
 def _verify_live_import_replay(client, file, operation):
     try:
-        receipt = client.query("receipt.get", objectId=str(operation))
+        with client.tolerating("missing_receipt"):
+            receipt = client.query("receipt.get", objectId=str(operation))
     except ProjectError as error:
         if error.code == "missing_receipt":
             return
@@ -1887,13 +1988,16 @@ def optimize_prompt(ctx: typer.Context,
 
 
 @group("asset").command("read", help="Read project text, DOCX, XLSX or CSV as JSON without downloading a file.")
-def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")]) -> None:
+def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")],
+               csv_page: Annotated[str | None, typer.Option(
+                   help="CSV only. Start with first, then pass nextCursor until null. Up to 100 records per page.")] = None) -> None:
     client = ctx.obj
     client.command = ctx.command_path
+    params = {"csvPage": csv_page} if csv_page is not None else {}
     if client.live:
-        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}"}, identity=client.operation_id)
+        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}", **params}, identity=client.operation_id)
     else:
-        value = client.request("GET", client.path(f"/assets/{id}/text"))
+        value = client.request("GET", client.path(f"/assets/{id}/text"), params=params)
     emit(value, compact=True)
 
 
@@ -2316,14 +2420,17 @@ def video_create(ctx: typer.Context,
     changed = {item["objectType"]: item for item in receipt["changed"]}
     spec_revision = changed["generation_spec"]["revision"]
     item_revision = changed["canvas_item"]["revision"]
-    submit = ["opendirector", "--project", project_id, "--operation-id", str(uuid5(operation, "submit")), "generation", "submit",
+    submit_id = str(uuid5(operation, "submit"))
+    submit = ["opendirector", "--project", project_id, "--operation-id", submit_id, "generation", "submit",
               "--spec-id", spec_id, "--expected-spec-revision", str(spec_revision),
               "--origin-item-id", item_id,
               "--expected-version", f"generation_spec:{spec_id}:{spec_revision}",
               "--expected-version", f"canvas_item:{item_id}:{item_revision}"]
     emit({**receipt, "specId": spec_id, "itemId": item_id,
           "next": {"description": "Submit this configured video generation.",
-                   "command": shlex.join(submit)}})
+                   "command": shlex.join(submit),
+                   "arguments": {"operationId": submit_id, "specId": spec_id, "expectedSpecRevision": spec_revision,
+                                 "originItemId": item_id, "expectedVersions": [changed["generation_spec"], changed["canvas_item"]]}}})
 
 
 @group("job").command("show", help="Read job status once. Use job wait to wait for completion.")
@@ -2698,6 +2805,22 @@ def workshop_run(ctx: typer.Context, editor_id: UUID, file: Annotated[Path | Non
         if value is not None:
             client.open()
         emit(client.request('POST' if value is not None else 'GET', client.path(f'/workshops/{editor_id}'), **({'json':value} if value is not None else {})))
+
+
+@app.command("mcp", help="Serve MCP over stdio or print client config. / 启动 MCP 标准输入输出服务或打印客户端配置。")
+def mcp_entry(ctx: typer.Context,
+              action: Annotated[Literal["config"] | None, typer.Argument()] = None,
+              toolset: Annotated[list[str] | None, typer.Option("--toolset", help="Repeat to combine groups. / 可重复指定工具组。")] = None,
+              files_root: Annotated[Path | None, typer.Option(exists=True, file_okay=False, resolve_path=True,
+                  help="Allow local import/export under this directory. / 允许在此目录内导入导出。")] = None,
+              read_only: Annotated[bool, typer.Option("--read-only", help="Queries only. / 只读。")] = False):
+    from opendirector.mcp_server import Settings, serve_stdio
+    settings = Settings(ctx.obj.project, ctx.obj._url, tuple(toolset or ()), files_root, read_only)
+    if action == "config":
+        emit(settings.config())
+        return
+    import anyio
+    anyio.run(serve_stdio, settings)
 
 
 def main():

@@ -94,7 +94,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || (input.videoMode === "edit" && input.protocol !== "higgsfield_open") || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "openrouter" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
+    if (input.videoMode === "control" || (input.videoMode === "edit" && input.protocol !== "higgsfield_open") || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "openrouter" && input.protocol !== "higgsfield_open" && input.protocol !== "sandai_magi" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
@@ -171,6 +171,7 @@ export function resolutionChoices(input: {
 export function effectiveVideoMode(input: {
   readonly mode?: string | null;
   readonly allowedModes: readonly string[];
+  readonly profile?: string;
   readonly hasNonTextMedia: boolean;
   readonly configured: boolean;
 }): "continuation" | "control" | "first_frame" | "reference" | "edit" | "extend" {
@@ -178,6 +179,7 @@ export function effectiveVideoMode(input: {
   if (input.mode === "first-last" || input.mode === "first_frame") {
     return "first_frame";
   }
+  if (input.profile === "fasth3-omni") return "reference";
   if (input.configured && !input.allowedModes.includes("first_frame")) {
     return "reference";
   }
@@ -215,6 +217,7 @@ export function promptOptionalWithMedia(input: {
   readonly hasMedia: boolean;
 }): boolean {
   return input.hasMedia && (input.profile === "higgsfield-magi-2" || input.profile === "higgsfield-kling-4.5-preview" || input.profile === "runninghub" ||
+    input.profile === "sandai-magi-2" ||
     (input.profile === "happywan" && input.mode !== "edit" && input.mode !== "extend"));
 }
 
@@ -312,6 +315,26 @@ export const RULE_DERIVATION_VECTORS = [
       "audioBytes": 15728640
     },
     "expected": 15728640
+  },
+  {
+    "name": "sand-frames-no-text",
+    "fn": "promptOptionalWithMedia",
+    "input": {
+      "profile": "sandai-magi-2",
+      "mode": "first-last",
+      "hasMedia": true
+    },
+    "expected": true
+  },
+  {
+    "name": "sand-reference-no-text",
+    "fn": "promptOptionalWithMedia",
+    "input": {
+      "profile": "sandai-magi-2",
+      "mode": "reference",
+      "hasMedia": true
+    },
+    "expected": true
   },
   {
     "name": "magi2-media-prompt-optional",
@@ -950,6 +973,21 @@ export const RULE_DERIVATION_VECTORS = [
     "input": {
       "mode": "reference",
       "allowedModes": [
+        "reference"
+      ],
+      "hasNonTextMedia": false,
+      "configured": true
+    },
+    "expected": "reference"
+  },
+  {
+    "name": "dual-text-keeps-reference",
+    "fn": "effectiveVideoMode",
+    "input": {
+      "profile": "fasth3-omni",
+      "mode": "reference",
+      "allowedModes": [
+        "first_frame",
         "reference"
       ],
       "hasNonTextMedia": false,

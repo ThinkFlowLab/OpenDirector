@@ -7,6 +7,7 @@ import { readWorkspaceMode, saveWorkspaceMode, type WorkspaceMode } from "../wor
 import { dismissModelSetup, needsFirstCanvasSetup } from "../../providers/ModelSetup";
 import { useNodeVersionCounts } from "../NodeVersionHistory";
 
+import { getEditingState } from "../../../backend/editSession.ts";
 import { CreationEditorSession } from "../../../backend/creationEditorSession";
 import { MediaPublication } from "../../../backend/mediaPublication";
 import { useBackendModels } from "../../../backend/models.ts";
@@ -37,16 +38,16 @@ import { useGenerationJobs } from "../useGenerationJobs";
 import { liveCanvasSources } from "../../library/liveCanvasSources";
 import { useProjectMentionAssets } from "../../library/useProjectMentionAssets";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
-import { incomingReferenceNodes } from "../generationReferenceContent.ts";
+import { generationInputNodes } from "../generationReferenceContent.ts";
 import type { FlowNode, ServiceRun } from "./workspaceChrome.tsx";
 
 import { useWorkspaceStore } from "./state.ts";
 
-export function useWorkspaceRuntime(): WorkspaceRuntime {
+export function useWorkspaceRuntime(enterCanvas: boolean, fromIdea: boolean): WorkspaceRuntime {
   const rt = useRef<WorkspaceRuntime | null>(null);
   if (!rt.current) rt.current = {} as WorkspaceRuntime;
   const runtime = rt.current;
-  const store = useWorkspaceStore();
+  const store = useWorkspaceStore(fromIdea);
   Object.assign(runtime, store);
   const {
     actionSession,
@@ -120,9 +121,10 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     }
   })();
   const { notifications, notify, dismiss } = useCanvasNotifications();
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => needsFirstCanvasSetup() ? "agent" : readWorkspaceMode());
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() =>
+    needsFirstCanvasSetup() ? "agent" : enterCanvas ? "canvas" : readWorkspaceMode());
   const preferenceWarningShown = useRef(false);
-  const changeWorkspaceMode = (mode: WorkspaceMode) => {
+  const changeWorkspaceMode: WorkspaceRuntime["changeWorkspaceMode"] = (mode, options) => {
     if (mode !== workspaceMode) {
       pointerGesture.current.cancel();
       flowSurface.current?.cancel();
@@ -130,7 +132,8 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       runtime.setMenu(null);
       setWorkspaceMode(mode);
     }
-    if (mode === "canvas" && needsFirstCanvasSetup()) dismissModelSetup("canvas");
+    if (mode === "canvas" && !options?.preserveModelSetup && needsFirstCanvasSetup() &&
+        getEditingState(doc.id)?.mode === "edit") dismissModelSetup("canvas");
     const saved = saveWorkspaceMode(mode);
     if (!saved && !preferenceWarningShown.current) {
       preferenceWarningShown.current = true;
@@ -173,7 +176,6 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     backendCatalog.availabilityRevision,
     t,
   );
-  const setupChecked = useRef(false);
   const theme = useTheme();
   const serviceRuns = useRef(new Map<string, ServiceRun>());
   // Jobs seen running in this session. Only their results can still be
@@ -231,7 +233,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
         ?.querySelector<HTMLButtonElement>(".cw-chat-button")
         ?.focus(),
     );
-  }, workspaceMode, setAssistantOpen);
+  }, workspaceMode, setAssistantOpen, fromIdea);
   const assistantVisible = workspaceMode === "agent" || assistantOpen;
   const canvasVisible = workspaceMode === "canvas" && (!assistantLayout.mobile || !assistantOpen);
   const toolbarElement = useRef<HTMLDivElement>(null);
@@ -260,8 +262,8 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       : [];
   const composerNode = doc.nodes.find((node) => node.id === composerNodeId);
   const composerIncoming = useMemo(
-    () => incomingReferenceNodes(doc, composerNodeId, composerNode?.type === "video"),
-    [doc.nodes, doc.hiddenNodes, doc.edges, composerNodeId],
+    () => generationInputNodes(doc, composerNode),
+    [doc.nodes, doc.hiddenNodes, doc.edges, composerNode],
   );
   const referenceAssets = useProjectMentionAssets(doc.id, ready && Boolean(composerNodeId));
   const actionSource = actionSession
@@ -361,7 +363,6 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   runtime.setJobs = setJobs;
   runtime.readJobs = readJobs;
   runtime.toolCatalog = toolCatalog;
-  runtime.setupChecked = setupChecked;
   runtime.theme = theme;
   runtime.serviceRuns = serviceRuns;
   runtime.generationByNode = generationByNode;
