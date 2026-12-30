@@ -71,12 +71,27 @@ def test_auth_failure_maps_to_login_error_code():
 @pytest.mark.parametrize('event', [
     {'type': 'assistant', 'message': {'content': [
         {'type': 'text', 'text': 'Authentication required. Please use /login command to sign in to your account'}]}},
+    {'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'Authentication failed. Please use /login command to sign in to your account'}]}},
+    {'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'Error: Authentication failed. Please use /login command to sign in to your account'}]}},
     {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '401 Unauthorized'}]}},
+    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Error: 401 Unauthorized'}]}},
     {'type': 'result', 'is_error': True,
      'errors': ['Authentication required. Please use /login command to sign in to your account']},
     {'type': 'result', 'is_error': True,
+     'errors': ['Authentication failed. Please use /login command to sign in to your account']},
+    {'type': 'result', 'is_error': True,
+     'result': 'Error: 401 Unauthorized'},
+    {'type': 'result', 'is_error': True, 'error': 'Error: 401 Unauthorized'},
+    {'type': 'result', 'is_error': True,
      'errors_info': [{'status': 401, 'category': 'custom_model_auth', 'details': '401 Unauthorized'}]},
-], ids=['assistant-login-text', 'assistant-401', 'result-errors', 'result-errors-info'])
+    {'type': 'error', 'message': '401 Unauthorized'},
+    {'type': 'error', 'error': 'Error: 401 Unauthorized'},
+    {'type': 'error', 'message': 'Authentication failed. Please use /login command to sign in to your account'},
+], ids=['assistant-login-required', 'assistant-login-failed', 'assistant-error-login-failed', 'assistant-401', 'assistant-error-401',
+        'result-errors-required', 'result-errors-failed', 'result-result-401', 'result-error-401',
+        'result-errors-info', 'error-message-401', 'error-field-401', 'error-message-login-failed'])
 def test_workbuddy_login_and_401_events_classify_as_login_failure(event):
     with pytest.raises(ProjectError) as error:
         native.text_events('workbuddy', event)
@@ -92,10 +107,19 @@ def test_non_login_workbuddy_result_keeps_generic_failure():
     assert error.value.status == 502
 
 
+def test_workbuddy_custom_model_auth_category_alone_is_not_login_failure():
+    with pytest.raises(ProjectError) as error:
+        native.text_events('workbuddy', {'type': 'result', 'is_error': True,
+            'errors_info': [{'category': 'custom_model_auth', 'details': 'model unavailable'}]})
+    assert error.value.code == 'operation_rejected'
+    assert error.value.status == 502
+
+
 def test_workbuddy_stream_accepts_normal_text_and_does_not_misread_401_prose():
-    raw = {'type': 'assistant', 'message': {'content': [
-        {'type': 'text', 'text': 'An HTTP 401 response means the credential expired.'}]}}
-    assert native.text_events('workbuddy', raw) == [{'type': 'delta', 'text': raw['message']['content'][0]['text']}]
+    for text in ('An HTTP 401 response means the credential expired.',
+                 'The API returned 401 Unauthorized for an upstream request.'):
+        raw = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}
+        assert native.text_events('workbuddy', raw) == [{'type': 'delta', 'text': text}]
 
 
 @pytest.mark.parametrize(('auth', 'logged_out', 'expected'), [
@@ -127,13 +151,24 @@ def test_readiness_zero_turn_exit_without_credentials_is_not_ready(tmp_path, mon
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
 
 
-def test_readiness_detects_json_probe_login_failure_even_with_local_credentials(tmp_path, monkeypatch):
-    cli = python_cli(tmp_path / 'codebuddy', "import json, sys\n"
-        "print(json.dumps({'type': 'result', 'is_error': True, "
-        "'errors_info': [{'status': 401, 'category': 'custom_model_auth', "
-        "'details': '401 Unauthorized'}]}))\n")
+@pytest.mark.parametrize('probe_output', [
+    'Authentication required. Please use /login command to sign in to your account\n',
+    'Authentication failed. Please use /login command to sign in to your account\n',
+    'Error: 401 Unauthorized\n',
+    json.dumps({'type': 'error', 'message': '401 Unauthorized'}) + '\n',
+    json.dumps({'type': 'result', 'is_error': True, 'result': 'Error: 401 Unauthorized'}) + '\n',
+    json.dumps({'type': 'result', 'is_error': True,
+                'errors_info': [{'status': 401, 'category': 'custom_model_auth',
+                                 'details': '401 Unauthorized'}]}) + '\n',
+], ids=['required', 'failed', 'error-401', 'json-error-401', 'json-result-401', 'json-errors-info'])
+def test_readiness_detects_probe_login_failure_even_with_valid_auth_file(tmp_path, monkeypatch, probe_output):
+    cli = python_cli(tmp_path / 'codebuddy', f"import sys\nsys.stderr.write({probe_output!r})\n")
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
-    monkeypatch.setenv('CODEBUDDY_AUTH_TOKEN', 'token')
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {
+        'accessToken': 'token', 'expiresAt': 4102444800000, 'refreshToken': ''},
+        'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
 
 

@@ -1,4 +1,3 @@
-"""WorkBuddy Code (codebuddy CLI) readiness credentials and login failures."""
 from __future__ import annotations
 
 import json
@@ -10,29 +9,73 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
-# WorkBuddy needs user settings (env/apiKeyHelper credentials) in both readiness
-# probes and conversation turns; project/local settings stay isolated.
 SETTING_SOURCES = 'user'
 DEFAULT_AUTH_ID = 'Tencent-Cloud.coding-copilot'
 _AUTH_BACKUP_MARKER = re.compile(r'\.\d{4}-\d{2}-\d{2}T\d{2}[-:]\d{2}')
+_LOGIN_GATES = (
+    'authentication required. please use /login command to sign in to your account',
+    'authentication failed. please use /login command to sign in to your account',
+)
+_LOGIN_PROMPT = 'please use /login command to sign in to your account'
+_UNAUTHORIZED_401 = re.compile(r'^(?:http\s+)?401\s+unauthorized[.!]?$')
+_UNAUTHORIZED_PHRASE = re.compile(r'\b401\s+unauthorized\b')
+_AUTH_STATUS_VALUES = {
+    'auth',
+    'auth_failed',
+    'auth_required',
+    'authentication_error',
+    'authentication_failed',
+    'authentication_required',
+    'login_failed',
+    'login_required',
+    'not_authenticated',
+    'unauthorized',
+    'unauthenticated',
+}
+
+
+def _normalized(text: str) -> str:
+    return ' '.join(text.split()).casefold()
+
+
+def _gate_text(text: str) -> str:
+    return re.sub(r'^error:\s*', '', _normalized(text))
+
+
+def _status_name(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip().casefold().replace('-', '_').replace(' ', '_')
+
+
+def _status_401(value: Any) -> bool:
+    return value == 401 or (isinstance(value, str) and value.strip() == '401')
 
 
 def login_failure_text(text: str) -> bool:
-    """Whether a WorkBuddy message is its sign-in gate rather than model output."""
     if not isinstance(text, str):
         return False
-    normalized = ' '.join(text.split()).casefold()
+    normalized = _gate_text(text)
     if not normalized:
         return False
-    if 'authentication required' in normalized and '/login' in normalized:
+    if any(normalized == gate or normalized == f'{gate}.' for gate in _LOGIN_GATES):
         return True
-    if normalized.startswith('authentication required'):
+    return bool(_UNAUTHORIZED_401.fullmatch(normalized))
+
+
+def _error_login_text(text: str) -> bool:
+    if not isinstance(text, str):
+        return False
+    normalized = _normalized(text)
+    if not normalized:
+        return False
+    if login_failure_text(text):
         return True
-    if re.fullmatch(r'(?:http\s+)?401\s+unauthorized[.!]?', normalized):
+    if any(gate in normalized for gate in _LOGIN_GATES):
         return True
-    if normalized.startswith(('401 unauthorized:', '401 unauthorized ')) and len(normalized) <= 240:
+    if _LOGIN_PROMPT in normalized:
         return True
-    return False
+    return bool(_UNAUTHORIZED_PHRASE.search(normalized))
 
 
 def logged_in_text(text: str) -> bool:
@@ -40,8 +83,9 @@ def logged_in_text(text: str) -> bool:
 
 
 def probe_login_failure(text: str) -> bool:
-    """Recognize sign-in failures in plain or JSON probe output."""
-    if login_failure_text(text):
+    if not isinstance(text, str):
+        return False
+    if _error_login_text(text):
         return True
     candidates = [text.strip(), *(line.strip() for line in text.splitlines() if line.strip())]
     for candidate in candidates:
@@ -60,16 +104,17 @@ def probe_login_failure(text: str) -> bool:
 
 def _contains_auth_failure(value: Any) -> bool:
     if isinstance(value, str):
-        return login_failure_text(value)
+        if _status_name(value) in _AUTH_STATUS_VALUES:
+            return True
+        return _error_login_text(value)
     if isinstance(value, dict):
-        status = value.get('status')
-        if status == 401 or (isinstance(status, str) and status.strip() == '401'):
+        if _status_401(value.get('status')) or _status_401(value.get('statusCode')):
             return True
-        category = value.get('category') or value.get('type') or value.get('code')
-        if isinstance(category, str) and ('auth' in category.casefold() or 'login' in category.casefold()):
-            return True
+        for key in ('category', 'type', 'code'):
+            if _status_name(value.get(key)) in _AUTH_STATUS_VALUES:
+                return True
         for key in ('details', 'message', 'error', 'reason', 'description'):
-            if isinstance(value.get(key), str) and login_failure_text(value[key]):
+            if key in value and _contains_auth_failure(value[key]):
                 return True
         return False
     if isinstance(value, (list, tuple)):
@@ -78,13 +123,10 @@ def _contains_auth_failure(value: Any) -> bool:
 
 
 def login_failure(raw: dict) -> bool:
-    """Classify WorkBuddy's unauthenticated assistant prompt and 401/result errors."""
     if not isinstance(raw, dict):
         return False
-    if raw.get('error') == 'authentication_failed':
-        return True
     error = raw.get('error')
-    if isinstance(error, str) and login_failure_text(error):
+    if error == 'authentication_failed' or _contains_auth_failure(error):
         return True
     kind = raw.get('type')
     if kind == 'assistant':
@@ -96,16 +138,17 @@ def login_failure(raw: dict) -> bool:
                 return True
         return False
     if kind in {'result', 'error'} or raw.get('is_error'):
-        status = raw.get('status')
-        if status == 401 or (isinstance(status, str) and status.strip() == '401'):
+        if _status_401(raw.get('status')) or _status_401(raw.get('statusCode')):
             return True
         if _contains_auth_failure(raw.get('errors')) or _contains_auth_failure(raw.get('errors_info')):
             return True
-        if raw.get('is_error'):
-            for key in ('result', 'message', 'details'):
-                value = raw.get(key)
-                if isinstance(value, str) and login_failure_text(value):
+        for key in ('result', 'message', 'details'):
+            value = raw.get(key)
+            if isinstance(value, str):
+                if _error_login_text(value):
                     return True
+            elif _contains_auth_failure(value):
+                return True
     return False
 
 
@@ -279,11 +322,6 @@ def has_valid_credentials(executable: str | None = None, *,
                           env: Mapping[str, str] | None = None,
                           platform: str | None = None,
                           now: float | None = None) -> bool:
-    """Whether a local credential source WorkBuddy can use is present and valid.
-
-    Reads only process environment, user settings, and the local sign-in file
-    (including its logout marker and token expiry), so readiness stays offline.
-    """
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
     now_ms = (time.time() if now is None else now) * 1000
