@@ -19,8 +19,8 @@ from opendirector.domain.rule_facts import (
     REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS, TEXT_REFERENCE_BYTES,
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
 )
-from opendirector.domain.providers.h3_weights import MODE_TASKS, check_weight_rules, h3_task, served_tasks, task_error
-from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
+from opendirector.domain.providers.h3_weights import MODE_TASKS, check_weight_rules, served_tasks, task_error
+from opendirector.domain.providers.video_capabilities import h3_task, mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
 from .harness_sources import HARNESS_PROTOCOL
@@ -32,7 +32,17 @@ class TextParameters(Contract):
     maxTokens: Annotated[int, Field(strict=True, ge=1, le=TEXT_MAX_TOKENS)] = Field(default=TEXT_DEFAULT_MAX_TOKENS, description='Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.')
 
 
+class QwenImageOptions(Contract):
+    mode: Literal['standard', 'consistent', 'rgba'] = Field(default='standard',
+        description='Consistent editing needs an RGB reference. RGBA requests transparent output.')
+    rewrite: Literal['agent', 'direct', 'off'] = Field(default='agent', description='Prompt enhancement method.')
+    thinking: bool = Field(default=True, strict=True, description='Enable thinking during prompt enhancement.')
+    seed: int | None = Field(default=None, strict=True, ge=0, le=2147483647, description='Optional generation seed.')
+
+
 class ImageParameters(Contract):
+    qwenImage: QwenImageOptions | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Qwen-Image 3.5 editing, rewrite and seed options.')
     quality: ImageQuality = Field(default='auto', exclude_if=lambda value: value == 'auto',
         description='Image rendering quality; auto leaves the provider request unchanged.')
     size: str = Field(default='auto', pattern=r'^(?:auto|2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Requested image dimensions or size preset.')
@@ -419,6 +429,8 @@ class VideoExecution(Contract):
 
 
 class ImageExecution(Contract):
+    qwenImage: QwenImageOptions | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Qwen-Image 3.5 editing, rewrite and seed options.')
     kind: Literal['image'] = Field(description='Business object or media type.')
     quality: ImageQuality = Field(default='auto', exclude_if=lambda value: value == 'auto',
         description='Image rendering quality fixed for this execution; auto omits the provider field.')
@@ -624,7 +636,7 @@ def execution_spec(spec, references, rules):
         return spec
     mode = effective_video_mode({
         'mode': spec.parameters.videoMode,
-        'allowedModes': rules.videoModes,
+        'allowedModes': rules.videoModes, 'profile': rules.profile,
         'hasNonTextMedia': bool(spec.parameters.referenceMediaUrls or (spec.parameters.seedance and spec.parameters.seedance.arkMedia)) or any(
             ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
         'configured': True,
@@ -740,10 +752,12 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         from opendirector.domain.providers.zhipu_speech import validate_zhipu_speech_input
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')
         validate_zhipu_speech_input(text, spec.parameters.voice)
-    elif rules.profile == 'bailian-image':
+    elif rules.profile in {'bailian-image', 'bailian-qwen35'}:
         from opendirector.domain.providers import bailian
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')
-        bailian.validate_image_input(text, has_images=any(ref.asset.kind == 'image' for ref in references))
+        bailian.validate_image_input(text, model=model.modelId,
+            mode=(spec.parameters.qwenImage or QwenImageOptions()).mode,
+            has_images=any(ref.asset.kind == 'image' and ref.transmission != 'context_only' for ref in references))
     elif rules.profile == 'bailian-speech':
         from opendirector.domain.providers import bailian
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')
@@ -755,6 +769,7 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('提示词引用了未解析的参考素材。')
     h3_segment = spec.parameters.h3Segment if spec.kind == 'video' else None
     guide_id = h3_segment.guideReferenceId if h3_segment else None
+    guide = None
     if h3_segment is not None:
         timeline_guides = rules.videoCapabilities is not None and rules.videoCapabilities.timelineGuides
         if not supports_h3_segments(rules.profile, timeline_guides) or spec.parameters.videoMode != 'reference':
@@ -782,7 +797,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
                  else rules.audioBytes if ref.asset.kind == 'audio' and rules.audioBytes is not None else rules.requestBytes)
         if ref.metadata.size > limit:
             raise ValueError('参考文件超过模型的单文件大小限制。')
-    kinds = [ref.asset.kind for ref in references if ref.transmission != 'context_only']
+    kinds = [ref.asset.kind for ref in references
+             if ref.transmission != 'context_only' and ref.referenceId != guide_id]
     if spec.kind == 'audio' and rules.profile == 'vllm-omni-music':
         # Count connected recordings even where the policy would leave them
         # unsent: a music piece silently ignoring its reference would mislead.
@@ -803,6 +819,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError(f'{label}参考素材数量超过上限。')
     if spec.kind == 'image':
         from opendirector.domain.media.image_output import resolve_image_output
+        if spec.parameters.qwenImage is not None and rules.profile != 'bailian-qwen35':
+            raise ProjectError('这些参数仅适用于千问图像 3.5。', 422, code='qwen_image_model')
         if spec.parameters.quality != 'auto' and spec.parameters.quality not in (rules.imageQualities or ()):
             raise ProjectError('当前模型不支持所选图片质量，请选择自动或切换模型。', 422, code='image_quality_unsupported')
         # Only the legacy service-side preset is unsupported here.
@@ -893,11 +911,27 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         if rules.profile == 'vllm-omni-h3':
             served = served_tasks(weights)
             task = h3_task(params.videoMode, has_images='image' in kinds, has_audio='audio' in kinds,
-                           has_videos=any(ref.asset.kind == 'video' for ref in transmitted))
-            if params.videoMode in MODE_TASKS and not MODE_TASKS[params.videoMode] & served:
+                           has_videos=any(ref.asset.kind == 'video' for ref in transmitted),
+                           has_guides=bool(keyframes or guide_id))
+            if params.videoMode in MODE_TASKS and params.videoMode not in rules.videoModes and task not in served:
                 raise task_error(task)
     if params.videoMode not in rules.videoModes:
         raise ValueError(f"当前模型不支持视频模式 {params.videoMode}；允许值：{', '.join(rules.videoModes)}。")
+    if submitting and rules.videoInputs:
+        enabled = set(rules.videoInputs.modes)
+        if params.videoMode == 'reference':
+            media = {ref.asset.kind for ref in transmitted if ref.asset.kind != 'text'}
+            if h3_segment is not None and rules.profile == 'vllm-omni-h3':
+                enabled.add('video')
+            if not media and 'text' not in enabled and guide is None:
+                raise ProjectError('Text-only generation is disabled. Add reference media.', 422, code='video_input_text')
+            if media.difference(enabled):
+                raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
+        if params.videoMode == 'first_frame':
+            roles = {ref.role for ref in transmitted if ref.asset.kind == 'image'}
+            choice = 'pair' if len(roles) > 1 else 'last' if 'last_frame' in roles else 'first' if roles else 'text'
+            if choice not in enabled:
+                raise ProjectError('This frame combination is disabled. Check the service settings.', 422, code='video_input_frames')
     if submitting and model.videoAdapter == 'fasth3_dual' and params.videoMode == 'first_frame':
         # Both anchors are the point of this adapter; a lone anchor or a
         # text-to-video request belongs to another adapter or mode. Auxiliary

@@ -102,12 +102,15 @@ def served_tasks(weights):
     return tasks if tasks <= served else set()
 
 
-def h3_task(mode, *, has_images=False, has_audio=False, has_videos=False):
+def tasks_for_mode(mode, plan):
+    if not plan:
+        return MODE_TASKS.get(mode, set())
+    modes = set(plan['modes'])
     if mode == 'reference':
-        return 'ref2va'
-    if mode == 'continuation':
-        return 'ref2va' if has_images or has_audio or has_videos else 't2va'
-    return 'fl2va' if has_images else 't2va'
+        return ({'ref2va'} if modes & {'image', 'video', 'audio'} else set()) | ({'t2va'} if 'text' in modes else set())
+    if mode == 'first_frame':
+        return ({'fl2va'} if 'first' in modes else set()) | ({'t2va'} if 'text' in modes else set())
+    return MODE_TASKS.get(mode, set())
 
 
 def task_error(task):

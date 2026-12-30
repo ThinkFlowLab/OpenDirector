@@ -17,8 +17,7 @@ import httpx
 from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.providers.h3_weights import check_weight_rules, h3_task
-from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
+from opendirector.domain.providers.video_capabilities import h3_task, mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
@@ -26,6 +25,7 @@ from opendirector.integrations.reference_inputs import generation_references, re
 from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, bounded, endpoint, retry_poll
 from opendirector.media.async_work import blocking
 from opendirector.media.processing import extract_video_frames
+from opendirector.domain.providers.h3_weights import check_weight_rules
 from opendirector.media.probe import require_ffprobe
 from opendirector.ports.execution import report_generation_activity
 
@@ -37,12 +37,13 @@ def video_frame_parameters(seconds: float, fps: int = FPS, num_frames: int | Non
     return {'fps': fps, 'num_frames': num_frames if num_frames is not None else round(seconds * fps)}
 
 
-def generation_fields(parameters, mode, *, has_images=False, has_audio=False, has_videos=False, continue_size=None):
+def generation_fields(parameters, mode, *, has_images=False, has_audio=False, has_videos=False, has_guides=False, continue_size=None):
     """Prepare the same non-media fields for admission and multipart execution."""
     fields = video_frame_parameters(parameters.get('duration', 5), parameters.get('fps', FPS), parameters.get('num_frames'))
     if parameters.get('resolution') and parameters.get('size'):
         fields['size'] = parameters['size']
-    extra = {'task': h3_task(mode, has_images=has_images, has_audio=has_audio, has_videos=has_videos)}
+    extra = {'task': h3_task(mode, has_images=has_images, has_audio=has_audio,
+                             has_videos=has_videos, has_guides=has_guides)}
     if mode == 'continuation':
         width, height = continue_size or (None, None)
         if width and height:
@@ -159,11 +160,13 @@ class VllmOmniGeneration:
     def form(self, config, task, prepared):
         mode = task.get('videoMode', 'first_frame')
         if (prepared.get('rules') or {}).get('profile') == 'fasth3-omni':
-            values, extra = fasth3_generation_fields(task['parameters'])
+            values, extra = fasth3_generation_fields(task['parameters'], plan=config.get('videoInputs'),
+                                                     unified=config.get('videoAdapter') == 'h3')
         else:
             values, extra = generation_fields(task['parameters'], mode, has_images=bool(prepared['images']),
-                                             has_audio=bool(prepared['audios']), has_videos=bool(prepared.get('videos')),
-                                             continue_size=prepared['continueSize'])
+                                             has_audio=bool(prepared['audios']), continue_size=prepared['continueSize'],
+                                             has_videos=bool(prepared.get('videos')),
+                                             has_guides=bool(prepared.get('guides') or task.get('h3Guide')))
         fields = {'model': config['modelId'], 'prompt': prepared['prompt'],
                   **{key: str(value) for key, value in values.items()}}
         files = []

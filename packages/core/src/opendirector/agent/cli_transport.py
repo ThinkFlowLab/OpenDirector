@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import sys
@@ -13,6 +14,27 @@ from opendirector.domain.projects import ProjectError
 
 
 BRIDGE_CLEANUP_TIMEOUT_SECONDS = 0.5
+CLI_PYTHON_ENV = 'OPENDIRECTOR_CLI_PYTHON'
+
+
+def _write_launchers(cli_bin, *, windows, executable=None):
+    python = sys.executable if executable is None else executable
+    if windows:
+        (cli_bin / 'opendirector.cmd').write_text(
+            f'@"%{CLI_PYTHON_ENV}%" -I -B -X utf8 -m opendirector.cli %*\n', encoding='ascii')
+        wrapper = cli_bin / 'opendirector'
+        wrapper.write_text(
+            '#!/bin/sh\nexec '
+            + shlex.join([python.replace('\\', '/'), '-I', '-B', '-X', 'utf8', '-m', 'opendirector.cli'])
+            + ' "$@"\n', encoding='utf-8', newline='\n')
+        wrapper.chmod(0o700)
+    else:
+        launcher = cli_bin / 'opendirector'
+        launcher.write_text(
+            '#!/bin/sh\nexec '
+            + shlex.join([python, '-I', '-B', '-m', 'opendirector.cli'])
+            + ' "$@"\n', encoding='utf-8', newline='\n')
+        launcher.chmod(0o700)
 
 
 def environment(work, socket, bridge_env=None):
@@ -21,12 +43,10 @@ def environment(work, socket, bridge_env=None):
     env.update(bridge_env or {'OPENDIRECTOR_AGENT_SOCKET': socket})
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
-    if os.name == 'nt':
-        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -B -X utf8 -m opendirector.cli %*\n')
-    else:
-        launcher = cli_bin / 'opendirector'
-        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', '-m', 'opendirector.cli']) + ' "$@"\n')
-        launcher.chmod(0o700)
+    windows = os.name == 'nt'
+    if windows:
+        env[CLI_PYTHON_ENV] = sys.executable
+    _write_launchers(cli_bin, windows=windows)
     env['PATH'] = str(cli_bin) + os.pathsep + env.get('PATH', '')
     return env
 
@@ -48,6 +68,18 @@ def _spawn(timing):
         return 0.0
     spawn = round(time.monotonic() - started, 3)
     return spawn if 0 <= spawn < 600 else None
+
+
+def _invocation(request):
+    value = request.get('invocation')
+    identity = value.get('id') if isinstance(value, dict) else None
+    if not isinstance(identity, str) or not identity.strip() or len(identity) > 64:
+        return {}, ()
+    command, tolerate = value.get('command'), value.get('tolerate')
+    fields = {'invocationId': identity}
+    if isinstance(command, str) and re.fullmatch('[0-9a-f]{8}', command):
+        fields['commandHash'] = command
+    return fields, tolerate if isinstance(tolerate, list) and request.get('name') == 'query' else ()
 
 
 def _abort_transport(writer):
@@ -123,8 +155,9 @@ async def start_server(gateway, queue, endpoint, pending):
                 key, name, arguments = str(request['id']), request['name'], request.get('arguments', {})
                 display_name = request['cliCommand']
                 spawn = _spawn(request.get('timing'))
+                invocation, tolerate = _invocation(request)
                 await queue.put({'type': 'tool', 'id': 'cli:' + key, 'name': display_name,
-                    'status': 'running', 'arguments': arguments,
+                    'status': 'running', 'arguments': arguments, **invocation,
                     **({'timing': {'spawn': spawn}} if spawn is not None else {})})
                 outcome = await gateway.call('cli:' + key, name, arguments)
                 response = {'value': outcome.value, 'error': outcome.error}
@@ -134,8 +167,10 @@ async def start_server(gateway, queue, endpoint, pending):
                 observed = None if outcome.error else getattr(outcome, 'wait_outcome', None)
                 if not outcome.error and observed is None:
                     observed = wait_outcome(name, arguments, outcome.value)
+                tolerated = bool(outcome.error) and ('*' in tolerate or response.get('code', '') in tolerate)
                 await queue.put({**outcome.event(display_name), 'id': 'cli:' + key,
-                    'arguments': arguments, 'result': detail[:65536],
+                    'arguments': arguments, 'result': detail[:65536], **invocation,
+                    **({'tolerated': True} if tolerated else {}),
                     'resultTruncated': len(detail) > 65536,
                     **({'waitOutcome': observed} if observed else {}),
                     'timing': {'spawn': spawn, 'work': round(time.monotonic() - received, 3)}})

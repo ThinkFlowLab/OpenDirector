@@ -5820,6 +5820,10 @@
               "zhipu_speech_text",
               "zhipu_speech_voice",
               "zhipu_speech_reference",
+              "qwen_edit_reference",
+              "qwen_image_model",
+              "qwen_image_bounds",
+              "qwen_image_ratio",
               "bailian_connection",
               "bailian_model",
               "bailian_image_prompt",
@@ -9468,6 +9472,18 @@
       "ImageExecution": {
         "additionalProperties": false,
         "properties": {
+          "qwenImage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QwenImageOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen-Image 3.5 editing, rewrite and seed options."
+          },
           "kind": {
             "const": "image",
             "description": "Business object or media type.",
@@ -9871,6 +9887,18 @@
       "ImageParameters": {
         "additionalProperties": false,
         "properties": {
+          "qwenImage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QwenImageOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen-Image 3.5 editing, rewrite and seed options."
+          },
           "quality": {
             "default": "auto",
             "description": "Image rendering quality; auto leaves the provider request unchanged.",
@@ -9938,6 +9966,18 @@
       "InputRules": {
         "additionalProperties": false,
         "properties": {
+          "videoInputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoInputs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Per-model video input settings."
+          },
           "fractionalDuration": {
             "default": false,
             "description": "Accept fractional video seconds within each output duration range.",
@@ -12105,6 +12145,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -12321,6 +12362,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -12524,6 +12566,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -12744,6 +12787,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -16272,6 +16316,56 @@
           "projectId"
         ],
         "title": "QueryBase",
+        "type": "object"
+      },
+      "QwenImageOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "default": "standard",
+            "description": "Consistent editing needs an RGB reference. RGBA requests transparent output.",
+            "enum": [
+              "standard",
+              "consistent",
+              "rgba"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "rewrite": {
+            "default": "agent",
+            "description": "Prompt enhancement method.",
+            "enum": [
+              "agent",
+              "direct",
+              "off"
+            ],
+            "title": "Rewrite",
+            "type": "string"
+          },
+          "thinking": {
+            "default": true,
+            "description": "Enable thinking during prompt enhancement.",
+            "title": "Thinking",
+            "type": "boolean"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional generation seed.",
+            "title": "Seed"
+          }
+        },
+        "title": "QwenImageOptions",
         "type": "object"
       },
       "ReceiptQuery": {
@@ -22690,6 +22784,69 @@
           "kind"
         ],
         "title": "VideoGenerationSpec",
+        "type": "object"
+      },
+      "VideoInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "description": "Origin of the video input selection.",
+            "enum": [
+              "service",
+              "manual",
+              "preset",
+              "pending"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "interface": {
+            "description": "Selected interface family.",
+            "enum": [
+              "auto",
+              "h3"
+            ],
+            "title": "Interface",
+            "type": "string"
+          },
+          "sampling": {
+            "default": "default",
+            "description": "Sampling preset for this deployment.",
+            "enum": [
+              "default",
+              "eight"
+            ],
+            "title": "Sampling",
+            "type": "string"
+          },
+          "modes": {
+            "description": "Supported input combinations.",
+            "items": {
+              "enum": [
+                "text",
+                "image",
+                "video",
+                "audio",
+                "first",
+                "last",
+                "pair",
+                "continuation",
+                "control"
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Modes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "interface",
+          "modes"
+        ],
+        "title": "VideoInputs",
         "type": "object"
       },
       "VideoOutput": {
@@ -31312,6 +31469,10 @@
               "zhipu_speech_text",
               "zhipu_speech_voice",
               "zhipu_speech_reference",
+              "qwen_edit_reference",
+              "qwen_image_model",
+              "qwen_image_bounds",
+              "qwen_image_ratio",
               "bailian_connection",
               "bailian_model",
               "bailian_image_prompt",
@@ -35089,6 +35250,18 @@
       "ImageExecution": {
         "additionalProperties": false,
         "properties": {
+          "qwenImage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QwenImageOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen-Image 3.5 editing, rewrite and seed options."
+          },
           "kind": {
             "const": "image",
             "description": "Business object or media type.",
@@ -35511,6 +35684,18 @@
       "ImageParameters": {
         "additionalProperties": false,
         "properties": {
+          "qwenImage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QwenImageOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen-Image 3.5 editing, rewrite and seed options."
+          },
           "quality": {
             "default": "auto",
             "description": "Image rendering quality; auto leaves the provider request unchanged.",
@@ -35585,6 +35770,18 @@
       "InputRules": {
         "additionalProperties": false,
         "properties": {
+          "videoInputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoInputs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Per-model video input settings."
+          },
           "fractionalDuration": {
             "default": false,
             "description": "Accept fractional video seconds within each output duration range.",
@@ -37821,6 +38018,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -38028,6 +38226,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -38237,6 +38436,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -38461,6 +38661,7 @@
             "description": "Provider-specific video adapter.",
             "enum": [
               "auto",
+              "h3",
               "fasth3",
               "fasth3_dual",
               "minimax_h3",
@@ -42104,6 +42305,62 @@
           "projectId"
         ],
         "title": "QueryBase",
+        "type": "object"
+      },
+      "QwenImageOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "default": "standard",
+            "description": "Consistent editing needs an RGB reference. RGBA requests transparent output.",
+            "enum": [
+              "standard",
+              "consistent",
+              "rgba"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "rewrite": {
+            "default": "agent",
+            "description": "Prompt enhancement method.",
+            "enum": [
+              "agent",
+              "direct",
+              "off"
+            ],
+            "title": "Rewrite",
+            "type": "string"
+          },
+          "thinking": {
+            "default": true,
+            "description": "Enable thinking during prompt enhancement.",
+            "title": "Thinking",
+            "type": "boolean"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional generation seed.",
+            "title": "Seed"
+          }
+        },
+        "required": [
+          "mode",
+          "rewrite",
+          "thinking",
+          "seed"
+        ],
+        "title": "QwenImageOptions",
         "type": "object"
       },
       "ReceiptQuery": {
@@ -48765,6 +49022,70 @@
           "parameters"
         ],
         "title": "VideoGenerationSpec",
+        "type": "object"
+      },
+      "VideoInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "description": "Origin of the video input selection.",
+            "enum": [
+              "service",
+              "manual",
+              "preset",
+              "pending"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "interface": {
+            "description": "Selected interface family.",
+            "enum": [
+              "auto",
+              "h3"
+            ],
+            "title": "Interface",
+            "type": "string"
+          },
+          "sampling": {
+            "default": "default",
+            "description": "Sampling preset for this deployment.",
+            "enum": [
+              "default",
+              "eight"
+            ],
+            "title": "Sampling",
+            "type": "string"
+          },
+          "modes": {
+            "description": "Supported input combinations.",
+            "items": {
+              "enum": [
+                "text",
+                "image",
+                "video",
+                "audio",
+                "first",
+                "last",
+                "pair",
+                "continuation",
+                "control"
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Modes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "interface",
+          "sampling",
+          "modes"
+        ],
+        "title": "VideoInputs",
         "type": "object"
       },
       "VideoOutput": {

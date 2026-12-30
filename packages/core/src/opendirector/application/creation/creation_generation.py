@@ -5,6 +5,7 @@ GenerationRuntime; every business write publishes a creation commit.
 """
 import asyncio
 from contextvars import ContextVar
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import cache, partial
 from hashlib import sha256
@@ -19,7 +20,7 @@ from filelock import FileLock, Timeout
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, resolved_inputs, visible_item_ids
 from opendirector.application.library.voice_library import VoiceLibrary
-from opendirector.application.providers.model_availability import ModelAvailability, generation_request
+from opendirector.application.providers.model_availability import ModelAvailability, generation_request, requests_for
 from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled, retry_storage_lock
 from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.application.creation.linked_generation import GenerationInputs
@@ -118,6 +119,12 @@ class ProviderMedia:
 
     def generation_task(self, project_id, job_id):
         return self.runtime.task(self.runtime.get_job(project_id, job_id))
+
+    def allows_indexed_frame(self, config):
+        route = next(item for item in requests_for(config, inputs={'text', 'image', 'first_frame'})
+                     if item.profile == 'image_to_video')
+        request = replace(route, parameters=(('frame_indices', (0,)),))
+        return self.runtime.availability.decision(config, request)['status'] != 'unavailable'
 
     def frozen_model(self, frozen):
         """Credentials for a helper model an accepted job froze, while its connection is unchanged."""
@@ -386,6 +393,10 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'image':
             from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
+            if input_rules(config)['profile'] == 'bailian-qwen35':
+                from opendirector.domain.creation.generation import QwenImageOptions
+                return dict(size=params['size'], qwenImage=(spec.parameters.qwenImage or QwenImageOptions()).model_dump(),
+                            watermark=not self.settings.get()['removeWatermark'])
             if config['protocol'] == 'comfyui':
                 from opendirector.integrations.comfyui import comfy_image_sampling
                 params = dict(size=params['size'], seed=new_seed(), **comfy_image_sampling(config))
@@ -554,8 +565,8 @@ class CreationGeneration(GenerationRuntime):
                 return dict(kind=kind, size='auto', outputFormat='auto')
             profile = input_rules(config)['profile']
             return dict(kind=kind, size=parameters['size'],
-                quality=parameters.get('quality', 'auto'),
-                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image'} else None,
+                quality=parameters.get('quality', 'auto'), qwenImage=parameters.get('qwenImage'),
+                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image', 'bailian-qwen35'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image'} else None,
                 outputFormat='png', watermark=parameters.get('watermark_enabled', parameters.get('watermark')),
                 numInferenceSteps=parameters.get('num_inference_steps'), guidanceScale=parameters.get('guidance_scale'))
         if kind == 'audio' and parameters.get('creation_type') == 'music':
@@ -850,6 +861,8 @@ class CreationGeneration(GenerationRuntime):
         task = self.task(stub)
         try:
             if run_prepare_inputs and config['protocol'] != HARNESS_PROTOCOL and hasattr(self.provider, 'prepare_inputs'):
+                if public.inputRules.profile == 'bailian-qwen35' and effective_spec.parameters.qwenImage:
+                    task['parameters'] = {'qwenImage': effective_spec.parameters.qwenImage.model_dump()}
                 if config['protocol'] == 'sandai_magi':
                     task['parameters'] = {'referenceMediaUrls': [
                         link.model_dump() for link in effective_spec.parameters.referenceMediaUrls]}
@@ -1836,6 +1849,10 @@ class CreationGeneration(GenerationRuntime):
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
         launch_mode = mode
         if mode == 'submit':
+            if job.inputSnapshot.spec.kind == 'video':
+                rules = job.inputSnapshot.model.inputRules
+                plan = rules.videoInputs if rules else None
+                config = {**config, 'videoInputs': plan.model_dump(mode='json') if plan else None}
             launch_mode = 'submit-explicit' if explicit else 'submit-queued' if queued_only else mode
             try:
                 await asyncio.to_thread(

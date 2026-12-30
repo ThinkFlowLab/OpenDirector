@@ -155,7 +155,7 @@ def test_one_adapter_per_connection_and_server_merged_weights_send_no_lora(proje
     with pytest.raises(ProjectError) as failure:
         project[3].save('video', H3['url'], H3['modelId'], 'token', video_weights={'lora': [style, character]}, **SELF_HOSTED)
     assert failure.value.code == 'h3_weights_invalid'
-    fields, extra = generation_fields({'duration': 5, 'h3Weights': {'id': 'x', 'lora': [style], 'sampler': 'euler'}}, 'reference')
+    fields, extra = generation_fields({'duration': 5, 'h3Weights': {'id': 'x', 'lora': [style], 'sampler': 'euler'}}, 'reference', has_images=True)
     assert json.loads(fields['lora']) == style and extra == {'task': 'ref2va', 'sampler': 'euler'}
     fields, _ = generation_fields({'duration': 5, 'h3Weights': {
         'id': 'x', 'delivery': 'server_merged', 'lora': [style], 'numInferenceSteps': 8}}, 'first_frame')
@@ -629,10 +629,39 @@ def test_h3_video_tools_are_offered_only_for_tasks_the_weights_serve(weights, ca
     ('continuation', False, False), ('continuation', True, False), ('continuation', False, True),
 ])
 def test_the_gate_and_the_request_share_one_task_rule(mode, images, audio):
-    from opendirector.domain.providers.h3_weights import h3_task
+    from opendirector.domain.providers.video_capabilities import h3_task
     from opendirector.integrations.vllm_omni import generation_fields
     _, extra = generation_fields({'duration': 5}, mode, has_images=images, has_audio=audio)
     assert extra['task'] == h3_task(mode, has_images=images, has_audio=audio)
+
+
+@pytest.mark.parametrize('modes,tasks,offered', [
+    (['text', 'first', 'image', 'continuation'], ['fl2va'], ['first_frame']),
+    (['text', 'image', 'first', 'continuation'], ['ref2va'], ['reference', 'continuation']),
+    (['image', 'first'], ['t2va'], []),
+    (['text', 'image', 'continuation'], ['t2va'], ['reference', 'continuation']),
+])
+def test_native_saved_inputs_and_task_limits_both_narrow_the_modes(project, modes, tasks, offered):
+    store, pid, session, configs = project
+    plan = dict(source='manual', interface='h3', modes=modes)
+    saved = configs.save('video', H3['url'], H3['modelId'], 'token', video_adapter='minimax_h3',
+                         video_weights={'tasks': tasks}, video_inputs=plan, inputs_supplied=True, **SELF_HOSTED)
+    restored = ModelConfigs(store.local.repository).resolve(saved['id'], 'video')
+    assert restored['videoWeights']['tasks'] == tasks
+    assert restored['videoInputs']['modes'] == modes
+    assert saved['inputRules']['videoModes'] == offered
+
+
+def test_native_text_only_reference_plan_keeps_frozen_task_and_sampling(project):
+    configs = project[3]
+    saved = configs.save('video', H3['url'], H3['modelId'], 'token', video_adapter='minimax_h3',
+                         video_weights={'tasks': ['t2va'], 'numInferenceSteps': 6},
+                         video_inputs=dict(source='manual', interface='h3', modes=['text', 'image']),
+                         inputs_supplied=True, **SELF_HOSTED)
+    _, task = submit(project, saved, prompt='Sunrise', parameters={'videoMode': 'reference'})
+    fields, files = sent(project, saved, task)
+    assert not files and fields['num_inference_steps'] == '6'
+    assert json.loads(fields['extra_params']) == {'task': 't2va', 'aspect_ratio': '16:9'}
 
 
 def test_continuation_is_refused_across_weight_sets():
