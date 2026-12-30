@@ -3249,10 +3249,7 @@ async def _stream_multipass_storyboard_harness(
             now = time.monotonic()
             if (
                 last_p1_scan_chars > 0
-                and (
-                    (now - last_p1_scan_time) < 0.07
-                    or (cumulative_chars - last_p1_scan_chars) < max(120, last_p1_scan_chars // 8)
-                )
+                and (cumulative_chars - last_p1_scan_chars) < max(140, last_p1_scan_chars // 4)
             ):
                 continue
             last_p1_scan_time = now
@@ -3478,10 +3475,7 @@ async def _stream_multipass_storyboard_harness(
                     now = time.monotonic()
                     if (
                         last_b_scan_chars > 0
-                        and (
-                            (now - last_b_scan) < 0.07
-                            or (b_chars - last_b_scan_chars) < max(120, last_b_scan_chars // 8)
-                        )
+                        and (b_chars - last_b_scan_chars) < max(140, last_b_scan_chars // 4)
                     ):
                         continue
                     last_b_scan = now
@@ -3950,10 +3944,7 @@ async def stream_llm_storyboard_harness(
                 now = time.monotonic()
                 if (
                     last_scan_chars > 0
-                    and (
-                        (now - last_scan_time) < 0.07
-                        or (received_chars - last_scan_chars) < max(120, last_scan_chars // 8)
-                    )
+                    and (received_chars - last_scan_chars) < max(140, last_scan_chars // 4)
                 ):
                     continue
                 last_scan_time = now
