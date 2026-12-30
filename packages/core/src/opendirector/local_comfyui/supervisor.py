@@ -107,7 +107,7 @@ def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = N
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning('%s failed: %s', operation, error)
         return None
-    code = getattr(process, 'returncode', 0)
+    code = process.returncode
     if code not in ok_codes:
         logger.warning('%s exited with code %s: %s', operation, code, executable)
         return None

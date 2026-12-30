@@ -749,7 +749,7 @@ def test_windows_shutdown_shares_one_deadline_for_kill_wait_and_enumeration(mana
         def communicate(*, timeout):
             spend(timeout=timeout)
             return b'[]', None
-        return SimpleNamespace(communicate=communicate)
+        return SimpleNamespace(communicate=communicate, returncode=0)
 
     monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}, getpid=lambda: 1234))
     monkeypatch.setattr(supervisor, 'time', SimpleNamespace(monotonic=lambda: clock.now))
