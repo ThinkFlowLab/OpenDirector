@@ -194,32 +194,94 @@ def test_readiness_detects_unauthenticated_cli_status(tmp_path, monkeypatch):
     assert_process_exited(calls[0]['pid'])
 
 
-@pytest.mark.parametrize(('user_id', 'expected'), [
-    (None, ''),
-    ('anonymous_test-key', 'anonymous_test-key'),
-    ('user-1', 'user-1'),
-], ids=['missing', 'anonymous', 'signed-in'])
-def test_auth_status_reads_cli_account_identity(tmp_path, user_id, expected):
-    cli, _ = workbuddy_cli(tmp_path, True, user_id=user_id)
-    assert asyncio.run(workbuddy.auth_status(str(cli))) == (True, expected)
+@pytest.mark.parametrize(('authenticated', 'expected'), [
+    (True, True),
+    (False, False),
+], ids=['signed-in', 'signed-out'])
+def test_auth_status_reports_cli_authenticated_state(tmp_path, authenticated, expected):
+    cli, _ = workbuddy_cli(tmp_path, authenticated, user_id='user-1')
+    assert asyncio.run(workbuddy.auth_status(str(cli))) is expected
 
 
-@pytest.mark.parametrize(('auth', 'logged_out'), [
-    ({'expiresAt': 1000, 'refreshToken': ''}, False),
-    ({'expiresAt': 4102444800000, 'refreshToken': ''}, True),
-], ids=['expired', 'logged-out-marker'])
-def test_readiness_trusts_anonymous_cli_credentials_over_stale_selected_auth_file(tmp_path, monkeypatch, auth, logged_out):
-    cli, _ = workbuddy_cli(tmp_path, True, user_id='anonymous_test-key')
+@pytest.mark.parametrize(('source', 'logged_out'), [
+    ('env-auth-token', False),
+    ('env-auth-token', True),
+    ('env-api-key', False),
+    ('settings-auth-token', False),
+    ('settings-api-key', True),
+    ('settings-api-key-helper', True),
+    ('config-dir-settings-auth-token', False),
+], ids=['env-auth-token-expired', 'env-auth-token-logged-out', 'env-api-key',
+        'settings-auth-token', 'settings-api-key-logged-out',
+        'settings-helper-logged-out', 'config-dir-settings'])
+def test_readiness_trusts_external_credentials_over_stale_selected_auth_file(
+        tmp_path, monkeypatch, source, logged_out):
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     path = tmp_path / 'auth.info'
-    path.write_text(json.dumps({'auth': auth, 'account': {'uid': 'user-1'}}), encoding='utf-8')
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
     monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
     if logged_out:
         (tmp_path / 'auth.info.logged-out').write_text('logged out', encoding='utf-8')
+    if source == 'env-auth-token':
+        monkeypatch.setenv('CODEBUDDY_AUTH_TOKEN', 'jwt-token')
+    elif source == 'env-api-key':
+        monkeypatch.setenv('CODEBUDDY_API_KEY', 'key')
+    else:
+        settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+        if source == 'config-dir-settings-auth-token':
+            settings = tmp_path / 'config' / 'settings.json'
+            monkeypatch.setenv('CODEBUDDY_CONFIG_DIR', str(settings.parent))
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        if source == 'settings-auth-token' or source == 'config-dir-settings-auth-token':
+            payload = {'env': {'CODEBUDDY_AUTH_TOKEN': 'jwt-token'}}
+        elif source == 'settings-api-key':
+            payload = {'env': {'CODEBUDDY_API_KEY': 'key'}}
+        else:
+            helper = python_cli(tmp_path / 'helper', "print('token')\n")
+            payload = {'apiKeyHelper': str(helper)}
+        settings.write_text(json.dumps(payload), encoding='utf-8')
     assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
 
 
-def test_readiness_rejects_stale_selected_auth_file_for_signed_in_account(tmp_path, monkeypatch):
+@pytest.mark.parametrize(('env_values', 'settings'), [
+    ({'CODEBUDDY_API_KEY': 'key', 'CODEBUDDY_API_KEY_DISABLED': '1'}, {}),
+    ({'CODEBUDDY_API_KEY_HELPER_DISABLED': '1'}, {'apiKeyHelper': '/missing/helper'}),
+], ids=['api-key', 'api-key-helper'])
+def test_readiness_ignores_disabled_api_key_and_helper_sources(tmp_path, monkeypatch, env_values, settings):
+    cli, _ = workbuddy_cli(tmp_path, True, user_id='jwt-user-123')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    for name, value in env_values.items():
+        monkeypatch.setenv(name, value)
+    settings_path = tmp_path / 'home' / '.codebuddy' / 'settings.json'
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps(settings), encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'needs_login'
+
+
+def test_readiness_reads_user_settings_from_product_data_layout(tmp_path, monkeypatch):
+    bundle = tmp_path / 'bundle'
+    bundle.mkdir()
+    cli, _ = workbuddy_cli(bundle, True, user_id='jwt-user-123')
+    (bundle / 'product.json').write_text(
+        json.dumps({'dataLayout': {'configDir': {'userDirName': '.workbuddy'}}}), encoding='utf-8')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
+    path = tmp_path / 'auth.info'
+    path.write_text(json.dumps({'auth': {'expiresAt': 1000, 'refreshToken': ''},
+                                'account': {'uid': 'user-1'}}), encoding='utf-8')
+    monkeypatch.setenv('CODEBUDDY_AUTH_FILE_PATH', str(path))
+    settings = tmp_path / 'home' / '.workbuddy' / 'settings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({'env': {'CODEBUDDY_AUTH_TOKEN': 'jwt-token'}}), encoding='utf-8')
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'ready'
+
+
+def test_readiness_rejects_stale_selected_auth_file_for_login_credentials(tmp_path, monkeypatch):
     cli, _ = workbuddy_cli(tmp_path, True, user_id='user-1')
     monkeypatch.setattr(runtime.native, 'executable', lambda _: str(cli))
     path = tmp_path / 'auth.info'
@@ -293,7 +355,7 @@ def test_readiness_does_not_accept_zero_turn_probe_as_ready(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize('helper_kind', ['missing', 'failing'])
-def test_readiness_does_not_treat_api_key_helper_as_credential(tmp_path, monkeypatch, helper_kind):
+def test_readiness_requires_cli_auth_even_with_configured_api_key_helper(tmp_path, monkeypatch, helper_kind):
     helper = (str(python_cli(tmp_path / 'failing-helper', 'raise SystemExit(1)\n'))
               if helper_kind == 'failing' else str(tmp_path / 'missing-helper'))
     settings = tmp_path / 'home' / '.codebuddy' / 'settings.json'

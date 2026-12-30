@@ -183,7 +183,7 @@ def _product_json(executable: str | None) -> dict | None:
             continue
         seen.add(path)
         data = _read_json(path)
-        if data and isinstance(data.get('authentication'), dict):
+        if data and (isinstance(data.get('authentication'), dict) or isinstance(data.get('dataLayout'), dict)):
             return data
     return None
 
@@ -222,6 +222,40 @@ def _selected_auth_file(executable: str | None, env: Mapping[str, str], platform
     return _user_data_dir(env, platform) / 'auth' / f'{auth_id}.info'
 
 
+def _settings_file(executable: str | None, env: Mapping[str, str], platform: str) -> Path:
+    config_dir = env.get('CODEBUDDY_CONFIG_DIR', '').strip()
+    if config_dir:
+        return Path(config_dir) / 'settings.json'
+    product = _product_json(executable)
+    layout = product.get('dataLayout') if isinstance(product, dict) else None
+    config = layout.get('configDir') if isinstance(layout, dict) else None
+    name = config.get('userDirName') if isinstance(config, dict) else None
+    if isinstance(name, str) and name.strip():
+        return _env_home(env, platform) / name.strip() / 'settings.json'
+    return _env_home(env, platform) / '.codebuddy' / 'settings.json'
+
+
+def _configured(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _external_credentials(executable: str | None = None, *,
+                          env: Mapping[str, str] | None = None,
+                          platform: str | None = None) -> bool:
+    env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    settings = _read_json(_settings_file(executable, env, platform)) or {}
+    settings_env = settings.get('env') if isinstance(settings.get('env'), dict) else {}
+    if _configured(env.get('CODEBUDDY_AUTH_TOKEN')) or _configured(settings_env.get('CODEBUDDY_AUTH_TOKEN')):
+        return True
+    if not env.get('CODEBUDDY_API_KEY_HELPER_DISABLED'):
+        helper = settings.get('apiKeyHelper')
+        if _configured(helper):
+            return True
+    return not env.get('CODEBUDDY_API_KEY_DISABLED') and (
+        _configured(env.get('CODEBUDDY_API_KEY')) or _configured(settings_env.get('CODEBUDDY_API_KEY')))
+
+
 def _number(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
@@ -258,7 +292,7 @@ def stale_credentials(executable: str | None = None, *,
     return refresh_expires is not None and refresh_expires <= now_ms
 
 
-async def auth_status(executable: str) -> tuple[bool, str] | None:
+async def auth_status(executable: str) -> bool | None:
     try:
         process = await asyncio.create_subprocess_exec(
             executable, '--serve', '--setting-sources', SETTING_SOURCES,
@@ -292,11 +326,7 @@ async def auth_status(executable: str) -> tuple[bool, str] | None:
             data = response.json()
             state = data.get('data') if isinstance(data, dict) else None
             authenticated = state.get('authenticated') if isinstance(state, dict) else None
-            if not isinstance(authenticated, bool):
-                return None
-            account = state.get('account') if isinstance(state, dict) else None
-            user_id = account.get('userId') if isinstance(account, dict) else None
-            return authenticated, user_id if isinstance(user_id, str) else ''
+            return authenticated if isinstance(authenticated, bool) else None
     except (OSError, TimeoutError, ValueError, httpx.HTTPError):
         return None
     finally:
@@ -326,9 +356,8 @@ async def readiness(executable: str) -> str:
     status = await auth_status(executable)
     if status is None:
         return 'needs_login' if await _probe_login_failure(executable) else 'unknown'
-    authenticated, user_id = status
-    if not authenticated:
+    if not status:
         return 'needs_login'
-    if user_id.startswith('anonymous'):
+    if _external_credentials(executable):
         return 'ready'
     return 'needs_login' if stale_credentials(executable) else 'ready'
