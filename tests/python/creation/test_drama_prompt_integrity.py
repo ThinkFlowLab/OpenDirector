@@ -24,6 +24,8 @@ from opendirector.domain.creation.drama_l1_l5 import (
 )
 from opendirector.domain.creation.storyboard import Citation, DramaAssetSpec, Scene, Shot, Storyboard
 
+pytestmark = pytest.mark.cpu
+
 
 def _shot(number='1-1-01', **changes):
     return Shot(
