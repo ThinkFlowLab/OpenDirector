@@ -37,6 +37,7 @@ from opendirector.domain.creation.commands import BatchPayload, CommandReceipt, 
 from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.creation.drama_canvas_projector import (
     confirmed_storyboard,
+    extract_expected_node_contracts,
     prepare_storyboard,
     storyboard_diff,
     storyboard_placement_mode,
@@ -1241,11 +1242,9 @@ class CreationStoryboardService:
                 if op.type in {'canvas.show', 'canvas.createGeneration'}
             ]
             extra['placedItemIds'] = created_canvas_ids
-            from opendirector.domain.creation.drama_canvas_projector import _extract_expected_node_contracts
-
             readback_meta = {
                 **extra,
-                'expectedNodeContracts': _extract_expected_node_contracts(command.payload.operations),
+                'expectedNodeContracts': extract_expected_node_contracts(command.payload.operations),
             }
             place_readback = verify_place_artifact_readback(
                 persisted_snap,
