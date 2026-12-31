@@ -2509,6 +2509,27 @@ def test_locked_subject_pinned_source_version_direct_video_mode_and_place_readba
         for d in wrong_bound_report.discrepancies
     )
 
+    for corrupt_patch in ({'title': 'Tampered Shot Title'}, {'parentId': None}):
+        corrupted_meta_snap = after_wb.model_copy(
+            update={
+                'canvasItems': tuple(
+                    it.model_copy(update=corrupt_patch) if it.id == vid_id else it
+                    for it in after_wb.canvasItems
+                )
+            }
+        )
+        corrupted_meta_report = verify_place_artifact_readback(
+            corrupted_meta_snap,
+            expected_meta=wb_preview,
+            mode='workbench_workflow',
+            locale='en-US',
+        )
+        assert corrupted_meta_report.passed is False
+        assert any(
+            d.code == 'place_shot_node_corrupted' and d.targetId == str(vid_id)
+            for d in corrupted_meta_report.discrepancies
+        )
+
     text_node_id = UUID(wb_preview['shots'][0]['textItemId'])
     diff_res = storyboard_diff(
         after_wb,
@@ -2895,29 +2916,97 @@ def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only
     legacy_rich_plan = legacy_rich_base.model_copy(
         update={'scenes': (legacy_rich_base.scenes[0].model_copy(update={'shots': (legacy_rich_shot,)}),)}
     )
-    bare_rich_batch, bare_rich_prev = prepare_storyboard(
-        store3.snapshot(pid3),
-        legacy_rich_plan,
-        mode='text_only',
+    service3 = CreationStoryboardService(CreationProjects(LocalProjects(tmp_path / 'case3')))
+    _, env_rich_prev = service3.preview_storyboard(pid3, legacy_rich_plan, mode='text_only', include_draft=True)
+    env_rich_file = tmp_path / 'envelope_rich_text.json'
+    env_rich_file.write_text(json.dumps(env_rich_prev['draft']), encoding='utf-8')
+
+    blocked_style_plan = legacy_rich_plan.model_copy(
+        update={
+            'style': DramaStyleSpec(stylePreset='none', minClipDurationMs=4000, maxClipDurationMs=5000),
+            'scenes': (
+                legacy_rich_plan.scenes[0].model_copy(
+                    update={'shots': (legacy_rich_shot.model_copy(update={'durationMs': 6000}),)}
+                ),
+            ),
+        }
     )
-    bare_rich_file = tmp_path / 'bare_legacy_rich_text.json'
-    bare_rich_file.write_text(bare_rich_batch.model_dump_json(), encoding='utf-8')
+    bare_blocked_batch, env_blocked_prev = service3.preview_storyboard(
+        pid3,
+        blocked_style_plan,
+        mode='text_only',
+        include_draft=True,
+    )
+    blocked_codes = {it['code'] for it in env_blocked_prev['l5Checklist']['items'] if it['severity'] == 'blocker'}
+    assert {'l4_exceeds_max_clip_duration', 'l5_clip_duration_infeasible'} <= blocked_codes
+    env_blocked_file = tmp_path / 'envelope_blocked_rich_text.json'
+    env_blocked_file.write_text(json.dumps(env_blocked_prev['draft']), encoding='utf-8')
+    bare_blocked_file = tmp_path / 'bare_blocked_rich_text.json'
+    bare_blocked_file.write_text(bare_blocked_batch.model_dump_json(), encoding='utf-8')
+
+    causal_blocked_plan = _static_shot_plan(src3.id, ids3, blocker=True)
+    bare_causal_batch, causal_prev = service3.preview_storyboard(
+        pid3,
+        causal_blocked_plan,
+        mode='text_only',
+        include_draft=True,
+    )
+    assert any(
+        it['code'] == 'l4_no_causal_progression' and it['severity'] == 'blocker'
+        for it in causal_prev['l5Checklist']['items']
+    )
+
+    assert service3._state_dir is not None
+    unlinked = list(service3._state_dir.glob('*.json'))
+    assert len(unlinked) >= 3
+    for state_file in unlinked:
+        state_file.unlink()
+
     base_args3 = ['--project', str(pid3), 'canvas']
     with monkeypatch.context() as cold3_mp:
         cold3_client = TestClient(create_app(LocalProjects(tmp_path / 'case3')), headers={'X-OpenDirector-Request': '1'})
         cold3_runner, _ = _route_cli(cold3_mp, cold3_client, session3)
-        bare_rich_placed = cold3_runner.invoke(
+
+        blocked_env_res = cold3_client.post(
+            f'/api/creation/projects/{pid3}/storyboard/place',
+            headers={'X-OpenDirector-Session': session3},
+            json={
+                'confirmedVersion': env_blocked_prev['version'],
+                'mode': 'text_only',
+                'draft': env_blocked_prev['draft'],
+            },
+        )
+        assert blocked_env_res.status_code == 422
+        assert blocked_env_res.json()['code'] == 'storyboard_l5_blocked'
+
+        for stripped_batch, stripped_ver in (
+            (bare_blocked_batch, env_blocked_prev['version']),
+            (bare_causal_batch, causal_prev['version']),
+        ):
+            stripped_res = cold3_client.post(
+                f'/api/creation/projects/{pid3}/storyboard/place',
+                headers={'X-OpenDirector-Session': session3},
+                json={
+                    'confirmedVersion': stripped_ver,
+                    'mode': 'text_only',
+                    'draft': stripped_batch.model_dump(mode='json'),
+                },
+            )
+            assert stripped_res.status_code in {409, 422}
+            assert stripped_res.json()['code'] == 'preview_expired'
+
+        env_rich_placed = cold3_runner.invoke(
             cli.app,
             [
                 *base_args3,
                 'storyboard-place',
                 '--file',
-                str(bare_rich_file),
+                str(env_rich_file),
                 '--confirmed-version',
-                bare_rich_prev['version'],
+                env_rich_prev['version'],
             ],
         )
-    assert bare_rich_placed.exit_code == 0, bare_rich_placed.output
-    bare_rich_receipt = json.loads(bare_rich_placed.output)
-    assert bare_rich_receipt['status'] == 'applied'
-    assert bare_rich_receipt['readbackVerification']['passed'] is True
+    assert env_rich_placed.exit_code == 0, env_rich_placed.output
+    env_rich_receipt = json.loads(env_rich_placed.output)
+    assert env_rich_receipt['status'] == 'applied'
+    assert env_rich_receipt['readbackVerification']['passed'] is True

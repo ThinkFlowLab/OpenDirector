@@ -1751,3 +1751,53 @@ def test_rebreak_strict_structured_refs_and_honest_readback_gate(tmp_path):
         for d in rebreak_resp['readbackVerification']['discrepancies']
     )
     assert rebreak_resp['breakdownMeta']['harnessValidated'] is False
+
+    from opendirector.domain.creation.drama_registry import DramaAssetSpec
+
+    hyphen_board = base_board.model_copy(
+        update={
+            'assets': (
+                DramaAssetSpec(key='char_01', kind='character', name='Ava', description='Base Ava', revision=1),
+                DramaAssetSpec(key='char_01-coat', kind='character', name='Ava in Coat', description='Raincoat Ava', revision=3),
+                DramaAssetSpec(key='scene_01', kind='scene', name='Control Room', description='Day room', revision=2),
+                DramaAssetSpec(key='scene_01-night', kind='scene', name='Control Room Night', description='Blackout room', revision=4),
+                DramaAssetSpec(key='prop_01', kind='prop', name='Pocket Watch', description='Intact watch', revision=1),
+                DramaAssetSpec(key='prop_01-used', kind='prop', name='Worn Pocket Watch', description='Cracked watch', revision=5),
+            )
+        }
+    )
+    hyphen_rebroken, hyphen_meta = rebreak_l3_segment(
+        hyphen_board,
+        segment_id='1-1-seg1',
+        config=llm_cfg,
+        parse_mode='llm',
+        locale='en-US',
+        llm_complete=lambda _cfg, _req: json.dumps(
+            {
+                'shots': [
+                    base_valid_shot(
+                        subjectRefs=[{'assetKey': '@char_01-coat'}],
+                        counterpartRefs=[{'assetKey': '@char_01'}],
+                        environmentRef={'assetKey': '@scene_01-night'},
+                        propStateRefs=[{'assetKey': '@prop_01-used', 'stateKey': 'open'}],
+                        dominantSubjectKey='@char_01-coat',
+                        firstFrame='@scene_01-night medium frame of @char_01-coat holding @prop_01-used opposite @char_01.',
+                        actionAndLanding='@char_01-coat snaps @prop_01-used shut and faces @char_01.',
+                        dialogueSpec={'speakerRef': '@char_01-coat', 'deliveryMode': 'on_screen', 'line': 'Ready.'},
+                    )
+                ]
+            }
+        ),
+    )
+    assert hyphen_meta.harnessValidated is True
+    hyphen_shot = hyphen_rebroken.scenes[0].shots[0]
+    assert hyphen_shot.characterKeys == ('char_01-coat', 'char_01')
+    assert hyphen_shot.sceneKey == 'scene_01-night'
+    assert hyphen_shot.propKeys == ('prop_01-used',)
+    assert hyphen_shot.dominantSubjectKey == '@char_01-coat'
+    assert hyphen_shot.pinnedAssetRevisions == {
+        'scene_01-night': 4,
+        'char_01-coat': 3,
+        'char_01': 1,
+        'prop_01-used': 5,
+    }
