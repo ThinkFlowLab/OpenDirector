@@ -1097,4 +1097,7 @@ export const errors = {
   "errors.capability.label.aspectRatio": "Aspect ratio",
   "errors.rules.museEditAudio": "Remove audio references before editing a video with Muse.",
   "errors.rules.happywanSource": "Video editing and extension require one source video.",
+  "errors.backend.directorAssetMissing":
+    "The director stage contains an imported asset without a registered project asset.",
+  "errors.backend.directorStageTitle": "Director stage",
 } as const;

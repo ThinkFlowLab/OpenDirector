@@ -156,7 +156,7 @@
       "fingerprint": "sha256:000000000000000000000000000000000000000000000000000000000000000e",
       "path": "assets/00000000-0000-0000-0000-00000000000e",
       "metadata": {
-        "mimeType": "application/pdf",
+        "mimeType": "model/gltf-binary",
         "size": 100,
         "width": null,
         "height": null,
@@ -164,7 +164,8 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": true
       },
       "provenance": {
         "source": "upload",
@@ -868,6 +869,9 @@
             "kind": "person",
             "name": "Actor",
             "color": "#ff0000",
+            "visible": true,
+            "locked": false,
+            "opacity": 1.0,
             "keyframes": [],
             "motionClips": [
               {
@@ -880,7 +884,92 @@
                   "amount": 1.0
                 }
               }
-            ]
+            ],
+            "asset": null,
+            "thumbnailAsset": null,
+            "role": null,
+            "format": null,
+            "animationNames": [],
+            "hasAnimation": false
+          },
+          {
+            "position": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "rotation": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0,
+              "z": 1.0
+            },
+            "id": "prop",
+            "kind": "gltf",
+            "name": "Prop",
+            "color": "#b8c5ff",
+            "visible": true,
+            "locked": false,
+            "opacity": 1.0,
+            "keyframes": [],
+            "motionClips": [],
+            "asset": {
+              "assetId": "00000000-0000-0000-0000-00000000000e",
+              "revision": 1,
+              "fingerprint": "sha256:000000000000000000000000000000000000000000000000000000000000000e",
+              "kind": "file"
+            },
+            "thumbnailAsset": null,
+            "role": "scene",
+            "format": "glb",
+            "animationNames": [],
+            "hasAnimation": false
+          }
+        ],
+        "environment": {
+          "preset": "studio",
+          "groundColor": "#181818",
+          "groundVisible": true,
+          "exposure": 1.0,
+          "backgroundAsset": null
+        },
+        "lights": [
+          {
+            "id": "hemisphere",
+            "color": "#ffffff",
+            "intensity": 2.4,
+            "position": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "castShadow": false
+          },
+          {
+            "id": "key",
+            "color": "#ffffff",
+            "intensity": 3.5,
+            "position": {
+              "x": 5.0,
+              "y": 10.0,
+              "z": 6.0
+            },
+            "castShadow": true
+          },
+          {
+            "id": "fill",
+            "color": "#ffffff",
+            "intensity": 1.6,
+            "position": {
+              "x": -6.0,
+              "y": 5.0,
+              "z": -5.0
+            },
+            "castShadow": false
           }
         ]
       }

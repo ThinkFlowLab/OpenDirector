@@ -350,7 +350,17 @@ class MediaPublicationOutput(Contract):
     height: float = Field(default=198, gt=0, le=10000, description='Height in pixels.')
 
 
-class CanvasPublishMedia(Contract):
+class EditorWrite(Contract):
+    document: EditorDocument = Field(description='Editable document owned by this operation.')
+
+    @field_serializer('document', mode='wrap', when_used='json')
+    def serialize_document(self, document, serialize):
+        if document.kind == 'director':
+            return document.model_dump(mode='json', exclude_unset=True)
+        return serialize(document)
+
+
+class CanvasPublishMedia(EditorWrite):
     itemId: UUID = Field(description='Canvas item ID.')
     source: AssetRef | None = Field(default=None, description='Input source or recorded provenance.')
     sourceEditorId: UUID | None = Field(default=None, description='Source editable document ID.')
@@ -470,10 +480,6 @@ class ResultReject(Contract):
     resultId: UUID = Field(description='Generation result ID.')
     reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Optional structured rejection reason; omit to record an explicit rejection without a reason.')
-
-
-class EditorWrite(Contract):
-    document: EditorDocument = Field(description='Editable document owned by this operation.')
 
 
 class HistoryReplay(Contract):

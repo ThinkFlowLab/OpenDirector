@@ -25,6 +25,7 @@ import { absolutePosition, boundsOfNodes } from "../geometry";
 import { executeCommand } from "../history";
 import { createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
 import { orderNodesForCanvas, stackSelection, updateStack } from "../operations";
+import { createLocalStage } from "../../media-tools/stageDocument";
 
 import { persistCurrentDocument } from "../projectManagement";
 import { referencePresentation } from "../referenceEvidence";
@@ -38,7 +39,7 @@ import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragR
 import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";
-import { useSelectionPresentation } from "../useSelectionPresentation";
+import { canvasFitPadding, useSelectionPresentation } from "../useSelectionPresentation";
 import { supportsGenerationComposer } from "./composerKinds.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { nodeKindKeys } from "./workspaceChrome.tsx";
@@ -249,6 +250,7 @@ export function useWorkspaceInteraction(
     const where = position ?? center();
     const node = createNode(kind, where, {
       ...snapshotModel(kind),
+      ...(kind === "external" ? { localStage: { ...createLocalStage(t), objects: [] } } : {}),
       title: nextNodeTitle(current, kind, t(nodeKindKeys[kind])),
       ...(sourceIds.length > 1 && kind === "video"
         ? { settings: { videoMode: "reference" as const } }
@@ -314,6 +316,15 @@ export function useWorkspaceInteraction(
     referenceTarget.current = null;
     setMenu(null);
     setPanel(null);
+    if (kind === "external") {
+      requestAnimationFrame(() => {
+        if (historyRef.current.present.id !== current.id) return;
+        const created = historyRef.current.present.nodes.find(
+          (candidate) => candidate.id === node.id,
+        );
+        if (created) void openEditor(created);
+      });
+    }
     return node;
   };
   const fit = (selection = false) => {
@@ -325,7 +336,7 @@ export function useWorkspaceInteraction(
     const ids = selection ? selected : doc.nodes.map((n) => n.id);
     void flow.fitView({
       nodes: ids.map((id) => ({ id })),
-      padding: 0.28,
+      padding: canvasFitPadding(canvasRegion.current, 0.28),
       maxZoom: 1.5,
       duration: 250,
     });
@@ -925,7 +936,7 @@ export function useWorkspaceInteraction(
     // These components own their keyboard shortcuts and cancellation lifecycle.
     if (
       el.closest(
-        ".od-desktop-navigation,.cw-composer-dock,.cw-composer-popover,.cw-text-window-backdrop,.cw-motion-overlay,.cw-node-toolbar-anchor,.cw-domain-dialog,.cw-preview,.cw-selection-menu,.cw-action-media-host,.cw-project-selector,.cw-project-dialog,.cw-settings-dialog,.cw-assistant-panel,.cw-context-menu,.cw-node-title-input,.cw-subject-description",
+        ".od-desktop-navigation,.cw-composer-dock,.cw-composer-popover,.cw-text-window-backdrop,.cw-node-toolbar-anchor,.cw-domain-dialog,.cw-motion-overlay,.cw-preview,.cw-selection-menu,.cw-action-media-host,.cw-project-selector,.cw-project-dialog,.cw-settings-dialog,.cw-assistant-panel,.cw-context-menu,.cw-node-title-input,.cw-subject-description",
       )
     )
       return;

@@ -404,11 +404,10 @@ export interface CanvasPresentationUpdateInput extends CanvasPlacementInput {
   readonly preserveCanvasPosition?: true | null;
 }
 
-export interface CanvasPublishMediaInput extends ContractInput {
+export interface CanvasPublishMediaInput extends EditorWriteInput {
   readonly itemId: string;
   readonly source?: AssetRefInput | null;
   readonly sourceEditorId?: string | null;
-  readonly document: CharacterWorkshopDocumentInput | TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
   readonly outputs: ReadonlyArray<MediaPublicationOutputInput>;
 }
 
@@ -656,6 +655,8 @@ export interface DirectorDataInput extends ContractInput {
   readonly cameraSource?: "camera" | "storyboard";
   readonly shots?: ReadonlyArray<StageShotInput>;
   readonly objects?: ReadonlyArray<StageObjectInput>;
+  readonly environment?: StageEnvironmentInput;
+  readonly lights?: ReadonlyArray<StageLightInput>;
 }
 
 export interface DirectorDocumentInput extends EditorDocumentBaseInput {
@@ -1134,7 +1135,7 @@ export interface MediaEditDocumentInput extends EditorDocumentBaseInput {
   readonly data: MediaEditDataInput;
 }
 
-export interface MediaMetadataInput extends ContractInput {
+export interface MediaMetadataInput extends PresenceAwareContractInput {
   readonly mimeType: string;
   readonly size: number;
   readonly width?: number | null;
@@ -1144,6 +1145,8 @@ export interface MediaMetadataInput extends ContractInput {
   readonly hasAudio?: boolean | null;
   readonly sampleRate?: number | null;
   readonly channels?: number | null;
+  readonly selfContained?: boolean | null;
+  readonly animationNames?: ReadonlyArray<string> | null;
   readonly videoCodec?: string | null;
   readonly audioCodecs?: ReadonlyArray<string> | null;
 }
@@ -1512,6 +1515,9 @@ export interface PlayheadInput extends ContractInput {
 export interface PointInput extends ContractInput {
   readonly x?: number;
   readonly y?: number;
+}
+
+export interface PresenceAwareContractInput extends ContractInput {
 }
 
 export interface ProjectInput extends ContractInput {
@@ -2040,6 +2046,22 @@ export interface StageCameraInput extends ContractInput {
   readonly fov: number;
 }
 
+export interface StageEnvironmentInput extends ContractInput {
+  readonly preset?: "studio" | "warm-sunset" | "moonlit";
+  readonly groundColor?: string;
+  readonly groundVisible?: boolean;
+  readonly exposure?: number;
+  readonly backgroundAsset?: AssetRefInput | null;
+}
+
+export interface StageLightInput extends ContractInput {
+  readonly id: "hemisphere" | "key" | "fill";
+  readonly color: string;
+  readonly intensity: number;
+  readonly position: Vector3Input;
+  readonly castShadow?: boolean;
+}
+
 export interface StageMotionInput extends ContractInput {
   readonly preset: "idle" | "walk" | "run" | "wave";
   readonly speed: number;
@@ -2048,11 +2070,20 @@ export interface StageMotionInput extends ContractInput {
 
 export interface StageObjectInput extends StageTransformInput {
   readonly id: string;
-  readonly kind: "person" | "box" | "sphere";
+  readonly kind: "person" | "simplePerson" | "box" | "sphere" | "gltf";
   readonly name: string;
   readonly color: string;
+  readonly visible?: boolean;
+  readonly locked?: boolean;
+  readonly opacity?: number;
   readonly keyframes?: ReadonlyArray<TransformFrameInput>;
   readonly motionClips?: ReadonlyArray<MotionClipInput>;
+  readonly asset?: AssetRefInput | null;
+  readonly thumbnailAsset?: AssetRefInput | null;
+  readonly role?: "character" | "scene" | null;
+  readonly format?: "glb" | "gltf" | null;
+  readonly animationNames?: ReadonlyArray<string>;
+  readonly hasAnimation?: boolean;
 }
 
 export interface StageShotInput extends ContractInput {
@@ -3038,11 +3069,10 @@ export interface CanvasPresentationUpdate extends CanvasPlacement {
   readonly preserveCanvasPosition?: true | null;
 }
 
-export interface CanvasPublishMedia extends Contract {
+export interface CanvasPublishMedia extends EditorWrite {
   readonly itemId: string;
   readonly source: AssetRef | null;
   readonly sourceEditorId: string | null;
-  readonly document: CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
   readonly outputs: ReadonlyArray<MediaPublicationOutput>;
 }
 
@@ -3290,6 +3320,8 @@ export interface DirectorData extends Contract {
   readonly cameraSource: "camera" | "storyboard";
   readonly shots: ReadonlyArray<StageShot>;
   readonly objects: ReadonlyArray<StageObject>;
+  readonly environment: StageEnvironment;
+  readonly lights: ReadonlyArray<StageLight>;
 }
 
 export interface DirectorDocument extends EditorDocumentBase {
@@ -3768,7 +3800,7 @@ export interface MediaEditDocument extends EditorDocumentBase {
   readonly data: MediaEditData;
 }
 
-export interface MediaMetadata extends Contract {
+export interface MediaMetadata extends PresenceAwareContract {
   readonly mimeType: string;
   readonly size: number;
   readonly width: number | null;
@@ -3778,6 +3810,8 @@ export interface MediaMetadata extends Contract {
   readonly hasAudio: boolean | null;
   readonly sampleRate: number | null;
   readonly channels: number | null;
+  readonly selfContained?: boolean | null;
+  readonly animationNames?: ReadonlyArray<string> | null;
   readonly videoCodec?: string | null;
   readonly audioCodecs?: ReadonlyArray<string> | null;
 }
@@ -4145,6 +4179,9 @@ export interface Playhead extends Contract {
 export interface Point extends Contract {
   readonly x: number;
   readonly y: number;
+}
+
+export interface PresenceAwareContract extends Contract {
 }
 
 export interface Project extends Contract {
@@ -4673,6 +4710,22 @@ export interface StageCamera extends Contract {
   readonly fov: number;
 }
 
+export interface StageEnvironment extends Contract {
+  readonly preset: "studio" | "warm-sunset" | "moonlit";
+  readonly groundColor: string;
+  readonly groundVisible: boolean;
+  readonly exposure: number;
+  readonly backgroundAsset: AssetRef | null;
+}
+
+export interface StageLight extends Contract {
+  readonly id: "hemisphere" | "key" | "fill";
+  readonly color: string;
+  readonly intensity: number;
+  readonly position: Vector3;
+  readonly castShadow: boolean;
+}
+
 export interface StageMotion extends Contract {
   readonly preset: "idle" | "walk" | "run" | "wave";
   readonly speed: number;
@@ -4681,11 +4734,20 @@ export interface StageMotion extends Contract {
 
 export interface StageObject extends StageTransform {
   readonly id: string;
-  readonly kind: "person" | "box" | "sphere";
+  readonly kind: "person" | "simplePerson" | "box" | "sphere" | "gltf";
   readonly name: string;
   readonly color: string;
+  readonly visible: boolean;
+  readonly locked: boolean;
+  readonly opacity: number;
   readonly keyframes: ReadonlyArray<TransformFrame>;
   readonly motionClips: ReadonlyArray<MotionClip>;
+  readonly asset: AssetRef | null;
+  readonly thumbnailAsset: AssetRef | null;
+  readonly role: "character" | "scene" | null;
+  readonly format: "glb" | "gltf" | null;
+  readonly animationNames: ReadonlyArray<string>;
+  readonly hasAnimation: boolean;
 }
 
 export interface StageShot extends Contract {

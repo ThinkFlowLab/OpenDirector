@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from "react";
+import type { AssetRef } from "../../../contracts/generated.ts";
+import { lazy, Suspense, useCallback, useEffect } from "react";
 
 import type { AssistantModelSelection } from "../../../backend/chat.ts";
 import { assetSource } from "../../../backend/assetSource.ts";
@@ -97,6 +98,11 @@ export function EditorHost({
     return () => registerEditorGuard(null);
   }, [editing?.id, editorMode, registerEditorGuard]);
 
+  const stageProjectId = doc.id;
+  const resolveStageAssetUrl = useCallback(
+    (ref: AssetRef) => creationClient(stageProjectId).mediaUrl(ref.assetId),
+    [stageProjectId],
+  );
   if (!editing) return null;
 
   const handleClose = () => {
@@ -393,6 +399,13 @@ export function EditorHost({
         }
       >
         <DirectorStage
+          projectId={doc.id}
+          isRegisteredAsset={(ref) => creationClient(doc.id).snapshot.assets.some((asset) => asset.id === ref.assetId)}
+          backgroundAssets={creationClient(doc.id).snapshot.assets.filter((asset) => asset.kind === "image")}
+          resolveAssetUrl={resolveStageAssetUrl}
+          onImportBackground={(file) =>
+            creationClient(doc.id).importBlob(file, file.name, "image")
+          }
           onPrepareRender={async (localStage) => {
             await commitEditorData({ localStage });
             const origin = editorOrigin.current!;
@@ -403,7 +416,6 @@ export function EditorHost({
             );
             return async (result) => addLinkedOutputs(origin, [result]);
           }}
-          onRender={(result) => editorOutputs([result])}
           node={editing}
           onApply={(localStage, screenshot) =>
             commitEditorData({

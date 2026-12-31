@@ -1,0 +1,80 @@
+import type { StageDraftEffects, StageDraftController, StageMutation } from "./stageDraftController.ts";
+import { storedStagePreviewSource, type StagePreviewSource, type LocalStageDocument } from "./stageConsoleDocument";
+import { stageErrorMessage } from "./stageErrorMessage.ts";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
+import type { StageValueEdits } from "./stageEditorTypes";
+
+type Props = {
+  effects: StageDraftEffects;
+  pauseAndClamp: (duration?: number) => void;
+  pauseAt: (time: number) => void;
+  setSelected: (id: string | null) => void;
+  invalidateRender: () => void;
+  setError: React.Dispatch<React.SetStateAction<string>>;
+  draft: Pick<StageDraftController,
+    "edit" | "beginValueDrag" | "previewValueEdit" | "commitValueEdit" | "cancelValueDrag" | "history" | "navigate" | "choosePreviewSource">;
+  rendering: boolean;
+  saving: boolean;
+  locked: boolean;
+  isTransforming: () => boolean;
+};
+export function useStageEdits({
+  effects, pauseAndClamp, pauseAt, setSelected, invalidateRender, setError, draft,
+  rendering, saving, locked, isTransforming,
+}: Props) {
+  const { t } = useI18n();
+  const draftEffects: StageDraftEffects = {
+    ...effects,
+    present: (change) => {
+      effects.present(change);
+      pauseAndClamp(change.kind === "preview" ? undefined : change.present.duration);
+      invalidateRender();
+    },
+  };
+  const guardEdit =
+    <T>(apply: (operation: StageMutation) => T) =>
+    (operation: StageMutation) => {
+      try {
+        return apply(operation);
+      } catch (reason) {
+        setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
+        return false;
+      }
+    };
+  const edit = guardEdit((operation) => draft.edit(operation, draftEffects));
+  const beginValueDrag = () => draft.beginValueDrag();
+  const previewValueEdit = guardEdit((operation) =>
+    draft.previewValueEdit(operation, draftEffects),
+  );
+  const commitValueEdit = guardEdit((operation) =>
+    draft.commitValueEdit(operation, draftEffects),
+  );
+  const cancelValueDrag = () => draft.cancelValueDrag(draftEffects);
+  const bindValue: StageValueEdits["bindValue"] = (change) => ({
+    onDragStart: beginValueDrag,
+    onDragCancel: cancelValueDrag,
+    onPreview: (value) => previewValueEdit((current) => change(current, value)),
+    onCommit: (value) => commitValueEdit((current) => change(current, value)),
+  });
+  const canReplace = () => !rendering;
+  const canReplaceDraft = canReplace();
+  const replaceDraft = (next: LocalStageDocument) => {
+    if (!canReplace() || !edit(() => next)) return;
+    pauseAt(0);
+    setSelected(next.objects[0]?.id ?? null);
+    draft.choosePreviewSource(storedStagePreviewSource(next), draftEffects);
+  };
+  const canApply = canReplaceDraft && !saving && !locked;
+  const canNavigate = (direction: "undo" | "redo") =>
+    canReplace() &&
+    (direction === "undo" ? draft.history.past : draft.history.future).length > 0;
+  const navigate = (direction: "undo" | "redo") => {
+    if (!canNavigate(direction) || isTransforming()) return;
+    draft.navigate(direction, draftEffects);
+  };
+  return {
+    draftEffects, edit, bindValue, navigate, replaceDraft,
+    choosePreviewSource: (source: StagePreviewSource) => draft.choosePreviewSource(source, draftEffects),
+    canApply, canReplaceDraft, canNavigate,
+  };
+}

@@ -577,6 +577,7 @@ import type { ModelAvailability, OperationAvailability } from "../../../apps/web
       assert.deepEqual(nodePorts("timeline"), { source: false, target: true });
       assert.deepEqual(nodePorts("subject"), { source: true, target: true });
       assert.deepEqual(nodePorts("tool"), { source: true, target: false });
+      assert.deepEqual(nodePorts("external"), { source: false, target: false });
       assert.deepEqual(nodePorts("stack"), { source: false, target: false });
       for (const [a, b] of [
         [image, stack],
@@ -584,6 +585,8 @@ import type { ModelAvailability, OperationAvailability } from "../../../apps/web
         [timeline, video],
         [image, tool],
         [external, image],
+        [image, external],
+        [video, external],
         [video, image],
       ]) {
         const next = applyCommand(doc, {

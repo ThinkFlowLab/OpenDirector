@@ -1,10 +1,10 @@
 """Versioned JSON contracts for the new project format; no storage or UI code."""
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID, uuid5
 import hashlib
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 NonNegative = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
@@ -44,6 +44,24 @@ class Contract(BaseModel):
                    if not field.description or not field.description.strip()]
         if missing:
             raise TypeError(f'Missing field metadata: {cls.__name__}.{", ".join(missing)}')
+
+
+class PresenceAwareContract(Contract):
+    _preserve_fields: ClassVar[frozenset[str]] = frozenset()
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        schema = super().__get_pydantic_json_schema__(core_schema, handler)
+        if handler.mode == 'serialization':
+            schema['required'] = [name for name in schema.get('required', ()) if name not in cls._preserve_fields]
+        return schema
+
+    @model_serializer(mode='wrap')
+    def preserve_field_presence(self, serialize):
+        data = serialize(self)
+        for name in self._preserve_fields - self.model_fields_set:
+            data.pop(name, None)
+        return data
 
 
 class ProjectEntity(Contract):

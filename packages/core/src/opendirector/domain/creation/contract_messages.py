@@ -43,6 +43,10 @@ CONTRACT_MESSAGES = {
         '分镜节点超过单次批量操作上限，请按场次拆分。',
         'Too many nodes for one batch. Split the storyboard by scene.',
     ),
+    'stage_model_too_large': (
+        '舞台模型文件不能超过 104,857,600 字节。',
+        'Stage model files must not exceed 100 MiB.',
+    ),
     'csv_page_input': (
         '请在项目中选择逗号分隔文件，或移除分页参数后重试。',
         'Paging requires a CSV project asset. Choose a CSV file or remove the paging option.',

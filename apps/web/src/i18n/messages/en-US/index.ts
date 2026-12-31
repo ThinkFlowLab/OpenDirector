@@ -1,3 +1,4 @@
+import { cameraMoves } from "./cameraMoves.ts";
 import { updates } from "./updates.ts";
 import { workspaceModes } from "./workspaceModes.ts";
 import { localModels } from "./localModels.ts";
@@ -34,6 +35,7 @@ export const enUS: Record<keyof ZhCatalog, MessageEntry> = {
   ...localModels,
   ...workshop,
   ...common,
+  ...cameraMoves,
   ...updates,
   ...workspaceModes,
   ...availability,
