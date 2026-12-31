@@ -12,6 +12,7 @@ import {
   isGenerationModel,
   isMusicModel,
   modelLabel,
+  type InputRules,
   type ModelConfig,
 } from "../../backend/rules.ts";
 import { listVoices, type VoiceRecord } from "../../backend/voices.ts";
@@ -143,6 +144,45 @@ export interface ShortDramaStudioModalProps {
   onClose: () => void;
 }
 
+export function isDirectReferenceVideoRules(
+  videoRules: InputRules | null | undefined,
+): boolean {
+  if (!videoRules) return false;
+  const allowed = videoRules.allowedKinds ?? [];
+  const maxImages = videoRules.maxImages ?? 0;
+  if (!allowed.includes("image") || maxImages <= 0) {
+    return false;
+  }
+  const frameRoles = videoRules.frameRoles;
+  const videoModes = videoRules.videoModes ?? [];
+  const frameless =
+    (frameRoles !== undefined && frameRoles !== null && frameRoles.length === 0) ||
+    (videoModes.length > 0 && !videoModes.includes("first_frame"));
+  const nativeReference =
+    videoModes.includes("reference") &&
+    maxImages > 1 &&
+    allowed.includes("audio") &&
+    (videoRules.generateAudioOptions ?? []).includes(true) &&
+    videoRules.audioReferenceStandalone === true;
+  return (
+    nativeReference ||
+    Boolean(frameless && (videoModes.length === 0 || videoModes.includes("reference")))
+  );
+}
+
+export function resolveDefaultDramaPlaceMode(options: {
+  imageModels: readonly ModelConfig[];
+  videoModels: readonly ModelConfig[];
+  activeVideoModel?: ModelConfig;
+}): DramaPlaceMode {
+  if (options.imageModels.length === 0 && options.videoModels.length === 0) {
+    return "text_only";
+  }
+  return isDirectReferenceVideoRules(options.activeVideoModel?.inputRules)
+    ? "progressive_workflow"
+    : "workbench_workflow";
+}
+
 function episodeBudget(actualDurationSec: number, target: number) {
   const episodeOverBudget = target > 0 && actualDurationSec > target * 1.2 + 1e-6;
   const excess = episodeOverBudget ? actualDurationSec - target : 0;
@@ -257,7 +297,9 @@ export function ShortDramaStudioModal({
       readPendingPlaceOperation(projectId),
     );
   const [assetFilter, setAssetFilter] = useState<AssetFilter>("all");
-  const [placementChoice, setPlaceMode] = useState<DramaPlaceMode>();
+  const [placementChoice, setPlaceMode] = useState<DramaPlaceMode | undefined>(
+    () => readPendingPlaceOperation(projectId)?.mode,
+  );
   const [modelVoices, setModelVoices] = useState<VoiceRecord[]>([]);
 
   const [showL1Drawer, setShowL1Drawer] = useState(false);
@@ -488,7 +530,9 @@ export function ShortDramaStudioModal({
     } else {
       pendingCatalogRestoreRef.current = null;
     }
-    setPendingPlaceState(readPendingPlaceOperation(projectId));
+    const nextPending = readPendingPlaceOperation(projectId);
+    setPendingPlaceState(nextPending);
+    setPlaceMode(nextPending?.mode);
     draftPlaced.current = false;
     setLoadedProject(projectId);
   }, [projectId, initialStyle, loadedProject, serviceModels]);
@@ -594,11 +638,16 @@ export function ShortDramaStudioModal({
   );
   const activeVideoModel =
     videoModels.find((m) => m.id === style.videoModelConfigId) ?? videoModels[0];
-  const directReferenceVideo =
-    activeVideoModel?.inputRules?.videoModes?.includes("reference") &&
-    activeVideoModel.inputRules.maxImages > 1;
-  const placeMode = placementChoice ??
-    (directReferenceVideo ? "progressive_workflow" : "workbench_workflow");
+  const directReferenceVideo = isDirectReferenceVideoRules(
+    activeVideoModel?.inputRules,
+  );
+  const placeMode =
+    placementChoice ??
+    resolveDefaultDramaPlaceMode({
+      imageModels,
+      videoModels,
+      activeVideoModel,
+    });
   const modelMaxMs = activeVideoModel
     ? resolveMaxVideoClipDurationMs(activeVideoModel, style)
     : undefined;

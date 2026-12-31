@@ -10,6 +10,8 @@ const [
   {
     ShortDramaStudioModal,
     computePhysicalBreakdownProgress,
+    isDirectReferenceVideoRules,
+    resolveDefaultDramaPlaceMode,
     sanitizeRestoredDramaStyleModelIds,
   },
   { computeBreakdownSceneProgress },
@@ -1477,7 +1479,7 @@ test("registration clears blockers and rebreaking preserves shot data until a ma
 
     await ui.step(3, 30);
     await settle(300);
-    assert.equal(previewModes[0], "workbench_workflow");
+    assert.equal(previewModes[0], "text_only");
     for (const { code, message } of continuityIssues) {
       const issue = ui.container.queryAll((n) => n.getAttribute("data-l5-code") === code)[0];
       assert.ok(issue?.textContent.includes(message));
@@ -3124,4 +3126,185 @@ test("railSafeFitPadding reserves left rail clearance on narrow and placement fi
   assert.equal(railSafeFitPadding(makeHost(2400, 130), 0.28), 0.28);
   assert.equal(railSafeFitPadding(makeHost(1120, null), 0.22), 0.22);
   assert.equal(railSafeFitPadding(null, 0.25), 0.25);
+});
+
+test("default placement mode matches backend direct-reference video rules and upgrades when catalog loads", async (ctx) => {
+  const baseImageModel = {
+    id: "11111111-1111-4111-8111-111111111111",
+    kind: "image" as const,
+    protocol: "openai" as const,
+    connectionType: "api" as const,
+    modelId: "flux-image",
+    url: "https://api.example.com/v1",
+    authMode: "bearer" as const,
+    inputRules: {
+      profile: "openai-images",
+      allowedKinds: ["text", "image"],
+      maxImages: 4,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+    },
+  };
+  const mixedFirstFrameAndRefVideo = {
+    id: "22222222-2222-4222-8222-222222222222",
+    kind: "video" as const,
+    protocol: "vllm_omni" as const,
+    connectionType: "self_hosted" as const,
+    modelId: "MiniMax-H3-Dual",
+    url: "http://127.0.0.1:18997/v1",
+    authMode: "none" as const,
+    inputRules: {
+      profile: "fasth3-dual",
+      allowedKinds: ["text", "image"],
+      maxImages: 4,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: ["first_frame" as const, "reference" as const],
+      frameRoles: ["first_frame" as const, "last_frame" as const],
+      audioReferenceStandalone: false,
+    },
+  };
+  const framelessRefVideo = {
+    ...mixedFirstFrameAndRefVideo,
+    id: "33333333-3333-4333-8333-333333333333",
+    modelId: "Ref-Only-Video",
+    inputRules: {
+      ...mixedFirstFrameAndRefVideo.inputRules,
+      videoModes: ["reference" as const],
+      frameRoles: [],
+    },
+  };
+  const standaloneAudioRefVideo = {
+    ...mixedFirstFrameAndRefVideo,
+    id: "44444444-4444-4444-8444-444444444444",
+    modelId: "Native-Audio-Ref-Video",
+    inputRules: {
+      ...mixedFirstFrameAndRefVideo.inputRules,
+      allowedKinds: ["text", "image", "audio"],
+      generateAudioOptions: [true, false],
+      audioReferenceStandalone: true,
+    },
+  };
+
+  assert.equal(isDirectReferenceVideoRules(undefined), false);
+  assert.equal(isDirectReferenceVideoRules(mixedFirstFrameAndRefVideo.inputRules), false);
+  assert.equal(isDirectReferenceVideoRules(framelessRefVideo.inputRules), true);
+  assert.equal(isDirectReferenceVideoRules(standaloneAudioRefVideo.inputRules), true);
+
+  assert.equal(
+    resolveDefaultDramaPlaceMode({ imageModels: [], videoModels: [] }),
+    "text_only",
+  );
+  assert.equal(
+    resolveDefaultDramaPlaceMode({
+      imageModels: [baseImageModel],
+      videoModels: [],
+    }),
+    "workbench_workflow",
+  );
+  assert.equal(
+    resolveDefaultDramaPlaceMode({
+      imageModels: [baseImageModel],
+      videoModels: [mixedFirstFrameAndRefVideo],
+      activeVideoModel: mixedFirstFrameAndRefVideo,
+    }),
+    "workbench_workflow",
+  );
+  assert.equal(
+    resolveDefaultDramaPlaceMode({
+      imageModels: [baseImageModel],
+      videoModels: [framelessRefVideo],
+      activeVideoModel: framelessRefVideo,
+    }),
+    "progressive_workflow",
+  );
+  assert.equal(
+    resolveDefaultDramaPlaceMode({
+      imageModels: [],
+      videoModels: [standaloneAudioRefVideo],
+      activeVideoModel: standaloneAudioRefVideo,
+    }),
+    "progressive_workflow",
+  );
+
+  const pid = "99999999-1234-4234-8234-999999999999";
+  const srcId = "88888888-1234-4234-8234-888888888888";
+  const observedModes: string[] = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: pid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Mode Matrix",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      observedModes.push(String(body?.mode));
+      return Response.json({
+        version: "cccccccc-1234-4234-8234-cccccccccccc",
+        projectId: pid,
+        eventCursor: 2,
+        mode: body?.mode ?? "text_only",
+        workflowId: "wf_modes",
+        title: "Mode Matrix",
+        overview: "One shot.",
+        sources: [],
+        shotCount: 1,
+        durationMs: 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    return projectResponse(pid, "Mode Matrix", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    await ui.render(pid, "Mode Matrix", { models: [] });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+    assert.equal(observedModes.at(-1), "text_only");
+
+    await ui.render(pid, "Mode Matrix", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+    });
+    await settle(340);
+    assert.equal(observedModes.at(-1), "workbench_workflow");
+
+    await ui.render(pid, "Mode Matrix", {
+      models: [baseImageModel, framelessRefVideo] as never,
+    });
+    await settle(340);
+    assert.equal(observedModes.at(-1), "progressive_workflow");
+  });
 });
