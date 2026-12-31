@@ -9,6 +9,7 @@ from opendirector.domain.creation.drama_clip_planner import (
     extract_video_capability_profile,
     plan_capability_clips,
 )
+from opendirector.domain.creation.drama_diagnostics import run_l5_gate_checklist
 from opendirector.domain.creation.drama_script import (
     Citation,
     DramaAssetSpec,
@@ -99,6 +100,7 @@ def test_move_orphan_to_turn_before_fitting_the_remaining_clip_budget(limits_onl
         cross_clip_cut_defect(left.shots[-1], right.shots[0]) is None
         for left, right in zip(clips, clips[1:])
     )
+    assert not any(i.code.startswith('l5_cross_clip_') for i in run_l5_gate_checklist(fitted).items)
 
 
 @pytest.mark.parametrize(('title', 'framing', 'opening', 'angle', 'subject'), [
