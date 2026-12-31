@@ -86,3 +86,85 @@ def test_crop_rejects_locked_and_missing_versions_without_publishing(project):
     from pydantic import ValidationError
     with pytest.raises(ValidationError, match='version_required'):
         send(store, pid, 'image.crop', session=session, versions=[], **payload)
+
+
+@pytest.mark.parametrize('orientation', [6, 8])
+def test_crop_accepts_exif_oriented_source(project, orientation):
+    from opendirector.application.library.creation_assets import CreationAssets
+    from test_creation_canvas_service import send
+
+    store, pid, session = project
+    image = Image.new('RGB', (24, 12), 'blue')
+    exif = image.getexif()
+    exif[274] = orientation
+    data = BytesIO()
+    image.save(data, 'JPEG', exif=exif)
+    handle = uuid4()
+    writer = CreationAssets(store).uploads.begin(pid, handle, session, 'phone.jpg', expected_kind='image')
+    writer.write(data.getvalue())
+    writer.finish()
+    assert send(store, pid, 'asset.import', session=session, uploadHandle=handle,
+                name='phone.jpg', expectedKind='image').status == 'applied'
+    asset = store.snapshot(pid).assets[-1]
+    assert send(store, pid, 'canvas.show', session=session, item=dict(id=uuid4(), projectId=pid,
+        kind='image', title='Phone', binding=dict(role='material', objectRef=asset_ref(asset)))).status == 'applied'
+    item = store.snapshot(pid).canvasItems[-1]
+    receipt = send(store, pid, 'image.crop', session=session, versions=[ver('canvas_item', item), ver('asset', asset)],
+        sourceItemId=item.id, source=asset_ref(asset), options=ImageCropOptions().model_dump())
+    assert receipt.status == 'applied', receipt.issues
+    snapshot = store.snapshot(pid)
+    doc = next(d for d in snapshot.editorDocuments if d.kind == 'image_crop')
+    assert (doc.data.width, doc.data.height) == (12, 24)
+    updated = next(i for i in snapshot.canvasItems if i.id == item.id)
+    assert updated.height > updated.width
+
+
+def test_crop_is_undoable_and_redoable(project):
+    from test_creation_canvas_service import send
+
+    store, pid, session = project
+    item, original = image_material(project, 'history')
+    receipt = send(store, pid, 'image.crop', session=session, versions=[ver('canvas_item', item), ver('asset', original)],
+        sourceItemId=item.id, source=asset_ref(original), options=ImageCropOptions(aspect='free', freeWidth=50).model_dump())
+    assert receipt.status == 'applied', receipt.issues
+    cropped = store.snapshot(pid)
+    current = next(i for i in cropped.canvasItems if i.id == item.id)
+    doc = next(d for d in cropped.editorDocuments if d.kind == 'image_crop')
+    undo = send(store, pid, 'history.undo', session=session,
+        versions=[ver('canvas_item', current), ver('editor_document', doc)], targetCommandId=receipt.commandId)
+    assert undo.status == 'applied', undo.issues
+    undone = store.snapshot(pid)
+    restored = next(i for i in undone.canvasItems if i.id == item.id)
+    assert current_asset(undone, restored).id == original.id
+    redo = send(store, pid, 'history.redo', session=session, versions=[ver('canvas_item', restored)],
+                targetCommandId=receipt.commandId)
+    assert redo.status == 'applied', redo.issues
+    redone = store.snapshot(pid)
+    assert current_asset(redone, next(i for i in redone.canvasItems if i.id == item.id)).id != original.id
+
+
+def test_reopened_crop_undo_restores_prior_crop(project):
+    from test_creation_canvas_service import send
+
+    store, pid, session = project
+    item, original = image_material(project, 'reopened')
+    first = send(store, pid, 'image.crop', session=session, versions=[ver('canvas_item', item), ver('asset', original)],
+        sourceItemId=item.id, source=asset_ref(original), options=ImageCropOptions(brightness=120).model_dump())
+    assert first.status == 'applied', first.issues
+    before = store.snapshot(pid)
+    current = next(i for i in before.canvasItems if i.id == item.id)
+    output = current_asset(before, current)
+    doc = next(d for d in before.editorDocuments if d.kind == 'image_crop')
+    second = send(store, pid, 'image.crop', session=session,
+        versions=[ver('canvas_item', current), ver('asset', output), ver('editor_document', doc)],
+        sourceItemId=item.id, source=asset_ref(output), reuseCrop=True, options=ImageCropOptions(rotation=90).model_dump())
+    assert second.status == 'applied', second.issues
+    after = store.snapshot(pid)
+    current = next(i for i in after.canvasItems if i.id == item.id)
+    changed_doc = next(d for d in after.editorDocuments if d.id == doc.id)
+    undo = send(store, pid, 'history.undo', session=session,
+        versions=[ver('canvas_item', current), ver('editor_document', changed_doc)], targetCommandId=second.commandId)
+    assert undo.status == 'applied', undo.issues
+    restored = store.snapshot(pid)
+    assert current_asset(restored, next(i for i in restored.canvasItems if i.id == item.id)).id == output.id
+    assert next(d for d in restored.editorDocuments if d.id == doc.id).data == doc.data

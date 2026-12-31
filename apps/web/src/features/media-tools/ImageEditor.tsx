@@ -31,6 +31,7 @@ export interface ImageEditorProps {
   initialTab?: "crop" | "layers";
   initialLayers?: LayerDocument;
   embedSourcesOnApply?: boolean;
+  hostedCrop?: boolean;
 }
 
 type Aspect = EditOptions["aspect"];
@@ -169,6 +170,7 @@ function CropEditor({
   onApply,
   onClose,
   onOpenLayers,
+  hostedCrop,
 }: ImageEditorProps & {
   onOpenLayers: (src: string, unchanged: boolean) => void;
 }) {
@@ -380,16 +382,21 @@ function CropEditor({
     setApplying(true);
     setRenderError("");
     try {
-      const output = document.createElement("canvas");
-      renderImage(output, image, options, false, t);
-      const src = output.toDataURL("image/png");
-      if (!src.startsWith("data:image/png;base64,"))
-        throw new Error(t("editors.image.error.tooLarge"));
+      const geometry = calculateCrop(image, options);
+      const original = node.data.imageCrop?.src ?? node.data.src!;
+      let src = original;
+      if (!hostedCrop) {
+        const output = document.createElement("canvas");
+        renderImage(output, image, options, false, t);
+        src = output.toDataURL("image/png");
+        if (!src.startsWith("data:image/png;base64,"))
+          throw new Error(t("editors.image.error.tooLarge"));
+      }
       const accepted = await onApply(src, undefined, {
-        src: node.data.imageCrop?.src ?? node.data.src!,
+        src: original,
         options,
-        width: output.width,
-        height: output.height,
+        width: Math.max(1, Math.round(geometry.width)),
+        height: Math.max(1, Math.round(geometry.height)),
       });
       if (accepted === false)
         throw new Error(t("editors.image.error.notApplied"));

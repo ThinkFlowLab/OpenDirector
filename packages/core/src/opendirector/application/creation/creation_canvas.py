@@ -30,6 +30,7 @@ from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.voices import connection_matches, voice_incompatibility
+from opendirector.media.processing import Workspace, display_image_size
 from opendirector.ports.gateway import gateway
 from opendirector.ports.execution import live_snapshot
 
@@ -537,8 +538,15 @@ class CreationCanvas:
             source_asset = self.assets._reference(snapshot, doc.data.source)
             if not source_asset.metadata.width or not source_asset.metadata.height:
                 raise ContractError('invalid_input', '裁剪来源缺少实际图片尺寸。', source_asset.id)
-            if doc.data.options.output_size(source_asset.metadata.width, source_asset.metadata.height) != (doc.data.width, doc.data.height):
-                raise ContractError('invalid_input', '裁剪参数与输出尺寸不一致。', doc.id)
+            size = (source_asset.metadata.width, source_asset.metadata.height)
+            if doc.data.options.output_size(*size) != (doc.data.width, doc.data.height):
+                with Workspace() as workspace:
+                    path = workspace.path / 'source'
+                    self.assets.copy_input(snapshot, source_asset, path)
+                    with path.open('rb') as stream:
+                        size = display_image_size(stream)
+                if doc.data.options.output_size(*size) != (doc.data.width, doc.data.height):
+                    raise ContractError('invalid_input', '裁剪参数与输出尺寸不一致。', doc.id)
 
         expected = {(v.objectType, v.id): v.revision for v in command.expectedVersions}
         if old_doc and expected.get(('editor_document', doc.id)) != old_doc.revision:

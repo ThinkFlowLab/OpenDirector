@@ -94,6 +94,10 @@ export class CreationEditorSession {
     } : latestDocument;
     this.projection.basis = latestSnapshot;
   }
+  get canRenderCrop() {
+    const item = this.projection.basis.canvasItems.find(item => item.id === this.itemId);
+    return !this.unplaced && item?.kind === "image" && Boolean(currentAsset(this.projection.basis, item));
+  }
   private retryMovedImage(error: unknown) {
     const pending = this.pending;
     if (!pending || !(error instanceof CreationCommandError)) return false;
@@ -110,7 +114,7 @@ export class CreationEditorSession {
       ((op.type === "canvas.applyEdit" || op.type === "canvas.attachEditor") &&
         op.payload.itemId === this.itemId)
     );
-    if (!edit || !imageBatch) return false;
+    if (!pending.crop && (!edit || !imageBatch)) return false;
 
     const { basis, client } = this.projection;
     const original = basis.canvasItems.find(item => item.id === this.itemId);
@@ -124,7 +128,7 @@ export class CreationEditorSession {
     ) return false;
 
     const source = currentAsset(client.snapshot, latest);
-    if (!source || !sameJsonValue(assetReference(source), edit.payload.source))
+    if (!source || !sameJsonValue(assetReference(source), pending.crop?.source ?? edit?.payload.source))
       return false;
     const next = versions.map(v => v === expected ? objectVersion("canvas_item", latest) : v);
     this.pending = { ...pending, plan: { operations, versions: next }, id: crypto.randomUUID() };

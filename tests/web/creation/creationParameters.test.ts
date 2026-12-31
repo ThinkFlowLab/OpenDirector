@@ -902,6 +902,32 @@ import projectFixture from "../../fixtures/creation-project.json" with { type: "
     assert.deepEqual(replay, retry);
   });
 
+  test("host crop retries a position-only change without changing its source", async (t) => {
+    sessionStore(t);
+    const { session, client, moved, install, reject } = await movedImage();
+    const calls: Parameters<CreationClient["command"]>[] = [];
+    client.command = async (...args) => {
+      calls.push(structuredClone(args));
+      if (calls.length === 1) {
+        install(moved);
+        throw reject(args[4]!);
+      }
+      return { status: "applied" } as CommandReceipt;
+    };
+    await session.apply({ imageCrop: {
+      src: "/source.png", width: 10, height: 10,
+      options: { rotation: 0, flipX: false, flipY: false, aspect: "1:1", zoom: 100,
+        freeWidth: 100, freeHeight: 100, x: 50, y: 50, brightness: 100, contrast: 100, saturation: 100 },
+    } });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]![0], "image.crop");
+    assert.deepEqual(calls[0]![1], calls[1]![1]);
+    assert.notEqual(calls[0]![4], calls[1]![4]);
+    assert.deepEqual(calls[1]![2], calls[0]![2]!.map(v =>
+      v.objectType === "canvas_item" ? { ...v, revision: moved.revision } : v,
+    ));
+  });
+
   test("image retry stops after one race and rejects non-position changes", async () => {
     for (const change of ["move", "lock", "source", "resize", "editor"]) {
       const { session, client, moved, install, reject } = await movedImage();

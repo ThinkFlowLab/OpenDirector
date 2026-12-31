@@ -5,6 +5,7 @@ from filelock import FileLock, Timeout
 from PIL import Image
 
 from opendirector.domain.creation.assets import Asset, AssetProvenance
+from opendirector.domain.creation.canvas import media_card_size
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.editors import ImageCropData, ImageCropDocument
 from opendirector.domain.creation.project import ProjectSnapshot
@@ -129,6 +130,9 @@ class CreationImageCrop:
                 ops.append(dict(type='canvas.attachEditor', payload=dict(itemId=item.id, editorId=doc.id)))
             ops.append(dict(type='canvas.applyEdit', payload=dict(itemId=item.id, source=req.source.model_dump(mode='json'),
                 asset=asset_ref(staged).model_dump(mode='json'), editorId=doc.id)))
+            width, height = media_card_size(item.kind, doc.data.width, doc.data.height, item.width, item.height)
+            if (width, height) != (item.width, item.height):
+                ops.append(dict(type='canvas.update', payload=dict(itemId=item.id, width=width, height=height)))
             batch = parse_command(dict(commandId=command.commandId, projectId=pid, type='creation.batch',
                 expectedVersions=[v.model_dump(mode='json') for v in command.expectedVersions], payload=dict(operations=ops)))
             result = self.canvas.apply(augmented, batch, source=source, staged={aid})
