@@ -6134,6 +6134,7 @@
                 "result.select": "#/$defs/ResultSelectCommand",
                 "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+                "video.captureFrame": "#/$defs/VideoCaptureFrameCommand",
                 "video.trim": "#/$defs/VideoTrimCommand"
               },
               "propertyName": "type"
@@ -6198,6 +6199,9 @@
               },
               {
                 "$ref": "#/$defs/CanvasApplyEditCommand"
+              },
+              {
+                "$ref": "#/$defs/VideoCaptureFrameCommand"
               },
               {
                 "$ref": "#/$defs/VideoTrimCommand"
@@ -22427,6 +22431,113 @@
         "title": "VideoCapabilities",
         "type": "object"
       },
+      "VideoCaptureFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceItemId": {
+            "description": "Stable canvas video node ID.",
+            "format": "uuid",
+            "title": "Sourceitemid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Exact video asset version observed on the source node.",
+            "examples": [
+              {
+                "assetId": "00000000-0000-0000-0000-000000000000",
+                "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "kind": "video",
+                "revision": 1
+              }
+            ]
+          },
+          "positionSeconds": {
+            "description": "Time in seconds from the start of the source video.",
+            "minimum": 0,
+            "title": "Positionseconds",
+            "type": "number"
+          },
+          "name": {
+            "description": "Name of the new PNG asset and canvas node.",
+            "examples": [
+              "Frame.png"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceItemId",
+          "source",
+          "positionSeconds",
+          "name"
+        ],
+        "title": "VideoCaptureFrame",
+        "type": "object"
+      },
+      "VideoCaptureFrameCommand": {
+        "additionalProperties": false,
+        "description": "Extract a PNG frame from the exact source video version and publish a new image node with its edit snapshot.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "video.captureFrame",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/VideoCaptureFrame",
+            "description": "Extract a PNG frame from the exact source video version and publish a new image node with its edit snapshot."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "VideoCaptureFrameCommand",
+        "type": "object"
+      },
       "VideoExecution": {
         "additionalProperties": false,
         "description": "Resolved adapter parameters, distinct from user intent and source layout.",
@@ -24899,6 +25010,7 @@
             "result.select": "#/$defs/ResultSelectCommand",
             "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+            "video.captureFrame": "#/$defs/VideoCaptureFrameCommand",
             "video.trim": "#/$defs/VideoTrimCommand"
           },
           "propertyName": "type"
@@ -24963,6 +25075,9 @@
           },
           {
             "$ref": "#/$defs/CanvasApplyEditCommand"
+          },
+          {
+            "$ref": "#/$defs/VideoCaptureFrameCommand"
           },
           {
             "$ref": "#/$defs/VideoTrimCommand"
@@ -31578,6 +31693,7 @@
                 "result.select": "#/$defs/ResultSelectCommand",
                 "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+                "video.captureFrame": "#/$defs/VideoCaptureFrameCommand",
                 "video.trim": "#/$defs/VideoTrimCommand"
               },
               "propertyName": "type"
@@ -31642,6 +31758,9 @@
               },
               {
                 "$ref": "#/$defs/CanvasApplyEditCommand"
+              },
+              {
+                "$ref": "#/$defs/VideoCaptureFrameCommand"
               },
               {
                 "$ref": "#/$defs/VideoTrimCommand"
@@ -48441,6 +48560,115 @@
         "title": "VideoCapabilities",
         "type": "object"
       },
+      "VideoCaptureFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceItemId": {
+            "description": "Stable canvas video node ID.",
+            "format": "uuid",
+            "title": "Sourceitemid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Exact video asset version observed on the source node.",
+            "examples": [
+              {
+                "assetId": "00000000-0000-0000-0000-000000000000",
+                "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "kind": "video",
+                "revision": 1
+              }
+            ]
+          },
+          "positionSeconds": {
+            "description": "Time in seconds from the start of the source video.",
+            "minimum": 0,
+            "title": "Positionseconds",
+            "type": "number"
+          },
+          "name": {
+            "description": "Name of the new PNG asset and canvas node.",
+            "examples": [
+              "Frame.png"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceItemId",
+          "source",
+          "positionSeconds",
+          "name"
+        ],
+        "title": "VideoCaptureFrame",
+        "type": "object"
+      },
+      "VideoCaptureFrameCommand": {
+        "additionalProperties": false,
+        "description": "Extract a PNG frame from the exact source video version and publish a new image node with its edit snapshot.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "video.captureFrame",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/VideoCaptureFrame",
+            "description": "Extract a PNG frame from the exact source video version and publish a new image node with its edit snapshot."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "VideoCaptureFrameCommand",
+        "type": "object"
+      },
       "VideoExecution": {
         "additionalProperties": false,
         "description": "Resolved adapter parameters, distinct from user intent and source layout.",
@@ -51007,6 +51235,7 @@
             "result.select": "#/$defs/ResultSelectCommand",
             "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+            "video.captureFrame": "#/$defs/VideoCaptureFrameCommand",
             "video.trim": "#/$defs/VideoTrimCommand"
           },
           "propertyName": "type"
@@ -51071,6 +51300,9 @@
           },
           {
             "$ref": "#/$defs/CanvasApplyEditCommand"
+          },
+          {
+            "$ref": "#/$defs/VideoCaptureFrameCommand"
           },
           {
             "$ref": "#/$defs/VideoTrimCommand"

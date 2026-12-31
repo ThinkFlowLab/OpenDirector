@@ -258,7 +258,7 @@ class Workspace:
 
 
 def video_info(path: Path) -> dict:
-    value = json.loads(_run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate',
+    value = json.loads(_run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate,duration',
                              '-of', 'json', str(path)], timeout=60))
     streams = value.get('streams', [])
     picture = next((item for item in streams if item.get('codec_type') == 'video'), None)
@@ -266,7 +266,10 @@ def video_info(path: Path) -> dict:
         raise ProjectError('素材中没有视频画面。', 422)
     numerator, _, denominator = (picture.get('r_frame_rate') or '24/1').partition('/')
     fps = float(numerator) / float(denominator or 1) if float(denominator or 1) else 24.0
-    return {'duration': float(value.get('format', {}).get('duration') or 0), 'width': int(picture['width']),
+    duration = float(value.get('format', {}).get('duration') or 0)
+    stream_duration = picture.get('duration')
+    video_duration = float(stream_duration) if stream_duration not in (None, 'N/A') else duration
+    return {'duration': duration, 'videoDuration': video_duration, 'width': int(picture['width']),
             'height': int(picture['height']), 'fps': fps or 24.0,
             'hasAudio': any(item.get('codec_type') == 'audio' for item in streams)}
 
@@ -287,7 +290,8 @@ def extract_video_frames(data: bytes, frames: tuple[int, int]) -> tuple[bytes, .
 
 
 def frame_at(path: Path, seconds: float, out: Path) -> bytes:
-    _run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{max(seconds, 0):.3f}', '-i', str(path), '-frames:v', '1', str(out)], timeout=120)
+    _run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{max(seconds, 0):.3f}', '-i', str(path),
+          '-map', '0:v:0', '-frames:v', '1', str(out)], timeout=120)
     return out.read_bytes()
 
 

@@ -2705,7 +2705,7 @@ def register_command(kind, model):
     if kind == "canvas.createGeneration":
         parameters.append(inspect.Parameter("turn_reference", inspect.Parameter.KEYWORD_ONLY, default=None,
             annotation=Annotated[list[UUID] | None, typer.Option(help="Append a pinned reference by chat reference ID. Repeat in input order.")]))
-    if kind == "video.trim":
+    if kind in {"video.trim", "video.captureFrame"}:
         parameters.append(inspect.Parameter("turn_reference", inspect.Parameter.KEYWORD_ONLY, default=None,
             annotation=Annotated[UUID | None, typer.Option(help="Chat reference ID of the video source. Use this or supply the source item ID and AssetRef.")]))
 
@@ -2765,7 +2765,7 @@ def register_command(kind, model):
                 {**ref["pinned"], "id": str(uuid5(operation, f"chat:{ref['id']}")),
                  "projectId": spec["projectId"], "targetSpecId": spec["id"], "order": index}
                 for index, ref in enumerate(ctx.obj.turn_references(turn_reference), start=order))]
-        if kind == "video.trim" and turn_reference is not None:
+        if kind in {"video.trim", "video.captureFrame"} and turn_reference is not None:
             if {"sourceItemId", "source"} & arguments.keys():
                 raise typer.BadParameter("Use --turn-reference or supply the source item ID and AssetRef.")
             reference, = ctx.obj.turn_references([turn_reference])
