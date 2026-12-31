@@ -14,7 +14,7 @@ import re
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .assets import AssetRef
 from .base import Contract, Identifier, digest
@@ -1135,14 +1135,12 @@ class DramaStyleSpec(Contract):
         default=4000,
         ge=1000,
         le=30000,
-        exclude_if=lambda value: value == 4000,
         description='Minimum video model clip duration in milliseconds for compileClipDurationMs clamping.',
     )
     maxClipDurationMs: int = Field(
         default=15000,
         ge=2000,
         le=60000,
-        exclude_if=lambda value: value == 15000,
         description='Maximum video model clip duration in milliseconds.',
     )
     maxReferenceImages: int | None = Field(
@@ -1169,6 +1167,25 @@ class DramaStyleSpec(Contract):
             else:
                 raise ValueError('minClipDurationMs must not exceed maxClipDurationMs')
         return self
+
+    @model_serializer(mode='wrap')
+    def _serialize_explicit_clip_bounds(self, handler):
+        data = handler(self)
+        if 'minClipDurationMs' not in self.model_fields_set:
+            data.pop('minClipDurationMs', None)
+        if 'maxClipDurationMs' not in self.model_fields_set:
+            data.pop('maxClipDurationMs', None)
+        return data
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False):
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            if 'minClipDurationMs' not in copied.model_fields_set:
+                object.__setattr__(copied, 'minClipDurationMs', 4000)
+            if 'maxClipDurationMs' not in copied.model_fields_set:
+                object.__setattr__(copied, 'maxClipDurationMs', 15000)
+            copied.validate_clip_duration_bounds()
+        return copied
 
 
 class DramaAssetSpec(Contract):
