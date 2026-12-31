@@ -15,6 +15,7 @@ function fixture(overrides = {}) {
     stopError: null,
     relaunchError: null,
     trusted: true,
+    dialogOptions: [],
     ...overrides,
   };
   const host = {
@@ -45,15 +46,16 @@ function fixture(overrides = {}) {
   controller = createQuitController({
     app,
     dialog: {
-      showMessageBox: async () => {
+      showMessageBox: async (...args) => {
         events.push('dialog');
+        state.dialogOptions.push(args.at(-1));
         return { response: state.dialogResponse };
       },
     },
     getHost: () => host,
     getMigration: () => migration,
     destroyMainWindow: () => events.push('window'),
-    text: () => ({ running: 'running', cancel: 'cancel', quit: 'quit' }),
+    text: () => ({ running: 'running', cancel: 'cancel', quit: 'quit', unfinishedImports: 'unfinished imports' }),
     isExporting: () => false,
     isQuitting: () => state.quitting,
     setQuitting: value => {
@@ -115,6 +117,17 @@ test('cancelling the active-work confirmation keeps the app running and allows a
   assert.equal(await retried, RESTART_RESULTS.RESTARTED);
   assert.equal(h.events.filter(event => event === 'stop').length, 1);
   assert.equal(h.events.filter(event => event === 'relaunch').length, 1);
+});
+
+test('unfinished linked-media imports trigger the quit confirmation with their detail', async () => {
+  const h = fixture({ hostState: { agents: 0, generations: 0, tools: 0, imports: 2 }, dialogResponse: 0 });
+  const result = h.controller.restart(trusted);
+  await h.settle();
+  assert.equal(await result, RESTART_RESULTS.CANCELLED);
+  assert.equal(h.state.dialogOptions.length, 1);
+  assert.equal(h.state.dialogOptions[0].detail, 'unfinished imports');
+  assert.equal(h.events.includes('stop'), false);
+  assert.equal(h.events.includes('relaunch'), false);
 });
 
 test('unconfirmed or failed Host shutdown returns failed without relaunch and can be retried', async () => {

@@ -56,9 +56,10 @@ export function createQuitController({
       try {
         const host = getHost();
         const state = await host?.inspect();
-        if (isExporting() || state === null || state && (state.agents || state.generations || state.tools)) {
+        if (isExporting() || state === null || state && (state.agents || state.generations || state.tools || state.imports)) {
           const { response } = await dialog.showMessageBox({
             type: 'warning', message: text().running,
+            ...(state?.imports ? { detail: text().unfinishedImports } : {}),
             buttons: [text().cancel, text().quit], defaultId: 0, cancelId: 0,
           });
           if (response !== 1) {
