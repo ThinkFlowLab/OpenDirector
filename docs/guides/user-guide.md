@@ -47,6 +47,8 @@ If you reload the same tab while a request is pending, you can copy your latest 
 
 The original window saves its assistant draft and canvas changes before transferring editing access. If it is dragging, has a conflict, cannot save or does not respond, return to that window and resolve the problem before trying again. Losing the connection alone does not release the project.
 
+If the original window has been offline for at least 5 seconds, choose **Edit in this window** in a preview using the same browser profile to see **Force takeover**. Try saving in the original window first. Confirming takeover revokes editing access there and may lose unsaved canvas changes and chat drafts. If the original window reconnects, request a normal handoff again.
+
 The browser tries to keep unsaved edits locally. Each tab, including a tab opened from another tab, keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If a newer local backup fails, the earlier backup may be missing later edits. After refresh, the saved canvas stays unchanged until you choose **Restore backup** to save the recovered edits or **Discard backup** to keep the saved version. For an older assistant draft, compare the local text with the saved line in the composer. Choose **Use local changes** or **Discard local changes**. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
 
 ## Connect models
@@ -71,7 +73,7 @@ Choose **Pi** or **OpenCode** under external harnesses to use your own CLI and i
 
 Antigravity has been verified on macOS only. On Linux and Windows, whether `agy` applies OpenDirector's sandbox policy is unverified. Antigravity keeps its conversations in the global `agy` history under `~/.gemini/antigravity-cli/`.
 
-WorkBuddy Code runs the `codebuddy` or `cbc` executable. Install the standalone npm CLI with `npm install -g @tencent-ai/codebuddy-code`, or use the CLI bundled with the WorkBuddy desktop app. Run `codebuddy` in a terminal and sign in with `/login`, then check again in OpenDirector.
+WorkBuddy Code runs the `codebuddy` or `cbc` executable. Install the standalone npm CLI with `npm install -g @tencent-ai/codebuddy-code`, or use the CLI bundled with the WorkBuddy desktop app. Run `codebuddy` in a terminal on the computer running OpenDirector and sign in with `/login`. If you use an API key, check the key configured for the CLI. Select WorkBuddy Code in the Agent menu and click **Check again**. This reads the CLI account status without sending a test message. If the model service rejects your credentials, correct them, check again and resend your message manually.
 
 Open **Settings → Model connections**. Add models for chat, image, video, or audio generation as needed.
 
@@ -167,6 +169,8 @@ and region. Open **Advanced connection settings** to see the request URL. The se
 for either frame or both, **Reference** for mixed media, and **Edit video** or
 **Extend video** with a single source video. When editing, you can also attach reference images and audio. **Save final frame** adds a JPEG
 to the same generation's version history. [HappyWan API reference](https://docs.bailian.console.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)
+
+Select `qwen-image-3.5` in an image node or ask the Agent to use it. Enter a prompt to generate an image, or connect up to ten reference images in order (PNG, JPEG, WebP or GIF, up to 10 MB each). In **Generation settings**, choose **Consistent edit** and connect the previous RGB result to preserve areas outside the requested change. Use a single reference to fix the base image. Consistent edit sends an RGB copy with transparency composited over white. The original asset stays intact. Choose **Transparent** instead for an RGBA PNG. Choose a ratio and size, set an optional seed, and use Agent or Direct prompt rewriting with optional thinking, or turn rewriting off. Each requested candidate runs as a separate job. Model Studio bills input and output images. [Qwen Image API](https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference)
 
 In Beijing, Prime defaults to 1080P. Choose 4K in Generation settings to enable HDR. The output is an MP4 with 10-bit HEVC video. For text input, 16:9 selects UHD and 17:9 selects DCI. Frame-guided generation cannot request these two 4K formats. Editing and extension follow the source aspect ratio.
 
@@ -359,6 +363,15 @@ Select a node, then choose an action from its toolbar.
 - **AI tools**: Extend images, erase content, remove backgrounds, edit images with AI, upscale, and more. Availability depends on the connected models.
 
 For a local edit, mark an area or create a selection first, then enter your instructions and confirm the action. If a required model capability is missing, follow the tool's instructions to configure it. Hover over a disabled control for an explanation.
+
+### Link media from a local drive, external drive, or mounted NAS
+
+On desktop, choosing images, video, or audio for the canvas or dropping files onto it links the originals by default. To keep an independent copy, open **Linked media** and select **Copy into project** before importing. Browser uploads still copy the files.
+
+- Check each file’s progress in **Linked media**. Once the app identifies the media, select **Preview** to play or seek. You can edit each file or use it with the agent as soon as verification and registration finish. An original can be available even if the player cannot decode a track.
+- Reconnect a disconnected drive. If you moved files, choose **Relink file** or **Relink from folder**. Relinking requires identical content. To adopt changed content, select the target node, choose **Replace selected node**, and pick the new file.
+- If generation or export is waiting for verification, confirm again when verification finishes. Check the provider and affected media before sending content to a remote service. If storage cannot keep the original stable during export, use **Copy into project** on the linked item first.
+- Removing a link leaves the original intact. To use the canvas on another machine, reconnect any missing media and export a `.canvas` file with the required media. Allow disk space for the archive and temporary copies during import.
 
 ### Import a video from a link
 

@@ -126,11 +126,19 @@ export class CreationClient {
     string,
     "used" | "pending" | "unknown" | "unavailable"
   >();
-  private assetEvents?: { first: number; last: number };
+  private assetEventCursors = new Set<number>();
+  private noteAssetEvent(cursor?: number | null) {
+    if (cursor != null) this.assetEventCursors.add(cursor);
+  }
   coversCanvasSave(basis: number, committed: number) {
-    if (this.snapshot.eventCursor !== committed || committed <= basis) return false;
-    return committed === basis + 1 || (this.assetEvents?.last === committed - 1 &&
-      this.assetEvents.first <= basis + 1);
+    if (committed <= basis || this.snapshot.eventCursor < committed) return false;
+    for (let cursor = basis + 1; cursor <= this.snapshot.eventCursor; cursor++) {
+      if (cursor !== committed && !this.assetEventCursors.has(cursor)) return false;
+    }
+    for (const cursor of this.assetEventCursors) {
+      if (cursor <= basis) this.assetEventCursors.delete(cursor);
+    }
+    return true;
   }
   private queue: Promise<unknown> = Promise.resolve();
   private historyRead?: {
@@ -557,15 +565,30 @@ export class CreationClient {
     if (!current || document.revision > current.revision)
       this.workshopReceipts.set(document.id, document);
   }
-  async refresh(minimumCursor?: number, deferReferenceChecks = false): Promise<ProjectSnapshot> {
+  async refresh(minimumCursor?: number, deferReferenceChecks = false, signal?: AbortSignal): Promise<ProjectSnapshot> {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
     if (minimumCursor !== undefined && this.snapshot?.eventCursor >= minimumCursor)
       return this.snapshot;
     const inFlight = this.pendingRefresh.get(deferReferenceChecks);
     if (inFlight) {
-      const snapshot = await inFlight;
+      const snapshot = await (signal
+        ? new Promise<ProjectSnapshot>((resolve, reject) => {
+          const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+          signal.addEventListener("abort", onAbort, { once: true });
+          inFlight.then(
+            (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+            (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+          );
+        })
+        : inFlight);
       if (minimumCursor === undefined || snapshot.eventCursor >= minimumCursor)
         return snapshot;
-      return this.refresh(minimumCursor, deferReferenceChecks);
+      return this.refresh(minimumCursor, deferReferenceChecks, signal);
+    }
+    if (signal) {
+      return deferReferenceChecks ? this.readSnapshotForVersion(signal) : this.readProjection(signal);
     }
     const pending = deferReferenceChecks ? this.readSnapshotForVersion() : this.readProjection();
     this.pendingRefresh.set(deferReferenceChecks, pending);
@@ -575,8 +598,11 @@ export class CreationClient {
       if (this.pendingRefresh.get(deferReferenceChecks) === pending) this.pendingRefresh.delete(deferReferenceChecks);
     }
   }
-  async readSnapshotForVersion() {
-    const snapshot = await storageRequest<ProjectSnapshot>(creationPath(this.id));
+  async readSnapshotForVersion(signal?: AbortSignal) {
+    const snapshot = await storageRequest<ProjectSnapshot>(
+      creationPath(this.id),
+      signal ? { signal } : {},
+    );
     if (!this.snapshot || snapshot.eventCursor > this.snapshot.eventCursor) {
       const previous = this.snapshot && referenceKeys(this.snapshot);
       this.referenceStates = new Map([...referenceKeys(snapshot)].map(([id, key]) => [
@@ -587,11 +613,11 @@ export class CreationClient {
     }
     return this.snapshot;
   }
-  private async readProjection() {
+  private async readProjection(signal?: AbortSignal) {
     const projection = await storageRequest<{
       snapshot: ProjectSnapshot;
       edges: ReferenceEdgeEvidence[];
-    }>(`${creationPath(this.id)}/canvas`);
+    }>(`${creationPath(this.id)}/canvas`, signal ? { signal } : {});
     if (
       !this.snapshot ||
       projection.snapshot.eventCursor >= this.snapshot.eventCursor
@@ -745,10 +771,9 @@ export class CreationClient {
   private async refreshAfterCommand(type: CommandInput["type"], receipt: CommandReceipt) {
     const cursor = committedEventCursor(receipt);
     if ((type === "asset.writeText" || type === "asset.import") && cursor != null &&
+        receipt.changed.length > 0 &&
         receipt.changed.every((change) => change.objectType === "asset")) {
-      const previous = this.assetEvents;
-      if (!previous || cursor > previous.last)
-        this.assetEvents = { first: previous?.last === cursor - 1 ? previous.first : cursor, last: cursor };
+      this.noteAssetEvent(cursor);
     }
     await this.refresh(receipt.eventCursor ?? undefined,
       receipt.eventCursor != null && deferredCommands.has(type));
@@ -837,6 +862,9 @@ export class CreationClient {
   }
   private async handleProjectEvent(event: ProjectEvent) {
     if (event.projectId !== this.id) throw new Error(tNow("errors.backend.eventMismatch"));
+    if (event.changed?.length && event.changed.every((change) => change.version?.objectType === "asset")) {
+      this.noteAssetEvent(event.cursor);
+    }
     if (event.cursor > this.snapshot.eventCursor)
       await this.refreshSubscription(event.cursor, event.commandId);
     if (event.source === "external" || event.source === "agent")
@@ -1580,6 +1608,7 @@ export class CreationClient {
     this.referenceCheck?.abort();
     for (const read of this.mediaReads.values()) read.controller.abort();
     this.mediaReads.clear();
+    this.assetEventCursors.clear();
     this.workshopReceipts.clear();
     for (const pending of this.media.values())
       void pending.then(URL.revokeObjectURL, () => {});
