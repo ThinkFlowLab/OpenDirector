@@ -1,4 +1,4 @@
-const disposed = /Request context disposed|Target (?:page|context|browser)[\s\S]*(?:closed|disposed)|Browser has been closed|Failed to find browser context|Storage\.getCookies/i;
+const disposed = /Request context disposed|Target (?:page|context|browser)[\s\S]*(?:closed|disposed)|Browser has been closed|Failed to find browser context/i;
 
 function isDisposed(error: unknown) {
   return disposed.test(error instanceof Error ? error.message : String(error));

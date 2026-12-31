@@ -30,7 +30,7 @@ test("route guard suppresses request context disposal after intentional stop", a
   assert.deepEqual(await guard.settled(), []);
 });
 
-test("route guard suppresses Storage.getCookies protocol errors after stop", async () => {
+test("route guard and teardown expose unrelated Storage.getCookies protocol errors after stop", async () => {
   const fetch = deferred<unknown>();
   const guard = createRouteGuard<MockRoute>(async (route) => {
     await route.fetch();
@@ -38,9 +38,20 @@ test("route guard suppresses Storage.getCookies protocol errors after stop", asy
   const pending = guard.handler({ fetch: () => fetch.promise, fulfill: async () => {} });
   assert.ok(pending);
   guard.stop();
-  fetch.reject(new Error("Protocol error (Storage.getCookies): target unreachable"));
-  await pending;
-  assert.deepEqual(await guard.settled(), []);
+  await assert.rejects(
+    teardownRouteGuard({
+      page: { unroute: async () => {} },
+      pattern: /\/api\/creation\/projects(\?.*)?$/,
+      guard,
+      close: async () => {
+        fetch.reject(new Error("Protocol error (Storage.getCookies): Invalid parameters"));
+      },
+    }),
+    /Invalid parameters/,
+  );
+  const failures = await guard.settled();
+  assert.equal(failures.length, 1);
+  assert.match((failures[0] as Error).message, /Protocol error \(Storage\.getCookies\): Invalid parameters/);
 });
 
 test("route guard suppresses missing browser context errors after stop", async () => {
