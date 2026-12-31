@@ -1,7 +1,14 @@
+import re
 from uuid import uuid4
 
 import pytest
 from drama_fixtures import make_asset, make_shot, state_ref
+from opendirector.application.creation.drama_rule_draft_parser import (
+    build_rule_draft_storyboard,
+    try_build_ten_column_storyboard,
+)
+from opendirector.application.library.document_text import spreadsheet_text
+from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.creation.drama_continuity import PropTransition
 from opendirector.domain.creation.drama_registry import (
     DramaStyleSpec,
@@ -20,8 +27,239 @@ from opendirector.domain.creation.drama_script import (
     estimate_dialogue_duration_ms,
     storyboard_clip_bounds_ms,
 )
+from opendirector.domain.projects import ProjectError
 
 pytestmark = pytest.mark.cpu
+
+
+_DIRECTOR_COLUMNS = ['Shot', 'Start', 'Duration', 'Framing', 'Movement', 'First frame', 'Action', 'Dialogue', 'SFX', 'Super']
+
+
+def test_director_table_requires_a_single_source_without_discarding_other_inputs():
+    rows = [
+        _DIRECTOR_COLUMNS,
+        ['1-1-01', '0:00', '4', 'Wide', 'Static', 'Empty road', 'A bus arrives', '', 'Wind', ''],
+    ]
+    cells = {f'{col}{i}': val for i, row in zip((4, 9), rows) for col, val in zip('ABCDEFGHIJ', row)}
+    sheet = {'name': 'Shots', 'cells': cells}
+    aid = uuid4()
+    document = (aid, 'shots.xlsx', {'sheets': [sheet]})
+    script = (uuid4(), 'next.txt', 'Scene 2\nThe bus leaves.')
+
+    def parse(*documents):
+        return try_build_ten_column_storyboard(list(documents), explicit_title=None, style=DramaStyleSpec(), locale=None)
+
+    sheets = [sheet, {'name': 'Blank', 'cells': {}}, dict(sheet, hidden=True)]
+    records = [
+        {'startLine': 1, 'endLine': 1, 'fields': rows[0]},
+        {'startLine': 3, 'endLine': 4, 'fields': rows[1]},
+    ]
+    for name, content, locator in (
+        ('shots.xlsx', {'sheets': sheets}, 'Shots!R9'),
+        ('shots.docx', {'tables': [{'rows': rows}]}, 'T1R2'),
+        ('shots.csv', {'records': records}, 'L3-L4'),
+        ('shots.txt', '\t'.join(rows[0]) + '\n\n' + '\t'.join(rows[1]), 'L3'),
+    ):
+        board = parse((aid, name, content))
+        assert board.scenes[0].shots[0].shotKey == '1-1-01'
+        source = board.scenes[0].shots[0].sources[0]
+        assert (source.assetId, source.locator) == (aid, locator)
+        assert board.l3Segments[0].sourceLocators == (locator,)
+    markdown = spreadsheet_text(document[2])
+    assert parse((aid, 'edited.md', markdown)).scenes[0].shots[0].firstFrame == 'Empty road'
+    assert parse(script, (uuid4(), 'intro.txt', 'Scene 1')) is None
+    for inputs in (
+        (document, script),
+        (script, document),
+        ((aid, 'edited.md', markdown + '\n\n' + script[2]),),
+        ((aid, 'edited.md', markdown + '\n\n' + markdown),),
+        ((aid, 'tables.docx', {'tables': [{'rows': rows * 2}]}),),
+        ((aid, 'shots.xlsx', {'sheets': [sheet, {'name': 'Next', 'cells': {'A1': 'The bus leaves.'}}]}),),
+        ((aid, 'shots.docx', {'text': script[2], 'tables': [{'rows': rows}]}),),
+    ):
+        with pytest.raises(ProjectError) as exc:
+            parse(*inputs)
+        error = exc.value
+        assert (error.status, error.code) == (422, 'storyboard_table_mixed_sources')
+        assert '10-column' in contract_message(error.code, 'en-US', str(error))
+        assert '分镜表' in contract_message(error.code, 'zh-CN', str(error))
+
+
+@pytest.mark.parametrize(('action', 'dialogue', 'expected'), [
+    ('A bus arrives', 'Jo: Hi', 'setup'), ('汽车驶来', '小周：早上好', '铺垫'),
+])
+def test_table_defaults_use_the_script_language(action, dialogue, expected):
+    row = ['01', '', '4', '', '', action, action, dialogue, '', '']
+    table = '\n'.join('\t'.join(cells) for cells in (_DIRECTOR_COLUMNS, row))
+    board = try_build_ten_column_storyboard(
+        [(uuid4(), 'shots.tsv', table)], explicit_title=None, style=DramaStyleSpec(),
+        locale='zh-CN' if expected == 'setup' else 'en-US',
+    )
+    assert board.l3Segments[0].function == expected
+    assert len(board.assets) == 2
+    assert bool(re.search(r'[一-龥]', board.model_dump_json())) == (expected != 'setup')
+
+
+def test_director_table_repeated_shot_numbers_stay_with_their_source_rows():
+    aid = uuid4()
+    rows = [_DIRECTOR_COLUMNS, ['1-1 Road'], ['01', '', '4', '', '', 'Empty road', 'A bus arrives'],
+            ['1-2 House'], ['01', '', '4', '', '', 'Empty hall', 'A light comes on']]
+    board = try_build_ten_column_storyboard(
+        [(aid, 'shots.docx', {'tables': [{'rows': rows}]})], explicit_title=None, style=DramaStyleSpec(), locale=None,
+    )
+    first, second = (scene.shots[0] for scene in board.scenes)
+    assert first.number == second.number == '01'
+    assert first.shotKey and second.shotKey and first.shotKey != second.shotKey
+    for scene, segment, locator in zip(board.scenes, board.l3Segments, ('T1R3', 'T1R5'), strict=True):
+        shot = scene.shots[0]
+        assert shot.sceneId == segment.sceneId == scene.sceneId
+        assert shot.segmentId == segment.id
+        assert (shot.sources[0].assetId, shot.sources[0].locator) == (aid, locator)
+        assert segment.sourceLocators == (locator,)
+
+
+def test_director_table_registers_dialogue_only_costars_when_overlay_intro_exists():
+    aid = uuid4()
+    rows = [
+        _DIRECTOR_COLUMNS,
+        ['1-1-01', '0:00', '3', '中景', '固定', '林晚站在大厅中央', '林晚转身看向门口', '', '脚步声', '林晚，女主角'],
+        ['1-1-02', '0:03', '3', '近景', '固定', '周明推门站在逆光里', '周明抬手示意', '周明：你来了。', '', ''],
+    ]
+    table = '\n'.join('\t'.join(cells) for cells in rows)
+    board = try_build_ten_column_storyboard(
+        [(aid, 'shots.tsv', table)],
+        explicit_title=None,
+        style=DramaStyleSpec(),
+        locale='zh-CN',
+    )
+    assert board is not None
+    char_names = {a.name: a.key for a in board.assets if a.kind == 'character'}
+    assert '林晚' in char_names
+    assert '周明' in char_names
+    shot2 = board.scenes[0].shots[1]
+    assert char_names['周明'] in shot2.characterKeys
+    assert shot2.dialogueSpec is not None
+    assert not (shot2.dialogueSpec.speakerRef or '').startswith('@unregistered:')
+
+
+def test_rule_table_headers_do_not_misclassify_notes_or_timecode_and_scope_sound_cues():
+    aid = uuid4()
+    records = [
+        {'startLine': 1, 'endLine': 1, 'fields': ['Scene', 'Notes', 'Shot', 'Visual', 'Dialogue', 'Timecode', 'Duration']},
+        {'startLine': 2, 'endLine': 2, 'fields': ['Scene A', 'keep', '01', 'Doorway', 'Lin: Who is there?', '00:00', '4s']},
+        {'startLine': 3, 'endLine': 3, 'fields': ['Scene B', 'note2', '01', 'Roof', 'Zhou: Up here.', '00:04', '5s']},
+    ]
+    board = build_rule_draft_storyboard(
+        [(aid, 'table.csv', {'records': records})],
+        explicit_title='Header Check',
+        style=DramaStyleSpec(),
+        locale='en-US',
+    )
+    assert [sh.number for sc in board.scenes for sh in sc.shots] == ['01', '01']
+    assert [sh.durationMs for sc in board.scenes for sh in sc.shots] == [4000, 5000]
+
+    scoped_sfx_doc = {
+        'tables': [
+            {
+                'rows': [
+                    ['Scene', 'Shot', 'Visual', 'Duration'],
+                    ['Scene A', '01', 'Hallway door', '3s'],
+                    ['Scene B', '01', 'Garden bench', '3s'],
+                ]
+            },
+            {
+                'rows': [
+                    ['Scene', 'Shot', 'SFX'],
+                    ['Scene A', '01', 'Knock on wood'],
+                ]
+            },
+        ]
+    }
+    scoped_board = build_rule_draft_storyboard(
+        [(aid, 'scoped.docx', scoped_sfx_doc)],
+        explicit_title='Scoped SFX',
+        style=DramaStyleSpec(),
+        locale='en-US',
+    )
+    shot_a = scoped_board.scenes[0].shots[0]
+    shot_b = scoped_board.scenes[1].shots[0]
+    assert shot_a.soundCue == 'Knock on wood'
+    assert [c.locator for c in shot_a.sources] == ['T1R2', 'T2R2']
+    assert shot_b.soundCue is None
+    assert [c.locator for c in shot_b.sources] == ['T1R3']
+
+    ambiguous_sfx_doc = {
+        'tables': [
+            scoped_sfx_doc['tables'][0],
+            {
+                'rows': [
+                    ['Shot', 'SFX'],
+                    ['01', 'Knock on wood'],
+                ]
+            },
+        ]
+    }
+    with pytest.raises(ProjectError) as exc:
+        build_rule_draft_storyboard(
+            [(aid, 'ambiguous.docx', ambiguous_sfx_doc)],
+            explicit_title='Ambiguous SFX',
+            style=DramaStyleSpec(),
+            locale='en-US',
+        )
+    assert (exc.value.status, exc.value.code) == (422, 'storyboard_sound_cue_ambiguous')
+    assert 'multiple scenes' in contract_message(exc.value.code, 'en-US', str(exc.value))
+    assert '多个场次' in contract_message(exc.value.code, 'zh-CN', str(exc.value))
+
+    unresolved_sfx_doc = {
+        'tables': [
+            scoped_sfx_doc['tables'][0],
+            {
+                'rows': [
+                    ['Scene', 'Shot', 'SFX'],
+                    ['Scene A', '99', 'Unmatched thunder'],
+                ]
+            },
+        ]
+    }
+    with pytest.raises(ProjectError) as exc_unres:
+        build_rule_draft_storyboard(
+            [(aid, 'unresolved.docx', unresolved_sfx_doc)],
+            explicit_title='Unresolved SFX',
+            style=DramaStyleSpec(),
+            locale='en-US',
+        )
+    assert (exc_unres.value.status, exc_unres.value.code) == (422, 'storyboard_sound_cue_unresolved')
+    assert 'Scene A:99' in contract_message(exc_unres.value.code, 'en-US', str(exc_unres.value))
+    assert 'Scene A:99' in contract_message(exc_unres.value.code, 'zh-CN', str(exc_unres.value))
+
+    cross_sheet_sfx_xlsx = {
+        'sheets': [
+            {
+                'name': 'Shots',
+                'cells': {
+                    'A1': 'Scene', 'B1': 'Shot', 'C1': 'Visual', 'D1': 'Duration',
+                    'A2': 'Scene A', 'B2': '01', 'C2': 'Hallway door', 'D2': '3s',
+                    'A3': 'Scene B', 'B3': '01', 'C3': 'Garden bench', 'D3': '3s',
+                },
+            },
+            {
+                'name': 'Scene B_SFX',
+                'cells': {
+                    'A1': 'Shot', 'B1': 'SFX',
+                    'A2': '1-1-01', 'B2': 'Wrong-scene footsteps',
+                },
+            },
+        ]
+    }
+    with pytest.raises(ProjectError) as exc_cross:
+        build_rule_draft_storyboard(
+            [(aid, 'cross_sfx.xlsx', cross_sheet_sfx_xlsx)],
+            explicit_title='Cross Sheet SFX',
+            style=DramaStyleSpec(),
+            locale='en-US',
+        )
+    assert (exc_cross.value.status, exc_cross.value.code) == (422, 'storyboard_sound_cue_unresolved')
+    assert 'Scene B_SFX:1-1-01' in contract_message(exc_cross.value.code, 'en-US', str(exc_cross.value))
 
 
 def test_entity_tokens_separate_versions_and_states():

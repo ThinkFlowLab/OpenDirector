@@ -71,6 +71,14 @@ CONTRACT_MESSAGES = {
         '每次只能导入一张 10 列导演分镜表。请将其他剧本文本、表格或工作表分开导入。',
         'Import one 10-column director storyboard table at a time. Submit other script text, tables or worksheets separately.',
     ),
+    'storyboard_sound_cue_ambiguous': (
+        '音效表中的镜号“{shot}”同时匹配多个场次，请补充场次列或使用“场次-镜号”消歧后重试。',
+        'Sound cue shot "{shot}" matches multiple scenes. Add a scene column or a scene-prefixed shot ID to disambiguate.',
+    ),
+    'storyboard_sound_cue_unresolved': (
+        '音效表中的镜号“{shot}”在所属场次中未找到匹配镜头，或与场次范围冲突，请核对场次与镜号后重试。',
+        'Sound cue shot "{shot}" did not match any shot in its scene scope or conflicted with the scene label. Check the scene and shot IDs and try again.',
+    ),
     'storyboard_source_conflict': (
         '请选择一种剧本来源，使用已登记的素材或直接提供剧本文本。',
         'Choose one script source, either registered assets or script text.',
