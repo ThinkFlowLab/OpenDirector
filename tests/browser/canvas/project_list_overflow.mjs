@@ -110,7 +110,7 @@ try {
   const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
   const prefix = `Listed ${id}`;
   const listedProjects = Array.from({ length: 25 }, (_, index) => ({
-    id: crypto.randomUUID(), name: `${prefix} ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
+    id: crypto.randomUUID(), name: `${prefix} #${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
   const laterProjects = Array.from({ length: 20 }, (_, index) => ({
     id: crypto.randomUUID(), name: `ZZ Existing ${id} ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
   const duplicateProjects = Array.from({ length: 2 }, () => ({
@@ -138,6 +138,7 @@ try {
   const first = page.getByRole("menuitemradio", { name: listedProjects[0].name, exact: true });
   try {
     await search.fill(listedProjects[0].name);
+    await page.getByRole("menuitemradio", { name: listedProjects[1].name, exact: true }).waitFor({ state: "detached" });
     await first.waitFor();
     assert.equal(await first.isEnabled(), true);
     assert.equal(await page.getByRole("menuitemradio").count(), 1);
@@ -155,7 +156,7 @@ try {
   });
   assert.deepEqual(outside, [], "every menu section stays inside the menu");
   const list = page.locator(".cw-project-list");
-  assert.equal(await list.getByRole("menuitemradio", { name: new RegExp(`^${prefix} \\d{2}$`) }).count(), 25);
+  assert.equal(await list.getByRole("menuitemradio", { name: new RegExp(`^${prefix} #\\d{2}$`) }).count(), 25);
   const duplicateRows = list.locator(".cw-project-row").filter({
     has: page.locator(".cw-project-option-name").filter({ hasText: /^Listed 10$/ }),
   });

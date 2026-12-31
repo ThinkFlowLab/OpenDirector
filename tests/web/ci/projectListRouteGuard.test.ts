@@ -17,7 +17,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-test("route guard suppresses browser context disposal after intentional stop", async () => {
+test("route guard suppresses request context disposal after intentional stop", async () => {
   const fetch = deferred<unknown>();
   const guard = createRouteGuard<MockRoute>(async (route) => {
     await route.fetch();
@@ -25,7 +25,33 @@ test("route guard suppresses browser context disposal after intentional stop", a
   const pending = guard.handler({ fetch: () => fetch.promise, fulfill: async () => {} });
   assert.ok(pending);
   guard.stop();
-  fetch.reject(new Error("Protocol error (Storage.getCookies): Failed to find browser context"));
+  fetch.reject(new Error("route.fetch: Request context disposed."));
+  await pending;
+  assert.deepEqual(await guard.settled(), []);
+});
+
+test("route guard suppresses Storage.getCookies protocol errors after stop", async () => {
+  const fetch = deferred<unknown>();
+  const guard = createRouteGuard<MockRoute>(async (route) => {
+    await route.fetch();
+  });
+  const pending = guard.handler({ fetch: () => fetch.promise, fulfill: async () => {} });
+  assert.ok(pending);
+  guard.stop();
+  fetch.reject(new Error("Protocol error (Storage.getCookies): target unreachable"));
+  await pending;
+  assert.deepEqual(await guard.settled(), []);
+});
+
+test("route guard suppresses missing browser context errors after stop", async () => {
+  const fetch = deferred<unknown>();
+  const guard = createRouteGuard<MockRoute>(async (route) => {
+    await route.fetch();
+  });
+  const pending = guard.handler({ fetch: () => fetch.promise, fulfill: async () => {} });
+  assert.ok(pending);
+  guard.stop();
+  fetch.reject(new Error("Failed to find browser context"));
   await pending;
   assert.deepEqual(await guard.settled(), []);
 });
