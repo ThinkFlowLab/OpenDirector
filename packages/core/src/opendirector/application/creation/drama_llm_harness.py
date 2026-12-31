@@ -2701,7 +2701,12 @@ def _salvage_pass1_l2_l3(raw_text: str, plan: AnchoredScriptPlan, style: DramaSt
 
         kind_counters[raw_k] += 1
         prefix = 'char' if raw_k == 'character' else raw_k
-        pref_key = strip_at_prefix(str(item.get('key') or '').strip())
+        raw_pref_key = str(item.get('key') or '').strip().lstrip('@')
+        pref_key = (
+            raw_pref_key
+            if re.fullmatch(r'[A-Za-z0-9_\-]{1,48}', raw_pref_key)
+            else strip_at_prefix(raw_pref_key)
+        )
         if not pref_key or pref_key in used_keys or not re.fullmatch(r'[A-Za-z0-9_\-]{1,48}', pref_key):
             pref_key = f'{prefix}_{kind_counters[raw_k]:02d}'
             while pref_key in used_keys:
@@ -2997,11 +3002,15 @@ def _diagnose_scene_l4_output(
 ) -> list[str]:
     """General, script-agnostic single-scene structural, dialogue-coverage & no-duplication diagnostic check."""
     issues: list[str] = []
-    known_keys = {strip_at_prefix(str(a.get('key') or '')) for a in l2_assets if a.get('key')}
+    def _declared_asset_key(raw_key: Any) -> str:
+        rk = str(raw_key or '').strip().lstrip('@')
+        return rk if re.fullmatch(r'[A-Za-z0-9_\-]{1,48}', rk) else strip_at_prefix(rk)
+
+    known_keys = {_declared_asset_key(a.get('key')) for a in l2_assets if a.get('key')}
     known_norm_names = {_normalize_name(str(a.get('name') or '')) for a in l2_assets if a.get('name')}
 
-    names = {strip_at_prefix(a['key']): a['name'] for a in l2_assets if a.get('key') and a.get('name')}
-    kinds = {strip_at_prefix(a['key']): a.get('kind') for a in l2_assets if a.get('key')}
+    names = {_declared_asset_key(a['key']): a['name'] for a in l2_assets if a.get('key') and a.get('name')}
+    kinds = {_declared_asset_key(a['key']): a.get('kind') for a in l2_assets if a.get('key')}
     turns = []
     for sh_orig in scene_shots:
         sh = _normalize_raw_shot_aliases(sh_orig)
@@ -3029,7 +3038,8 @@ def _diagnose_scene_l4_output(
 
         env_raw = sh.get('environmentRef')
         env_tok = strip_at_prefix(
-            str(env_raw.get('assetKey') if isinstance(env_raw, dict) else (env_raw or sh.get('sceneKey') or '')).strip()
+            str(env_raw.get('assetKey') if isinstance(env_raw, dict) else (env_raw or sh.get('sceneKey') or '')).strip(),
+            known_keys,
         )
         if not env_tok:
             issues.append(f"Shot '{num}' is missing `environmentRef` (`@scene_xx`).")
@@ -3039,7 +3049,8 @@ def _diagnose_scene_l4_output(
         for ref_list_name in ('subjectRefs', 'counterpartRefs', 'propStateRefs'):
             for r_item in (sh.get(ref_list_name) if isinstance(sh.get(ref_list_name), list) else ()):
                 r_tok = strip_at_prefix(
-                    str(r_item.get('assetKey') if isinstance(r_item, dict) else r_item).strip()
+                    str(r_item.get('assetKey') if isinstance(r_item, dict) else r_item).strip(),
+                    known_keys,
                 )
                 if r_tok and r_tok not in known_keys and _normalize_name(r_tok) not in known_norm_names:
                     issues.append(f"Shot '{num}' references undefined asset key '{r_tok}'.")
@@ -3050,10 +3061,10 @@ def _diagnose_scene_l4_output(
             issues.append(f"Shot '{num}' {exc}")
             moves = ()
         for transition in moves:
-            if kinds.get(strip_at_prefix(transition.assetKey)) != 'prop':
+            if kinds.get(strip_at_prefix(transition.assetKey, known_keys)) != 'prop':
                 issues.append(f"Shot '{num}' must use only registered props as propTransitions.assetKey.")
                 continue
-            holder = strip_at_prefix(transition.holderRef)
+            holder = strip_at_prefix(transition.holderRef, known_keys)
             if (transition.location == 'held') != bool(holder) or (holder and kinds.get(holder) != 'character'):
                 issues.append(f"Shot '{num}' needs a registered character as holderRef only for held props.")
 
@@ -3061,7 +3072,10 @@ def _diagnose_scene_l4_output(
         if ds:
             if not isinstance(ds, dict):
                 ds = {'line': str(ds)}
-            ref = strip_at_prefix(str(ds.get('speakerRef') or sh.get('speakerKey') or ds.get('speakerLabel') or ''))
+            ref = strip_at_prefix(
+                str(ds.get('speakerRef') or sh.get('speakerKey') or ds.get('speakerLabel') or ''),
+                known_keys,
+            )
             turns.append((names.get(ref, ref), str(ds.get('line') or ''), ds.get('isContinuation') is True))
 
     gaps = uncovered_beats(
@@ -4745,7 +4759,7 @@ def rebreak_l3_segment(
             )
         )
         cast = [ref.assetKey for ref in s_refs] + list(c_refs)
-        c_keys = list(dict.fromkeys(strip_at_prefix(key) for key in cast))
+        c_keys = list(dict.fromkeys(strip_at_prefix(key, assets_by_key) for key in cast))
         env_ref = _strict_state_ref(
             rsh.get('environmentRef'),
             field_name='environmentRef',
@@ -4763,7 +4777,7 @@ def rebreak_l3_segment(
             env_ref = prior.environmentRef or ShotAssetStateRef(assetKey=f'@{prior.sceneKey}')
         if not env_ref and default_scene_key:
             env_ref = ShotAssetStateRef(assetKey=f'@{default_scene_key}')
-        eff_sc_key = strip_at_prefix(env_ref.assetKey) if env_ref else None
+        eff_sc_key = strip_at_prefix(env_ref.assetKey, assets_by_key) if env_ref else None
         p_ref_list: list[ShotAssetStateRef] = []
         seen_p_refs: set[tuple[str, str | None]] = set()
         for raw, fld, allow_obj in (
@@ -4775,7 +4789,7 @@ def rebreak_l3_segment(
                 seen_p_refs.add((ref.assetKey, ref.stateKey))
                 p_ref_list.append(ref)
         p_refs = tuple(p_ref_list)
-        p_keys = tuple(dict.fromkeys(strip_at_prefix(ref.assetKey) for ref in p_refs))
+        p_keys = tuple(dict.fromkeys(strip_at_prefix(ref.assetKey, assets_by_key) for ref in p_refs))
 
         dspec_obj: ShotDialogueSpec | None = None
         dlg_line: str | None = None

@@ -410,7 +410,7 @@ def _build_pinned_rev_tags(pinned_map: dict[str, int]) -> list[str]:
     return pinned_tags
 
 
-def _extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dict[str, Any]]:
+def extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dict[str, Any]]:
     contracts: dict[str, dict[str, Any]] = {}
     for op in operations:
         op_type = op['type'] if isinstance(op, dict) else getattr(op, 'type', '')
@@ -459,6 +459,9 @@ def _extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dic
                 entry['parameters'] = spec.parameters.model_dump(mode='json')
         contracts[str(item.id)] = entry
     return contracts
+
+
+_extract_expected_node_contracts = extract_expected_node_contracts
 
 
 def _prepare_workbench_storyboard(
@@ -1612,7 +1615,7 @@ def _prepare_workbench_storyboard(
             audioDraftCount=audio_draft_count,
             mediaJobsSubmitted=0,
         ),
-        expectedNodeContracts=_extract_expected_node_contracts(operations),
+        expectedNodeContracts=extract_expected_node_contracts(operations),
     )
 
 
@@ -1749,5 +1752,5 @@ def prepare_storyboard(
         l5Checklist=run_l5_gate_checklist(
             plan, snapshot=project, locale=normalize_drama_locale(locale) or infer_drama_locale(plan.title, plan.overview),
         ).model_dump(mode='json'),
-        expectedNodeContracts=_extract_expected_node_contracts(batch.payload.operations),
+        expectedNodeContracts=extract_expected_node_contracts(batch.payload.operations),
     )

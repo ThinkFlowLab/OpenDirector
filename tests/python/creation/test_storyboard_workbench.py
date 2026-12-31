@@ -2509,6 +2509,27 @@ def test_locked_subject_pinned_source_version_direct_video_mode_and_place_readba
         for d in wrong_bound_report.discrepancies
     )
 
+    for corrupt_patch in ({'title': 'Tampered Shot Title'}, {'parentId': None}):
+        corrupted_meta_snap = after_wb.model_copy(
+            update={
+                'canvasItems': tuple(
+                    it.model_copy(update=corrupt_patch) if it.id == vid_id else it
+                    for it in after_wb.canvasItems
+                )
+            }
+        )
+        corrupted_meta_report = verify_place_artifact_readback(
+            corrupted_meta_snap,
+            expected_meta=wb_preview,
+            mode='workbench_workflow',
+            locale='en-US',
+        )
+        assert corrupted_meta_report.passed is False
+        assert any(
+            d.code == 'place_shot_node_corrupted' and d.targetId == str(vid_id)
+            for d in corrupted_meta_report.discrepancies
+        )
+
     text_node_id = UUID(wb_preview['shots'][0]['textItemId'])
     diff_res = storyboard_diff(
         after_wb,

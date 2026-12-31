@@ -143,16 +143,16 @@ def extract_video_capability_profile(
         prov_max = max(1000, declared_max) if declared_max is not None else None
         min_candidates = [x for x in (prov_min, style_min_ms) if x is not None]
         max_candidates = [x for x in (prov_max, style_max_ms) if x is not None]
-        eff_min = max(min_candidates) if min_candidates else 4000
-        eff_max = min(max_candidates) if max_candidates else max(15000, eff_min)
+        eff_max = min(max_candidates) if max_candidates else max(15000, max(min_candidates) if min_candidates else 4000)
+        eff_min = max(min_candidates) if min_candidates else min(4000, eff_max)
         if eff_min <= eff_max:
             min_ms = max(1000, eff_min)
             max_ms = max(min_ms, eff_max)
         else:
             bounds_feasible = False
-            hard_min = prov_min if prov_min is not None else 4000
-            hard_max = prov_max if prov_max is not None else max(15000, hard_min)
-            min_ms = min(hard_min, hard_max)
+            hard_max = prov_max if prov_max is not None else max(15000, prov_min or 4000)
+            hard_min = prov_min if prov_min is not None else min(4000, hard_max)
+            min_ms = max(1000, min(hard_min, hard_max))
             max_ms = max(min_ms, hard_max)
 
     direct_video = is_direct_reference_video_rules(video_rules)
@@ -337,11 +337,11 @@ def _ordered_clip_entity_keys(
             if key not in raw_keys:
                 raw_keys.append(key)
         for sr in sh.subjectRefs:
-            ck = strip_at_prefix(sr.assetKey)
+            ck = strip_at_prefix(sr.assetKey, known_keys)
             if ck in assets_by_key and assets_by_key[ck].kind == 'character' and ck not in focal_chars:
                 focal_chars.append(ck)
         for cr in sh.counterpartRefs:
-            ck = strip_at_prefix(cr)
+            ck = strip_at_prefix(cr, known_keys)
             if ck in assets_by_key and assets_by_key[ck].kind == 'character' and ck not in focal_chars:
                 focal_chars.append(ck)
 

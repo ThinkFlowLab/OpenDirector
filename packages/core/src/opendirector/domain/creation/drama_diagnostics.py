@@ -843,11 +843,11 @@ def run_l5_gate_checklist(
     def _resolved_shot_scene_key(shot_obj: Any) -> str:
         env_obj = getattr(shot_obj, 'environmentRef', None)
         if env_obj is not None and getattr(env_obj, 'assetKey', None):
-            return strip_at_prefix(env_obj.assetKey)
-        return strip_at_prefix(getattr(shot_obj, 'sceneKey', None) or '')
+            return strip_at_prefix(env_obj.assetKey, known_keys)
+        return strip_at_prefix(getattr(shot_obj, 'sceneKey', None) or '', known_keys)
 
     def _human_asset_name(raw_k: str) -> str:
-        ck = strip_at_prefix(raw_k)
+        ck = strip_at_prefix(raw_k, known_keys)
         found = assets_by_key.get(ck)
         return found.name if (found and found.name) else ck
 
@@ -916,8 +916,8 @@ def run_l5_gate_checklist(
 
             prev_subjs = tuple(getattr(sh_prev, 'subjectRefs', ()) or ())
             curr_subjs = tuple(getattr(sh_curr, 'subjectRefs', ()) or ())
-            prev_primary = strip_at_prefix(prev_subjs[0].assetKey) if len(prev_subjs) == 1 else ''
-            curr_primary = strip_at_prefix(curr_subjs[0].assetKey) if len(curr_subjs) == 1 else ''
+            prev_primary = strip_at_prefix(prev_subjs[0].assetKey, known_keys) if len(prev_subjs) == 1 else ''
+            curr_primary = strip_at_prefix(curr_subjs[0].assetKey, known_keys) if len(curr_subjs) == 1 else ''
             prev_framing = (getattr(sh_prev, 'shotSizeAndAngle', None) or '').strip()
             curr_framing = (getattr(sh_curr, 'shotSizeAndAngle', None) or '').strip()
             prev_cam = (getattr(sh_prev, 'cameraMove', None) or '').strip().lower()
@@ -959,12 +959,12 @@ def run_l5_gate_checklist(
             if prev_seg_id and prev_seg_id == curr_seg_id:
                 prev_states: dict[str, str] = {}
                 for ref_obj in (*prev_subjs, *(getattr(sh_prev, 'propStateRefs', ()) or ())):
-                    rk = strip_at_prefix(ref_obj.assetKey)
+                    rk = strip_at_prefix(ref_obj.assetKey, known_keys)
                     sk = (ref_obj.stateKey or '').strip()
                     if rk and sk and sk.lower() not in _DEFAULT_STATE_KEYS:
                         prev_states[rk] = sk
                 for ref_obj in (*curr_subjs, *(getattr(sh_curr, 'propStateRefs', ()) or ())):
-                    rk = strip_at_prefix(ref_obj.assetKey)
+                    rk = strip_at_prefix(ref_obj.assetKey, known_keys)
                     sk = (ref_obj.stateKey or '').strip()
                     if rk in prev_states and sk.lower() in {'initial', 'default', 'base', '常态', '初始'}:
                         asset_label = _human_asset_name(rk)
@@ -2200,6 +2200,7 @@ def build_episode_trim_proposals(
                     )
                 )
 
+    known_trim_keys = tuple(a.key for a in (getattr(plan, 'assets', ()) or ()))
     for sc in scenes:
         sc_shots = list(getattr(sc, 'shots', ()) or ())
         for idx in range(len(sc_shots) - 1):
@@ -2211,8 +2212,8 @@ def build_episode_trim_proposals(
             cur_sum = sa.durationMs + sb.durationMs
             if fl_a and fl_b:
                 a, b = sa.dialogueSpec, sb.dialogueSpec
-                speaker_a = strip_at_prefix((a.speakerRef if a else None) or sa.speakerKey or (a.speakerLabel if a else None))
-                speaker_b = strip_at_prefix((b.speakerRef if b else None) or sb.speakerKey or (b.speakerLabel if b else None))
+                speaker_a = strip_at_prefix((a.speakerRef if a else None) or sa.speakerKey or (a.speakerLabel if a else None), known_trim_keys)
+                speaker_b = strip_at_prefix((b.speakerRef if b else None) or sb.speakerKey or (b.speakerLabel if b else None), known_trim_keys)
                 if not speaker_a or speaker_a != speaker_b:
                     continue
             if combined_floor <= min(max_clip_ms, 9000) and cur_sum - combined_floor >= 2000:
@@ -2686,6 +2687,60 @@ def verify_place_artifact_readback(
         if not isinstance(exp_contract, dict):
             return
         checked_contract_node_ids.add(node_id_str)
+        exp_kind_c = exp_contract.get('kind')
+        actual_kind_c = getattr(canvas_item, 'kind', None)
+        if exp_kind_c is not None and actual_kind_c != exp_kind_c:
+            discrepancies.append(
+                ReadbackDiscrepancy(
+                    code='place_shot_node_corrupted',
+                    targetId=node_id_str,
+                    expected=f'kind={exp_kind_c}',
+                    actual=f'kind={actual_kind_c}',
+                    message=(
+                        f"Readback check: node '{label_str}' ({node_id_str}) kind changed from '{exp_kind_c}' to '{actual_kind_c}'."
+                        if is_en
+                        else f"画布回读核验：节点「{label_str}」（{node_id_str}）类型与预期草稿不一致。"
+                    ),
+                )
+            )
+            return
+        exp_title_c = exp_contract.get('title')
+        actual_title_c = getattr(canvas_item, 'title', None)
+        if exp_title_c is not None and actual_title_c != exp_title_c:
+            discrepancies.append(
+                ReadbackDiscrepancy(
+                    code='place_shot_node_corrupted',
+                    targetId=node_id_str,
+                    expected=f'title={exp_title_c}',
+                    actual=f'title={actual_title_c}',
+                    message=(
+                        f"Readback check: node '{label_str}' ({node_id_str}) title '{actual_title_c}' does not match expected '{exp_title_c}'."
+                        if is_en
+                        else f"画布回读核验：节点「{label_str}」（{node_id_str}）标题与预期草稿不一致。"
+                    ),
+                )
+            )
+            return
+        if 'parentId' in exp_contract:
+            exp_parent_c = exp_contract.get('parentId')
+            actual_parent_c = (
+                str(canvas_item.parentId) if getattr(canvas_item, 'parentId', None) is not None else None
+            )
+            if actual_parent_c != exp_parent_c:
+                discrepancies.append(
+                    ReadbackDiscrepancy(
+                        code='place_shot_node_corrupted',
+                        targetId=node_id_str,
+                        expected=f'parentId={exp_parent_c}',
+                        actual=f'parentId={actual_parent_c}',
+                        message=(
+                            f"Readback check: node '{label_str}' ({node_id_str}) parent group '{actual_parent_c}' does not match expected '{exp_parent_c}'."
+                            if is_en
+                            else f"画布回读核验：节点「{label_str}」（{node_id_str}）所属场次分组与预期草稿不一致。"
+                        ),
+                    )
+                )
+                return
         item_binding = getattr(canvas_item, 'binding', None)
         actual_role = getattr(item_binding, 'role', None)
         exp_role_c = exp_contract.get('bindingRole')
