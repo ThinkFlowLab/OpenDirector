@@ -362,7 +362,12 @@ def interpolate(source: Path, fps: int, out: Path) -> bytes:
     info = video_info(source)
     if info['fps'] >= fps - 0.5:
         raise ProjectError(f'视频已是 {round(info["fps"])} fps，无需补帧到 {fps} fps。', 422)
-    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:vsbmc=1',
+    filters = (
+        f'split[time][video];[time]fps={fps}:round=up[clock];'
+        f'[video]tpad=stop_mode=clone:stop=2,minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:vsbmc=1[motion];'
+        '[motion][clock]blend=shortest=1'
+    )
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', filters,
           '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', str(out)], timeout=1800)
     return out.read_bytes()
 
