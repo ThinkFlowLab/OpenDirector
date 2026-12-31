@@ -16,7 +16,12 @@ const [
   },
   { computeBreakdownSceneProgress },
   { I18nProvider, useI18n },
-  { readLocalWorkingDraft, readPendingPlaceOperation, writeLocalWorkingDraft },
+  {
+    readLocalWorkingDraft,
+    readPendingPlaceOperation,
+    readPendingPlaceOperations,
+    writeLocalWorkingDraft,
+  },
   { resolveDefaultModelConfigId },
   { creationClient },
   { railSafeFitPadding },
@@ -3859,7 +3864,7 @@ test("default placement mode matches backend direct-reference video rules and up
   await withStudio(async (ui) => {
     let placedCallbacks = 0;
     await ui.render(revertPid, "Edit Revert Cursor Drift Recovery", {
-      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      models: [baseImageModel] as never,
       onBackendPlaced: async () => {
         placedCallbacks += 1;
       },
@@ -3880,6 +3885,14 @@ test("default placement mode matches backend direct-reference video rules and up
       readPendingPlaceOperation(revertPid)?.operationId,
       firstCommittedOpId,
     );
+
+    await ui.render(revertPid, "Edit Revert Cursor Drift Recovery", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      onBackendPlaced: async () => {
+        placedCallbacks += 1;
+      },
+    });
+    await settle(340);
 
     const footer = ui.container.queryAll((n) => n.tagName === "FOOTER")[0]!;
     const optionsToggle = footer.queryAll((n) =>
@@ -3934,5 +3947,138 @@ test("default placement mode matches backend direct-reference video rules and up
     assert.equal(revertAppliedBatches, 1);
     assert.equal(placedCallbacks, 1);
     assert.equal(readPendingPlaceOperation(revertPid), null);
+  });
+
+  const styleEditPid = "44444444-1234-4234-8234-444444444444";
+  let styleDropOnce = true;
+  const stylePlaceCalls: Array<{
+    operationId: string;
+    targetEpisodeDurationSec: number | null | undefined;
+  }> = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: styleEditPid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Non-Model Style Edit Unlocks",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      const ver = crypto.randomUUID();
+      return Response.json({
+        version: ver,
+        operationId: ver,
+        projectId: styleEditPid,
+        eventCursor: 2,
+        mode: body?.mode ?? "text_only",
+        workflowId: "wf_style_edit",
+        title: "Non-Model Style Edit Unlocks",
+        overview: "One shot.",
+        sources: [],
+        shotCount: 1,
+        durationMs: 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      stylePlaceCalls.push({
+        operationId: body.operationId,
+        targetEpisodeDurationSec:
+          body?.storyboard?.style?.targetEpisodeDurationSec,
+      });
+      if (styleDropOnce) {
+        styleDropOnce = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        commandId: body.operationId,
+        projectId: styleEditPid,
+        status: "applied",
+        eventCursor: 3,
+        placedItemIds: ["item-style-1"],
+      });
+    }
+    return projectResponse(styleEditPid, "Non-Model Style Edit Unlocks", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    await ui.render(styleEditPid, "Non-Model Style Edit Unlocks", {
+      models: [],
+      onBackendPlaced: async () => {},
+    });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+
+    const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+    await ui.click(placeBtn(), 40);
+    assert.equal(stylePlaceCalls.length, 1);
+    assert.equal(stylePlaceCalls[0]!.targetEpisodeDurationSec, 90);
+
+    const footer = ui.container.queryAll((n) => n.tagName === "FOOTER")[0]!;
+    const optionsToggle = footer.queryAll((n) =>
+      (n.getAttribute("class") ?? "").includes("cw-drama-advanced-toggle"),
+    )[0]!;
+    await ui.click(optionsToggle, 20);
+    const getModeButtons = () =>
+      footer
+        .queryAll((n) =>
+          (n.getAttribute("class") ?? "").includes("cw-workspace-mode-switch"),
+        )[0]!
+        .queryAll((n) => n.tagName === "BUTTON");
+    assert.equal(
+      getModeButtons().every((btn) => btn.disabled),
+      true,
+    );
+
+    const targetSelect = ui.byTestId("drama-adjust-target-duration")[0]!;
+    await ui.change(targetSelect, "0");
+    await settle(360);
+    assert.equal(
+      getModeButtons().every((btn) => !btn.disabled),
+      true,
+    );
+
+    await ui.click(placeBtn(), 40);
+    assert.equal(stylePlaceCalls.length, 2);
+    assert.notEqual(
+      stylePlaceCalls[1]!.operationId,
+      stylePlaceCalls[0]!.operationId,
+    );
+    assert.equal(stylePlaceCalls[1]!.targetEpisodeDurationSec, 0);
+    assert.deepEqual(
+      readPendingPlaceOperations(styleEditPid).map((item) => item.operationId),
+      [stylePlaceCalls[0]!.operationId],
+    );
   });
 });

@@ -144,6 +144,42 @@ export interface ShortDramaStudioModalProps {
   onClose: () => void;
 }
 
+function applyPendingSubmittedModelIds(
+  candStoryboard: DramaStoryboard,
+  submittedStyle: DramaStyleSpec | null | undefined,
+  userFields: DramaUserChangedModelFields,
+): DramaStoryboard {
+  if (submittedStyle === undefined) return candStoryboard;
+  const curStyle = candStoryboard.style;
+  if (!curStyle && !submittedStyle) return candStoryboard;
+  const baseStyle = curStyle ?? createDefaultDramaStyle();
+  const nextImg = userFields.imageModelConfigId
+    ? (baseStyle.imageModelConfigId ?? null)
+    : (submittedStyle?.imageModelConfigId ?? null);
+  const nextVid = userFields.videoModelConfigId
+    ? (baseStyle.videoModelConfigId ?? null)
+    : (submittedStyle?.videoModelConfigId ?? null);
+  const nextAud = userFields.speechModelConfigId
+    ? (baseStyle.speechModelConfigId ?? null)
+    : (submittedStyle?.speechModelConfigId ?? null);
+  if (
+    (baseStyle.imageModelConfigId ?? null) === nextImg &&
+    (baseStyle.videoModelConfigId ?? null) === nextVid &&
+    (baseStyle.speechModelConfigId ?? null) === nextAud
+  ) {
+    return candStoryboard;
+  }
+  return {
+    ...candStoryboard,
+    style: {
+      ...baseStyle,
+      imageModelConfigId: nextImg,
+      videoModelConfigId: nextVid,
+      speechModelConfigId: nextAud,
+    },
+  };
+}
+
 export function isDirectReferenceVideoRules(
   videoRules: InputRules | null | undefined,
 ): boolean {
@@ -528,34 +564,31 @@ export function ShortDramaStudioModal({
       ) {
         return true;
       }
-      if (
-        entry.mode === "text_only" &&
-        entry.submittedStyle !== undefined &&
-        !userFields.imageModelConfigId &&
-        !userFields.videoModelConfigId &&
-        !userFields.speechModelConfigId
-      ) {
-        const withSubmittedStyle: DramaStoryboard = {
-          ...candStoryboard,
-          style: entry.submittedStyle ?? undefined,
-        };
-        if (
-          JSON.stringify({
-            storyboard: withSubmittedStyle,
-            placeMode: entry.mode,
-          }) === entry.storyboardKey
-        ) {
-          return true;
-        }
-        if (
-          entry.sanitizedKey &&
-          buildSanitizedPendingKey(
-            withSubmittedStyle,
-            entry.mode,
-            fallbackSourceId,
-          ) === entry.sanitizedKey
-        ) {
-          return true;
+      if (entry.submittedStyle !== undefined) {
+        const withSubmittedModels = applyPendingSubmittedModelIds(
+          candStoryboard,
+          entry.submittedStyle,
+          userFields,
+        );
+        if (withSubmittedModels !== candStoryboard) {
+          if (
+            JSON.stringify({
+              storyboard: withSubmittedModels,
+              placeMode: entry.mode,
+            }) === entry.storyboardKey
+          ) {
+            return true;
+          }
+          if (
+            entry.sanitizedKey &&
+            buildSanitizedPendingKey(
+              withSubmittedModels,
+              entry.mode,
+              fallbackSourceId,
+            ) === entry.sanitizedKey
+          ) {
+            return true;
+          }
         }
       }
       return false;
@@ -2332,14 +2365,13 @@ export function ShortDramaStudioModal({
         }
       }
       const storyboardForPlace =
-        reusePending &&
-        reusePending.mode === "text_only" &&
-        reusePending.submittedStyle !== undefined
+        reusePending && reusePending.submittedStyle !== undefined
           ? sanitizeStoryboardForBackend(
-              {
-                ...sanitized,
-                style: reusePending.submittedStyle ?? undefined,
-              },
+              applyPendingSubmittedModelIds(
+                sanitized,
+                reusePending.submittedStyle,
+                userChangedModelFieldsRef.current,
+              ),
               {
                 fallbackSourceAssetId: knownFallbackSourceId,
                 projectAssets:
@@ -2406,7 +2438,7 @@ export function ShortDramaStudioModal({
           const refreshedPreview = await previewStoryboard(
             capturedProjectId,
             {
-              storyboard: storyboardForPlace,
+              storyboard: sanitized,
               mode: placeMode,
             },
             controller.signal,
@@ -2414,7 +2446,7 @@ export function ShortDramaStudioModal({
           if (isCurrentContext(capturedProjectId, capturedInstallVersion)) {
             setPreviewState({
               key: preparedPayloadKey,
-              payload: storyboardForPlace,
+              payload: sanitized,
               response: refreshedPreview,
             });
             setPreviewExpiredBanner(true);
