@@ -271,6 +271,16 @@ def video_info(path: Path) -> dict:
             'hasAudio': any(item.get('codec_type') == 'audio' for item in streams)}
 
 
+def decoded_size(path: Path, *, first_video: bool = False) -> tuple[int, int]:
+    """Read FFmpeg's output dimensions after autorotation without writing a full frame to the pipe."""
+    stream = ['-map', '0:v:0'] if first_video else []
+    header = _run(['ffmpeg', '-v', 'error', '-i', str(path), *stream, '-an', '-frames:v', '1', '-f', 'framecrc', '-'], timeout=60)
+    size = re.search(rb'#dimensions 0: ([0-9]+)x([0-9]+)', header)
+    if not size:
+        raise ProjectError('素材中没有视频画面。', 422)
+    return int(size[1]), int(size[2])
+
+
 def extract_video_frames(data: bytes, frames: tuple[int, int]) -> tuple[bytes, ...]:
     """Decode exact frame ordinals without timestamp seeking or rate conversion."""
     with Workspace() as workspace:
@@ -390,13 +400,9 @@ def _frame_sync_option(deadline: float | None = None) -> str:
     return _FRAME_SYNC[0]
 
 
-def picture(source: Path, out: Path, *, width: int, height: int, match_orientation: bool = False) -> Path:
-    """Resize the silent picture, optionally matching the decoded frame orientation, and keep frame timing."""
-    size = f'{width}:{height}'
-    if match_orientation:
-        short, long = sorted((width, height))
-        size = f"'if(lt(iw,ih),{short},{long})':'if(lt(iw,ih),{long},{short})'"
-    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'scale={size},setsar=1,format=yuv420p', '-an',
+def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
+    """The silent picture resized to width x height, keeping every decoded frame and its timing."""
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'scale={width}:{height},setsar=1,format=yuv420p', '-an',
           _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
     return out
 

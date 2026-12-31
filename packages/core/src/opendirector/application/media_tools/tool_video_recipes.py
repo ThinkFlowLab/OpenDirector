@@ -124,8 +124,10 @@ async def video_matting(ctx: ToolContext):
         if info['duration'] * info['fps'] > MATTE_MAX_FRAMES:
             raise ProjectError(f'视频抠像单次最多处理 {MATTE_MAX_FRAMES} 帧（约 {MATTE_MAX_FRAMES / info["fps"]:.0f} 秒），请先裁剪视频。', 422)
         await ctx.progress('正在整理视频')
-        width, height = info['width'] // 2 * 2, info['height'] // 2 * 2
-        if background == 'mask':
+        mask_only = background == 'mask'
+        width, height = await blocking(media.decoded_size, raw, first_video=not mask_only)
+        width, height = width // 2 * 2, height // 2 * 2
+        if mask_only:
             clip = await blocking(media.picture, raw, work.path / 'clip.mp4', width=width, height=height)
         else:
             clip = await blocking(media.conform, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
@@ -137,7 +139,7 @@ async def video_matting(ctx: ToolContext):
                                  code='tool_no_video_match', label=label)
         await ctx.progress('正在合成抠像视频')
         await blocking(_write_mattes, tracks, work.path / 'mattes')
-        if background == 'mask':
+        if mask_only:
             # White where the tracked objects are, black elsewhere: an input for 遮罩合成 and other masked steps.
             data = await blocking(media.encode_frames, str(work.path / 'mattes' / '%05d.png'), info['fps'], work.path / 'mask.mp4')
             return [Output('video', data, 'mp4', '视频遮罩')]
@@ -241,8 +243,9 @@ async def depth_capture(ctx: ToolContext):
         await ctx.progress('正在整理视频')
         # The depth service returns the size it receives, so the clip is sized here; every
         # source frame is kept so depth frame i lines up with source frame i.
-        width, height = _depth_size(info['width'], info['height'], DEPTH_SHORT_EDGES[resolution])
-        clip = await blocking(media.picture, raw, work.path / 'clip.mp4', width=width, height=height, match_orientation=True)
+        source_width, source_height = await blocking(media.decoded_size, raw)
+        width, height = _depth_size(source_width, source_height, DEPTH_SHORT_EDGES[resolution])
+        clip = await blocking(media.picture, raw, work.path / 'clip.mp4', width=width, height=height)
         await ctx.progress('正在估计每一帧的深度')
         data = await ctx.depth(clip.read_bytes())
     return [Output('video', data, 'mp4', f'深度动作捕捉 {resolution}')]
@@ -267,7 +270,8 @@ async def structure_reference(ctx: ToolContext):
         if info['duration'] * info['fps'] > DEPTH_MAX_FRAMES:
             raise ProjectError(STRUCTURE_REFERENCE_FRAMES, 422, code='tool_structure_reference_frames')
         await ctx.progress('正在整理视频')
-        width, height = _depth_size(info['width'], info['height'], DEPTH_SHORT_EDGES[resolution])
+        source_width, source_height = await blocking(media.decoded_size, raw)
+        width, height = _depth_size(source_width, source_height, DEPTH_SHORT_EDGES[resolution])
         clip = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
         count = await blocking(media.frame_count, clip)
         if count > DEPTH_MAX_FRAMES:
@@ -326,7 +330,8 @@ async def video_blockout(ctx: ToolContext):
         if info['duration'] * rate > DEPTH_MAX_FRAMES:
             raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
         await ctx.progress('正在整理视频')
-        width, height = _depth_size(info['width'], info['height'], BLOCKOUT_SHORT_EDGE)
+        source_width, source_height = await blocking(media.decoded_size, raw)
+        width, height = _depth_size(source_width, source_height, BLOCKOUT_SHORT_EDGE)
         path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=rate,
                               regular=regular)
         clip, frames = path.read_bytes(), await blocking(media.frame_count, path)
@@ -360,7 +365,7 @@ async def video_blockout(ctx: ToolContext):
             await blocking(render.draw, bodies, part)
             del bodies
         layout = await blocking(render.layout)
-        size = (info['width'] - info['width'] % 2, info['height'] - info['height'] % 2)
+        size = (source_width - source_width % 2, source_height - source_height % 2)
         data = await blocking(media.encode_frames, str(work.path / 'frames' / '%05d.png'), rate, work.path / 'blockout.mp4',
                               crf=BLOCKOUT_CRF, max_megabits=BLOCKOUT_MAX_MEGABITS, size=size)
     stem = PurePath(source.name).stem
