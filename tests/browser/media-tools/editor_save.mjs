@@ -142,7 +142,8 @@ try {
     started = false;
   await page.route("**/commands", async (route) => {
     const body = route.request().postDataJSON();
-    if (!body.payload?.operations?.some((op) => op.type === "canvas.applyEdit"))
+    if (body.type !== "image.crop" &&
+        !body.payload?.operations?.some((op) => op.type === "canvas.applyEdit"))
       return route.continue();
     bodies.push(body);
     started = true;
@@ -155,18 +156,23 @@ try {
     unknown ? route.abort("failed") : route.continue(),
   );
   await page.getByRole("button", { name: "Apply edits", exact: true }).click();
-  while (!started) await page.waitForTimeout(25);
-  assert.equal(
-    await page.getByRole("combobox", { name: "Crop ratio" }).count(),
-    1,
-  );
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Applying…", exact: true })
-      .isDisabled(),
-    true,
-  );
-  release();
+  try {
+    const deadline = Date.now() + 15000;
+    while (!started && Date.now() < deadline) await page.waitForTimeout(25);
+    assert.ok(started, "Crop commit did not reach the intercepted command");
+    assert.equal(
+      await page.getByRole("combobox", { name: "Crop ratio" }).count(),
+      1,
+    );
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Applying…", exact: true })
+        .isDisabled(),
+      true,
+    );
+  } finally {
+    release();
+  }
   await page.getByText(/Could not apply the edit/).waitFor();
   const first = (await state()).editorDocuments.find(
     (d) => d.kind === "image_crop",
