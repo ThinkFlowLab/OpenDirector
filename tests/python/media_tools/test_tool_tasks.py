@@ -533,15 +533,16 @@ def test_video_prompts_are_translated_only_when_a_chat_model_is_connected():
 
 
 @pytest.mark.parametrize('source_fps, target_fps, audio_seconds', [(8, 30, 1.5), (24, 60, 2.5)])
-def test_frame_interpolation_keeps_the_last_picture_independent_of_audio_length(
+def test_frame_interpolation_preserves_motion_and_last_picture_with_short_or_long_audio(
         project, tmp_path, source_fps, target_fps, audio_seconds):
     store, project_id, session = project
     path = tmp_path / 'clip.mp4'
+    moving_stripe = 'drawbox=x=64:w=4:color=white:t=fill,crop=96:64:x=8*n:y=0'
     subprocess.run([
         'ffmpeg', '-nostdin', '-v', 'error',
-        '-f', 'lavfi', '-i', f'color=blue:size=96x64:rate={source_fps}:duration=2',
+        '-f', 'lavfi', '-i', f'color=blue:size=160x64:rate={source_fps}:duration=2',
         '-f', 'lavfi', '-i', f'sine=duration={audio_seconds}',
-        '-vf', f"drawbox=color=red:t=fill:enable='eq(n,{2 * source_fps - 1})'",
+        '-vf', f"{moving_stripe},drawbox=color=red:t=fill:enable='eq(n,{2 * source_fps - 1})'",
         '-c:v', 'libx264', '-c:a', 'aac', str(path),
     ], check=True, capture_output=True, timeout=30)
     source = upload(store, project_id, session, path.name, path.read_bytes())
@@ -554,6 +555,8 @@ def test_frame_interpolation_keeps_the_last_picture_independent_of_audio_length(
     assert float(stream['duration']) == pytest.approx(max(2, audio_seconds), abs=0.03)
     red, green, blue = frames[-1].getpixel((48, 32))
     assert red > 200 and green < 30 and blue < 30
+    peak_green_between_stripe_positions = max(frame.getpixel((46, 32))[1] for frame in frames)
+    assert peak_green_between_stripe_positions > 200
 
 
 def test_audio_separation_is_local(project):
