@@ -2923,7 +2923,12 @@ test("disabled sessionStorage blocks non-recoverable placement and replays serve
   let allowServerRecoverableOp = false;
   let serverCommitted = false;
   let dropFirstPlaceResponse = true;
-  const placePayloadOps: Array<{ operationId: string; confirmedVersion: string }> = [];
+  const placePayloadOps: Array<{
+    operationId: string;
+    confirmedVersion: string;
+    mode: string;
+  }> = [];
+  const previewPayloadModes: string[] = [];
   let appliedPlacements = 0;
 
   ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2963,6 +2968,8 @@ test("disabled sessionStorage blocks non-recoverable placement and replays serve
       });
     }
     if (url.endsWith("/storyboard/preview")) {
+      assert.equal(body.mode, "text_only");
+      previewPayloadModes.push(String(body.mode));
       return Response.json({
         version: serverCommitted ? previewVer2 : previewVer1,
         ...(allowServerRecoverableOp ? { operationId: serverOpId } : {}),
@@ -2976,7 +2983,7 @@ test("disabled sessionStorage blocks non-recoverable placement and replays serve
           : {}),
         projectId: pid,
         eventCursor: serverCommitted ? 3 : 2,
-        mode: "workbench_workflow",
+        mode: body.mode,
         workflowId: "wf_quota",
         title: "Quota Safe Episode",
         overview: "One shot.",
@@ -2988,9 +2995,11 @@ test("disabled sessionStorage blocks non-recoverable placement and replays serve
       });
     }
     if (url.endsWith("/storyboard/place")) {
+      assert.equal(body.mode, "text_only");
       placePayloadOps.push({
         operationId: body.operationId,
         confirmedVersion: body.confirmedVersion,
+        mode: body.mode,
       });
       if (!serverCommitted) {
         serverCommitted = true;
@@ -3088,6 +3097,14 @@ test("disabled sessionStorage blocks non-recoverable placement and replays serve
       const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
       await ui.click(placeBtn(), 40);
       assert.equal(placePayloadOps.length, 2);
+      assert.deepEqual(
+        placePayloadOps.map((op) => op.mode),
+        ["text_only", "text_only"],
+      );
+      assert.equal(
+        previewPayloadModes.every((mode) => mode === "text_only"),
+        true,
+      );
       assert.equal(appliedPlacements, 1);
       assert.equal(placedCountOnReopen, 1);
     } finally {
@@ -3306,5 +3323,141 @@ test("default placement mode matches backend direct-reference video rules and up
     });
     await settle(340);
     assert.equal(observedModes.at(-1), "progressive_workflow");
+  });
+
+  const lostPid = "77777777-1234-4234-8234-777777777777";
+  const lostPreviewVer1 = "dddddddd-0000-4000-8000-000000000001";
+  const lostPreviewVer2 = "dddddddd-0000-4000-8000-000000000002";
+  let lostResponseOnce = true;
+  let lostCommitted = false;
+  let lostAppliedCount = 0;
+  let completedCallbacks = 0;
+  const lostPreviewModes: string[] = [];
+  const lostPlaceAttempts: Array<{
+    operationId: string;
+    confirmedVersion: string;
+    mode: string;
+  }> = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: lostPid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Late Catalog Recovery",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      lostPreviewModes.push(String(body?.mode));
+      return Response.json({
+        version: lostCommitted ? lostPreviewVer2 : lostPreviewVer1,
+        projectId: lostPid,
+        eventCursor: lostCommitted ? 3 : 2,
+        mode: body?.mode ?? "text_only",
+        workflowId: "wf_late_catalog",
+        title: "Late Catalog Recovery",
+        overview: "One shot.",
+        sources: [],
+        shotCount: 1,
+        durationMs: 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      lostPlaceAttempts.push({
+        operationId: body.operationId,
+        confirmedVersion: body.confirmedVersion,
+        mode: body.mode,
+      });
+      if (!lostCommitted) {
+        lostCommitted = true;
+        lostAppliedCount += 1;
+      } else {
+        assert.equal(body.operationId, lostPlaceAttempts[0]!.operationId);
+        assert.equal(body.confirmedVersion, lostPreviewVer1);
+        assert.equal(body.mode, "text_only");
+      }
+      if (lostResponseOnce) {
+        lostResponseOnce = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        commandId: body.operationId,
+        projectId: lostPid,
+        status: "applied",
+        eventCursor: 3,
+        placedItemIds: ["item-text-1"],
+      });
+    }
+    return projectResponse(lostPid, "Late Catalog Recovery", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    await ui.render(lostPid, "Late Catalog Recovery", {
+      models: [],
+      onBackendPlaced: async () => {
+        completedCallbacks += 1;
+      },
+    });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+    assert.deepEqual(lostPreviewModes, ["text_only"]);
+
+    const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+    await ui.click(placeBtn(), 40);
+    assert.equal(lostPlaceAttempts.length, 1);
+    assert.equal(lostPlaceAttempts[0]!.mode, "text_only");
+    assert.equal(lostAppliedCount, 1);
+
+    await ui.render(lostPid, "Late Catalog Recovery", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      onBackendPlaced: async () => {
+        completedCallbacks += 1;
+      },
+    });
+    await settle(360);
+    assert.deepEqual(lostPreviewModes, ["text_only"]);
+
+    await ui.click(placeBtn(), 40);
+    assert.equal(lostPlaceAttempts.length, 2);
+    assert.equal(
+      lostPlaceAttempts[1]!.operationId,
+      lostPlaceAttempts[0]!.operationId,
+    );
+    assert.equal(lostPlaceAttempts[1]!.confirmedVersion, lostPreviewVer1);
+    assert.equal(lostPlaceAttempts[1]!.mode, "text_only");
+    assert.equal(lostAppliedCount, 1);
+    assert.equal(completedCallbacks, 1);
+    assert.equal(readPendingPlaceOperation(lostPid), null);
   });
 });

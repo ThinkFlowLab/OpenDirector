@@ -297,9 +297,7 @@ export function ShortDramaStudioModal({
       readPendingPlaceOperation(projectId),
     );
   const [assetFilter, setAssetFilter] = useState<AssetFilter>("all");
-  const [placementChoice, setPlaceMode] = useState<DramaPlaceMode | undefined>(
-    () => readPendingPlaceOperation(projectId)?.mode,
-  );
+  const [placementChoice, setPlaceMode] = useState<DramaPlaceMode | undefined>();
   const [modelVoices, setModelVoices] = useState<VoiceRecord[]>([]);
 
   const [showL1Drawer, setShowL1Drawer] = useState(false);
@@ -448,6 +446,7 @@ export function ShortDramaStudioModal({
 
   useEffect(() => {
     if (loadedProject === projectId) return;
+    const nextPending = readPendingPlaceOperation(projectId);
     const cached = readLocalWorkingDraft(projectId);
     const catalogLoaded = serviceModels.length > 0;
     if (cached?.storyboard) {
@@ -464,22 +463,31 @@ export function ShortDramaStudioModal({
             }
           : rawCachedStyle
         : undefined;
+      const deferForPending = nextPending !== null;
       const { style: cleanedCachedStyle, restoredUserChangedFields } =
-        sanitizeRestoredDramaStyleModelIds({
-          cachedStyle: baseCleanedStyle,
-          initialStyle,
-          hasCachedScenes,
-          userChangedModelFields: cached.userChangedModelFields,
-          serviceModels,
-          catalogLoaded,
-        });
-      pendingCatalogRestoreRef.current = catalogLoaded
-        ? null
-        : {
-            projectId,
-            hasCachedScenes,
-            userChangedModelFields: cached.userChangedModelFields,
-          };
+        deferForPending
+          ? {
+              style: baseCleanedStyle,
+              restoredUserChangedFields: {
+                ...(cached.userChangedModelFields ?? {}),
+              },
+            }
+          : sanitizeRestoredDramaStyleModelIds({
+              cachedStyle: baseCleanedStyle,
+              initialStyle,
+              hasCachedScenes,
+              userChangedModelFields: cached.userChangedModelFields,
+              serviceModels,
+              catalogLoaded,
+            });
+      pendingCatalogRestoreRef.current =
+        catalogLoaded && !deferForPending
+          ? null
+          : {
+              projectId,
+              hasCachedScenes,
+              userChangedModelFields: cached.userChangedModelFields,
+            };
       userChangedModelFieldsRef.current = restoredUserChangedFields;
       userEditedTitleRef.current = cached.userEditedTitle ?? false;
       setStoryboard((prev) => ({
@@ -530,9 +538,8 @@ export function ShortDramaStudioModal({
     } else {
       pendingCatalogRestoreRef.current = null;
     }
-    const nextPending = readPendingPlaceOperation(projectId);
     setPendingPlaceState(nextPending);
-    setPlaceMode(nextPending?.mode);
+    setPlaceMode(undefined);
     draftPlaced.current = false;
     setLoadedProject(projectId);
   }, [projectId, initialStyle, loadedProject, serviceModels]);
@@ -540,6 +547,7 @@ export function ShortDramaStudioModal({
   useEffect(() => {
     const pendingRestore = pendingCatalogRestoreRef.current;
     if (
+      pendingPlaceState !== null ||
       loadedProject !== projectId ||
       !pendingRestore ||
       pendingRestore.projectId !== projectId ||
@@ -570,7 +578,7 @@ export function ShortDramaStudioModal({
         style: reconciledStyle,
       };
     });
-  }, [loadedProject, projectId, initialStyle, serviceModels]);
+  }, [loadedProject, pendingPlaceState, projectId, initialStyle, serviceModels]);
 
   useEffect(() => {
     if (loadedProject !== projectId || readOnly) return;
@@ -643,6 +651,7 @@ export function ShortDramaStudioModal({
   );
   const placeMode =
     placementChoice ??
+    pendingPlaceState?.mode ??
     resolveDefaultDramaPlaceMode({
       imageModels,
       videoModels,
@@ -672,6 +681,7 @@ export function ShortDramaStudioModal({
   }, [projectId, projectInstallVersion]);
 
   useEffect(() => {
+    if (pendingPlaceState !== null) return;
     setStoryboard((prev) => {
       const curStyle = prev.style ?? initialStyle;
       let nextImg = curStyle.imageModelConfigId ?? null;
@@ -753,7 +763,7 @@ export function ShortDramaStudioModal({
         },
       };
     });
-  }, [imageModels, initialStyle, speechModels, videoModels]);
+  }, [imageModels, initialStyle, pendingPlaceState, speechModels, videoModels]);
 
   const selectedSpeechModel = useMemo(
     () => speechModels.find((m) => m.id === style.speechModelConfigId),
