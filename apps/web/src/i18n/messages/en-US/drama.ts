@@ -171,6 +171,8 @@ export const drama = {
     "The previous placement response was interrupted. Confirming again will check the server receipt and safely replay the original operationId without duplicates.",
   "drama.gate.pendingStorageUnavailableError":
     "Browser storage could not persist the placement operation ID. Submission was blocked to prevent duplicate canvas nodes on retry.",
+  "drama.gate.pendingCapacityReachedError":
+    "{limit} unresolved draft placements are awaiting receipt reconciliation. Revert to an unresolved draft and retry to reconcile it before placing another distinct edit, preventing duplicate canvas nodes.",
 
   "drama.template.defaultDramaTitle": "Short Drama Storyboard",
   "drama.template.defaultSceneTitle": "Scene {index}",

@@ -2107,7 +2107,7 @@ export async function placeStoryboard(
 const pendingPlaceKey = (projectId: string) =>
   `opendirector.drama.pendingPlace.v1:${projectId}`;
 
-const MAX_PENDING_PLACE_OPERATIONS = 8;
+export const MAX_PENDING_PLACE_OPERATIONS = 8;
 
 function isValidPendingPlaceOperation(
   value: unknown,
@@ -2160,13 +2160,18 @@ export function writePendingPlaceOperation(
   op: DramaPendingPlaceOperation,
 ): boolean {
   try {
-    const existing = readPendingPlaceOperations(projectId).filter(
+    const current = readPendingPlaceOperations(projectId);
+    const existing = current.filter(
       (item) =>
         item.operationId !== op.operationId &&
         item.storyboardKey !== op.storyboardKey &&
         (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
     );
-    const next = [...existing, op].slice(-MAX_PENDING_PLACE_OPERATIONS);
+    const isReplacement = existing.length < current.length;
+    if (!isReplacement && existing.length >= MAX_PENDING_PLACE_OPERATIONS) {
+      return false;
+    }
+    const next = [...existing, op];
     sessionStorage.setItem(pendingPlaceKey(projectId), JSON.stringify(next));
     const verified = readPendingPlaceOperation(projectId, op.storyboardKey);
     return Boolean(

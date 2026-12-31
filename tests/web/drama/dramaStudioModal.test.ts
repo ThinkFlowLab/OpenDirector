@@ -17,6 +17,7 @@ const [
   { computeBreakdownSceneProgress },
   { I18nProvider, useI18n },
   {
+    MAX_PENDING_PLACE_OPERATIONS,
     readLocalWorkingDraft,
     readPendingPlaceOperation,
     readPendingPlaceOperations,
@@ -4079,6 +4080,215 @@ test("default placement mode matches backend direct-reference video rules and up
     assert.deepEqual(
       readPendingPlaceOperations(styleEditPid).map((item) => item.operationId),
       [stylePlaceCalls[0]!.operationId],
+    );
+  });
+
+  const capPid = "33333333-1234-4234-8234-333333333333";
+  let capServerCursor = 2;
+  let capDropResponses = true;
+  const capAppliedByDuration = new Map<number, number>();
+  const capCommittedByOp = new Map<
+    string,
+    {
+      confirmedVersion: string;
+      mode: string;
+      storyboardJson: string;
+      durationMs: number;
+      eventCursor: number;
+    }
+  >();
+  const capPlaceCalls: Array<{
+    operationId: string;
+    confirmedVersion: string;
+    durationMs: number;
+  }> = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: capPid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Pending Capacity Guard",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      const nextVer = crypto.randomUUID();
+      const sbJson = JSON.stringify(body?.storyboard);
+      let serverCommitted: { operationId: string; confirmedVersion: string } | undefined;
+      for (const [opId, rec] of capCommittedByOp.entries()) {
+        if (
+          rec.mode === body?.mode &&
+          rec.storyboardJson === sbJson &&
+          rec.eventCursor === capServerCursor
+        ) {
+          serverCommitted = {
+            operationId: opId,
+            confirmedVersion: rec.confirmedVersion,
+          };
+        }
+      }
+      return Response.json({
+        version: nextVer,
+        operationId: serverCommitted?.operationId ?? nextVer,
+        ...(serverCommitted ? { committedPlacement: serverCommitted } : {}),
+        projectId: capPid,
+        eventCursor: capServerCursor,
+        mode: body?.mode ?? "workbench_workflow",
+        workflowId: "wf_cap_guard",
+        title: "Pending Capacity Guard",
+        overview: "One shot.",
+        sources: [],
+        shotCount: 1,
+        durationMs: body?.storyboard?.scenes?.[0]?.shots?.[0]?.durationMs ?? 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      const durationMs =
+        body?.storyboard?.scenes?.[0]?.shots?.[0]?.durationMs ?? 4000;
+      capPlaceCalls.push({
+        operationId: body.operationId,
+        confirmedVersion: body.confirmedVersion,
+        durationMs,
+      });
+      const existing = capCommittedByOp.get(body.operationId);
+      if (existing) {
+        assert.equal(body.confirmedVersion, existing.confirmedVersion);
+        assert.equal(body.mode, existing.mode);
+        assert.equal(JSON.stringify(body.storyboard), existing.storyboardJson);
+      } else {
+        capServerCursor += 1;
+        capAppliedByDuration.set(
+          durationMs,
+          (capAppliedByDuration.get(durationMs) ?? 0) + 1,
+        );
+        capCommittedByOp.set(body.operationId, {
+          confirmedVersion: body.confirmedVersion,
+          mode: body.mode,
+          storyboardJson: JSON.stringify(body.storyboard),
+          durationMs,
+          eventCursor: capServerCursor,
+        });
+      }
+      if (capDropResponses) {
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        commandId: body.operationId,
+        projectId: capPid,
+        status: "applied",
+        eventCursor: existing?.eventCursor ?? capServerCursor,
+        placedItemIds: ["item-cap-1"],
+      });
+    }
+    return projectResponse(capPid, "Pending Capacity Guard", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    let capCompleted = 0;
+    await ui.render(capPid, "Pending Capacity Guard", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      onBackendPlaced: async () => {
+        capCompleted += 1;
+      },
+    });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+
+    const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+    const durationInput = () =>
+      ui.byTestId("drama-inline-duration-input")[0]!;
+
+    for (let idx = 0; idx < MAX_PENDING_PLACE_OPERATIONS; idx += 1) {
+      const sec = 4 + idx;
+      if (idx > 0) {
+        await ui.change(durationInput(), String(sec));
+        await settle(340);
+      }
+      await ui.click(placeBtn(), 40);
+    }
+
+    assert.equal(capPlaceCalls.length, MAX_PENDING_PLACE_OPERATIONS);
+    const firstCapOpId = capPlaceCalls[0]!.operationId;
+    const firstCapVer = capPlaceCalls[0]!.confirmedVersion;
+    assert.equal(capAppliedByDuration.get(4000), 1);
+    assert.equal(
+      readPendingPlaceOperations(capPid).length,
+      MAX_PENDING_PLACE_OPERATIONS,
+    );
+    assert.equal(
+      readPendingPlaceOperations(capPid)[0]!.operationId,
+      firstCapOpId,
+    );
+
+    const ninthSec = 4 + MAX_PENDING_PLACE_OPERATIONS;
+    await ui.change(durationInput(), String(ninthSec));
+    await settle(340);
+    await ui.click(placeBtn(), 40);
+
+    assert.equal(capPlaceCalls.length, MAX_PENDING_PLACE_OPERATIONS);
+    assert.equal(ui.byClass("cw-drama-top-error").length, 1);
+    assert.equal(
+      readPendingPlaceOperations(capPid).length,
+      MAX_PENDING_PLACE_OPERATIONS,
+    );
+    assert.equal(
+      readPendingPlaceOperations(capPid)[0]!.operationId,
+      firstCapOpId,
+    );
+
+    capServerCursor += 5;
+    capDropResponses = false;
+
+    await ui.change(durationInput(), "4");
+    await settle(360);
+    await ui.click(placeBtn(), 40);
+
+    assert.equal(capPlaceCalls.length, MAX_PENDING_PLACE_OPERATIONS + 1);
+    assert.equal(capPlaceCalls.at(-1)!.operationId, firstCapOpId);
+    assert.equal(capPlaceCalls.at(-1)!.confirmedVersion, firstCapVer);
+    assert.equal(capPlaceCalls.at(-1)!.durationMs, 4000);
+    assert.equal(capAppliedByDuration.get(4000), 1);
+    assert.equal(capCompleted, 1);
+    assert.equal(
+      readPendingPlaceOperations(capPid).length,
+      MAX_PENDING_PLACE_OPERATIONS - 1,
+    );
+    assert.equal(
+      readPendingPlaceOperations(capPid).some(
+        (item) => item.operationId === firstCapOpId,
+      ),
+      false,
     );
   });
 });

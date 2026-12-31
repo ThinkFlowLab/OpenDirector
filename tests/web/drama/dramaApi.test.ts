@@ -15,6 +15,7 @@ import {
   isOfflineFallbackError,
   isPreviewExpiredError,
   isUncertainWriteError,
+  MAX_PENDING_PLACE_OPERATIONS,
   nextPatchShotNumber,
   placeStoryboard,
   previewStoryboard,
@@ -380,6 +381,63 @@ test("dramaApi strictly separates business 404s from offline fallback and preser
   clearPendingPlaceOperation(projectId, secondOpId);
   assert.equal(readPendingPlaceOperations(projectId).length, 1);
   assert.equal(readPendingPlaceOperation(projectId)?.operationId, fixedOpId);
+  clearPendingPlaceOperation(projectId);
+  assert.equal(readPendingPlaceOperation(projectId), null);
+
+  for (let idx = 1; idx <= MAX_PENDING_PLACE_OPERATIONS; idx += 1) {
+    assert.equal(
+      writePendingPlaceOperation(projectId, {
+        operationId: `00000000-0000-4000-8000-${String(idx).padStart(12, "0")}`,
+        confirmedVersion: previewVersion,
+        mode: "workbench_workflow",
+        storyboardKey: `cap-key-${idx}`,
+        status: "uncertain",
+      }),
+      true,
+    );
+  }
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: "00000000-0000-4000-8000-000000000099",
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "cap-key-9",
+      status: "uncertain",
+    }),
+    false,
+  );
+  assert.equal(
+    readPendingPlaceOperations(projectId).length,
+    MAX_PENDING_PLACE_OPERATIONS,
+  );
+  assert.equal(
+    readPendingPlaceOperation(projectId, "cap-key-1")?.operationId,
+    "00000000-0000-4000-8000-000000000001",
+  );
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: "00000000-0000-4000-8000-000000000001",
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "cap-key-1",
+      status: "submitting",
+    }),
+    true,
+  );
+  clearPendingPlaceOperation(
+    projectId,
+    "00000000-0000-4000-8000-000000000001",
+  );
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: "00000000-0000-4000-8000-000000000099",
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "cap-key-9",
+      status: "uncertain",
+    }),
+    true,
+  );
   clearPendingPlaceOperation(projectId);
   assert.equal(readPendingPlaceOperation(projectId), null);
 

@@ -162,6 +162,8 @@ export const drama = {
     "前一次落画布响应中断，已保留原操作 ID。点击「仅放入草稿」将自动核对回执并安全重放，不会重复创建节点。",
   "drama.gate.pendingStorageUnavailableError":
     "当前浏览器无法持久化落画布操作标识，为防止断链重试产生重复节点，已阻止本次提交。",
+  "drama.gate.pendingCapacityReachedError":
+    "已有 {limit} 个未确认的落画布草稿等待对账。请先回退至任一未决草稿重试以完成确认，再提交新的草稿变更，避免产生重复节点。",
 
   "drama.template.defaultDramaTitle": "短剧分镜",
   "drama.template.defaultSceneTitle": "第 {index} 场",

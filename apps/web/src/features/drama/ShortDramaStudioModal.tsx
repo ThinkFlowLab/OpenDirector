@@ -40,6 +40,7 @@ import {
   isPreviewExpiredError,
   isUncertainWriteError,
   isValidUuid,
+  MAX_PENDING_PLACE_OPERATIONS,
   nextPatchShotNumber,
   placeStoryboard,
   previewStoryboard,
@@ -488,7 +489,7 @@ export function ShortDramaStudioModal({
             item.storyboardKey !== op.storyboardKey &&
             (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
         );
-        return [...filtered, op].slice(-8);
+        return [...filtered, op];
       });
     },
     [],
@@ -1623,7 +1624,7 @@ export function ShortDramaStudioModal({
                       item.sanitizedKey !== nextEntry.sanitizedKey,
                   ),
                   nextEntry,
-                ].slice(-8);
+                ];
               });
             }
           }
@@ -2402,7 +2403,55 @@ export function ShortDramaStudioModal({
             : (storyboardForPlace.style ?? null),
         status: "submitting",
       };
+      const distinctUnresolved: DramaPendingPlaceOperation[] = [];
+      for (const item of candidatePendingPool) {
+        const matchIdx = distinctUnresolved.findIndex(
+          (existingItem) =>
+            existingItem.operationId === item.operationId ||
+            existingItem.storyboardKey === item.storyboardKey ||
+            Boolean(
+              item.sanitizedKey &&
+                existingItem.sanitizedKey === item.sanitizedKey,
+            ),
+        );
+        if (matchIdx >= 0) {
+          distinctUnresolved[matchIdx] = item;
+        } else {
+          distinctUnresolved.push(item);
+        }
+      }
+      const matchesExistingSlot =
+        reusePending !== null ||
+        committed !== null ||
+        distinctUnresolved.some(
+          (item) =>
+            item.operationId === operationId ||
+            item.storyboardKey === pendingOp.storyboardKey ||
+            Boolean(
+              pendingOp.sanitizedKey &&
+                item.sanitizedKey === pendingOp.sanitizedKey,
+            ),
+        );
+      if (
+        !matchesExistingSlot &&
+        distinctUnresolved.length >= MAX_PENDING_PLACE_OPERATIONS
+      ) {
+        setError(
+          t("drama.gate.pendingCapacityReachedError", {
+            limit: MAX_PENDING_PLACE_OPERATIONS,
+          }),
+        );
+        return;
+      }
       const persisted = writePendingPlaceOperation(capturedProjectId, pendingOp);
+      if (!persisted && !matchesExistingSlot && distinctUnresolved.length > 0) {
+        setError(
+          t("drama.gate.pendingCapacityReachedError", {
+            limit: MAX_PENDING_PLACE_OPERATIONS,
+          }),
+        );
+        return;
+      }
       const hasServerRecoverableIdentity = Boolean(
         committed?.operationId || activePreview.operationId,
       );
