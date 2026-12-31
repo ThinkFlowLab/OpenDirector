@@ -2995,6 +2995,30 @@ def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only
             assert stripped_res.status_code in {409, 422}
             assert stripped_res.json()['code'] == 'preview_expired'
 
+        for bad_title in ('Shot · NaN s', 'Shot · inf s', 'Shot · invalid s'):
+            malformed_dict = bare_blocked_batch.model_dump(mode='json')
+            malformed_dict['payload']['operations'][-1]['payload']['item']['title'] = bad_title
+            malformed_batch = type(bare_blocked_batch).model_validate(malformed_dict)
+            malformed_ver = str(uuid5(malformed_batch.projectId, digest(malformed_batch)))
+            for loc_header, expect_cjk in (('zh-CN', True), ('en-US', False)):
+                malformed_res = cold3_client.post(
+                    f'/api/creation/projects/{pid3}/storyboard/place',
+                    headers={
+                        'X-OpenDirector-Session': session3,
+                        'Accept-Language': loc_header,
+                    },
+                    json={
+                        'confirmedVersion': malformed_ver,
+                        'mode': 'text_only',
+                        'draft': malformed_batch.model_dump(mode='json'),
+                    },
+                )
+                assert malformed_res.status_code == 422
+                body_json = malformed_res.json()
+                assert body_json['code'] == 'storyboard_draft'
+                has_cjk = any('\u4e00' <= ch <= '\u9fff' for ch in body_json['detail'])
+                assert has_cjk is expect_cjk
+
         env_rich_placed = cold3_runner.invoke(
             cli.app,
             [
