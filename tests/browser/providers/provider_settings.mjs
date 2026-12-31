@@ -376,7 +376,11 @@ try {
     "Async /videos API (including vLLM-Omni)",
   );
   assert.equal(
-    await page.getByRole("checkbox", { name: "legacy-omni-video", exact: true }).isChecked(),
+    await page
+      .locator(".cw-model-option")
+      .filter({ hasText: "legacy-omni-video" })
+      .getByRole("checkbox")
+      .isChecked(),
     true,
   );
   await page.getByRole("button", { name: "Save service", exact: true }).click();

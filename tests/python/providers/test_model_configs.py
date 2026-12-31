@@ -1723,13 +1723,22 @@ def test_append_only_rejects_clearing_an_existing_preset(api):
 
 
 def test_changing_video_protocol_resets_inherited_adapter_and_capabilities(api):
-    client, _ = api
+    client, store = api
+    plan = dict(source="manual", interface="h3", sampling="default", modes=["first"])
     video = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
+        "authMode": "none", "videoAdapter": "fasth3", "videoInputs": plan,
+    })
+    assert video.status_code == 200, video.text
+    assert video.json()["inputRules"]["videoInputs"] == plan
+    kept = client.patch(f"/api/model-configs/{video.json()['id']}", json={
         "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
         "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
         "authMode": "none", "videoAdapter": "fasth3",
     })
-    assert video.status_code == 200, video.text
+    assert kept.status_code == 200, kept.text
+    assert ModelConfigs(store.repository).resolve(video.json()["id"], "video")["videoInputs"] == plan
     changed = client.post("/api/model-configs/batch", json={
         "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
         "modelIds": ["video-gen"], "modelOptions": {}, "apiKey": "",
@@ -1740,12 +1749,15 @@ def test_changing_video_protocol_resets_inherited_adapter_and_capabilities(api):
     row = changed.json()[0]
     assert row["protocol"] == "vllm_omni_depth"
     assert row["videoAdapter"] == "auto" and row["videoCapabilities"] is None
+    assert "videoInputs" not in row["inputRules"]
+    assert "videoInputs" not in ModelConfigs(store.repository).resolve(row["id"], "video")
 
     single = client.post("/api/model-configs", json={
         "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-body",
         "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
-        "authMode": "none", "videoAdapter": "minimax_h3",
+        "authMode": "none", "videoAdapter": "minimax_h3", "videoInputs": plan,
     }).json()
+    assert single["inputRules"]["videoInputs"] == plan
     patched = client.patch(f"/api/model-configs/{single['id']}", json={
         "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-body",
         "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni_bodies",
@@ -1753,6 +1765,7 @@ def test_changing_video_protocol_resets_inherited_adapter_and_capabilities(api):
     })
     assert patched.status_code == 200, patched.text
     assert patched.json()["videoAdapter"] == "auto" and patched.json()["videoCapabilities"] is None
+    assert "videoInputs" not in ModelConfigs(store.repository).resolve(single["id"], "video")
 
 
 @pytest.mark.parametrize("preset_id", [5, ["a"], "", "x" * 65])
