@@ -4257,7 +4257,8 @@ test("default placement mode matches backend direct-reference video rules and up
     await ui.click(placeBtn(), 40);
 
     assert.equal(capPlaceCalls.length, MAX_PENDING_PLACE_OPERATIONS);
-    assert.equal(ui.byClass("cw-drama-top-error").length, 1);
+    const capErrText = ui.byClass("cw-drama-top-error")[0]?.textContent ?? "";
+    assert.equal(capErrText.includes(String(MAX_PENDING_PLACE_OPERATIONS)), true);
     assert.equal(
       readPendingPlaceOperations(capPid).length,
       MAX_PENDING_PLACE_OPERATIONS,
@@ -4290,5 +4291,138 @@ test("default placement mode matches backend direct-reference video rules and up
       ),
       false,
     );
+  });
+
+  const belowCapStoragePid = "22222222-1234-4234-8234-222222222222";
+  const belowCapPlaceCalls: string[] = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: belowCapStoragePid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Below Capacity Storage Failure",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      const nextVer = crypto.randomUUID();
+      return Response.json({
+        version: nextVer,
+        operationId: nextVer,
+        projectId: belowCapStoragePid,
+        eventCursor: 2,
+        mode: body?.mode ?? "workbench_workflow",
+        workflowId: "wf_below_cap_storage",
+        title: "Below Capacity Storage Failure",
+        overview: "One shot.",
+        sources: [],
+        shotCount: 1,
+        durationMs: body?.storyboard?.scenes?.[0]?.shots?.[0]?.durationMs ?? 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      belowCapPlaceCalls.push(String(body.operationId));
+      throw new TypeError("Failed to fetch");
+    }
+    return projectResponse(
+      belowCapStoragePid,
+      "Below Capacity Storage Failure",
+      srcId,
+    );
+  });
+
+  await withStudio(async (ui) => {
+    await ui.render(belowCapStoragePid, "Below Capacity Storage Failure", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      onBackendPlaced: async () => {},
+    });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+
+    const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+    const durationInput = () =>
+      ui.byTestId("drama-inline-duration-input")[0]!;
+
+    await ui.click(placeBtn(), 40);
+    assert.equal(belowCapPlaceCalls.length, 1);
+    assert.equal(readPendingPlaceOperations(belowCapStoragePid).length, 1);
+
+    const rawStorage = globalThis.sessionStorage;
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => rawStorage.getItem(key),
+        setItem: () => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        },
+        removeItem: (key: string) => rawStorage.removeItem(key),
+        clear: () => rawStorage.clear(),
+        key: (index: number) => rawStorage.key(index),
+        get length() {
+          return rawStorage.length;
+        },
+      },
+    });
+    try {
+      await ui.change(durationInput(), "6");
+      await settle(340);
+      await ui.click(placeBtn(), 40);
+
+      assert.equal(belowCapPlaceCalls.length, 1);
+      const storageErrText =
+        ui.byClass("cw-drama-top-error")[0]?.textContent ?? "";
+      assert.equal(storageErrText.length > 0, true);
+      assert.equal(
+        storageErrText.includes(String(MAX_PENDING_PLACE_OPERATIONS)),
+        false,
+      );
+      assert.equal(
+        storageErrText.includes("无法持久化") ||
+          storageErrText.includes("could not persist"),
+        true,
+      );
+      assert.deepEqual(
+        readPendingPlaceOperations(belowCapStoragePid).map(
+          (item) => item.operationId,
+        ),
+        [belowCapPlaceCalls[0]!],
+      );
+    } finally {
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        value: rawStorage,
+      });
+    }
   });
 });

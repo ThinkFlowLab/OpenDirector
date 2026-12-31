@@ -2109,6 +2109,40 @@ const pendingPlaceKey = (projectId: string) =>
 
 export const MAX_PENDING_PLACE_OPERATIONS = 8;
 
+export type PendingPlaceIdentity = Pick<
+  DramaPendingPlaceOperation,
+  "operationId" | "storyboardKey" | "sanitizedKey"
+>;
+
+export function isSamePendingPlaceIdentity(
+  a: PendingPlaceIdentity,
+  b: PendingPlaceIdentity,
+): boolean {
+  return (
+    a.operationId === b.operationId ||
+    a.storyboardKey === b.storyboardKey ||
+    Boolean(
+      a.sanitizedKey && b.sanitizedKey && a.sanitizedKey === b.sanitizedKey,
+    )
+  );
+}
+
+export function mergePendingPlaceOperations(
+  items: readonly DramaPendingPlaceOperation[],
+): DramaPendingPlaceOperation[] {
+  const merged: DramaPendingPlaceOperation[] = [];
+  for (const item of items) {
+    const idx = merged.findIndex((existing) =>
+      isSamePendingPlaceIdentity(existing, item),
+    );
+    if (idx >= 0) {
+      merged.splice(idx, 1);
+    }
+    merged.push(item);
+  }
+  return merged;
+}
+
 function isValidPendingPlaceOperation(
   value: unknown,
 ): value is DramaPendingPlaceOperation {
@@ -2162,10 +2196,7 @@ export function writePendingPlaceOperation(
   try {
     const current = readPendingPlaceOperations(projectId);
     const existing = current.filter(
-      (item) =>
-        item.operationId !== op.operationId &&
-        item.storyboardKey !== op.storyboardKey &&
-        (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
+      (item) => !isSamePendingPlaceIdentity(item, op),
     );
     const isReplacement = existing.length < current.length;
     if (!isReplacement && existing.length >= MAX_PENDING_PLACE_OPERATIONS) {

@@ -38,10 +38,13 @@ import {
   extractScriptFileText,
   formatDramaTimecodeMmSs,
   isPreviewExpiredError,
+  isSamePendingPlaceIdentity,
   isUncertainWriteError,
   isValidUuid,
   MAX_PENDING_PLACE_OPERATIONS,
+  mergePendingPlaceOperations,
   nextPatchShotNumber,
+  type PendingPlaceIdentity,
   placeStoryboard,
   previewStoryboard,
   readLocalWorkingDraft,
@@ -482,37 +485,16 @@ export function ShortDramaStudioModal({
 
   const upsertPendingPlaceState = useCallback(
     (op: DramaPendingPlaceOperation) => {
-      setPendingPlaceOps((prev) => {
-        const filtered = prev.filter(
-          (item) =>
-            item.operationId !== op.operationId &&
-            item.storyboardKey !== op.storyboardKey &&
-            (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
-        );
-        return [...filtered, op];
-      });
+      setPendingPlaceOps((prev) => mergePendingPlaceOperations([...prev, op]));
     },
     [],
   );
 
-  const removePendingPlaceState = useCallback(
-    (
-      op: Pick<
-        DramaPendingPlaceOperation,
-        "operationId" | "storyboardKey" | "sanitizedKey"
-      >,
-    ) => {
-      setPendingPlaceOps((prev) =>
-        prev.filter(
-          (item) =>
-            item.operationId !== op.operationId &&
-            item.storyboardKey !== op.storyboardKey &&
-            (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
-        ),
-      );
-    },
-    [],
-  );
+  const removePendingPlaceState = useCallback((op: PendingPlaceIdentity) => {
+    setPendingPlaceOps((prev) =>
+      prev.filter((item) => !isSamePendingPlaceIdentity(item, op)),
+    );
+  }, []);
 
   const knownFallbackSourceId = useMemo(
     () =>
@@ -1594,18 +1576,6 @@ export function ShortDramaStudioModal({
                 placeMode,
               });
               setPendingPlaceOps((prev) => {
-                if (
-                  prev.some(
-                    (item) =>
-                      item.operationId ===
-                        response.committedPlacement!.operationId &&
-                      item.mode === placeMode &&
-                      (item.storyboardKey === preparedPayloadKey ||
-                        item.sanitizedKey === sanitizedKey),
-                  )
-                ) {
-                  return prev;
-                }
                 const nextEntry: DramaPendingPlaceOperation = {
                   operationId: response.committedPlacement!.operationId,
                   confirmedVersion:
@@ -1616,15 +1586,17 @@ export function ShortDramaStudioModal({
                   submittedStyle: sanitized.style ?? null,
                   status: "uncertain",
                 };
-                return [
-                  ...prev.filter(
+                if (
+                  prev.some(
                     (item) =>
-                      item.operationId !== nextEntry.operationId &&
-                      item.storyboardKey !== nextEntry.storyboardKey &&
-                      item.sanitizedKey !== nextEntry.sanitizedKey,
-                  ),
-                  nextEntry,
-                ];
+                      item.mode === placeMode &&
+                      item.operationId === nextEntry.operationId &&
+                      isSamePendingPlaceIdentity(item, nextEntry),
+                  )
+                ) {
+                  return prev;
+                }
+                return mergePendingPlaceOperations([...prev, nextEntry]);
               });
             }
           }
@@ -2403,34 +2375,13 @@ export function ShortDramaStudioModal({
             : (storyboardForPlace.style ?? null),
         status: "submitting",
       };
-      const distinctUnresolved: DramaPendingPlaceOperation[] = [];
-      for (const item of candidatePendingPool) {
-        const matchIdx = distinctUnresolved.findIndex(
-          (existingItem) =>
-            existingItem.operationId === item.operationId ||
-            existingItem.storyboardKey === item.storyboardKey ||
-            Boolean(
-              item.sanitizedKey &&
-                existingItem.sanitizedKey === item.sanitizedKey,
-            ),
-        );
-        if (matchIdx >= 0) {
-          distinctUnresolved[matchIdx] = item;
-        } else {
-          distinctUnresolved.push(item);
-        }
-      }
+      const distinctUnresolved =
+        mergePendingPlaceOperations(candidatePendingPool);
       const matchesExistingSlot =
         reusePending !== null ||
         committed !== null ||
-        distinctUnresolved.some(
-          (item) =>
-            item.operationId === operationId ||
-            item.storyboardKey === pendingOp.storyboardKey ||
-            Boolean(
-              pendingOp.sanitizedKey &&
-                item.sanitizedKey === pendingOp.sanitizedKey,
-            ),
+        distinctUnresolved.some((item) =>
+          isSamePendingPlaceIdentity(item, pendingOp),
         );
       if (
         !matchesExistingSlot &&
@@ -2444,18 +2395,14 @@ export function ShortDramaStudioModal({
         return;
       }
       const persisted = writePendingPlaceOperation(capturedProjectId, pendingOp);
-      if (!persisted && !matchesExistingSlot && distinctUnresolved.length > 0) {
-        setError(
-          t("drama.gate.pendingCapacityReachedError", {
-            limit: MAX_PENDING_PLACE_OPERATIONS,
-          }),
-        );
-        return;
-      }
       const hasServerRecoverableIdentity = Boolean(
         committed?.operationId || activePreview.operationId,
       );
-      if (!persisted && !hasServerRecoverableIdentity) {
+      if (
+        !persisted &&
+        ((!matchesExistingSlot && distinctUnresolved.length > 0) ||
+          !hasServerRecoverableIdentity)
+      ) {
         setError(t("drama.gate.pendingStorageUnavailableError"));
         return;
       }
