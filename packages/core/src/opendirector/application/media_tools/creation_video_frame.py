@@ -9,7 +9,7 @@ from opendirector.domain.creation.editors import MediaEditData, MediaEditDocumen
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError, validate_command
 from opendirector.domain.projects import ProjectError
-from opendirector.media.processing import Workspace, frame_at, video_info
+from opendirector.media.processing import Workspace, displayed_frame_at, video_info
 from opendirector.ports.files import AssetFileWrite
 from opendirector.ports.gateway import gateway
 from ..creation.creation_canvas import CreationCanvas, asset_ref
@@ -59,11 +59,10 @@ class CreationVideoFrame:
             self.assets.copy_input(snapshot, actual, raw, for_publication=True)
             info = video_info(raw)
             try:
-                if request.positionSeconds >= info['videoDuration']:
+                if request.positionSeconds >= info['videoEndSeconds']:
                     raise ContractError('invalid_input', '取帧时间超出来源视频画面时长。', request.sourceItemId)
-                moment = min(request.positionSeconds, max(0, info['videoDuration'] - 1 / info['fps']))
                 try:
-                    frame_at(raw, moment, output)
+                    displayed_frame_at(raw, request.positionSeconds, output)
                 except FileNotFoundError:
                     raise ContractError('invalid_input', '指定时间没有可解码的视频画面。', request.sourceItemId) from None
             except ContractError as error:

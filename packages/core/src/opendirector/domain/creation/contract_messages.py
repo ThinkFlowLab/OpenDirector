@@ -346,9 +346,10 @@ _FRAME_CAPTURE_MESSAGES = {
 
 def contract_message(code: str | None, language: str | None, message: str,
                      fields: dict[str, str] | None = None) -> str | None:
+    primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
     frame_message = _FRAME_CAPTURE_MESSAGES.get((code, message))
     if frame_message is not None:
-        return frame_message if (language or '').strip().lower().startswith('en') else message
+        return frame_message if primary and not primary.startswith('zh') else message
     if code not in CONTRACT_MESSAGES:
         return None
     if fields is None:
@@ -356,7 +357,6 @@ def contract_message(code: str | None, language: str | None, message: str,
         if match is None:
             return None
         fields = match.groupdict()
-    primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
     if primary and not primary.startswith('zh'):
         return message
     return CONTRACT_MESSAGES[code][0].format(**fields)

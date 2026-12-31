@@ -392,6 +392,6 @@ def test_library_index_errors_are_localized(code, chinese, english):
 def test_frame_capture_errors_in_api_and_cli(status, code, chinese, english):
     from opendirector.domain.creation.contract_messages import contract_message
 
-    for language, expected in [('zh-CN', chinese), ('en-US', english)]:
+    for language, expected in [('zh-CN', chinese), ('en-US', english), ('fr-FR,zh-CN;q=0.8', english), ('zh-TW,en-US;q=0.8', chinese)]:
         assert localized_error(request(language), chinese=chinese, status=status, code=code) == expected
         assert contract_message(code, language, chinese) == expected
