@@ -485,11 +485,12 @@ class Shot(Contract):
                 if (norm := strip_at_prefix(raw, known_tuple))
             )
         )
+        updates: dict[str, Any] = {}
         if normalized_excluded != self.excludedPropKeys:
-            object.__setattr__(self, 'excludedPropKeys', normalized_excluded)
+            updates['excludedPropKeys'] = normalized_excluded
         excluded = set(normalized_excluded)
         if not excluded:
-            return self
+            return self.model_copy(update=updates) if updates else self
         effective_known = tuple(dict.fromkeys([*known_tuple, *normalized_excluded]))
         for field in ('propKeys', 'propStateRefs', 'propTransitions'):
             refs = getattr(self, field)
@@ -499,9 +500,9 @@ class Shot(Contract):
                 if strip_at_prefix(r if isinstance(r, str) else r.assetKey, effective_known) not in excluded
             )
             if len(kept) != len(refs):
-                object.__setattr__(self, field, kept)
+                updates[field] = kept
         if strip_at_prefix(self.dominantSubjectKey, effective_known) in excluded:
-            object.__setattr__(self, 'dominantSubjectKey', None)
+            updates['dominantSubjectKey'] = None
         if self.pinnedAssetRevisions:
             kept_revs = {
                 k: v
@@ -509,8 +510,8 @@ class Shot(Contract):
                 if strip_at_prefix(k, effective_known) not in excluded
             }
             if len(kept_revs) != len(self.pinnedAssetRevisions):
-                object.__setattr__(self, 'pinnedAssetRevisions', kept_revs)
-        return self
+                updates['pinnedAssetRevisions'] = kept_revs
+        return self.model_copy(update=updates) if updates else self
 
     def reconcile_detached_props(self, known_keys: Iterable[str] = ()) -> Shot:
         return self._reconcile_detached_props_with_keys(known_keys)
@@ -602,10 +603,26 @@ class Storyboard(Contract):
 
     def _reconcile_shots_with_registry(self) -> Storyboard:
         known_tuple = tuple(asset.key for asset in self.assets)
+        scenes_changed = False
+        reconciled_scenes: list[Scene] = []
         for scene in self.scenes:
+            shots_changed = False
+            reconciled_shots: list[Shot] = []
             for shot in scene.shots:
                 if shot.excludedPropKeys:
-                    shot._reconcile_detached_props_with_keys(known_tuple)
+                    next_shot = shot._reconcile_detached_props_with_keys(known_tuple)
+                    if next_shot is not shot:
+                        shots_changed = True
+                    reconciled_shots.append(next_shot)
+                else:
+                    reconciled_shots.append(shot)
+            if shots_changed:
+                scenes_changed = True
+                reconciled_scenes.append(scene.model_copy(update={'shots': tuple(reconciled_shots)}))
+            else:
+                reconciled_scenes.append(scene)
+        if scenes_changed:
+            object.__setattr__(self, 'scenes', tuple(reconciled_scenes))
         return self
 
     @model_validator(mode='after')
@@ -736,11 +753,19 @@ def storyboard_clip_bounds_ms(plan: Storyboard) -> tuple[int, int]:
     l1, style = plan.l1Constitution, plan.style
     min_ms = l1.minClipDurationSec * 1000 if l1 else 4000
     max_ms = l1.maxClipDurationSec * 1000 if l1 else 15000
+    min_explicit = l1 is not None
+    max_explicit = l1 is not None
     if style:
         if 'minClipDurationMs' in style.model_fields_set:
             min_ms = style.minClipDurationMs
+            min_explicit = True
         if 'maxClipDurationMs' in style.model_fields_set:
             max_ms = style.maxClipDurationMs
+            max_explicit = True
+    if not min_explicit and max_explicit and min_ms > max_ms:
+        min_ms = max_ms
+    elif not max_explicit and min_explicit and min_ms > max_ms:
+        max_ms = min_ms
     if min_ms > max_ms:
         raise ValueError(f'minClipDurationMs ({min_ms}) must not exceed maxClipDurationMs ({max_ms})')
     return min_ms, max_ms

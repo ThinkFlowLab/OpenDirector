@@ -321,3 +321,67 @@ def test_foreshadowing_asset_key_citation_excerpt_and_dialogue_rates_align_with_
     assert blast.staleShots[0].staleRefs[0].pinnedRev == 3
     assert blast.staleShots[0].staleRefs[0].currentRev == 4
     assert 'char_lead-hero' in select_core_canvas_anchor_keys(blast_board)
+
+
+def test_storyboard_model_copy_reconciles_without_mutating_original_frozen_shots():
+    from opendirector.domain.creation.drama_continuity import PropTransition
+    from opendirector.domain.creation.drama_registry import DramaAssetSpec, DramaStyleSpec, L1Constitution
+    from opendirector.domain.creation.drama_script import Shot, ShotAssetStateRef, storyboard_clip_bounds_ms
+
+    doc_id = uuid4()
+    prop_base = DramaAssetSpec(key='prop_01', kind='prop', name='怀表', description='完整怀表', revision=2)
+    prop_used = DramaAssetSpec(key='prop_01-used', kind='prop', name='受损怀表', description='裂盖怀表', revision=3)
+    orig = Storyboard(
+        title='Copy Isolation',
+        overview='Shallow model_copy must not mutate original shots.',
+        assets=(prop_base, prop_used),
+        scenes=(
+            Scene(
+                title='Scene 1',
+                shots=(
+                    Shot(
+                        number='1-1-01',
+                        durationMs=3000,
+                        text='主角握紧怀表。',
+                        sources=(Citation(assetId=doc_id, locator='L1'),),
+                        propKeys=('prop_01',),
+                        dominantSubjectKey='prop_01',
+                        propStateRefs=(ShotAssetStateRef(assetKey='@prop_01', stateKey='intact'),),
+                        propTransitions=(
+                            PropTransition(
+                                assetKey='@prop_01',
+                                location='placed',
+                                detail='桌上',
+                            ),
+                        ),
+                        pinnedAssetRevisions={'prop_01': 2},
+                        excludedPropKeys=('prop_01-used',),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    orig_shot_ref = orig.scenes[0].shots[0]
+    copied = orig.model_copy(update={'assets': (prop_base,)})
+
+    assert orig.scenes[0].shots[0] is orig_shot_ref
+    assert orig_shot_ref.propKeys == ('prop_01',)
+    assert orig_shot_ref.dominantSubjectKey == 'prop_01'
+    assert orig_shot_ref.propStateRefs == (ShotAssetStateRef(assetKey='@prop_01', stateKey='intact'),)
+    assert len(orig_shot_ref.propTransitions) == 1
+    assert orig_shot_ref.pinnedAssetRevisions == {'prop_01': 2}
+    assert orig_shot_ref.excludedPropKeys == ('prop_01-used',)
+
+    copied_shot = copied.scenes[0].shots[0]
+    assert copied_shot is not orig_shot_ref
+    assert copied_shot.propKeys == ()
+    assert copied_shot.dominantSubjectKey is None
+    assert copied_shot.propStateRefs == ()
+    assert copied_shot.propTransitions == ()
+    assert copied_shot.pinnedAssetRevisions == {}
+    assert copied_shot.excludedPropKeys == ('prop_01',)
+
+    short_style_board = orig.model_copy(update={'style': DramaStyleSpec(maxClipDurationMs=3000)})
+    assert storyboard_clip_bounds_ms(short_style_board) == (3000, 3000)
+    assert L1Constitution(maxClipDurationSec=3).minClipDurationSec == 3
