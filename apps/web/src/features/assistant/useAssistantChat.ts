@@ -1217,6 +1217,17 @@ export function useAssistantChat(
               setValue((previous) => mergeConversation(previous, saved));
             }
             if (event.nextTurnId) turnId.current = event.nextTurnId;
+            if (!saved && accepted) {
+              setValue((previous) => ({
+                ...previous,
+                messages: previous.messages.map((message) =>
+                  message.id === assistantId && message.status === "streaming"
+                    ? { ...message, status: "interrupted" }
+                    : message,
+                ),
+              }));
+            }
+            setThinkingNow(false);
             const reply = saved?.messages.at(-1);
             if (workbuddyLoginFailed(reply)) {
               recordRuntimeLoginFailure("workbuddy");
