@@ -40,7 +40,6 @@ from opendirector.domain.creation.drama_l1_l5 import (
 )
 from opendirector.domain.creation.drama_prompt_compiler import _trim_at_clause_boundary
 from opendirector.domain.creation.drama_registry import (
-    DramaStyleSpec,
     L1Constitution,
     compute_compile_clip_duration_ms,
     count_prop_shot_references,
@@ -49,14 +48,17 @@ from opendirector.domain.creation.drama_registry import (
 )
 from opendirector.domain.creation.drama_script import (
     Citation,
-    ExpectedSpokenLineSpec,
     ForeshadowingTag,
     Scene,
     Storyboard,
-    auto_optimize_storyboard_timing,
     collect_shot_referenced_asset_keys,
     estimate_dialogue_duration_ms,
     storyboard_clip_bounds_ms,
+)
+from opendirector.domain.creation.storyboard import (
+    DramaStyleSpec,
+    ExpectedSpokenLineSpec,
+    auto_optimize_storyboard_timing,
 )
 from opendirector.domain.projects import ProjectError
 

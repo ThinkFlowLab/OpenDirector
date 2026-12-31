@@ -66,31 +66,25 @@ from opendirector.domain.creation.drama_diagnostics import (
     storyboard_dialogue_defects,
     uncovered_beats,
 )
-from opendirector.domain.creation.drama_script import (
-    is_silent_reaction,
-    static_opening_frame,
-    storyboard_clip_bounds_ms,
-)
-from opendirector.domain.creation.drama_registry import (
+from opendirector.domain.creation.drama_script import is_silent_reaction, static_opening_frame, storyboard_clip_bounds_ms
+from opendirector.domain.creation.storyboard import (
     DRAMA_CREATION_COPY,
+    Citation,
     DramaAssetSpec,
     DramaLocale,
     DramaStyleSpec,
-    StoryboardParseMode,
-    infer_drama_locale,
-    normalize_drama_locale,
-)
-from opendirector.domain.creation.drama_script import (
-    Citation,
     ExpectedSpokenLineSpec,
     Scene,
     Shot,
     Storyboard,
     StoryboardBreakdownMeta,
+    StoryboardParseMode,
     auto_optimize_storyboard_timing,
     check_storyboard_dialogue_timing,
     effective_shot_key,
     estimate_dialogue_duration_ms,
+    infer_drama_locale,
+    normalize_drama_locale,
     storyboard_error,
     with_derived_timecodes,
 )

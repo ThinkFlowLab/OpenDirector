@@ -103,6 +103,10 @@ CONTRACT_MESSAGES = {
         '导演模型（{model}）拆镜调用或连戏与溯源校验未通过：{reason}。请重试、切换其他语言模型或改用规则快速拆镜。',
         'AI director model ({model}) failed to complete or pass continuity and source validation: {reason}. Retry, choose another language model, or switch to rule-based breakdown.',
     ),
+    'storyboard_stream_failed': (
+        '分镜流式拆镜意外中断，请稍后重试或改用规则快速拆镜。',
+        'Storyboard breakdown stream failed unexpectedly. Retry shortly or switch to rule-based breakdown.',
+    ),
     'chat_thinking_length_limit': (
         '模型思考内容达到最大输出长度上限，未能输出正文，请调低思考强度后重试。',
         'Model reasoning reached the output token limit before producing a reply. Lower reasoning effort and retry.',

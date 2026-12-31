@@ -6,6 +6,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from hashlib import sha256
 import json
+import math
 import re
 from threading import Lock
 from typing import Any
@@ -320,13 +321,16 @@ class CreationStoryboardService:
         plan: Storyboard,
         mode: StoryboardMode,
         result: dict,
+        operation_id: str,
     ) -> None:
         key = (str(project_id), str(version))
+        plan_digest = digest(plan)
         record = {
             'batch': batch.model_dump(mode='json'),
-            'planDigest': digest(plan),
+            'planDigest': plan_digest,
             'storyboard': plan.model_dump(mode='json') if mode != 'text_only' else None,
             'mode': mode,
+            'operationId': operation_id,
             'placementExtra': self._placement_metadata(mode, result),
             'l5Blockers': self._placement_blockers(result),
         }
@@ -336,6 +340,17 @@ class CreationStoryboardService:
             while len(self._preview_cache) > 64:
                 self._preview_cache.popitem(last=False)
         self._write_state_json(f'preview-{project_id}-{version}.json', record)
+        self._write_state_json(
+            f'last-preview-{project_id}.json',
+            {
+                'projectId': str(project_id),
+                'planDigest': plan_digest,
+                'mode': mode,
+                'confirmedVersion': str(version),
+                'operationId': operation_id,
+                'eventCursor': batch.eventCursor,
+            },
+        )
 
     def _preview_data(self, project_id: UUID, version: UUID) -> dict | None:
         key = (str(project_id), str(version))
@@ -1001,6 +1016,49 @@ class CreationStoryboardService:
             'anchorReconciliation': result.get('anchorReconciliation'),
         }
 
+    def _recoverable_committed_placement(
+        self,
+        project_id: UUID,
+        snapshot: ProjectSnapshot,
+        plan: Storyboard,
+        mode: StoryboardMode,
+    ) -> dict | None:
+        candidate_digests = {
+            digest(plan),
+            digest(plan.model_copy(update={'idsFrozen': False})),
+            digest(plan.model_copy(update={'idsFrozen': True})),
+        }
+        for state_file in (f'last-committed-{project_id}.json', f'last-preview-{project_id}.json'):
+            rec = self._read_state_json(state_file)
+            if not isinstance(rec, dict):
+                continue
+            if rec.get('planDigest') not in candidate_digests or rec.get('mode') != mode:
+                continue
+            raw_op = rec.get('operationId')
+            raw_ver = rec.get('confirmedVersion')
+            if not raw_op or not raw_ver:
+                continue
+            try:
+                op_uuid = UUID(str(raw_op))
+                ver_uuid = UUID(str(raw_ver))
+            except ValueError:
+                continue
+            stored = self._lookup_place_receipt(project_id, op_uuid)
+            if not isinstance(stored, dict):
+                continue
+            receipt = stored.get('receipt')
+            if not isinstance(receipt, dict) or receipt.get('status') != 'applied':
+                continue
+            if receipt.get('eventCursor') != snapshot.eventCursor:
+                continue
+            extra = stored.get('extra') if isinstance(stored.get('extra'), dict) else {}
+            return {
+                'operationId': str(op_uuid),
+                'confirmedVersion': str(ver_uuid),
+                **({'workflowId': extra['workflowId']} if extra.get('workflowId') else {}),
+            }
+        return None
+
     def preview_storyboard(
         self,
         project_id: UUID,
@@ -1011,12 +1069,156 @@ class CreationStoryboardService:
         include_draft: bool = False,
         locale: str | None = None,
     ) -> tuple[BatchPreview, dict]:
-        batch, result = self._prepare(self.projects.snapshot(project_id), plan, mode, locale, shot)
+        snapshot = self.projects.snapshot(project_id)
+        batch, result = self._prepare(snapshot, plan, mode, locale, shot)
         if shot is None:
-            self._remember_preview(project_id, result['version'], batch, plan=plan, mode=mode, result=result)
+            default_op_id = str(result['version'])
+            committed = self._recoverable_committed_placement(project_id, snapshot, plan, mode)
+            result = {
+                **result,
+                'operationId': committed['operationId'] if committed else default_op_id,
+                **({'committedPlacement': committed} if committed else {}),
+            }
+            self._remember_preview(
+                project_id,
+                result['version'],
+                batch,
+                plan=plan,
+                mode=mode,
+                result=result,
+                operation_id=committed['operationId'] if committed else default_op_id,
+            )
             if include_draft:
-                result = {**result, 'draft': batch.model_dump(mode='json')}
+                lossless_bare_batch = False
+                if mode == 'text_only':
+                    try:
+                        reconstructed = self._reconstruct_text_only_storyboard(batch, locale)
+                        lossless_bare_batch = digest(reconstructed) == digest(plan)
+                    except ProjectError:
+                        lossless_bare_batch = False
+                draft_out = (
+                    batch.model_dump(mode='json')
+                    if lossless_bare_batch
+                    else {
+                        'batch': batch.model_dump(mode='json'),
+                        'storyboard': plan.model_dump(mode='json'),
+                        'mode': mode,
+                    }
+                )
+                result = {**result, 'draft': draft_out}
         return batch, result
+
+    @staticmethod
+    def _parse_supplied_draft(
+        draft: BatchPreview | dict | str,
+        storyboard: Storyboard | None,
+        locale: str | None = None,
+    ) -> tuple[BatchPreview, Storyboard | None]:
+        embedded_plan = storyboard
+        try:
+            if isinstance(draft, BatchPreview):
+                return draft, embedded_plan
+            if isinstance(draft, str):
+                if len(draft.encode('utf-8')) > 4 * 1024 * 1024:
+                    raise storyboard_error('storyboard_draft', locale)
+                parsed = json.loads(draft)
+            elif isinstance(draft, dict):
+                raw_len = len(json.dumps(draft, ensure_ascii=False).encode('utf-8'))
+                if raw_len > 4 * 1024 * 1024:
+                    raise storyboard_error('storyboard_draft', locale)
+                parsed = draft
+            else:
+                raise storyboard_error('storyboard_draft', locale)
+            if not isinstance(parsed, dict):
+                raise storyboard_error('storyboard_draft', locale)
+            if 'batch' in parsed and isinstance(parsed.get('batch'), dict):
+                if embedded_plan is None and parsed.get('storyboard') is not None:
+                    embedded_plan = Storyboard.model_validate(parsed['storyboard'])
+                return BatchPreview.model_validate(parsed['batch']), embedded_plan
+            return BatchPreview.model_validate(parsed), embedded_plan
+        except ProjectError:
+            raise
+        except (ValueError, TypeError) as err:
+            raise storyboard_error('storyboard_draft', locale) from err
+
+    @staticmethod
+    def _reconstruct_text_only_storyboard(
+        batch: BatchPreview,
+        locale: str | None = None,
+    ) -> Storyboard:
+        from opendirector.domain.creation.drama_script import Citation, Scene, Shot
+
+        def strip_timed_title(raw_title: str) -> tuple[str, int]:
+            label, sep, tail = raw_title.rpartition(' · ')
+            if not sep or not tail.endswith(' s'):
+                raise storyboard_error('storyboard_draft', locale)
+            try:
+                sec_val = float(tail[:-2].strip())
+            except ValueError as err:
+                raise storyboard_error('storyboard_draft', locale) from err
+            if not math.isfinite(sec_val):
+                raise storyboard_error('storyboard_draft', locale)
+            dur_ms = round(sec_val * 1000)
+            if not label.strip() or dur_ms <= 0:
+                raise storyboard_error('storyboard_draft', locale)
+            return label, dur_ms
+
+        try:
+            ops = batch.payload.operations
+            if len(ops) < 4 or not all(op.type == 'canvas.show' for op in ops):
+                raise storyboard_error('storyboard_draft', locale)
+            items = [op.payload.item for op in ops]
+            src_card, overview_card = items[0], items[1]
+            source_by_label: dict[int, UUID] = {}
+            for block in (src_card.binding.manualText or '').split('\n\n'):
+                m_src = re.match(r'^(\d+)\.\s+.+\s·\s([0-9a-fA-F\-]{36})$', block.strip())
+                if not m_src:
+                    raise storyboard_error('storyboard_draft', locale)
+                source_by_label[int(m_src.group(1))] = UUID(m_src.group(2))
+            if not source_by_label:
+                raise storyboard_error('storyboard_draft', locale)
+
+            plan_title, _ = strip_timed_title(overview_card.title)
+            plan_overview = overview_card.binding.manualText or ''
+            groups_by_id: OrderedDict[UUID, tuple[str, list[Shot]]] = OrderedDict()
+            for item in items[2:]:
+                if item.kind == 'group':
+                    sc_title, _ = strip_timed_title(item.title)
+                    groups_by_id[item.id] = (sc_title, [])
+                elif item.parentId in groups_by_id:
+                    sh_num, sh_dur = strip_timed_title(item.title)
+                    paragraphs = (item.binding.manualText or '').split('\n\n')
+                    cits: list[Citation] = []
+                    while paragraphs:
+                        m_cit = re.match(r'^\[(\d+)\]\s+(.+)$', paragraphs[-1].strip())
+                        if not m_cit:
+                            break
+                        lbl_idx = int(m_cit.group(1))
+                        if lbl_idx not in source_by_label:
+                            raise storyboard_error('storyboard_draft', locale)
+                        cits.append(Citation(assetId=source_by_label[lbl_idx], locator=m_cit.group(2).strip()))
+                        paragraphs.pop()
+                    cits.reverse()
+                    sh_text = '\n\n'.join(paragraphs)
+                    if not cits or not sh_text.strip():
+                        raise storyboard_error('storyboard_draft', locale)
+                    groups_by_id[item.parentId][1].append(
+                        Shot(number=sh_num, durationMs=sh_dur, text=sh_text, sources=tuple(cits))
+                    )
+                else:
+                    raise storyboard_error('storyboard_draft', locale)
+            scenes = tuple(
+                Scene(title=sc_title, shots=tuple(sc_shots))
+                for sc_title, sc_shots in groups_by_id.values()
+                if sc_shots
+            )
+            if not scenes:
+                raise storyboard_error('storyboard_draft', locale)
+            return Storyboard(title=plan_title, overview=plan_overview, scenes=scenes)
+        except ProjectError:
+            raise
+        except (ValueError, TypeError, OverflowError, AttributeError) as err:
+            raise storyboard_error('storyboard_draft', locale) from err
 
     @staticmethod
     def _place_request_fingerprint(
@@ -1024,21 +1226,18 @@ class CreationStoryboardService:
         mode: StoryboardMode,
         storyboard: Storyboard | None,
         draft: BatchPreview | dict | str | None,
+        *,
+        locale: str | None = None,
     ) -> str:
         draft_fp: str | None = None
+        eff_storyboard = storyboard
         if draft is not None:
-            raw_str = (
-                draft
-                if isinstance(draft, str)
-                else draft.model_dump_json()
-                if isinstance(draft, BatchPreview)
-                else json.dumps(draft, sort_keys=True, ensure_ascii=False)
-            )
-            draft_fp = sha256(raw_str.encode('utf-8')).hexdigest()
+            parsed_batch, eff_storyboard = CreationStoryboardService._parse_supplied_draft(draft, storyboard, locale)
+            draft_fp = sha256(parsed_batch.model_dump_json().encode('utf-8')).hexdigest()
         payload = {
             'confirmedVersion': str(confirmed_version),
             'mode': mode,
-            'storyboardDigest': digest(storyboard) if storyboard is not None else None,
+            'storyboardDigest': digest(eff_storyboard) if eff_storyboard is not None else None,
             'draftFingerprint': draft_fp,
         }
         return sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
@@ -1065,8 +1264,11 @@ class CreationStoryboardService:
     ) -> tuple[BatchPayload, str, dict]:
         supplied = None
         if draft is not None:
-            supplied = BatchPreview.model_validate_json(draft) if isinstance(draft, str) else BatchPreview.model_validate(draft)
-            payload, _ = confirmed_storyboard(supplied.model_dump_json(), confirmed_version)
+            supplied, storyboard = self._parse_supplied_draft(draft, storyboard, locale)
+            try:
+                payload, _ = confirmed_storyboard(supplied.model_dump_json(), confirmed_version)
+            except (ValueError, TypeError) as err:
+                raise storyboard_error('storyboard_draft', locale) from err
             if supplied.projectId != project_id or storyboard_placement_mode(payload) != mode:
                 raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
 
@@ -1081,11 +1283,31 @@ class CreationStoryboardService:
             payload, fingerprint = confirmed_storyboard(batch.model_dump_json(), confirmed_version)
             return payload, fingerprint, dict(cached['placementExtra'])
 
+        is_reconstructed_legacy = False
+        if storyboard is None and supplied is not None and mode == 'text_only':
+            saved_plan = self._load_draft_plan(project_id)
+            if saved_plan is not None:
+                snap_saved = self.projects.snapshot(project_id).model_copy(
+                    update={'eventCursor': supplied.eventCursor}
+                )
+                try:
+                    cand_batch, _ = self._prepare(snap_saved, saved_plan, mode, locale)
+                    if uuid5(cand_batch.projectId, digest(cand_batch)) == confirmed_version:
+                        storyboard = saved_plan
+                except ProjectError:
+                    storyboard = None
+            if storyboard is None:
+                storyboard = self._reconstruct_text_only_storyboard(supplied, locale)
+                is_reconstructed_legacy = True
+
         if storyboard is None:
             raise storyboard_error('storyboard_draft', locale)
-        snapshot = self.projects.snapshot(project_id)
-        if supplied is not None:
-            snapshot = snapshot.model_copy(update={'eventCursor': supplied.eventCursor})
+        live_snapshot = self.projects.snapshot(project_id)
+        snapshot = (
+            live_snapshot.model_copy(update={'eventCursor': supplied.eventCursor})
+            if supplied is not None and not is_reconstructed_legacy
+            else live_snapshot
+        )
         batch, result = self._prepare(snapshot, storyboard, mode, locale)
         if uuid5(batch.projectId, digest(batch)) != confirmed_version:
             raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
@@ -1116,7 +1338,7 @@ class CreationStoryboardService:
         locale: str | None = None,
     ):
         cmd_id = operation_id or confirmed_version
-        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft)
+        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft, locale=locale)
         stored = self._lookup_place_receipt(project_id, cmd_id)
         if stored is not None and stored.get('requestFingerprint') != req_fp:
             raise ProjectError(contract_text('command_conflict'), 409, code='command_conflict')
@@ -1155,7 +1377,7 @@ class CreationStoryboardService:
         locale: str | None = None,
     ) -> tuple[CommandReceipt, dict]:
         cmd_id = operation_id or confirmed_version
-        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft)
+        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft, locale=locale)
         stored = self._lookup_place_receipt(project_id, cmd_id)
         if stored is not None:
             if stored.get('requestFingerprint') != req_fp:
@@ -1230,6 +1452,8 @@ class CreationStoryboardService:
             if stored['requestFingerprint'] != req_fp:
                 raise ProjectError(contract_text('command_conflict'), 409, code='command_conflict')
             return CommandReceipt.model_validate(stored['receipt']), dict(stored['extra'])
+        if storyboard is None and draft is not None:
+            _, storyboard = self._parse_supplied_draft(draft, storyboard, locale)
         storyboard = self._confirmed_plan(project_id, confirmed_version, mode, storyboard)
         extra: dict = dict(meta) if (meta and mode in {'workbench_workflow', 'progressive_workflow'}) else {'mode': mode}
         if receipt.status == 'applied':
@@ -1261,6 +1485,25 @@ class CreationStoryboardService:
                     storyboard.model_copy(update={'idsFrozen': True}),
                 )
             self._remember_place_receipt(project_id, cmd_id, req_fp, receipt, extra)
+            last_prev = self._read_state_json(f'last-preview-{project_id}.json')
+            fallback_digest = (
+                last_prev.get('planDigest')
+                if isinstance(last_prev, dict) and last_prev.get('confirmedVersion') == str(confirmed_version)
+                else None
+            )
+            committed_plan_digest = digest(storyboard) if storyboard is not None else fallback_digest
+            if committed_plan_digest:
+                self._write_state_json(
+                    f'last-committed-{project_id}.json',
+                    {
+                        'projectId': str(project_id),
+                        'planDigest': committed_plan_digest,
+                        'mode': mode,
+                        'confirmedVersion': str(confirmed_version),
+                        'operationId': str(cmd_id),
+                        'eventCursor': receipt.eventCursor,
+                    },
+                )
         return receipt, extra
 
     def diff_storyboard(
@@ -1276,14 +1519,11 @@ class CreationStoryboardService:
     ) -> dict:
         snapshot = self.projects.snapshot(project_id)
         if draft is not None:
-            raw = (
-                draft
-                if isinstance(draft, str)
-                else draft.model_dump_json()
-                if isinstance(draft, BatchPreview)
-                else json.dumps(draft, ensure_ascii=False)
-            )
-            payload, _ = confirmed_storyboard(raw, version)
+            supplied_diff, _ = self._parse_supplied_draft(draft, storyboard, locale)
+            try:
+                payload, _ = confirmed_storyboard(supplied_diff.model_dump_json(), version)
+            except (ValueError, TypeError) as err:
+                raise storyboard_error('storyboard_draft', locale) from err
         else:
             cached = self._preview_data(project_id, version)
             if cached is not None:
@@ -1292,7 +1532,7 @@ class CreationStoryboardService:
                 batch, _ = self._prepare(snapshot, storyboard, mode, locale)
                 payload, _ = confirmed_storyboard(batch.model_dump_json(), version)
             else:
-                raise storyboard_error('storyboard_draft')
+                raise storyboard_error('storyboard_draft', locale)
 
         def read_text(asset_id: UUID) -> str | None:
             try:

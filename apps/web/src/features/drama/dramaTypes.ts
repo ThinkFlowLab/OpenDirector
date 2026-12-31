@@ -666,8 +666,16 @@ export interface DramaStoryboardPreviewRequest {
   includeDraft?: boolean;
 }
 
+export interface DramaCommittedPlacementIdentity {
+  operationId: string;
+  confirmedVersion: string;
+  workflowId?: string;
+}
+
 export interface DramaStoryboardPreviewResponse {
   version: string;
+  operationId?: string;
+  committedPlacement?: DramaCommittedPlacementIdentity | null;
   projectId: string;
   eventCursor: number;
   mode?: DramaPlaceMode;

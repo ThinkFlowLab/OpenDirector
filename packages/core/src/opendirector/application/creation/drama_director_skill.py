@@ -13,7 +13,7 @@ from typing import Any, Sequence
 
 from opendirector.domain.creation.drama_l1_l5 import build_l1_constitution
 from opendirector.domain.creation.drama_script import estimate_dialogue_duration_ms, split_dialogue_into_beat_chunks
-from opendirector.domain.creation.drama_registry import DramaStyleSpec
+from opendirector.domain.creation.storyboard import DramaStyleSpec
 
 
 def appearance_rules(locale: str) -> str:

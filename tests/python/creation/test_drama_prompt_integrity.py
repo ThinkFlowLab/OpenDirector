@@ -22,8 +22,7 @@ from opendirector.domain.creation.drama_l1_l5 import (
     scan_at_entity_keys,
     verify_draft_artifact_readback,
 )
-from opendirector.domain.creation.drama_script import Citation, Scene, Shot, Storyboard
-from opendirector.domain.creation.drama_registry import DramaAssetSpec
+from opendirector.domain.creation.storyboard import Citation, DramaAssetSpec, Scene, Shot, Storyboard
 
 pytestmark = pytest.mark.cpu
 

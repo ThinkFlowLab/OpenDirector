@@ -16,8 +16,7 @@ from opendirector.domain.creation.drama_diagnostics import (
     verify_draft_artifact_readback,
 )
 from opendirector.domain.creation.drama_prompt_compiler import compile_shot_prompts
-from opendirector.domain.creation.drama_registry import DramaStyleSpec
-from opendirector.domain.creation.drama_script import Storyboard
+from opendirector.domain.creation.storyboard import DramaStyleSpec, Storyboard
 
 
 pytestmark = pytest.mark.cpu

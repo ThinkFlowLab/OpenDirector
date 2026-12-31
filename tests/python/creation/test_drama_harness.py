@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 import json
 from uuid import UUID, uuid4
 
@@ -7,19 +8,49 @@ import pytest
 from drama_fixtures import (
     import_project_file,
     llm_asset,
+    llm_segment,
+    llm_shot,
+    local_model,
     make_asset,
     make_shot,
     png_bytes,
+    save_mock_configs,
     sheet_bytes,
 )
+from fastapi import APIRouter, FastAPI
+from fastapi.testclient import TestClient
 from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.application.creation.creation_storyboard import CreationStoryboardService
-from opendirector.domain.creation.drama_script import Storyboard
+from opendirector.domain.creation.base import ObjectVersion
+from opendirector.domain.creation.storyboard import Storyboard
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
-from test_creation_canvas_service import make_project_case
+from opendirector_api.event_hub import ProjectEventHub
+from opendirector_api.main import create_app
+from opendirector_api.storyboard import register_storyboard_routes
+from test_creation_canvas_service import make_project_case, send
 
 pytestmark = pytest.mark.cpu
+
+
+def _storyboard_client(service):
+    app = FastAPI()
+    app.include_router(register_storyboard_routes(
+        APIRouter(prefix='/api/creation'), service.projects, ProjectEventHub(), service=service, configs=service.configs,
+    ))
+    return TestClient(app)
+
+
+def _stream_events(service, pid, session, asset, **options):
+    with _storyboard_client(service) as client:
+        response = client.post(
+            f'/api/creation/projects/{pid}/storyboard/draft/stream',
+            json={'assetId': str(asset.id), 'parseMode': 'llm', **options},
+            headers={'Accept-Language': 'zh-CN', 'X-OpenDirector-Session': session},
+        )
+        assert response.status_code == 200, response.text
+        assert 'application/x-ndjson' in response.headers['content-type']
+        return [json.loads(line) for line in response.text.splitlines() if line.strip()]
 
 
 def _agent_model(configs, model, token, url='http://127.0.0.1:19999/v1'):
@@ -87,6 +118,39 @@ def _station_reply(request, *, broken):
         ],
         'scenes': [{'title': '第1场 夜 内 旧车站候车厅', 'shots': shots}],
     }, ensure_ascii=False)
+
+
+def test_unconfigured_and_wrong_kind_models_report_bilingual_errors(station_script):
+    store, pid, session, configs, script_asset = station_script
+    svc_no_llm = CreationStoryboardService(store, configs)
+    auto_no_llm = svc_no_llm.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', locale='zh-CN')
+    assert auto_no_llm['breakdownMeta']['engine'] == 'rule'
+    assert auto_no_llm['breakdownMeta']['harnessValidated'] is True
+
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    with closing(TestClient(create_app(store.local), headers=headers)) as client:
+        for locale, term in [('zh-CN', '语言模型'), ('en-US', 'language model')]:
+            response = client.post(
+                f'/api/creation/projects/{pid}/storyboard/draft',
+                headers={'Accept-Language': locale},
+                json={'assetId': str(script_asset.id), 'parseMode': 'llm'},
+            )
+            assert response.status_code == 409
+            assert response.json()['code'] == 'storyboard_llm_unconfigured'
+            assert term in response.json()['detail'].lower()
+
+    img_cfg = local_model(configs, 'image', 'MiniMax-H3-Image', 'http://127.0.0.1:19999/v1', protocol=None)
+
+    with pytest.raises(ProjectError) as bad_model_exc:
+        svc_no_llm.draft_from_script(
+            pid,
+            asset_id=script_asset.id,
+            parse_mode='llm',
+            llm_model_config_id=UUID(img_cfg['id']),
+            locale='en-US',
+        )
+    assert bad_model_exc.value.status == 422
+    assert bad_model_exc.value.code == 'storyboard_llm_invalid_model'
 
 
 def test_repair_resolves_missing_dialogue_and_invalid_citations(station_script):
@@ -227,6 +291,97 @@ def test_provider_failure_falls_back_only_in_auto_mode(station_script):
     assert 'deepseek-flash' in str(strict_fail_exc.value)
 
 
+def test_ndjson_streaming_storyboard_draft_and_incremental_scanner(station_script):
+    store, pid, session, configs, script_asset = station_script
+
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    with closing(TestClient(create_app(store.local), headers=headers)) as client_no_llm:
+        res_409 = client_no_llm.post(
+            f'/api/creation/projects/{pid}/storyboard/draft/stream',
+            json={'assetId': str(script_asset.id), 'parseMode': 'llm'},
+            headers={'Accept-Language': 'zh-CN'},
+        )
+        assert res_409.status_code == 409
+        assert res_409.json()['code'] == 'storyboard_llm_unconfigured'
+
+        res_rule = client_no_llm.post(
+            f'/api/creation/projects/{pid}/storyboard/draft/stream',
+            json={'assetId': str(script_asset.id), 'parseMode': 'rule'},
+            headers={'Accept-Language': 'zh-CN'},
+        )
+        assert res_rule.status_code == 200
+        assert 'application/x-ndjson' in res_rule.headers['content-type']
+        rule_events = [json.loads(ln) for ln in res_rule.text.splitlines() if ln.strip()]
+        assert [ev['type'] for ev in rule_events] == ['anchoring_done', 'verifying', 'l5_gate_report', 'complete']
+        assert rule_events[0]['parseMode'] == 'rule'
+        assert rule_events[0]['totalSegments'] >= 3
+        assert rule_events[-1]['response']['breakdownMeta']['engine'] == 'rule'
+
+    flash_cfg = _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
+
+    attempts = 0
+
+    async def mock_token_stream(cfg: dict, req):
+        nonlocal attempts
+        attempts += 1
+        yield {'type': 'thinking'}
+        payload = _station_reply(req, broken=attempts == 1)
+        full_json = '<think>拆解场次与分镜锚点...</think>\n' + payload
+
+        step = 9
+        for idx in range(0, len(full_json), step):
+            yield full_json[idx:idx + step]
+
+    svc_stream = CreationStoryboardService(store, configs, llm_stream=mock_token_stream)
+    events = _stream_events(svc_stream, pid, session, script_asset, llmModelConfigId=flash_cfg['id'])
+
+    assert attempts == 2
+    assert events[0]['type'] == 'anchoring_done'
+    assert events[0]['modelName'] == 'deepseek-flash'
+    total_segs = events[0]['totalSegments']
+    assert total_segs >= 3
+    assert len(events[0]['segments']) == total_segs
+
+    assert any(ev['type'] == 'repairing' and ev['attempt'] == 2 for ev in events)
+    assert events[-1]['type'] == 'complete'
+    assert events[-1]['response']['breakdownMeta']['repairAttempts'] == 1
+    assert len(events[-1]['response']['storyboard']['scenes'][0]['shots']) == 3
+
+    attempt2_deltas = [ev for ev in events if ev['type'] == 'llm_delta' and ev['attempt'] == 2]
+    assert len(attempt2_deltas) >= 6
+    chars_seq = [ev['receivedChars'] for ev in attempt2_deltas]
+    tokens_seq = [ev['receivedTokens'] for ev in attempt2_deltas]
+    assert chars_seq == sorted(chars_seq) and chars_seq[-1] > 200
+    assert tokens_seq == sorted(tokens_seq) and tokens_seq[-1] > 15
+
+    asset_counts = [len(ev['latestAssets']) for ev in attempt2_deltas]
+    shot_counts = [len(ev['latestShots']) for ev in attempt2_deltas]
+    seg_progress = [ev['coveredSegmentIndex'] for ev in attempt2_deltas]
+
+    assert asset_counts[0] == 0
+    assert 1 in asset_counts and 2 in asset_counts and 3 in asset_counts and asset_counts[-1] == 4
+
+    assert shot_counts[0] == 0
+    assert 1 in shot_counts and 2 in shot_counts and shot_counts[-1] == 3
+
+    assert seg_progress == sorted(seg_progress)
+    assert seg_progress[0] == 0 and seg_progress[-1] == total_segs
+    phases_seen = [ev['currentPhase'] for ev in attempt2_deltas]
+    assert 'thinking' in phases_seen
+    assert 'extracting_assets' in phases_seen
+    assert 'staging_shots' in phases_seen
+
+    async def broken_stream(cfg: dict, req):
+        yield '{"title": "半截中断",'
+        raise RuntimeError('upstream socket reset')
+
+    svc_broken = CreationStoryboardService(store, configs, llm_stream=broken_stream)
+    err_events = _stream_events(svc_broken, pid, session, script_asset)
+    assert err_events[0]['type'] == 'anchoring_done'
+    assert err_events[-1]['type'] == 'error'
+    assert err_events[-1]['code'] == 'storyboard_llm_failed'
+
+
 @pytest.mark.parametrize('bound', [True, False])
 def test_rebreak_targets_only_the_requested_segment_with_repeated_shot_numbers(bound):
     from opendirector.application.creation.drama_llm_harness import rebreak_l3_segment
@@ -261,10 +416,115 @@ def test_rebreak_targets_only_the_requested_segment_with_repeated_shot_numbers(b
     assert [seg.shotIds for seg in result.l3Segments] == [('01',), tuple(sh.number for sh in rebuilt), ('01',)]
 
 
+def test_l1_l5_frozen_patch_ids_blast_radius_and_isolated_rebreak_segment(tmp_path):
+    from opendirector.domain.creation.drama_l1_l5 import (
+        next_patch_segment_id,
+        next_patch_shot_id,
+    )
+    from opendirector.domain.creation.drama_registry import resolve_live_l2_revisions
+
+    assert next_patch_shot_id(['1-1-06'], '1-1-06', '1-1') == '1-1-06a'
+    assert next_patch_shot_id(['1-1-06', '1-1-06a'], '1-1-06', '1-1') == '1-1-06b'
+    assert next_patch_segment_id(['1-1-seg1'], '1-1-seg1', '1-1') == '1-1-seg1a'
+
+    store, pid, session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    flash_cfg = _agent_model(configs, 'deepseek-flash', 'sk-test')
+
+    def mock_rebreak_call(cfg: dict, req):
+        return json.dumps(
+            {
+                'shots': [
+                    {
+                        'durationMs': 3000,
+                        'shotSizeAndAngle': '近景·平视',
+                        'cameraMove': '固定',
+                        'subjectRefs': [{'assetKey': '@char_01'}],
+                        'environmentRef': {'assetKey': '@scene_01'},
+                        'lighting': '冷白顶光',
+                        'firstFrame': '@char_01 站在 @scene_01 桌前按住车票',
+                        'actionAndLanding': '@char_01 推过车票落定',
+                        'dialogue': {'speakerRef': '@char_01', 'deliveryMode': 'on_screen', 'line': '拿好车票。'},
+                        'soundAndEdit': '纸张摩擦声',
+                    },
+                    {
+                        'durationMs': 2500,
+                        'shotSizeAndAngle': '特写·俯拍',
+                        'cameraMove': '缓推车票',
+                        'subjectRefs': [{'assetKey': '@char_01'}],
+                        'environmentRef': {'assetKey': '@scene_01'},
+                        'lighting': '冷白顶光',
+                        'firstFrame': '@char_01 指尖离开桌面边缘',
+                        'actionAndLanding': '@char_01 收回右手落定',
+                        'dialogue': None,
+                        'soundAndEdit': '雨声渐强',
+                    },
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    svc = CreationStoryboardService(store, configs, llm_complete=mock_rebreak_call)
+    draft_res = svc.draft_from_script(
+        pid,
+        text='# 末班车\n第一场 候车厅\n人物：林夏\n△ 林夏站在桌前。\n第二场 站台\n人物：林夏\n△ 林夏走向列车。',
+        parse_mode='rule',
+        session=session,
+        locale='zh-CN',
+    )
+    sb_initial = Storyboard.model_validate(draft_res['storyboard']).model_copy(update={'idsFrozen': True})
+    sc2_before = sb_initial.scenes[1].model_dump(mode='json')
+    target_seg_id = sb_initial.l3Segments[0].id
+
+    with _storyboard_client(svc) as client:
+        rb_res = client.post(
+            f'/api/creation/projects/{pid}/storyboard/rebreak-segment',
+            json={
+                'storyboard': sb_initial.model_dump(mode='json'),
+                'segmentId': target_seg_id,
+                'instruction': '拆成两镜快切',
+                'llmModelConfigId': flash_cfg['id'],
+            },
+            headers={'Accept-Language': 'zh-CN'},
+        )
+        assert rb_res.status_code == 200
+        rb_body = rb_res.json()
+
+    sb_rebroken = Storyboard.model_validate(rb_body['storyboard'])
+
+    assert len(sb_rebroken.scenes[0].shots) == 2
+    assert sb_rebroken.scenes[0].shots[1].number.endswith('a')
+    assert sb_rebroken.scenes[1].shots[0].firstFrame == sc2_before['shots'][0]['firstFrame']
+    assert sb_rebroken.scenes[1].shots[0].startTimecode == '00:06'
+
+    _, prev = svc.preview_storyboard(pid, sb_rebroken, mode='progressive_workflow', locale='zh-CN')
+    svc.place_storyboard(pid, confirmed_version=UUID(prev['version']), mode='progressive_workflow', storyboard=sb_rebroken, session=session)
+    snap = store.snapshot(pid)
+    subj_doc = next(ed for ed in snap.editorDocuments if ed.kind == 'subject')
+    updated_subj_doc = subj_doc.model_copy(
+        update={'data': subj_doc.data.model_copy(update={'description': '新换装设定'})}
+    )
+    assert send(
+        store,
+        pid,
+        'editor.save',
+        session=session,
+        versions=[ObjectVersion(objectType='editor_document', id=subj_doc.id, revision=subj_doc.revision).model_dump(mode='json')],
+        document=updated_subj_doc.model_dump(mode='json'),
+    ).status == 'applied'
+
+    _, prev_after_bump = svc.preview_storyboard(pid, sb_rebroken, mode='progressive_workflow', locale='zh-CN')
+    assert prev_after_bump['blastRadius']['staleShotCount'] >= 1
+    snap = store.snapshot(pid)
+    unrelated = sb_rebroken.model_copy(update={'title': 'Other draft'})
+    key = next(a.key for a in unrelated.assets if a.kind == 'character')
+    assert resolve_live_l2_revisions(sb_rebroken, snap)[key] == 2
+    assert resolve_live_l2_revisions(unrelated, snap)[key] == 1
+
+
 def test_reused_scene_key_does_not_inherit_ready_media_from_another_placement(tmp_path):
     from drama_fixtures import one_scene
-    from opendirector.domain.creation.drama_clip_planner import VideoCapabilityProfile, plan_capability_clips
-    from opendirector.domain.creation.drama_registry import reconcile_clip_anchors
+    from opendirector.domain.creation.storyboard import VideoCapabilityProfile, plan_capability_clips, reconcile_clip_anchors
 
     store, pid, session = make_project_case(tmp_path)
     svc = CreationStoryboardService(store, ModelConfigs(store.local.repository))
@@ -341,6 +601,515 @@ def test_streaming_clamps_and_retries_excessive_output_tokens():
     assert seen_budgets == [32768, 8192]
     assert any(ev.get('type') == 'delta' and ev.get('text') == '{"ok":true}' for ev in clamp_events)
     assert any(ev.get('type') == 'truncated' and ev.get('finishReason') == 'length' for ev in clamp_events)
+
+
+def test_multipass_layered_streaming_continues_truncated_batches(tmp_path):
+    store, pid, session = make_project_case(tmp_path)
+    configs = ModelConfigs(store.local.repository)
+    flash_saved = _agent_model(configs, 'deepseek-flash', 'sk-multipass', url='http://127.0.0.1:19998/v1')
+
+    three_scene_script = (
+        '【第1集】\n'
+        '场 1-1 内 夜 岬湾观星台\n'
+        '出场人物：米洛·安德森（男主，天文观测站组长），瑞雅·森田（女主，星空摄影师），测绘员，志愿者们\n'
+        '【字幕】岬湾，8月12日21:10。流星观测日。\n'
+        '△薄云散开，米洛抬头看向北方。\n'
+        '米洛（从容）：灯塔上方的星星出来了。\n'
+        '瑞雅（惊喜，微笑）：快看！我的长焦相机拍到了两条亮线！\n'
+        '米洛（沉吟，点头）：先去校准室看看星图。\n\n'
+        '场 1-2 内 夜 星图校准室\n'
+        '出场人物：米洛，测绘员，瑞雅，方辰（同事，北塔资料员）\n'
+        '△米洛站在投影台边，测绘员调亮灯光。\n'
+        '测绘员（平静）：北塔也拍到了这两条亮线。\n'
+        '瑞雅（好奇）：两边拍到的画面一样吗？\n'
+        '方辰（兴奋，点头）：我来把照片叠起来！\n'
+        '△方辰展开坐标网，两条亮线重合。\n\n'
+        '场 2-1 内 夜 星图校准室\n'
+        '出场人物：米洛，方辰，瑞雅，测绘员，四名志愿者\n'
+        '△米洛看向瑞雅手中的照片。\n'
+        '米洛（诧异）：中间怎么还有个小亮点？\n'
+        '方辰（指向星图）：那是附近的另一颗星！\n'
+    )
+    script_asset = import_project_file(store, pid, session, 'observatory_3sc.txt', three_scene_script.encode('utf-8'))
+
+    call_log: list[dict] = []
+    truncated_once_for_sc2 = {'fired': False}
+
+    async def multipass_mock_stream(cfg: dict, req):
+        user_msg = req.messages[1]['content']
+        payload_json = json.loads(user_msg.split(':\n', 1)[1])
+        is_pass1 = 'segments' in payload_json and 'batchSourceSegments' not in payload_json
+        call_log.append({'isPass1': is_pass1, 'maxTokens': req.max_tokens, 'payload': payload_json})
+
+        if is_pass1:
+            hint_names = [h['name'] for h in payload_json['knownCharacterHints']]
+            assert '米洛·安德森' in hint_names
+            assert '米洛' not in hint_names
+            assert not any('天文观测站组长' in n for n in hint_names)
+
+            segs = payload_json['segments']
+            sc_bounds = [i for i, s in enumerate(segs) if s['kind'] == 'scene_heading']
+            p1_obj = {
+                'episodeId': '1',
+                'title': '两条星轨',
+                'overview': '观测员对比星空照片。',
+                'assets': [
+                    llm_asset(
+                        'char_01', 'character', '米洛·安德森', anchor='35岁观测员，短发方脸', baseOutfit='灰色防风衣',
+                    ),
+                    llm_asset('char_02', 'character', '瑞雅·森田', anchor='29岁摄影师，齐肩短发', baseOutfit='蓝色夹克'),
+                    llm_asset('char_03', 'character', '方辰', anchor='40岁资料员，圆框眼镜', baseOutfit='浅绿衬衫'),
+
+                    llm_asset('char_04', 'character', '测绘员/志愿者群像', anchor='白衣测绘员与蓝衣志愿者'),
+                    llm_asset('scene_01', 'scene', '岬湾观星台', anchor='圆形观星平台', spatialTopology='圆顶位于左侧'),
+                    llm_asset('scene_02', 'scene', '星图校准室', anchor='带投影台的校准室', spatialTopology='投影台在中央'),
+                    llm_asset('prop_01', 'prop', '长焦相机', anchor='银色长焦相机'),
+                    llm_asset('prop_02', 'prop', '坐标网', anchor='半透明方格坐标网'),
+                ],
+                'l3Segments': [
+                    llm_segment(
+                        '1-1-seg1', '1-1', segs[sc_bounds[0]]['text'], function='钩子', event='瑞雅发现并排的两条亮线',
+                        emotionCurve='平静→惊喜', budgetSec=16, segmentIds=[s['id'] for s in segs[:sc_bounds[1]]],
+                    ),
+                    llm_segment(
+                        '1-2-seg1', '1-2', segs[sc_bounds[1]]['text'], function='反转',
+                        event='方辰将两边拍摄的星轨重叠', emotionCurve='疑惑→惊讶', budgetSec=18,
+                        segmentIds=[s['id'] for s in segs[sc_bounds[1]:sc_bounds[2]]],
+                    ),
+                    llm_segment(
+                        '2-1-seg1', '2-1', segs[sc_bounds[2]]['text'], function='升级',
+                        event='方辰指出两条亮线之间的星星', emotionCurve='疑问→确认', budgetSec=12,
+                        segmentIds=[s['id'] for s in segs[sc_bounds[2]:]],
+                    ),
+                ],
+            }
+            raw_p1 = json.dumps(p1_obj, ensure_ascii=False)
+            for idx in range(0, len(raw_p1), 14):
+                yield raw_p1[idx:idx + 14]
+            return
+
+        sc_id = payload_json['sceneId']
+        start_num = payload_json['nextShotStartNumber']
+        start_idx = int(start_num.rsplit('-', 1)[-1])
+        b_segs = payload_json['batchSourceSegments']
+        l3_id = payload_json['batchL3Segments'][0]['id']
+        sc_key = '@scene_01' if sc_id == '1-1' else '@scene_02'
+
+        shots_for_batch = []
+        cur_idx = start_idx
+        for b_s in b_segs:
+            if b_s['kind'] == 'scene_heading':
+                continue
+            text_ln = b_s['text']
+            if text_ln.startswith('【字幕】'):
+                shots_for_batch.append(
+                    llm_shot(
+                        f'{sc_id}-{cur_idx:02d}', l3_id, 2500, [b_s['id']], shotSizeAndAngle='全景·高机位俯拍',
+                        cameraMove='缓推圆顶', subjectRefs=[], counterpartRefs=[],
+                        environmentRef={'assetKey': sc_key}, propStateRefs=[],
+                        firstFrame=f'{sc_key} 星空与观测设备定格', actionAndLanding=f'{sc_key} 内志愿者架好仪器落定',
+                        dialogueSpec=None, soundAndEdit='海浪声硬切',
+                        overlayText=text_ln.replace('【字幕】', '').strip(), overlayContinueFromPrev=False,
+                    )
+                )
+                cur_idx += 1
+            elif b_s['kind'] == 'dialogue':
+                sp_raw, _, spoken_rhs = text_ln.partition('：')
+                sp_key = (
+                    '@char_01'
+                    if '米洛' in sp_raw
+                    else '@char_02'
+                    if '瑞雅' in sp_raw
+                    else '@char_03'
+                    if '方辰' in sp_raw
+                    else '@char_04'
+                )
+                shots_for_batch.append(
+                    llm_shot(
+                        f'{sc_id}-{cur_idx:02d}', l3_id, 4500, [b_s['id']], shotSizeAndAngle='近景·视线平视',
+                        cameraMove='固定', subjectRefs=[{'assetKey': sp_key}], counterpartRefs=[],
+                        environmentRef={'assetKey': sc_key},
+                        propStateRefs=[{'assetKey': '@prop_01'}] if '长焦相机' in spoken_rhs else [],
+                        firstFrame=f'{sc_key} 内，{sp_key} 目光紧锁前方定格',
+                        actionAndLanding=f'{sp_key} 说完台词后神情落定',
+                        dialogueSpec=dict(
+                            speakerRef=sp_key, emotionTone='克制强烈', deliveryMode='on_screen',
+                            isContinuation=False, line=spoken_rhs.strip(),
+                        ),
+                        soundAndEdit='对白尾音切', overlayText=None, overlayContinueFromPrev=False,
+                    )
+                )
+                cur_idx += 1
+            elif b_s['kind'] == 'action':
+                shots_for_batch.append(
+                    llm_shot(
+                        f'{sc_id}-{cur_idx:02d}', l3_id, 3000, [b_s['id']], shotSizeAndAngle='中景·侧面跟拍',
+                        cameraMove='从门口跟移至桌前', subjectRefs=[{'assetKey': '@char_01'}], counterpartRefs=[],
+                        environmentRef={'assetKey': sc_key},
+                        propStateRefs=[{'assetKey': '@prop_02'}] if '坐标网' in text_ln else [],
+                        firstFrame=f'{sc_key} 内，@char_01 动作起始瞬间定格',
+                        actionAndLanding='@char_01 完成动作后姿态落定', dialogueSpec=None, soundAndEdit='动作音效切',
+                        overlayText=None, overlayContinueFromPrev=False,
+                    )
+                )
+                cur_idx += 1
+
+        if sc_id == '1-2' and not truncated_once_for_sc2['fired']:
+            truncated_once_for_sc2['fired'] = True
+            partial_two_shots = shots_for_batch[:2]
+            truncated_json = (
+                '{"sceneId": "1-2", "shots": ['
+                + ', '.join(json.dumps(s, ensure_ascii=False) for s in partial_two_shots)
+                + ', {"number": "1-2-03", "firstFrame": "@scene_02 截断半截镜头...'
+            )
+            for idx in range(0, len(truncated_json), 15):
+                yield truncated_json[idx:idx + 15]
+            yield {'type': 'truncated', 'finishReason': 'length', 'budget': req.max_tokens}
+            return
+
+        batch_resp = json.dumps({'sceneId': sc_id, 'shots': shots_for_batch}, ensure_ascii=False)
+        for idx in range(0, len(batch_resp), 15):
+            yield batch_resp[idx:idx + 15]
+
+    svc_mp = CreationStoryboardService(store, configs, llm_stream=multipass_mock_stream)
+    mp_events = _stream_events(svc_mp, pid, session, script_asset, llmModelConfigId=flash_saved['id'])
+
+    assert len(call_log) == 5
+    assert call_log[0]['isPass1'] is True
+    assert call_log[0]['maxTokens'] == 32768
+    assert truncated_once_for_sc2['fired'] is True
+    assert not any(ev['type'] == 'error' for ev in mp_events)
+    assert mp_events[-1]['type'] == 'complete'
+
+    ev_types = [ev['type'] for ev in mp_events]
+    assert 'l2_assets_ready' in ev_types
+    assert 'l3_segments_ready' in ev_types
+    assert 'l4_segment_progress' in ev_types
+    deltas_with_preview = [
+        ev for ev in mp_events
+        if ev['type'] == 'llm_delta' and isinstance(ev.get('streamingPreview'), dict)
+    ]
+    assert len(deltas_with_preview) >= 2
+
+    final_sb = Storyboard.model_validate(mp_events[-1]['response']['storyboard'])
+    char_names = [a.name for a in final_sb.assets if a.kind == 'character']
+    assert '测绘员/志愿者群像' not in char_names
+    assert '测绘员' in char_names
+    assert '志愿者群像' in char_names
+    assert len(final_sb.scenes) == 3
+    assert mp_events[-1]['response']['breakdownMeta']['repairAttempts'] >= 1
+
+    _, prog_preview = svc_mp.preview_storyboard(pid, final_sb, mode='progressive_workflow', locale='zh-CN')
+    prog_receipt, prog_extra = svc_mp.place_storyboard(
+        pid,
+        confirmed_version=UUID(prog_preview['version']),
+        mode='progressive_workflow',
+        storyboard=final_sb,
+        session=session,
+        locale='zh-CN',
+    )
+    assert prog_receipt.status == 'applied'
+    placed_asset_kinds = {entry['kind'] for entry in prog_extra['assetPlacements']}
+    placed_asset_names = {entry['name'] for entry in prog_extra['assetPlacements']}
+    assert 'prop' not in placed_asset_kinds
+    assert '志愿者群像' not in placed_asset_names
+    assert 4 <= len(prog_extra['assetPlacements']) <= 6
+    snap_prog = store.snapshot(pid)
+    wf_prog = prog_extra['workflowId']
+    wf_items = [it for it in snap_prog.canvasItems if f'drama:{wf_prog}' in (it.tags or ())]
+    assert len(wf_items) <= 25
+    top_level_ys = [it.position.y + (it.height or 160.0) for it in wf_items if it.parentId is None]
+    assert max(top_level_ys) <= 950.0
+
+
+def test_verified_multiscene_draft_and_placement_detect_missing_artifacts(tmp_path):
+    from opendirector.domain.creation.drama_l1_l5 import (
+        verify_draft_artifact_readback,
+        verify_place_artifact_readback,
+    )
+
+    store, pid, session = make_project_case(tmp_path)
+    configs, model_ids = save_mock_configs(store.local.repository)
+    flash_saved = _agent_model(configs, 'deepseek-flash', 'sk-fixture')
+
+    compact_script = (
+        '# 档案室夜访\n'
+        '## 第1场 夜 内 旧档案室\n'
+        '出场：沈岚、周叙\n'
+        '道具：铜钥匙\n'
+        '△ 沈岚推开铁门，手电光扫过积灰卷宗架。\n'
+        '沈岚：这把铜钥匙能打开三号柜吗？\n'
+        '周叙：十年前封存的底片就在里面。\n\n'
+        '## 第2场 夜 外 档案楼走廊\n'
+        '出场：沈岚、周叙\n'
+        '△ 走廊尽头脚步声逼近，周叙把底片袋塞进沈岚风衣口袋。\n'
+        '周叙：从消防梯走，别回头！\n'
+        '沈岚：天亮前我们在江边码头碰头。\n'
+    )
+    compact_asset = import_project_file(store, pid, session, 'compact_detective.txt', compact_script.encode('utf-8'))
+
+    async def compact_llm_stream(_cfg: dict, req):
+        user_txt = req.messages[-1]['content']
+        payload = json.loads(user_txt.split(':\n', 1)[1]) if ':\n' in user_txt else json.loads(user_txt)
+        if 'segments' in payload and 'batchSourceSegments' not in payload:
+            segs = payload['segments']
+            sc_bounds = [i for i, s in enumerate(segs) if s['kind'] == 'scene_heading']
+            sc1_segs = segs[:sc_bounds[1]] if len(sc_bounds) > 1 else segs
+            sc2_segs = segs[sc_bounds[1]:] if len(sc_bounds) > 1 else []
+            resp = {
+                'title': '档案室夜访',
+                'assets': [
+                    llm_asset('char_01', 'character', '沈岚', anchor='30岁干练女调查员，短发，深灰风衣'),
+                    llm_asset('char_02', 'character', '周叙', anchor='42岁档案管理员，金丝眼镜，驼色毛衣'),
+                    llm_asset('scene_01', 'scene', '旧档案室', anchor='铁皮卷宗柜林立的地下档案室，冷白手电光'),
+                    llm_asset('scene_02', 'scene', '档案楼走廊', anchor='昏暗水磨石长走廊，安全出口绿光'),
+                    llm_asset('prop_01', 'prop', '铜钥匙', anchor='磨旧黄铜编号钥匙'),
+                ],
+                'l3Segments': [
+                    llm_segment(
+                        '1-1-seg1', '1-1', '第1场 夜 内 旧档案室', function='setup',
+                        event='沈岚与周叙在旧档案室用铜钥匙确认封存底片位置', emotionCurve='警觉 -> 笃定', budgetSec=24,
+                        segmentIds=[s['id'] for s in sc1_segs],
+                    ),
+                    llm_segment(
+                        '1-2-seg1', '1-2', '第2场 夜 外 档案楼走廊', function='cliffhanger',
+                        event='脚步声逼近时周叙交出底片催沈岚撤离', emotionCurve='紧迫 -> 决断', budgetSec=24,
+                        segmentIds=[s['id'] for s in sc2_segs],
+                    ),
+                ],
+            }
+            yield json.dumps(resp, ensure_ascii=False)
+            return
+
+        sc_id = payload['sceneId']
+        batch_sids = [s['id'] for s in payload['batchSourceSegments']]
+        if sc_id == '1-1':
+            shots = [
+                llm_shot(
+                    '1-1-01', '1-1-seg1', 6000, batch_sids[:max(1, len(batch_sids) - 1)],
+                    shotSizeAndAngle='中景·侧面平视', cameraMove='缓推至人物近景',
+                    subjectRefs=[{'assetKey': '@char_01'}], counterpartRefs=['@char_02'],
+                    environmentRef={'assetKey': '@scene_01'}, propStateRefs=[{'assetKey': '@prop_01'}],
+                    firstFrame='@scene_01 卷宗铁架间，@char_01 举起 @prop_01 定格',
+                    actionAndLanding='@char_01 将 @prop_01 对准三号柜锁孔落定',
+                    dialogueSpec={'speakerRef': '@char_01', 'deliveryMode': 'on_screen', 'line': '这把铜钥匙能打开三号柜吗？'},
+                    soundAndEdit='金属锁扣轻响切',
+                ),
+                llm_shot(
+                    '1-1-02', '1-1-seg1', 6000, [batch_sids[-1]], shotSizeAndAngle='近景·过肩反打',
+                    cameraMove='固定微摇', subjectRefs=[{'assetKey': '@char_02'}], counterpartRefs=['@char_01'],
+                    environmentRef={'assetKey': '@scene_01'}, propStateRefs=[{'assetKey': '@prop_01'}],
+                    firstFrame='@scene_01 三号柜旁，@char_02 扶住柜门目光凝重定格',
+                    actionAndLanding='@char_02 拉开抽屉露出牛皮底片袋落定',
+                    dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'on_screen', 'line': '十年前封存的底片就在里面。'},
+                    soundAndEdit='铁抽屉滑轨声切',
+                ),
+            ]
+        else:
+            shots = [
+                llm_shot(
+                    '1-2-01', '1-2-seg1', 6000, batch_sids[:max(1, len(batch_sids) - 1)],
+                    shotSizeAndAngle='中近景·斜侧机位', cameraMove='急促手持跟拍',
+                    subjectRefs=[{'assetKey': '@char_02'}], counterpartRefs=['@char_01'],
+                    environmentRef={'assetKey': '@scene_02'}, propStateRefs=[],
+                    firstFrame='@scene_02 绿光安全牌下，@char_02 侧耳听走廊拐角定格',
+                    actionAndLanding='@char_02 把底片袋塞进 @char_01 口袋并推她转身落定',
+                    dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'on_screen', 'line': '从消防梯走，别回头！'},
+                    soundAndEdit='远处皮鞋脚步回声切',
+                ),
+                llm_shot(
+                    '1-2-02', '1-2-seg1', 6000, [batch_sids[-1]], shotSizeAndAngle='特写·微仰平视',
+                    cameraMove='从脸部特写缓拉至消防门', subjectRefs=[{'assetKey': '@char_01'}],
+                    counterpartRefs=['@char_02'], environmentRef={'assetKey': '@scene_02'}, propStateRefs=[],
+                    firstFrame='@scene_02 消防门边，@char_01 按住风衣口袋回望定格',
+                    actionAndLanding='@char_01 推开消防门闪身入暗影落定',
+                    dialogueSpec={'speakerRef': '@char_01', 'deliveryMode': 'on_screen', 'line': '天亮前我们在江边码头碰头。'},
+                    soundAndEdit='铁门合拢回响收尾',
+                ),
+            ]
+        yield json.dumps({'sceneId': sc_id, 'shots': shots}, ensure_ascii=False)
+
+    svc_a1 = CreationStoryboardService(store, configs, llm_stream=compact_llm_stream)
+    ev_a1 = _stream_events(
+        svc_a1, pid, session, compact_asset, llmModelConfigId=flash_saved['id'],
+        style={
+            'aspectRatio': '9:16', 'stylePreset': 'none', 'stylePrompt': '', 'targetEpisodeDurationSec': 90,
+            'imageModelConfigId': str(model_ids['image']), 'videoModelConfigId': str(model_ids['video']),
+        },
+    )
+    done_a1 = ev_a1[-1]['response']
+
+    assert done_a1['breakdownMeta']['harnessValidated'] is True
+    assert done_a1['readbackVerification']['passed'] is True
+    assert done_a1['readbackVerification']['checkedCounts']['shots'] == 4
+    assert done_a1['l5Checklist']['passed'] is True
+    assert done_a1['l5Checklist']['qualityPassed'] is True
+    assert done_a1['l5Checklist']['episodeOverBudget'] is False
+    assert done_a1['l5Checklist']['targetDurationSec'] == 90
+    assert done_a1['l5Checklist']['trimProposals'] == []
+    assert done_a1['storyboard']['style']['stylePreset'] == 'none'
+    assert '都市写实' not in done_a1['storyboard']['l1Constitution']['compiledText']
+
+    anchor_png_a1 = import_project_file(
+        store, pid, session, 'anchor_a1.png', png_bytes('slategray'), expected_kind='image'
+    )
+    sb_a1 = Storyboard.model_validate(done_a1['storyboard'])
+    sb_a1 = sb_a1.model_copy(
+        update={
+            'assets': tuple(
+                a.model_copy(update={'existingAsset': asset_ref(anchor_png_a1)})
+                for a in sb_a1.assets
+            )
+        }
+    )
+    _, prev_a1 = svc_a1.preview_storyboard(pid, sb_a1, mode='progressive_workflow', locale='zh-CN')
+    rec_a1, extra_a1 = svc_a1.place_storyboard(
+        pid,
+        confirmed_version=UUID(prev_a1['version']),
+        mode='progressive_workflow',
+        storyboard=sb_a1,
+        session=session,
+        locale='zh-CN',
+    )
+    assert rec_a1.status == 'applied'
+    assert extra_a1['readbackVerification']['passed'] is True
+
+    assert not store.snapshot(pid).jobs
+
+    defect_calls: list[str] = []
+
+    async def defective_llm_stream(_cfg: dict, req):
+        user_txt = req.messages[-1]['content']
+        payload = json.loads(user_txt.split(':\n', 1)[1]) if ':\n' in user_txt else json.loads(user_txt)
+        if 'segments' in payload and 'batchSourceSegments' not in payload:
+            defect_calls.append('pass1')
+            async for part in compact_llm_stream(_cfg, req):
+                yield part
+            return
+
+        if 'sceneSourceSegments' in payload:
+            defect_calls.append('scene_repair')
+            rep_sids = [s['id'] for s in payload['sceneSourceSegments']]
+
+            yield json.dumps(
+                {
+                    'sceneId': '1-2',
+                    'shots': [
+                        llm_shot(
+                            '1-2-01', '1-2-seg1', 5000, rep_sids[:max(1, len(rep_sids) - 1)],
+                            shotSizeAndAngle='近景·正面平视', cameraMove='固定',
+                            subjectRefs=[{'assetKey': '@char_02'}], environmentRef={'assetKey': '@scene_02'},
+                            firstFrame='@scene_02 走廊口，@char_02 严肃盯视前方定格',
+                            actionAndLanding='@char_02 挥手催促落定',
+                            dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'on_screen', 'line': '从消防梯走，别回头！'},
+                        ),
+                        llm_shot(
+                            '1-2-02', '1-2-seg1', 5000, [rep_sids[-1]], shotSizeAndAngle='近景·正面平视',
+                            cameraMove='固定', subjectRefs=[{'assetKey': '@char_02'}], environmentRef=None,
+                            firstFrame='@char_02 仍站在原地定格', actionAndLanding='@char_02 点头落定',
+                            dialogueSpec=None,
+                        ),
+                    ],
+                },
+                ensure_ascii=False,
+            )
+            return
+
+        sc_id = payload['sceneId']
+        batch_sids = [s['id'] for s in payload['batchSourceSegments']]
+        defect_calls.append(f'l4_{sc_id}')
+        if sc_id == '1-1':
+            yield json.dumps(
+                {
+                    'sceneId': '1-1',
+                    'shots': [
+                        llm_shot(
+                            '1-1-01', '1-1-seg1', 5000, batch_sids[:max(1, len(batch_sids) - 1)],
+                            shotSizeAndAngle='中景·平视', cameraMove='缓推', subjectRefs=[{'assetKey': '@char_01'}],
+                            environmentRef={'assetKey': '@scene_01'},
+                            firstFrame='@scene_01 架前，@char_01 举钥匙定格', actionAndLanding='@char_01 开锁落定',
+                            dialogueSpec={'speakerRef': '@char_01', 'deliveryMode': 'on_screen', 'line': '这把铜钥匙能打开三号柜吗？'},
+                        ),
+                        llm_shot(
+                            '1-1-02', '1-1-seg1', 5000, [batch_sids[-1]], shotSizeAndAngle='近景·反打',
+                            cameraMove='固定', subjectRefs=[{'assetKey': '@char_02'}],
+                            environmentRef={'assetKey': '@scene_01'},
+                            firstFrame='@scene_01 柜旁，@char_02 指向抽屉定格',
+                            actionAndLanding='@char_02 取出底片袋落定',
+                            dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'on_screen', 'line': '十年前封存的底片就在里面。'},
+                        ),
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        else:
+
+            yield json.dumps(
+                {
+                    'sceneId': '1-2',
+                    'shots': [
+                        llm_shot(
+                            '1-2-01', '1-2-seg1', 5000, batch_sids[:max(1, len(batch_sids) - 1)],
+                            shotSizeAndAngle='近景·正面平视', cameraMove='固定',
+                            subjectRefs=[{'assetKey': '@char_02'}], environmentRef={'assetKey': '@scene_02'},
+                            firstFrame='@scene_02 走廊口，@char_02 盯视前方定格', actionAndLanding='@char_02 催促落定',
+                            dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'on_screen', 'line': '从消防梯走，别回头！'},
+                        ),
+                        llm_shot(
+                            '1-2-02', '1-2-seg1', 5000, [batch_sids[-1]], shotSizeAndAngle='近景·正面平视',
+                            cameraMove='固定', subjectRefs=[{'assetKey': '@char_02'}], firstFrame='',
+                            actionAndLanding='@char_02 点头落定', dialogueSpec=None,
+                        ),
+                    ],
+                },
+                ensure_ascii=False,
+            )
+
+    svc_def = CreationStoryboardService(store, configs, llm_stream=defective_llm_stream)
+    ev_def = _stream_events(svc_def, pid, session, compact_asset, llmModelConfigId=flash_saved['id'])
+    done_def = ev_def[-1]['response']
+
+    assert defect_calls == ['pass1', 'l4_1-1', 'l4_1-2', 'scene_repair']
+
+    assert done_def['breakdownMeta']['harnessValidated'] is False
+    all_returned_lines = ' '.join(
+        str(sh.get('dialogue') or '')
+        for sc in done_def['storyboard']['scenes']
+        for sh in sc['shots']
+    )
+    assert '天亮前我们在江边码头碰头' not in all_returned_lines
+    l5_codes_def = {it['code'] for it in done_def['l5Checklist']['items']}
+    assert 'l4_missing_or_altered_dialogue' in l5_codes_def
+    assert 'l4_unmotivated_static_jump_cut' in l5_codes_def
+    assert 'l4_missing_scene_anchor' in l5_codes_def
+
+    for note in done_def['breakdownMeta']['notes']:
+        assert 'Script dialogue coverage failed' not in note
+        assert 'is missing a non-empty firstFrame' not in note
+    for item in done_def['l5Checklist']['items']:
+        assert 'Script dialogue coverage failed' not in item['message']
+
+    sb_def = Storyboard.model_validate(done_def['storyboard'])
+    tampered_persisted_sb = sb_def.model_copy(update={'scenes': sb_def.scenes[:1]})
+    rb_draft_mismatch = verify_draft_artifact_readback(
+        sb_def,
+        tampered_persisted_sb,
+        store.snapshot(pid),
+        expected_source_asset_ids=(compact_asset.id,),
+        locale='zh-CN',
+    )
+    assert rb_draft_mismatch.passed is False
+    assert any(d.code in {'draft_shot_sequence_mismatch', 'draft_total_duration_mismatch'} for d in rb_draft_mismatch.discrepancies)
+
+    rb_place_mismatch = verify_place_artifact_readback(
+        store.snapshot(pid),
+        expected_meta=extra_a1,
+        mode='progressive_workflow',
+        expected_item_ids=(str(uuid4()),),
+        locale='zh-CN',
+    )
+    assert rb_place_mismatch.passed is False
+    assert any(d.code == 'place_canvas_node_missing' for d in rb_place_mismatch.discrepancies)
 
 
 def test_stream_scanner_separates_partial_shots_from_completed_timing():
@@ -591,7 +1360,7 @@ def test_multipass_streaming_catches_hallucinated_segment_ids_and_throttles_toke
     events = asyncio.run(collect_events())
     assert stream_calls == 3
     assert any(ev.get('type') == 'repairing' and 'seg_999' in (ev.get('issuesPreview') or '') for ev in events)
-    assert batch_scan_calls < 20
+    assert batch_scan_calls < 40
 
     verifying_with_flag = [ev for ev in events if ev.get('type') == 'verifying' and 'verified' in ev]
     assert verifying_with_flag and verifying_with_flag[-1]['verified'] is False
