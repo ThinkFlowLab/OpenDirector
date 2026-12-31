@@ -107,7 +107,7 @@ def cover_box(image: Image.Image, box) -> Image.Image:
     scale = min(width / image.width, height / image.height)
     fitted = resize(image, max(1, round(image.width * scale)), max(1, round(image.height * scale)))
     layer = Image.new('RGBA', (width, height), (0, 0, 0, 0))
-    layer.paste(fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2), fitted)
+    layer.paste(fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2))
     return layer
 
 

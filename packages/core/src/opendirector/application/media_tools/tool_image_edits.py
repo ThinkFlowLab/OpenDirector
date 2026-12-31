@@ -207,7 +207,7 @@ async def product_replacement(ctx: ToolContext):
         raise ProjectError('商品区域超出原图或尺寸不正确。', 422)
     layer = media.cover_box(product, (x, y, width, height))
     placed = scene.copy()
-    placed.paste(layer, (x, y), layer)
+    placed.alpha_composite(layer, dest=(x, y))
     await ctx.progress('正在融合商品与场景')
     region = Image.new('L', scene.size, 0)
     region.paste(255, (x, y, x + width, y + height))
