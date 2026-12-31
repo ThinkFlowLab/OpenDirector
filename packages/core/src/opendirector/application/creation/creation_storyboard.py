@@ -6,6 +6,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from hashlib import sha256
 import json
+import math
 import re
 from threading import Lock
 from typing import Any
@@ -1151,63 +1152,73 @@ class CreationStoryboardService:
             label, sep, tail = raw_title.rpartition(' · ')
             if not sep or not tail.endswith(' s'):
                 raise storyboard_error('storyboard_draft', locale)
-            sec_val = float(tail[:-2].strip())
+            try:
+                sec_val = float(tail[:-2].strip())
+            except ValueError as err:
+                raise storyboard_error('storyboard_draft', locale) from err
+            if not math.isfinite(sec_val):
+                raise storyboard_error('storyboard_draft', locale)
             dur_ms = round(sec_val * 1000)
-            if not label or dur_ms <= 0:
+            if not label.strip() or dur_ms <= 0:
                 raise storyboard_error('storyboard_draft', locale)
             return label, dur_ms
 
-        ops = batch.payload.operations
-        if len(ops) < 4 or not all(op.type == 'canvas.show' for op in ops):
-            raise storyboard_error('storyboard_draft', locale)
-        items = [op.payload.item for op in ops]
-        src_card, overview_card = items[0], items[1]
-        source_by_label: dict[int, UUID] = {}
-        for block in (src_card.binding.manualText or '').split('\n\n'):
-            m_src = re.match(r'^(\d+)\.\s+.+\s·\s([0-9a-fA-F\-]{36})$', block.strip())
-            if not m_src:
+        try:
+            ops = batch.payload.operations
+            if len(ops) < 4 or not all(op.type == 'canvas.show' for op in ops):
                 raise storyboard_error('storyboard_draft', locale)
-            source_by_label[int(m_src.group(1))] = UUID(m_src.group(2))
-        if not source_by_label:
-            raise storyboard_error('storyboard_draft', locale)
-
-        plan_title, _ = strip_timed_title(overview_card.title)
-        plan_overview = overview_card.binding.manualText or ''
-        groups_by_id: OrderedDict[UUID, tuple[str, list[Shot]]] = OrderedDict()
-        for item in items[2:]:
-            if item.kind == 'group':
-                sc_title, _ = strip_timed_title(item.title)
-                groups_by_id[item.id] = (sc_title, [])
-            elif item.parentId in groups_by_id:
-                sh_num, sh_dur = strip_timed_title(item.title)
-                paragraphs = (item.binding.manualText or '').split('\n\n')
-                cits: list[Citation] = []
-                while paragraphs:
-                    m_cit = re.match(r'^\[(\d+)\]\s+(.+)$', paragraphs[-1].strip())
-                    if not m_cit:
-                        break
-                    lbl_idx = int(m_cit.group(1))
-                    if lbl_idx not in source_by_label:
-                        raise storyboard_error('storyboard_draft', locale)
-                    cits.append(Citation(assetId=source_by_label[lbl_idx], locator=m_cit.group(2).strip()))
-                    paragraphs.pop()
-                cits.reverse()
-                sh_text = '\n\n'.join(paragraphs)
-                if not cits or not sh_text.strip():
+            items = [op.payload.item for op in ops]
+            src_card, overview_card = items[0], items[1]
+            source_by_label: dict[int, UUID] = {}
+            for block in (src_card.binding.manualText or '').split('\n\n'):
+                m_src = re.match(r'^(\d+)\.\s+.+\s·\s([0-9a-fA-F\-]{36})$', block.strip())
+                if not m_src:
                     raise storyboard_error('storyboard_draft', locale)
-                groups_by_id[item.parentId][1].append(
-                    Shot(number=sh_num, durationMs=sh_dur, text=sh_text, sources=tuple(cits))
-                )
-            else:
+                source_by_label[int(m_src.group(1))] = UUID(m_src.group(2))
+            if not source_by_label:
                 raise storyboard_error('storyboard_draft', locale)
-        scenes = tuple(
-            Scene(title=sc_title, shots=tuple(sc_shots))
-            for sc_title, sc_shots in groups_by_id.values()
-            if sc_shots
-        )
-        if not scenes:
-            raise storyboard_error('storyboard_draft', locale)
-        return Storyboard(title=plan_title, overview=plan_overview, scenes=scenes)
+
+            plan_title, _ = strip_timed_title(overview_card.title)
+            plan_overview = overview_card.binding.manualText or ''
+            groups_by_id: OrderedDict[UUID, tuple[str, list[Shot]]] = OrderedDict()
+            for item in items[2:]:
+                if item.kind == 'group':
+                    sc_title, _ = strip_timed_title(item.title)
+                    groups_by_id[item.id] = (sc_title, [])
+                elif item.parentId in groups_by_id:
+                    sh_num, sh_dur = strip_timed_title(item.title)
+                    paragraphs = (item.binding.manualText or '').split('\n\n')
+                    cits: list[Citation] = []
+                    while paragraphs:
+                        m_cit = re.match(r'^\[(\d+)\]\s+(.+)$', paragraphs[-1].strip())
+                        if not m_cit:
+                            break
+                        lbl_idx = int(m_cit.group(1))
+                        if lbl_idx not in source_by_label:
+                            raise storyboard_error('storyboard_draft', locale)
+                        cits.append(Citation(assetId=source_by_label[lbl_idx], locator=m_cit.group(2).strip()))
+                        paragraphs.pop()
+                    cits.reverse()
+                    sh_text = '\n\n'.join(paragraphs)
+                    if not cits or not sh_text.strip():
+                        raise storyboard_error('storyboard_draft', locale)
+                    groups_by_id[item.parentId][1].append(
+                        Shot(number=sh_num, durationMs=sh_dur, text=sh_text, sources=tuple(cits))
+                    )
+                else:
+                    raise storyboard_error('storyboard_draft', locale)
+            scenes = tuple(
+                Scene(title=sc_title, shots=tuple(sc_shots))
+                for sc_title, sc_shots in groups_by_id.values()
+                if sc_shots
+            )
+            if not scenes:
+                raise storyboard_error('storyboard_draft', locale)
+            return Storyboard(title=plan_title, overview=plan_overview, scenes=scenes)
+        except ProjectError:
+            raise
+        except (ValueError, TypeError, OverflowError, AttributeError) as err:
+            raise storyboard_error('storyboard_draft', locale) from err
 
     @staticmethod
     def _place_request_fingerprint(
@@ -1215,11 +1226,13 @@ class CreationStoryboardService:
         mode: StoryboardMode,
         storyboard: Storyboard | None,
         draft: BatchPreview | dict | str | None,
+        *,
+        locale: str | None = None,
     ) -> str:
         draft_fp: str | None = None
         eff_storyboard = storyboard
         if draft is not None:
-            parsed_batch, eff_storyboard = CreationStoryboardService._parse_supplied_draft(draft, storyboard)
+            parsed_batch, eff_storyboard = CreationStoryboardService._parse_supplied_draft(draft, storyboard, locale)
             draft_fp = sha256(parsed_batch.model_dump_json().encode('utf-8')).hexdigest()
         payload = {
             'confirmedVersion': str(confirmed_version),
@@ -1325,7 +1338,7 @@ class CreationStoryboardService:
         locale: str | None = None,
     ):
         cmd_id = operation_id or confirmed_version
-        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft)
+        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft, locale=locale)
         stored = self._lookup_place_receipt(project_id, cmd_id)
         if stored is not None and stored.get('requestFingerprint') != req_fp:
             raise ProjectError(contract_text('command_conflict'), 409, code='command_conflict')
@@ -1364,7 +1377,7 @@ class CreationStoryboardService:
         locale: str | None = None,
     ) -> tuple[CommandReceipt, dict]:
         cmd_id = operation_id or confirmed_version
-        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft)
+        req_fp = self._place_request_fingerprint(confirmed_version, mode, storyboard, draft, locale=locale)
         stored = self._lookup_place_receipt(project_id, cmd_id)
         if stored is not None:
             if stored.get('requestFingerprint') != req_fp:
@@ -1519,7 +1532,7 @@ class CreationStoryboardService:
                 batch, _ = self._prepare(snapshot, storyboard, mode, locale)
                 payload, _ = confirmed_storyboard(batch.model_dump_json(), version)
             else:
-                raise storyboard_error('storyboard_draft')
+                raise storyboard_error('storyboard_draft', locale)
 
         def read_text(asset_id: UUID) -> str | None:
             try:

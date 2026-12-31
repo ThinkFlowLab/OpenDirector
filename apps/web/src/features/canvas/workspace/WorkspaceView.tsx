@@ -1747,8 +1747,10 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
           readOnly={readOnly}
           libraryOpen={libraryOpen}
           dramaStudioOpen={dramaStudioOpen}
+          linkedMediaOpen={panel === "assets"}
           onCreate={(kind) => addNode(kind)}
           onAssets={() => setLibraryOpen(true)}
+          onLinkedMedia={rt.linkedMedia.enabled ? () => togglePanel("assets") : undefined}
           onUpload={() => openFilePicker()}
           onDramaStudio={openDramaStudio}
         />

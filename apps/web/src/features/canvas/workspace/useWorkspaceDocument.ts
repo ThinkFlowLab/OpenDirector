@@ -100,6 +100,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const workshopOpen = editing?.type === "character_workshop";
 
   const autosaveEpoch = useRef(0);
+  const canvasCommitting = useRef(0);
   const invalidateScheduledAutosave = useCallback(() => {
     autosaveEpoch.current++;
   }, []);
@@ -312,7 +313,12 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const commitCanvasCommand = async (value: CanvasCommand, failureMessage: string) => {
     const current = historyRef.current;
     const next = executeCommand(current, value, frameCapabilities.current).present;
-    await saveAndPublishCanvas(rt, next, () => command(value), failureMessage, false);
+    canvasCommitting.current += 1;
+    try {
+      await saveAndPublishCanvas(rt, next, () => command(value), failureMessage, false);
+    } finally {
+      canvasCommitting.current -= 1;
+    }
   };
 
   const replayHistory = (forward = false, expectedCursor?: number) => {
@@ -614,7 +620,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           epoch,
           doc,
           autosaveState,
-          switchPending.current || editorSaving.current || isHandoffLocked(doc.id),
+          switchPending.current || editorSaving.current || Boolean(canvasCommitting.current) || isHandoffLocked(doc.id),
         )
       )
         void persist(doc, true, true);
@@ -659,7 +665,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
         return;
       }
       const current = historyRef.current.present;
-      if (editorSaving.current || historyRef.current.transaction || getPendingRebase()?.projectId === doc.id) return;
+      if (editorSaving.current || canvasCommitting.current || historyRef.current.transaction || getPendingRebase()?.projectId === doc.id) return;
       const baseline = projection.baseline;
       if (baseline && !sameCanvasContent(current, baseline)) {
         const snapshot = client.snapshot;
@@ -668,7 +674,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
         queue.runWhenIdle(async () => {
           try {
             const next = await projection.read(snapshot);
-            if (!active || ticket !== token || queue.hasQueuedSave || editorSaving.current ||
+            if (!active || ticket !== token || queue.hasQueuedSave || editorSaving.current || canvasCommitting.current ||
               historyRef.current.transaction || historyWriteVersion.current !== historyRenderVersion ||
               current !== historyRef.current.present || client.snapshot !== snapshot ||
               projection.baseline !== baseline) return;
@@ -714,6 +720,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
             historyWriteVersion.current !== historyRenderVersion ||
             ticket !== token ||
             editorSaving.current ||
+            canvasCommitting.current ||
             client.snapshot !== snapshot ||
             historyRef.current.present !== current
           )
