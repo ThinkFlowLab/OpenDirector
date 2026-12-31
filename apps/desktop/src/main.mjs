@@ -35,6 +35,8 @@ let managingCommand = false;
 let exporting = false;
 let quitting = false;
 let quitPending = false;
+let restartPending = false;
+let restartResponse;
 let locale = localeFor(app.getLocale());
 const text = () => messages[locale];
 const userData = app.getPath('userData');
@@ -113,6 +115,14 @@ ipcMain.on('desktop:legacy-project', (event, value) => {
 });
 ipcMain.on('desktop:exporting', (event, value) => {
   if (trusted(event) && typeof value === 'boolean') exporting = value;
+});
+ipcMain.handle('desktop:restart', event => {
+  if (!trusted(event) || quitting || quitPending || restartPending) return false;
+  return new Promise(resolve => {
+    restartPending = true;
+    restartResponse = resolve;
+    app.quit();
+  });
 });
 
 function migrationAction() {
@@ -383,6 +393,7 @@ app.on('before-quit', event => {
   if (quitPending) return;
   quitPending = true;
   void (async () => {
+    let restart = false;
     try {
       const state = await host?.inspect();
       if (exporting || state === null || state && (state.agents || state.generations || state.tools)) {
@@ -390,11 +401,24 @@ app.on('before-quit', event => {
           buttons: [text().cancel, text().quit], defaultId: 0, cancelId: 0 });
         if (response !== 1) return;
       }
+      restart = restartPending;
+      restartPending = false;
       quitting = true;
       migration?.destroy();
       destroyMainWindow();
       await host?.stop();
+      if (restart) app.relaunch();
       app.quit();
-    } finally { quitPending = false; }
+    } finally {
+      quitPending = false;
+      if (restartPending) {
+        restartPending = false;
+        restartResponse?.(false);
+        restartResponse = undefined;
+      } else if (restart) {
+        restartResponse?.(true);
+        restartResponse = undefined;
+      }
+    }
   })();
 });

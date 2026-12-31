@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('opendirectorDesktop', {
     onMenu: callback => listen('updates:menu', callback),
   },
   registerSession: id => ipcRenderer.send('desktop:session', id),
+  restart: () => ipcRenderer.invoke('desktop:restart'),
   setLocale: locale => ipcRenderer.send('desktop:locale', locale),
   ...(['darwin', 'win32'].includes(process.platform) ? { showMore: () => ipcRenderer.send('desktop:more') } : {}),
   setExporting: active => ipcRenderer.send('desktop:exporting', active),
