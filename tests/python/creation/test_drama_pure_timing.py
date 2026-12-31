@@ -216,3 +216,32 @@ def test_clip_planner_flags_oversized_or_tier_incompatible_single_shots_explicit
     assert high_style_clip.feasible is False
     assert high_style_clip.compileClipDurationMs == 5000
     assert high_style_clip.infeasibleReason == 'no_supported_duration_tier'
+
+    for max_only_caps in (
+        extract_video_capability_profile({'maxDurationSeconds': 3}),
+        extract_video_capability_profile(None, style_max_ms=3000),
+    ):
+        assert max_only_caps.durationBoundsFeasible is True
+        assert max_only_caps.minDurationMs == 3000
+        assert max_only_caps.maxDurationMs == 3000
+        short_clip, = plan_capability_clips(_board(_shot(1, 2000)), max_only_caps)
+        assert short_clip.feasible is True
+        assert short_clip.exceedsMaxDuration is False
+        assert short_clip.infeasibleReason is None
+        assert short_clip.compileClipDurationMs == 3000
+
+    min_only_caps = extract_video_capability_profile({'minDurationSeconds': 18})
+    assert min_only_caps.durationBoundsFeasible is True
+    assert min_only_caps.minDurationMs == 18000
+    assert min_only_caps.maxDurationMs == 18000
+
+    explicit_disjoint_short = extract_video_capability_profile(
+        {'maxDurationSeconds': 3},
+        style_min_ms=4000,
+    )
+    assert explicit_disjoint_short.durationBoundsFeasible is False
+    assert explicit_disjoint_short.minDurationMs == 3000
+    assert explicit_disjoint_short.maxDurationMs == 3000
+    disjoint_short_clip, = plan_capability_clips(_board(_shot(1, 2500)), explicit_disjoint_short)
+    assert disjoint_short_clip.feasible is False
+    assert disjoint_short_clip.infeasibleReason == 'no_supported_duration_tier'
