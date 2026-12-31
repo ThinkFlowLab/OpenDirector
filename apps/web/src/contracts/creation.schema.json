@@ -6113,6 +6113,7 @@
                 "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
                 "history.redo": "#/$defs/HistoryRedoCommand",
                 "history.undo": "#/$defs/HistoryUndoCommand",
+                "image.crop": "#/$defs/ImageCropCommand",
                 "job.cancel": "#/$defs/JobCancelCommand",
                 "job.checkpoint": "#/$defs/JobCheckpointCommand",
                 "job.recover": "#/$defs/JobRecoverCommand",
@@ -6198,6 +6199,9 @@
               },
               {
                 "$ref": "#/$defs/CanvasApplyEditCommand"
+              },
+              {
+                "$ref": "#/$defs/ImageCropCommand"
               },
               {
                 "$ref": "#/$defs/VideoTrimCommand"
@@ -9227,6 +9231,105 @@
           "binding"
         ],
         "title": "ImageCanvasItem",
+        "type": "object"
+      },
+      "ImageCrop": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceItemId": {
+            "description": "Canvas image node to edit.",
+            "format": "uuid",
+            "title": "Sourceitemid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Current immutable image version on the node.",
+            "examples": [
+              {
+                "assetId": "00000000-0000-0000-0000-000000000000",
+                "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "kind": "image",
+                "revision": 1
+              }
+            ]
+          },
+          "options": {
+            "$ref": "#/$defs/ImageCropOptions",
+            "description": "Crop, rotation, flip and color settings."
+          },
+          "reuseCrop": {
+            "default": false,
+            "description": "Reuse the attached crop document source when adjusting an existing crop.",
+            "title": "Reusecrop",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sourceItemId",
+          "source",
+          "options"
+        ],
+        "title": "ImageCrop",
+        "type": "object"
+      },
+      "ImageCropCommand": {
+        "additionalProperties": false,
+        "description": "Render a crop of a canvas image and apply the editable result to that node.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "image.crop",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/ImageCrop",
+            "description": "Render a crop of a canvas image and apply the editable result to that node."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "ImageCropCommand",
         "type": "object"
       },
       "ImageCropData": {
@@ -24878,6 +24981,7 @@
             "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
             "history.redo": "#/$defs/HistoryRedoCommand",
             "history.undo": "#/$defs/HistoryUndoCommand",
+            "image.crop": "#/$defs/ImageCropCommand",
             "job.cancel": "#/$defs/JobCancelCommand",
             "job.checkpoint": "#/$defs/JobCheckpointCommand",
             "job.recover": "#/$defs/JobRecoverCommand",
@@ -24963,6 +25067,9 @@
           },
           {
             "$ref": "#/$defs/CanvasApplyEditCommand"
+          },
+          {
+            "$ref": "#/$defs/ImageCropCommand"
           },
           {
             "$ref": "#/$defs/VideoTrimCommand"
@@ -31557,6 +31664,7 @@
                 "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
                 "history.redo": "#/$defs/HistoryRedoCommand",
                 "history.undo": "#/$defs/HistoryUndoCommand",
+                "image.crop": "#/$defs/ImageCropCommand",
                 "job.cancel": "#/$defs/JobCancelCommand",
                 "job.checkpoint": "#/$defs/JobCheckpointCommand",
                 "job.recover": "#/$defs/JobRecoverCommand",
@@ -31642,6 +31750,9 @@
               },
               {
                 "$ref": "#/$defs/CanvasApplyEditCommand"
+              },
+              {
+                "$ref": "#/$defs/ImageCropCommand"
               },
               {
                 "$ref": "#/$defs/VideoTrimCommand"
@@ -34781,6 +34892,108 @@
           "editors"
         ],
         "title": "ImageCanvasItem",
+        "type": "object"
+      },
+      "ImageCrop": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceItemId": {
+            "description": "Canvas image node to edit.",
+            "format": "uuid",
+            "title": "Sourceitemid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Current immutable image version on the node.",
+            "examples": [
+              {
+                "assetId": "00000000-0000-0000-0000-000000000000",
+                "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "kind": "image",
+                "revision": 1
+              }
+            ]
+          },
+          "options": {
+            "$ref": "#/$defs/ImageCropOptions",
+            "description": "Crop, rotation, flip and color settings."
+          },
+          "reuseCrop": {
+            "default": false,
+            "description": "Reuse the attached crop document source when adjusting an existing crop.",
+            "title": "Reusecrop",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sourceItemId",
+          "source",
+          "options",
+          "reuseCrop"
+        ],
+        "title": "ImageCrop",
+        "type": "object"
+      },
+      "ImageCropCommand": {
+        "additionalProperties": false,
+        "description": "Render a crop of a canvas image and apply the editable result to that node.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "image.crop",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/ImageCrop",
+            "description": "Render a crop of a canvas image and apply the editable result to that node."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "ImageCropCommand",
         "type": "object"
       },
       "ImageCropData": {
@@ -50986,6 +51199,7 @@
             "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
             "history.redo": "#/$defs/HistoryRedoCommand",
             "history.undo": "#/$defs/HistoryUndoCommand",
+            "image.crop": "#/$defs/ImageCropCommand",
             "job.cancel": "#/$defs/JobCancelCommand",
             "job.checkpoint": "#/$defs/JobCheckpointCommand",
             "job.recover": "#/$defs/JobRecoverCommand",
@@ -51071,6 +51285,9 @@
           },
           {
             "$ref": "#/$defs/CanvasApplyEditCommand"
+          },
+          {
+            "$ref": "#/$defs/ImageCropCommand"
           },
           {
             "$ref": "#/$defs/VideoTrimCommand"

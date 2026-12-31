@@ -63,6 +63,7 @@ GROUP_HELP = {
     "voice": "List, create or delete voices on a configured speech service.",
     "asset": "Import or download files and manage registered project assets.",
     "canvas": "Display, arrange, hide and configure canvas items.",
+    "image": "Edit image assets through shared project operations.",
     "video": "Create video generation nodes or trim a source video.",
     "audio": "Transcribe audio or video recordings and inspect transcription tasks.",
     "job": "Inspect, wait for, cancel or recover generation jobs.",

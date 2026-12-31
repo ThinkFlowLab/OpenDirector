@@ -1,4 +1,4 @@
-import type { CanvasItem, ProjectSnapshot } from "../contracts/generated.ts";
+import type { CanvasItem, ProjectSnapshot, ImageCropInput } from "../contracts/generated.ts";
 import type { CanvasDocument, CanvasNodeData } from "../features/providers/model.ts";
 import { applyCommand } from "../features/providers/model.ts";
 import { updateStack } from "../features/canvas/operations.ts";
@@ -26,6 +26,7 @@ export class CreationEditorSession {
     document: CanvasDocument;
     plan: Awaited<ReturnType<CreationProjection["prepare"]>>;
     id: string;
+    crop?: ImageCropInput;
   };
   private active = false;
   readonly itemId: string;
@@ -131,7 +132,8 @@ export class CreationEditorSession {
     return true;
   }
   private sendPending() {
-    const { plan, id } = this.pending!;
+    const { plan, id, crop } = this.pending!;
+    if (crop) return this.projection.client.command("image.crop", crop, plan.versions, undefined, id);
     return this.projection.client.command(
       "creation.batch",
       { operations: plan.operations },
@@ -148,6 +150,23 @@ export class CreationEditorSession {
     try {
       if (!this.pending) {
         const document = this.draft(data);
+        const crop = data.imageCrop;
+        const itemForCrop = this.projection.basis.canvasItems.find(item => item.id === this.itemId);
+        const cropAsset = itemForCrop?.kind === "image" ? currentAsset(this.projection.basis, itemForCrop) : undefined;
+        const cropRef = itemForCrop && "editors" in itemForCrop
+          ? itemForCrop.editors.find(ref => ref.kind === "image_crop") : undefined;
+        const cropDoc = cropRef && this.projection.basis.editorDocuments.find(doc => doc.id === cropRef.id);
+        if (crop && cropAsset && itemForCrop && !this.unplaced) {
+          const versions = [objectVersion("canvas_item", itemForCrop), objectVersion("asset", cropAsset)];
+          if (cropDoc) versions.push(objectVersion("editor_document", cropDoc));
+          this.pending = {
+            key, data, document, id: crypto.randomUUID(), plan: { operations: [], versions },
+            crop: { sourceItemId: this.itemId, source: assetReference(cropAsset),
+              options: crop.options, reuseCrop: Boolean(cropDoc) },
+          };
+          this.storePending();
+        }
+        if (!this.pending) {
         const plan = await this.projection.prepare(document);
         // Even an unchanged draft needs a server-side version/lock check before
         // it can be used as the acknowledged input of a new render.
@@ -202,6 +221,7 @@ export class CreationEditorSession {
         }
         this.pending = { key, data, document, plan, id: crypto.randomUUID() };
         this.storePending();
+        }
       }
       const receipt = await this.sendPending().catch(error => {
         if (!this.retryMovedImage(error)) throw error;
