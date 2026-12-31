@@ -1239,40 +1239,6 @@ class CreationStoryboardService:
             code = 'storyboard_asset_reference' if 'l2_unregistered_asset_ref' in blockers else 'storyboard_l5_blocked'
             raise storyboard_error(code, locale)
 
-    @staticmethod
-    def _matches_reprepared_text_only_batch(
-        supplied: BatchPreview,
-        reprepared: BatchPreview,
-        existing_canvas_ids: set[UUID],
-    ) -> bool:
-        if (
-            supplied.projectId != reprepared.projectId
-            or supplied.eventCursor != reprepared.eventCursor
-            or len(supplied.payload.operations) != len(reprepared.payload.operations)
-        ):
-            return False
-        id_map: dict[UUID, UUID] = {}
-        seen_supplied_ids: set[UUID] = set()
-        for sup_op, rep_op in zip(supplied.payload.operations, reprepared.payload.operations, strict=True):
-            if (
-                sup_op.type != 'canvas.show'
-                or rep_op.type != 'canvas.show'
-                or sup_op.payload.positionSpace != rep_op.payload.positionSpace
-            ):
-                return False
-            sup_item = sup_op.payload.item
-            rep_item = rep_op.payload.item
-            if sup_item.id in seen_supplied_ids or sup_item.id in existing_canvas_ids:
-                return False
-            seen_supplied_ids.add(sup_item.id)
-            id_map[rep_item.id] = sup_item.id
-            expected_parent = id_map.get(rep_item.parentId) if rep_item.parentId is not None else None
-            if sup_item.parentId != expected_parent:
-                return False
-            if sup_item.model_copy(update={'id': rep_item.id, 'parentId': rep_item.parentId}) != rep_item:
-                return False
-        return True
-
     def resolve_confirmed_batch(
         self,
         project_id: UUID,
@@ -1331,18 +1297,6 @@ class CreationStoryboardService:
         )
         batch, result = self._prepare(snapshot, storyboard, mode, locale)
         if uuid5(batch.projectId, digest(batch)) != confirmed_version:
-            if (
-                is_reconstructed_legacy
-                and supplied is not None
-                and self._matches_reprepared_text_only_batch(
-                    supplied,
-                    batch,
-                    {it.id for it in live_snapshot.canvasItems},
-                )
-            ):
-                payload, fingerprint = confirmed_storyboard(supplied.model_dump_json(), confirmed_version)
-                self._check_placement(self._placement_blockers(result), locale)
-                return payload, fingerprint, self._placement_metadata(mode, result)
             raise ContractError('preview_expired', contract_text('preview_expired'), project_id)
         payload, fingerprint = confirmed_storyboard(batch.model_dump_json(), confirmed_version)
         self._check_placement(self._placement_blockers(result), locale)
