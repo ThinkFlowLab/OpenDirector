@@ -14,6 +14,7 @@ PLURAL_FORMS = {
 CRITICAL_ERROR_CODES = frozenset({
     'folder_browse_failed',
     'edit_handoff_forbidden',
+    'edit_handoff_changed',
     'source_unauthorized',
     'voice_delete_unsupported',
     'voice_provider_error',
