@@ -3448,6 +3448,24 @@ test("default placement mode matches backend direct-reference video rules and up
     await settle(360);
     assert.deepEqual(lostPreviewModes, ["text_only"]);
 
+    const footer = ui.container.queryAll((n) => n.tagName === "FOOTER")[0]!;
+    const optionsToggle = footer.queryAll((n) =>
+      (n.getAttribute("class") ?? "").includes("cw-drama-advanced-toggle"),
+    )[0]!;
+    await ui.click(optionsToggle, 20);
+    const modeSwitchGroup = footer.queryAll((n) =>
+      (n.getAttribute("class") ?? "").includes("cw-workspace-mode-switch"),
+    )[0]!;
+    const modeButtons = modeSwitchGroup.queryAll((n) => n.tagName === "BUTTON");
+    assert.equal(modeButtons.length, 3);
+    assert.equal(
+      modeButtons.every((btn) => btn.disabled),
+      true,
+    );
+    await ui.click(modeButtons[1]!, 40);
+    await settle(300);
+    assert.deepEqual(lostPreviewModes, ["text_only"]);
+
     await ui.click(placeBtn(), 40);
     assert.equal(lostPlaceAttempts.length, 2);
     assert.equal(

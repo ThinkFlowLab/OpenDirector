@@ -650,8 +650,8 @@ export function ShortDramaStudioModal({
     activeVideoModel?.inputRules,
   );
   const placeMode =
-    placementChoice ??
     pendingPlaceState?.mode ??
+    placementChoice ??
     resolveDefaultDramaPlaceMode({
       imageModels,
       videoModels,
@@ -2921,8 +2921,11 @@ export function ShortDramaStudioModal({
                           key={mode}
                           type="button"
                           aria-pressed={placeMode === mode}
-                          disabled={readOnly || busy}
+                          disabled={
+                            readOnly || busy || pendingPlaceState !== null
+                          }
                           onClick={() => {
+                            if (pendingPlaceState !== null) return;
                             setPreviewExpiredBanner(false);
                             setPlaceMode(mode);
                           }}
