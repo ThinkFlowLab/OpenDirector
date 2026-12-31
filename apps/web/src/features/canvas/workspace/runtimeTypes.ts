@@ -46,6 +46,7 @@ type CanvasReferences = ReturnType<typeof useCanvasReferences>;
  * object so later hooks and the view read the same render's values.
  */
 export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
+  linkedMedia: ReturnType<typeof import("./LinkedMedia.tsx").useLinkedMedia>;
   generationReferenceControls: (target: CanvasNode, firstEditPrompt?: string) =>
     GenerationReferenceControls & Required<Pick<GenerationReferenceControls, "onFrame" | "removeReference">>;
   firstEdit?: import("./firstEdit.ts").FirstEdit;

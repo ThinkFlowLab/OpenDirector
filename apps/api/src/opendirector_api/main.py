@@ -89,8 +89,8 @@ def model_options(value: ModelBatchInput | ConnectionEntry) -> dict:
 
 
 def create_app(store: LocalProjects | None = None, chat_provider=None, generation_provider=None, capability_probe=None,
-               *, local_inference_backend=None, desktop_updates=None, desktop_media=None, pick_media=None,
-               lan_access: LanAccess | None = None) -> FastAPI:
+               *, local_inference_backend=None, desktop_updates=None, desktop_media=None, confirm_media=None,
+               pick_media=None, lan_access: LanAccess | None = None) -> FastAPI:
     from .live_folders import LiveFolders
 
     projects_override = getattr(store, 'projects_root_override', None)
@@ -99,7 +99,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         if initial is None and projects_override is not None:
             initial = LocalProjects(startup_folders().repository, projects_root=projects_override)
         return _build_app(initial, chat_provider, generation_provider, capability_probe,
-                          backend, desktop_updates, desktop_media, pick_media, lan_access)
+                          backend, desktop_updates, desktop_media, confirm_media, pick_media, lan_access)
 
     app = build(store, local_inference_backend)
     if app.state.project_store is not None:
@@ -108,7 +108,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
 
 
 def _build_app(store, chat_provider, generation_provider, capability_probe, local_inference_backend,
-               desktop_updates, desktop_media, pick_media, lan_access):
+               desktop_updates, desktop_media, confirm_media, pick_media, lan_access):
     configure_runtime()
     startup = startup_folders()
     if startup.unavailable:
@@ -129,6 +129,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         linked_imports = None
         availability = ModelAvailability(model_configs, capability_probe)
         creation_generation = CreationGeneration(creation_projects, model_configs, generation_provider, availability=availability)
+        creation_generation.confirm_media = confirm_media
         pipelines = PipelineExecutor(creation_projects, creation_generation, model_configs)
         creation_generation.pipelines = pipelines
         from opendirector.agent import prompt_rewrite
