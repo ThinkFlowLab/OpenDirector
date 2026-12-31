@@ -492,7 +492,9 @@ def _storyboard_llm_failed_error(
     default_reason_en: str = 'request failed',
     default_reason_zh: str = '请求失败',
 ) -> ProjectError:
-    clean_reason = (reason or '').strip()[:240] or (default_reason_zh if ui_loc == 'zh-CN' else default_reason_en)
+    clean_reason = (reason or '').strip().rstrip('.。').strip()[:240] or (
+        default_reason_zh if ui_loc == 'zh-CN' else default_reason_en
+    )
     if ui_loc == 'zh-CN':
         msg = contract_message(
             'storyboard_llm_failed',
@@ -2630,6 +2632,14 @@ def _sanitize_zero_camera_event(text: str, fallback: str) -> str:
     return cleaned[:300] or fallback[:300]
 
 
+_DECLARED_ASSET_KEY_RE = re.compile(r'[A-Za-z0-9_\-]{1,48}')
+
+
+def _normalize_declared_asset_key(raw_key: Any) -> str:
+    cleaned = str(raw_key or '').strip().lstrip('@')
+    return cleaned if _DECLARED_ASSET_KEY_RE.fullmatch(cleaned) else strip_at_prefix(cleaned)
+
+
 def _salvage_pass1_l2_l3(raw_text: str, plan: AnchoredScriptPlan, style: DramaStyleSpec, explicit_title: str | None) -> dict[str, Any]:
     """Parse or salvage L2 assets & L3 segments from Pass 1 output, guaranteeing 100% scene & segment closure."""
     parsed: dict[str, Any] = {}
@@ -2707,13 +2717,8 @@ def _salvage_pass1_l2_l3(raw_text: str, plan: AnchoredScriptPlan, style: DramaSt
 
         kind_counters[raw_k] += 1
         prefix = 'char' if raw_k == 'character' else raw_k
-        raw_pref_key = str(item.get('key') or '').strip().lstrip('@')
-        pref_key = (
-            raw_pref_key
-            if re.fullmatch(r'[A-Za-z0-9_\-]{1,48}', raw_pref_key)
-            else strip_at_prefix(raw_pref_key)
-        )
-        if not pref_key or pref_key in used_keys or not re.fullmatch(r'[A-Za-z0-9_\-]{1,48}', pref_key):
+        pref_key = _normalize_declared_asset_key(item.get('key'))
+        if not pref_key or pref_key in used_keys or not _DECLARED_ASSET_KEY_RE.fullmatch(pref_key):
             pref_key = f'{prefix}_{kind_counters[raw_k]:02d}'
             while pref_key in used_keys:
                 kind_counters[raw_k] += 1
@@ -3008,15 +3013,11 @@ def _diagnose_scene_l4_output(
 ) -> list[str]:
     """General, script-agnostic single-scene structural, dialogue-coverage & no-duplication diagnostic check."""
     issues: list[str] = []
-    def _declared_asset_key(raw_key: Any) -> str:
-        rk = str(raw_key or '').strip().lstrip('@')
-        return rk if re.fullmatch(r'[A-Za-z0-9_\-]{1,48}', rk) else strip_at_prefix(rk)
-
-    known_keys = {_declared_asset_key(a.get('key')) for a in l2_assets if a.get('key')}
+    known_keys = {_normalize_declared_asset_key(a.get('key')) for a in l2_assets if a.get('key')}
     known_norm_names = {_normalize_name(str(a.get('name') or '')) for a in l2_assets if a.get('name')}
 
-    names = {_declared_asset_key(a['key']): a['name'] for a in l2_assets if a.get('key') and a.get('name')}
-    kinds = {_declared_asset_key(a['key']): a.get('kind') for a in l2_assets if a.get('key')}
+    names = {_normalize_declared_asset_key(a['key']): a['name'] for a in l2_assets if a.get('key') and a.get('name')}
+    kinds = {_normalize_declared_asset_key(a['key']): a.get('kind') for a in l2_assets if a.get('key')}
     turns = []
     for sh_orig in scene_shots:
         sh = _normalize_raw_shot_aliases(sh_orig)
