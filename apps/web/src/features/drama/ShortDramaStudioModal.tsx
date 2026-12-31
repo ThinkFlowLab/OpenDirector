@@ -444,9 +444,34 @@ export function ShortDramaStudioModal({
     userChangedModelFields?: DramaUserChangedModelFields;
   } | null>(null);
 
+  const activePendingPlace = useMemo(() => {
+    if (!pendingPlaceState) return null;
+    if (loadedProject === undefined) return pendingPlaceState;
+    if (loadedProject !== projectId) return null;
+    if (pendingPlaceState.status === "submitting") return pendingPlaceState;
+    return JSON.stringify({
+      storyboard,
+      placeMode: pendingPlaceState.mode,
+    }) === pendingPlaceState.storyboardKey
+      ? pendingPlaceState
+      : null;
+  }, [loadedProject, pendingPlaceState, projectId, storyboard]);
+
+  useEffect(() => {
+    if (
+      loadedProject !== projectId ||
+      pendingPlaceState === null ||
+      activePendingPlace !== null
+    ) {
+      return;
+    }
+    clearPendingPlaceOperation(projectId);
+    setPendingPlaceState(null);
+  }, [activePendingPlace, loadedProject, pendingPlaceState, projectId]);
+
   useEffect(() => {
     if (loadedProject === projectId) return;
-    const nextPending = readPendingPlaceOperation(projectId);
+    let nextPending = readPendingPlaceOperation(projectId);
     const cached = readLocalWorkingDraft(projectId);
     const catalogLoaded = serviceModels.length > 0;
     if (cached?.storyboard) {
@@ -463,6 +488,22 @@ export function ShortDramaStudioModal({
             }
           : rawCachedStyle
         : undefined;
+      const candidateRestoredStoryboard: DramaStoryboard = {
+        ...cached.storyboard,
+        style: baseCleanedStyle ?? initialStyle,
+        assets: cached.storyboard.assets ?? [],
+      };
+      if (
+        nextPending !== null &&
+        nextPending.status !== "submitting" &&
+        JSON.stringify({
+          storyboard: candidateRestoredStoryboard,
+          placeMode: nextPending.mode,
+        }) !== nextPending.storyboardKey
+      ) {
+        clearPendingPlaceOperation(projectId);
+        nextPending = null;
+      }
       const deferForPending = nextPending !== null;
       const { style: cleanedCachedStyle, restoredUserChangedFields } =
         deferForPending
@@ -536,6 +577,10 @@ export function ShortDramaStudioModal({
         setLlmModelConfigId(cached.llmModelConfigId ?? "");
       }
     } else {
+      if (nextPending !== null && nextPending.status !== "submitting") {
+        clearPendingPlaceOperation(projectId);
+        nextPending = null;
+      }
       pendingCatalogRestoreRef.current = null;
     }
     setPendingPlaceState(nextPending);
@@ -547,7 +592,7 @@ export function ShortDramaStudioModal({
   useEffect(() => {
     const pendingRestore = pendingCatalogRestoreRef.current;
     if (
-      pendingPlaceState !== null ||
+      activePendingPlace !== null ||
       loadedProject !== projectId ||
       !pendingRestore ||
       pendingRestore.projectId !== projectId ||
@@ -578,7 +623,7 @@ export function ShortDramaStudioModal({
         style: reconciledStyle,
       };
     });
-  }, [loadedProject, pendingPlaceState, projectId, initialStyle, serviceModels]);
+  }, [activePendingPlace, loadedProject, projectId, initialStyle, serviceModels]);
 
   useEffect(() => {
     if (loadedProject !== projectId || readOnly) return;
@@ -650,7 +695,7 @@ export function ShortDramaStudioModal({
     activeVideoModel?.inputRules,
   );
   const placeMode =
-    pendingPlaceState?.mode ??
+    activePendingPlace?.mode ??
     placementChoice ??
     resolveDefaultDramaPlaceMode({
       imageModels,
@@ -681,7 +726,7 @@ export function ShortDramaStudioModal({
   }, [projectId, projectInstallVersion]);
 
   useEffect(() => {
-    if (pendingPlaceState !== null) return;
+    if (activePendingPlace !== null) return;
     setStoryboard((prev) => {
       const curStyle = prev.style ?? initialStyle;
       let nextImg = curStyle.imageModelConfigId ?? null;
@@ -763,7 +808,7 @@ export function ShortDramaStudioModal({
         },
       };
     });
-  }, [imageModels, initialStyle, pendingPlaceState, speechModels, videoModels]);
+  }, [activePendingPlace, imageModels, initialStyle, speechModels, videoModels]);
 
   const selectedSpeechModel = useMemo(
     () => speechModels.find((m) => m.id === style.speechModelConfigId),
@@ -1204,6 +1249,8 @@ export function ShortDramaStudioModal({
       );
       setAnalyzedScriptSig(currentScriptSig);
       setPreviewState(null);
+      clearPendingPlaceOperation(capturedProjectId);
+      setPendingPlaceState(null);
 
       const hasBrowserRaf =
         typeof window !== "undefined" &&
@@ -2107,7 +2154,7 @@ export function ShortDramaStudioModal({
     try {
       const { payload: sanitized, response: activePreview } = previewState;
       const committed = activePreview.committedPlacement ?? null;
-      const storedPending = readPendingPlaceOperation(capturedProjectId) ?? pendingPlaceState;
+      const storedPending = readPendingPlaceOperation(capturedProjectId) ?? activePendingPlace;
       const reusePending =
         storedPending &&
         storedPending.mode === placeMode &&
@@ -2363,8 +2410,8 @@ export function ShortDramaStudioModal({
     effectiveL5Checklist?.items.some((item) => item.severity === "blocker") ?? false;
 
   const hasMatchingUncertainPlace = Boolean(
-    pendingPlaceState &&
-      pendingPlaceState.storyboardKey === preparedPayloadKey,
+    activePendingPlace &&
+      activePendingPlace.storyboardKey === preparedPayloadKey,
   );
   const canConfirmPlace =
     !readOnly &&
@@ -2922,10 +2969,10 @@ export function ShortDramaStudioModal({
                           type="button"
                           aria-pressed={placeMode === mode}
                           disabled={
-                            readOnly || busy || pendingPlaceState !== null
+                            readOnly || busy || activePendingPlace !== null
                           }
                           onClick={() => {
-                            if (pendingPlaceState !== null) return;
+                            if (activePendingPlace !== null) return;
                             setPreviewExpiredBanner(false);
                             setPlaceMode(mode);
                           }}

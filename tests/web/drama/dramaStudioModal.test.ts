@@ -3478,4 +3478,172 @@ test("default placement mode matches backend direct-reference video rules and up
     assert.equal(completedCallbacks, 1);
     assert.equal(readPendingPlaceOperation(lostPid), null);
   });
+
+  const editUnlockPid = "66666666-1234-4234-8234-666666666666";
+  let editDropOnce = true;
+  const editPreviewCalls: Array<{
+    mode: string;
+    imageModelConfigId: string | null | undefined;
+    videoModelConfigId: string | null | undefined;
+  }> = [];
+  const editPlaceCalls: Array<{
+    operationId: string;
+    mode: string;
+    shotCount: number;
+  }> = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: editUnlockPid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Edit Unlocks Pending Mode",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      editPreviewCalls.push({
+        mode: String(body?.mode),
+        imageModelConfigId: body?.storyboard?.style?.imageModelConfigId,
+        videoModelConfigId: body?.storyboard?.style?.videoModelConfigId,
+      });
+      return Response.json({
+        version: `eeeeeeee-0000-4000-8000-${String(editPreviewCalls.length).padStart(12, "0")}`,
+        projectId: editUnlockPid,
+        eventCursor: 2,
+        mode: body?.mode ?? "text_only",
+        workflowId: "wf_edit_unlock",
+        title: "Edit Unlocks Pending Mode",
+        overview: "One shot.",
+        sources: [],
+        shotCount: body?.storyboard?.scenes?.[0]?.shots?.length ?? 1,
+        durationMs: 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      editPlaceCalls.push({
+        operationId: body.operationId,
+        mode: body.mode,
+        shotCount: body?.storyboard?.scenes?.[0]?.shots?.length ?? 0,
+      });
+      if (editDropOnce) {
+        editDropOnce = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        commandId: body.operationId,
+        projectId: editUnlockPid,
+        status: "applied",
+        eventCursor: 3,
+        placedItemIds: ["item-edited-1"],
+      });
+    }
+    return projectResponse(editUnlockPid, "Edit Unlocks Pending Mode", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    await ui.render(editUnlockPid, "Edit Unlocks Pending Mode", {
+      models: [],
+      onBackendPlaced: async () => {},
+    });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+
+    const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+    await ui.click(placeBtn(), 40);
+    assert.equal(editPlaceCalls.length, 1);
+    assert.equal(editPlaceCalls[0]!.mode, "text_only");
+    assert.equal(readPendingPlaceOperation(editUnlockPid)?.status, "uncertain");
+
+    await ui.render(editUnlockPid, "Edit Unlocks Pending Mode", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      onBackendPlaced: async () => {},
+    });
+    await settle(340);
+
+    const footer = ui.container.queryAll((n) => n.tagName === "FOOTER")[0]!;
+    const optionsToggle = footer.queryAll((n) =>
+      (n.getAttribute("class") ?? "").includes("cw-drama-advanced-toggle"),
+    )[0]!;
+    await ui.click(optionsToggle, 20);
+    const getModeButtons = () =>
+      footer
+        .queryAll((n) =>
+          (n.getAttribute("class") ?? "").includes("cw-workspace-mode-switch"),
+        )[0]!
+        .queryAll((n) => n.tagName === "BUTTON");
+    assert.equal(
+      getModeButtons().every((btn) => btn.disabled),
+      true,
+    );
+
+    const addShotBtn = ui.container.queryAll(
+      (n) =>
+        n.tagName === "BUTTON" &&
+        ((n.textContent ?? "").includes("添加镜头") ||
+          (n.textContent ?? "").includes("Add Shot")),
+    )[0]!;
+    assert.ok(addShotBtn);
+    await ui.click(addShotBtn, 40);
+    await settle(360);
+
+    assert.equal(readPendingPlaceOperation(editUnlockPid), null);
+    assert.equal(
+      getModeButtons().every((btn) => !btn.disabled),
+      true,
+    );
+    assert.equal(editPreviewCalls.at(-1)?.mode, "workbench_workflow");
+    assert.equal(
+      editPreviewCalls.at(-1)?.imageModelConfigId,
+      baseImageModel.id,
+    );
+    assert.equal(
+      editPreviewCalls.at(-1)?.videoModelConfigId,
+      mixedFirstFrameAndRefVideo.id,
+    );
+
+    await ui.click(getModeButtons()[0]!, 40);
+    await settle(360);
+    assert.equal(editPreviewCalls.at(-1)?.mode, "progressive_workflow");
+
+    await ui.click(placeBtn(), 40);
+    assert.equal(editPlaceCalls.length, 2);
+    assert.notEqual(
+      editPlaceCalls[1]!.operationId,
+      editPlaceCalls[0]!.operationId,
+    );
+    assert.equal(editPlaceCalls[1]!.mode, "progressive_workflow");
+    assert.equal(editPlaceCalls[1]!.shotCount, 2);
+    assert.equal(readPendingPlaceOperation(editUnlockPid), null);
+  });
 });
