@@ -35,7 +35,6 @@ import { subjectDescriptionLayout } from "../../library/subjectLayout.ts";
 import { subjectImportSelection, subjectTargetIdentity } from "../../library/subjectLibraryImport.ts";
 import { type SubjectMediaSlot } from "../../library/subjectMedia.ts";
 import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode, railSafeFitPadding } from "../workspaceInteraction.ts";
-export { railSafeFitPadding };
 import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";

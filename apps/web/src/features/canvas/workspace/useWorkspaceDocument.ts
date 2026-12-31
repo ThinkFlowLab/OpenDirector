@@ -31,7 +31,7 @@ import { type CanvasCommand, type CanvasDocument, type CanvasNode } from "../../
 import { deleteOpenProject, persistCurrentDocument } from "../projectManagement";
 import type { ModelConfig } from "../../../backend/rules.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
-import { railSafeFitPadding } from "./useWorkspaceInteraction.tsx";
+import { railSafeFitPadding } from "../workspaceInteraction.ts";
 
 export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const {
