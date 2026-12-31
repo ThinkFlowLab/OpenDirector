@@ -60,6 +60,7 @@ export interface VideoInputs {
 
 export interface InputRules {
   videoInputs?: VideoInputs;
+  speechEmotions?: readonly string[];
   fractionalDuration?: boolean;
   profile: string;
   allowedKinds: string[];
@@ -862,6 +863,11 @@ export function backendBlocker(
         ? tNow("errors.rules.musicStyle")
         : tNow("errors.rules.speechText");
   const rules = config.inputRules;
+  if (settings.mode === "audio" && settings.speechDeliveryMode !== "none" && settings.speechDelivery) {
+    if (!rules.speechEmotions?.length) return tNow("speechDelivery.controlsUnsupported");
+    if (settings.speechDelivery.emotion && !rules.speechEmotions.includes(settings.speechDelivery.emotion))
+      return tNow("speechDelivery.emotionUnsupported");
+  }
   if (rules.referencesAllowed === false && (incoming.length || pinned.length))
     return tNow("errors.rules.referencesUnsupported");
   const voiceApplies = audioTask !== "dubbing" && audioTask !== "separation";

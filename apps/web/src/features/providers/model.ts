@@ -88,6 +88,8 @@ export interface GenerationSettings {
   generateSubtitles?: boolean;
   videoUrl?: string;
   speechSubjectId?: string;
+  speechDeliveryMode?: "inherit" | "override" | "none";
+  speechDelivery?: import("../../contracts/generated.ts").SpeechDelivery;
   voiceName?: string;
   voiceSelection?: VoiceSelection;
   /** Music models: words to sing; empty asks for an instrumental piece. */
@@ -192,6 +194,7 @@ export interface TimelineData {
 }
 
 export interface SubjectData {
+  defaultSpeechDelivery?: import("../../contracts/generated.ts").SpeechDelivery;
   defaultSpeechVoice?: import("../../contracts/generated.ts").SubjectSpeechVoice;
   /** User-facing annotation; excluded from subject content and all model references. */
   description: string;
