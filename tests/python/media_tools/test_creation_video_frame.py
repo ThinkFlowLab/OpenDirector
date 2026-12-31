@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 from uuid import uuid4
@@ -8,6 +9,7 @@ from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.commands import parse_command
+from opendirector.media.processing import _frame_sync_option
 from test_creation_canvas_service import project, send, ver
 
 
@@ -200,7 +202,7 @@ def test_capture_vfr_uses_frame_displayed_at_requested_time(project, tmp_path):
     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
         'color=blue:size=64x48:rate=1:d=4', '-vf',
         "drawbox=x=0:y=0:w=iw:h=ih:color=red:t=fill:enable='eq(n,0)',drawbox=x=0:y=0:w=iw:h=ih:color=lime:t=fill:enable='eq(n,3)',select='not(eq(n,2))'",
-        '-fps_mode', 'vfr', '-c:v', 'libx264', str(source_file)], check=True)
+        _frame_sync_option(), 'passthrough', '-c:v', 'libx264', str(source_file)], check=True)
     from opendirector.media.processing import frame_times
     assert frame_times(source_file) == [0., 1., 3.]
     assets = CreationToolAssets(store)
@@ -252,7 +254,11 @@ def test_capture_video_with_delayed_picture_start(project, tmp_path):
     source_file = tmp_path / 'delayed.mp4'
     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-itsoffset', '1', '-f', 'lavfi', '-i',
         'color=red:size=64x48:rate=24:d=2', '-f', 'lavfi', '-i', 'sine=duration=4',
-        '-c:v', 'libx264', '-c:a', 'aac', str(source_file)], check=True)
+        _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-c:a', 'aac', str(source_file)], check=True)
+    probe = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+        '-show_entries', 'stream=start_time,duration', '-of', 'json', str(source_file)]))['streams'][0]
+    assert float(probe['start_time']) == pytest.approx(1., abs=.001)
+    assert float(probe['duration']) == pytest.approx(2., abs=.001)
     assets = CreationToolAssets(store)
     record = assets.import_file(pid, uuid4(), source_file.name, source_file.read_bytes(), session,
         provenance=AssetProvenance(source='upload'))
