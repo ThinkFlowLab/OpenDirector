@@ -15,6 +15,8 @@ import {
   type Conversation,
   chatRuntimeInventory,
   chatRuntimeStatus,
+  recordRuntimeLoginFailure,
+  streamPlanConfirmation,
   type RuntimeInfo,
 } from "../../../apps/web/src/backend/chat.ts";
 import {
@@ -40,7 +42,7 @@ import { doubleShiftDetector } from "../../../apps/web/src/features/assistant/do
 import { getEditingState } from "../../../apps/web/src/backend/editSession.ts";
 import { creationClient } from "../../../apps/web/src/backend/creationClient.ts";
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
-import { request } from "../../../apps/web/src/backend/api.ts";
+import { request, rotateSession } from "../../../apps/web/src/backend/api.ts";
 import {
   openBackendProject,
   openBackendProjectCanvas,
@@ -339,6 +341,44 @@ import {
 
 // Chat Runtimes
 {
+  test("a WorkBuddy rejection wins over cached and in-flight checks until an explicit recheck", async (t) => {
+    const runtime: RuntimeInfo = {
+      id: "workbuddy", label: "WorkBuddy Code", status: "checking", available: true,
+      group: "harness", modelSource: "cli", modelOverride: true,
+    };
+    let calls = 0;
+    let status = "ready";
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.endsWith("?probe=false")) return Response.json([runtime]);
+      assert.ok(url.endsWith("/workbuddy/status"));
+      calls++;
+      return Response.json({ ...runtime, status });
+    });
+    const probe = (force: boolean | "background" = false) => chatRuntimeStatus("p", "workbuddy", undefined, force);
+    const initial = probe();
+    recordRuntimeLoginFailure("workbuddy");
+    assert.equal((await chatRuntimeInventory("other"))[0].status, "needs_login");
+    assert.equal((await initial).status, "needs_login");
+    assert.equal((await probe(true)).status, "ready");
+    const pending = probe(true);
+    recordRuntimeLoginFailure("workbuddy");
+    assert.equal((await pending).status, "needs_login");
+    assert.equal((await probe()).status, "needs_login");
+    assert.equal((await chatRuntimeInventory("other"))[0].status, "needs_login");
+    const later = Date.now() + 60_000;
+    t.mock.method(Date, "now", () => later);
+    assert.equal((await chatRuntimeInventory("other"))[0].status, "needs_login");
+    assert.equal((await probe()).status, "needs_login");
+    assert.equal((await probe("background")).status, "needs_login");
+    assert.equal(calls, 3);
+    status = "unknown";
+    assert.equal((await probe(true)).status, "needs_login");
+    status = "ready";
+    assert.equal((await probe()).status, "needs_login");
+    assert.equal((await probe(true)).status, "ready");
+    assert.equal(calls, 5);
+  });
+
   test("canvas changes reuse a known runtime status without probing the other harnesses", async (t) => {
     const codex: RuntimeInfo = {
       id: "codex", label: "Codex", status: "checking", available: true,
@@ -878,6 +918,24 @@ import {
       f.calls.some((call) => call.method === "PUT" && call.value.projectId === id),
       false,
     );
+  });
+
+  test("an expired confirmation cannot demote a replacement editing session", async (t) => {
+    const f = fixture(t), id = crypto.randomUUID();
+    await openBackendProject(id, "A");
+    f.intercept(async (path) => {
+      if (!path.endsWith("/confirm-plan")) return;
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          await rotateSession();
+          controller.enqueue(new Uint8Array(await expired().arrayBuffer()));
+          controller.close();
+        },
+      }, { highWaterMark: 0 }), { status: 409 });
+    });
+    await assert.rejects(streamPlanConfirmation(id, "task", 1, new AbortController().signal, () => {}),
+      { code: "session_expired" });
+    assert.equal(getEditingState(id)?.mode, "edit");
   });
 
   test("rejected writes cannot renew a lost browser editing session", async (t) => {

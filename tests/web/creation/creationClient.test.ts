@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { assetSource } from "../../../apps/web/src/backend/assetSource.ts";
+import { takeEditingOwnership } from "../../../apps/web/src/backend/editSession.ts";
 import type {
   ProjectSnapshot,
   ObjectVersion,
@@ -22,6 +23,7 @@ import {
 import { rebaseCanvasDocument } from "../../../apps/web/src/backend/canvasRebase.ts";
 import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
 import { assembleNode } from "../../../apps/web/src/features/media-tools/editorAssembly.ts";
+import { deleteSelection } from "../../../apps/web/src/features/canvas/operations.ts";
 import {
   DEFAULT_SETTINGS,
   createDocument,
@@ -44,6 +46,118 @@ function empty(): ProjectSnapshot {
     eventCursor: 1,
     undoClearedThrough: 0,
   };
+}
+
+test("canvas upload survives retaking editing ownership and reuses the new handle on retry", async (t) => {
+  const { client, snapshot } = mediaFixture();
+  t.after(() => client.close());
+  const projection = new CreationProjection(client);
+  const file = new File(["image"], "board.png", { type: "image/png" });
+  const media = { id: crypto.randomUUID(), kind: "image" as const, title: file.name, src: "data:image/png;base64,aW1hZ2U=" };
+  const uploads: string[] = [], attempts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/edit-session")) return Response.json({ mode: "edit" });
+    assert.equal(options.method, "PUT");
+    assert.equal(await (options.body as Blob).text(), "image");
+    uploads.push(url.split("/").at(-1)!);
+    return Response.json({});
+  });
+  t.mock.method(client, "command", async (type: string, payload: { uploadHandle: string }) => {
+    assert.equal(type, "asset.import");
+    attempts.push(payload.uploadHandle);
+    if (attempts.length === 1) throw new Error("retry registration");
+    const asset = snapshot.assets.find((item) => item.kind === "image")!;
+    return { changed: [{ objectType: "asset", id: asset.id }] };
+  });
+  await projection.stageCanvasFile(file, media, new AbortController().signal);
+  await takeEditingOwnership(client.id);
+  await assert.rejects(projection.importResource(media), /retry registration/);
+  const saved = await projection.importResource(media);
+  await takeEditingOwnership(client.id);
+  assert.equal((await projection.importResource(media)).assetId, saved.assetId);
+  assert.equal(uploads.length, 2);
+  assert.notEqual(uploads[0], uploads[1]);
+  assert.deepEqual(attempts, [uploads[1], uploads[1]]);
+});
+
+for (const [outcome, losesRetryResponse] of [
+  ["committed", false], ["missing", false], ["rejected", false], ["rejected", true],
+] as const) {
+  const afterRetry = losesRetryResponse ? " and recovers the committed retry after another takeover" : "";
+  test(`canvas takeover resolves a ${outcome} upload before restaging${afterRetry}`, async (t) => {
+    const { client, snapshot } = mediaFixture();
+    t.after(() => client.close());
+    const projection = new CreationProjection(client);
+    const file = new File(["image"], "board.png", { type: "image/png" });
+    const media = { kind: "image" as const, title: file.name, src: "data:image/png;base64,aW1hZ2U=" };
+    const asset = snapshot.assets.find((item) => item.kind === "image")!;
+    client.install({ ...empty(), project: snapshot.project, eventCursor: 1 });
+    const receipt = { status: "applied", eventCursor: 2, changed: [{ objectType: "asset", id: asset.id }] };
+    const rejection = { status: "rejected", eventCursor: 1, changed: [],
+      issues: [{ code: "invalid_input", message: "Registration was rejected" }] };
+    const uploads: string[] = [], commands: string[] = [];
+    const uploadOwners = new Map<string, string>();
+    const receiptReads: string[] = [];
+    let online = false;
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/edit-session")) return Response.json({ mode: "edit" });
+      if (options.method === "PUT") {
+        uploads.push(url);
+        const owner = new Headers(options.headers).get("X-OpenDirector-Session");
+        assert.ok(owner);
+        if (uploadOwners.has(url) && uploadOwners.get(url) !== owner)
+          return Response.json({ detail: "Upload belongs to the previous editor" }, { status: 409 });
+        uploadOwners.set(url, owner);
+        return Response.json({});
+      }
+      if (url.endsWith("/commands")) {
+        commands.push(JSON.parse(String(options.body)).commandId);
+        if (outcome !== "committed" && commands.length === 1) throw new TypeError("request lost");
+        if (losesRetryResponse && commands.length === 2) throw new TypeError("retry response lost");
+        return Response.json(receipt);
+      }
+      if (!online) throw new TypeError("offline");
+      if (url.includes("/receipts/")) receiptReads.push(url.split("/").at(-1)!);
+      if (url.endsWith(`/receipts/${commands[0]}`)) {
+        if (outcome === "committed") return Response.json(receipt);
+        if (outcome === "rejected") return Response.json(rejection);
+        return Response.json({ code: "missing_receipt" }, { status: 404 });
+      }
+      if (losesRetryResponse && url.endsWith(`/receipts/${commands[1]}`)) return Response.json(receipt);
+      assert.ok(url.endsWith("/canvas"));
+      return Response.json({ snapshot: { ...snapshot, eventCursor: 2 }, edges: [] });
+    });
+    await projection.stageCanvasFile(file, { ...media, id: crypto.randomUUID() }, new AbortController().signal);
+    await assert.rejects(projection.importResource(media));
+    await takeEditingOwnership(client.id);
+    await assert.rejects(projection.importResource(media));
+    assert.equal(uploads.length, 1);
+    assert.equal(commands.length, 1);
+    online = true;
+    if (outcome === "rejected") {
+      await assert.rejects(projection.importResource(media), (error) =>
+        error instanceof CreationCommandError && error.receipt.status === "rejected" &&
+        error.message === "Registration was rejected");
+      assert.equal(uploads.length, 1);
+      assert.equal(commands.length, 1);
+      assert.equal(client.snapshot.assets.length, 0);
+    }
+    if (losesRetryResponse) {
+      online = false;
+      await assert.rejects(projection.importResource(media));
+      assert.equal(uploads.length, 2);
+      assert.equal(commands.length, 2);
+      await takeEditingOwnership(client.id);
+      online = true;
+    }
+    assert.equal((await projection.importResource(media)).assetId, asset.id);
+    const attempts = outcome === "committed" ? 1 : 2;
+    assert.equal(uploads.length, attempts);
+    assert.equal(commands.length, attempts);
+    assert.equal(new Set(uploads).size, attempts);
+    assert.equal(new Set(commands).size, attempts);
+    if (losesRetryResponse) assert.deepEqual(receiptReads, commands);
+  });
 }
 
 test("creationClient — empty", async () => {
@@ -185,6 +299,32 @@ test("creationClient — empty", async () => {
       globalThis.fetch = original;
       client.close();
     }
+  }
+});
+
+test("history after a handoff rejects a newer target before its event arrives", async () => {
+  const original = globalThis.fetch;
+  try {
+    for (const redo of [false, true]) {
+      const prior = empty();
+      const client = new CreationClient(prior.project.id);
+      client.install(prior);
+      let latest = prior;
+      const sent: string[] = [];
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith("/history")) {
+          latest = { ...prior, eventCursor: prior.eventCursor + 1 };
+          return Response.json([{ commandId: crypto.randomUUID(), state: redo ? "undone" : "applied" }]);
+        }
+        if (String(url).endsWith("/commands")) sent.push(String(url));
+        return Response.json(latest);
+      };
+      await assert.rejects(client.undo(redo, prior.eventCursor));
+      assert.deepEqual(sent, []);
+      assert.equal(client.snapshot.eventCursor, prior.eventCursor + 1);
+    }
+  } finally {
+    globalThis.fetch = original;
   }
 });
 
@@ -348,6 +488,42 @@ test("creationClient — rapid undo gestures choose consecutive targets and fres
     assert.deepEqual(moved.nodes[0]?.position, { x: 90, y: 70 });
   }
 });
+
+for (const committed of [false, true]) {
+  test(`rename recovery after ${committed ? "a later edit" : "a missing receipt"} uses the correct command ID`, async t => {
+    const { project } = empty();
+    const client = new CreationClient(project.id);
+    const sent: { commandId: string; expectedVersions: ObjectVersion[] }[] = [];
+    let current = project;
+    const lookups: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/commands")) {
+        const data = JSON.parse(String(options.body));
+        sent.push(data);
+        if (sent.length === 1) throw new TypeError("connection lost");
+        return Response.json({ status: "applied", commandId: data.commandId });
+      }
+      if (url.includes("/receipts/")) {
+        lookups.push(url.split("/").at(-1)!);
+        if (lookups.length === 1) throw new TypeError("offline");
+        if (!committed) return Response.json({ code: "missing_receipt" }, { status: 404 });
+        return Response.json({
+          status: "applied", commandId: sent[0].commandId,
+          changed: [{ id: project.id, objectType: "project", revision: 2 }],
+        });
+      }
+      return Response.json({ project: current });
+    });
+    await assert.rejects(client.renameProject(project.name, "Final"));
+    if (committed) current = { ...project, name: "Another title", revision: 3 };
+    const result = await client.renameProject(current.name, "Final");
+    assert.deepEqual(lookups, [sent[0].commandId, sent[0].commandId]);
+    assert.equal(sent.length, 2);
+    assert.equal(result.commandId, sent[1].commandId);
+    assert.equal(result.commandId === sent[0].commandId, !committed);
+    assert.equal(sent[1].expectedVersions[0].revision, current.revision);
+  });
+}
 
 test("creationClient — a lost command response resolves its original receipt without issuing another command", async () => {
   // a lost command response resolves its original receipt without issuing another command
@@ -615,6 +791,38 @@ class CommandCapture extends CreationClient {
     };
   }
 }
+
+for (const locked of [false, true])
+test(`hiding a connected character never persists a dialogue unlink (locked: ${locked})`, async () => {
+  const fixture = structuredClone(projectFixture) as ProjectSnapshot;
+  const subject = fixture.canvasItems.find((item) => item.kind === "subject")!;
+  const original = fixture.canvasItems.find((item) => item.kind === "audio")!;
+  const spec = {
+    id: crypto.randomUUID(), projectId: fixture.project.id, revision: 1,
+    purpose: "generation", kind: "audio", modelConfigId: crypto.randomUUID(),
+    prompt: "Existing dialogue", promptContent: null, currentResultId: null,
+    parameters: { speechSubjectId: subject.id, voice: "Vivian", mode: "tts" },
+  } as AudioGenerationSpec;
+  const audio: CanvasItem = { ...original, locked, binding: {
+    role: "generation", objectRef: { objectType: "generation_spec", id: spec.id },
+    materialOverride: original.binding.role === "material" ? original.binding.objectRef : null,
+  } };
+  const snapshot: ProjectSnapshot = { ...fixture, canvasItems: [subject, audio], references: [],
+    editorDocuments: fixture.editorDocuments.filter((doc) => doc.kind === "subject"),
+    generationSpecs: [spec] };
+  const client = new CommandCapture(snapshot.project.id);
+  client.install(snapshot);
+  const projection = new CreationProjection(client);
+  const document = await projection.read(snapshot);
+  document.edges = [{ id: crypto.randomUUID(), source: subject.id, target: audio.id, intent: "generation_input" }];
+  projection.baseline = document;
+  projection.basis = snapshot;
+  const hidden = deleteSelection(document, [subject.id], []);
+  const prepared = await projection.prepare(hidden);
+  assert.ok(prepared.operations.some((op) => op.type === "canvas.hide"));
+  assert.equal(prepared.operations.some((op) => op.type === "generationSpec.update"), false);
+  assert.equal(hidden.nodes.find((node) => node.id === audio.id)?.data.settings?.speechSubjectId, subject.id);
+});
 
 test("edited projections retain their original revision basis and emit semantic operations only", async () => {
   const snapshot = empty(),
@@ -2043,6 +2251,204 @@ test("creationClient — mediaFixture", async () => {
   }
 });
 
+test("creationClient — deferred text failure reports missing state and can retry", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  let fail = true;
+  let textReads = 0;
+  let openReads = 0;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/open-canvas")) {
+      openReads += 1;
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    }
+    if (path.includes("/canvas-texts")) {
+      textReads += 1;
+      if (fail) return Response.json({ detail: "canvas texts unavailable" }, { status: 503 });
+      return Response.json({ cursor: snapshot.eventCursor, texts: { [text.id]: "retried body" } });
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    let failed!: () => void;
+    const failureSeen = new Promise<void>((resolve) => { failed = resolve; });
+    let failedState: string | undefined;
+    client.listenMedia(() => {
+      const state = client.projectedText(text.id)?.state;
+      if (state === "missing") {
+        failedState = state;
+        failed();
+      }
+    });
+    const document = await projection.open();
+    await failureSeen;
+    assert.equal(failedState, "missing");
+    assert.equal(client.projectedText(text.id)?.state, "missing");
+    const failedDocument = projection.withMediaAvailability(document);
+    assert.equal(
+      failedDocument.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState,
+      "missing",
+    );
+    assert.equal(textReads, 1);
+    fail = false;
+    await client.retryDeferredTexts();
+    assert.equal(client.projectedText(text.id)?.state, "ready");
+    const retried = projection.withMediaAvailability(failedDocument);
+    const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
+    assert.equal(node?.data.text, "retried body");
+    assert.equal(node?.data.assetState, "ready");
+    assert.equal(openReads, 1);
+    assert.equal(textReads, 2);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("creationClient — deferred text failure after a cursor advance reports missing and retries", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  const initialCursor = snapshot.eventCursor;
+  const nextCursor = initialCursor + 1;
+  let fail = true;
+  let textReads = 0;
+  let openReads = 0;
+  const signals: AbortSignal[] = [];
+  const requests: string[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    requests.push(path);
+    if (options?.signal) signals.push(options.signal);
+    if (path.endsWith("/open-canvas")) {
+      openReads += 1;
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    }
+    if (path.includes("/canvas-texts")) {
+      textReads += 1;
+      if (path.endsWith(`cursor=${initialCursor}`)) {
+        const signal = options?.signal;
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      if (path.endsWith(`cursor=${nextCursor}`)) {
+        if (fail) return Response.json({ detail: "canvas texts unavailable" }, { status: 503 });
+        return Response.json({ cursor: nextCursor, texts: { [text.id]: "recovered body" } });
+      }
+      throw new Error(`Unexpected canvas texts request ${path}`);
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    let failed!: () => void;
+    const failureSeen = new Promise<void>((resolve) => { failed = resolve; });
+    let failedState: string | undefined;
+    let ready!: () => void;
+    const readySeen = new Promise<void>((resolve) => { ready = resolve; });
+    let readyState: string | undefined;
+    client.listenMedia(() => {
+      const state = client.projectedText(text.id)?.state;
+      if (state === "missing") {
+        failedState = state;
+        failed();
+      }
+      if (state === "ready") {
+        readyState = state;
+        ready();
+      }
+    });
+    const document = await projection.open();
+    client.install({ ...snapshot, eventCursor: nextCursor });
+    await failureSeen;
+    assert.equal(failedState, "missing");
+    assert.equal(client.projectedText(text.id)?.state, "missing");
+    const failedDocument = projection.withMediaAvailability(document);
+    assert.equal(
+      failedDocument.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState,
+      "missing",
+    );
+    assert.ok(requests.some((path) => path.endsWith(`cursor=${nextCursor}`)));
+    assert.equal(signals.some((signal) => signal.aborted), true);
+    assert.equal(textReads, 2);
+    fail = false;
+    await client.retryDeferredTexts();
+    await readySeen;
+    assert.equal(readyState, "ready");
+    const retried = projection.withMediaAvailability(failedDocument);
+    const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
+    assert.equal(node?.data.text, "recovered body");
+    assert.equal(node?.data.assetState, "ready");
+    assert.equal(openReads, 1);
+    assert.equal(textReads, 3);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("creationClient — deferred texts refetch when the snapshot advances during the initial read", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  const initialCursor = snapshot.eventCursor;
+  const nextCursor = initialCursor + 1;
+  let finishFirst!: (response: Response) => void;
+  const firstTexts = new Promise<Response>((resolve) => { finishFirst = resolve; });
+  const requests: string[] = [];
+  const signals: AbortSignal[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    requests.push(path);
+    if (options?.signal) signals.push(options.signal);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    if (path.includes("/canvas-texts")) {
+      if (path.endsWith(`cursor=${initialCursor}`)) return firstTexts;
+      if (path.endsWith(`cursor=${nextCursor}`))
+        return Response.json({ cursor: nextCursor, texts: { [text.id]: "newer body" } });
+      throw new Error(`Unexpected canvas texts request ${path}`);
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    const document = await projection.open();
+    assert.equal(document.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState, "loading");
+    const ready = new Promise<void>((resolve) => client.listenMedia(() => resolve()));
+    client.install({ ...snapshot, eventCursor: nextCursor });
+    await ready;
+    assert.ok(requests.some((path) => path.endsWith(`cursor=${nextCursor}`)));
+    assert.equal(signals.some((signal) => signal.aborted), true);
+    const loaded = projection.withMediaAvailability(document).nodes
+      .find((node) => node.data.backendAssetId === text.id);
+    assert.equal(loaded?.data.text, "newer body");
+    assert.equal(loaded?.data.assetState, "ready");
+    finishFirst(Response.json({ cursor: initialCursor, texts: { [text.id]: "stale body" } }));
+    await new Promise((resolve) => setTimeout(resolve));
+    const afterStale = projection.withMediaAvailability(document).nodes
+      .find((node) => node.data.backendAssetId === text.id);
+    assert.equal(afterStale?.data.text, "newer body");
+  } finally {
+    finishFirst(Response.json({ cursor: initialCursor, texts: {} }));
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
 test("creationClient — a deferred text body leaves the canvas available and hydrates its original binding", async () => {
   // a deferred text body leaves the canvas available and hydrates its original binding
   {
@@ -2382,6 +2788,10 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
   const editSessions: { mode: "edit" | "preview" }[] = [];
   const assistantRuns: unknown[] = [];
   const jobPhases: [string, string | null][] = [];
+  const jobActivities: [
+    string,
+    { stage?: "queued" | "running"; confirmedAt?: number } | null,
+  ][] = [];
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
   let aborted = false;
   const encoder = new TextEncoder();
@@ -2413,6 +2823,9 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
   client.listenEditSession((state) => editSessions.push(state));
   client.listenAssistantRuns((runs) => assistantRuns.push(runs));
   client.listenJobPhase((jobId, phase) => jobPhases.push([jobId, phase]));
+  client.listenJobActivity((jobId, activity) =>
+    jobActivities.push([jobId, activity]),
+  );
 
   try {
     await client.open();
@@ -2431,6 +2844,9 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
         editSession: { mode: "edit" },
         assistantRuns: { active: ["conv-1"] },
         jobPhases: { "job-1": "running" },
+        jobActivity: {
+          "job-1": { stage: "queued", confirmedAt: 100 },
+        },
       },
     });
     push({
@@ -2453,11 +2869,22 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
       { id: "gap", phase: "poll", status: "running" } as ProjectSnapshot["jobs"][number],
     ] };
     push({ type: "job_phase", projectId: snapshot.project.id, data: { jobId: "gap", phase: "download" } });
+    push({
+      type: "job_activity",
+      projectId: snapshot.project.id,
+      data: {
+        jobId: "gap",
+        activity: { stage: "running", confirmedAt: 200 },
+      },
+    });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(client.generationSnapshot().jobs[0]!.phase, "download");
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, "running");
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, 200);
     assert.equal(client.snapshot.jobs[0]!.phase, "poll");
+    assert.equal(client.snapshot.jobs[0]!.liveStage, undefined);
     client.snapshot = { ...client.snapshot, jobs: originalJobs };
-    push({ type: "bootstrap", projectId: snapshot.project.id, data: { jobPhases: {} } });
+    push({ type: "bootstrap", projectId: snapshot.project.id, data: { jobPhases: {}, jobActivity: {} } });
     push({
       type: "project_event",
       projectId: snapshot.project.id,
@@ -2486,8 +2913,121 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
       ["gap", "download"],
       ["gap", null],
     ]);
+    assert.deepEqual(jobActivities, [
+      ["job-1", { stage: "queued", confirmedAt: 100 }],
+      ["gap", { stage: "running", confirmedAt: 200 }],
+      ["job-1", null],
+      ["gap", null],
+    ]);
     assert.equal(client.snapshot.eventCursor, nextSnapshot.eventCursor);
     assert.equal(aborted, true);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("creationClient — reconnect clears ephemeral live activity and converges over snapshot live fields", async () => {
+  const original = globalThis.fetch;
+  const snapshot = empty();
+  const liveJob = {
+    id: "job-live",
+    phase: "poll",
+    status: "running",
+    liveStage: "running",
+    liveConfirmedAt: 111,
+  } as unknown as ProjectSnapshot["jobs"][number];
+  const liveSnapshot = { ...snapshot, jobs: [liveJob] };
+  const requests: string[] = [];
+  const jobActivities: [
+    string,
+    { stage?: "queued" | "running"; confirmedAt?: number } | null,
+  ][] = [];
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const encoder = new TextEncoder();
+
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    requests.push(path);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot: liveSnapshot, edges: [] });
+    if (path.includes("/views/")) return new Response(null, { status: 204 });
+    if (path.endsWith("/canvas"))
+      return Response.json({ snapshot: liveSnapshot, edges: [] });
+    if (path.includes("/subscribe")) {
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controllers.push(controller);
+          },
+        }),
+      );
+    }
+    throw new Error(`Unexpected request ${path}`);
+  };
+
+  const client = new CreationClient(snapshot.project.id);
+  client.listenJobActivity((jobId, activity) =>
+    jobActivities.push([jobId, activity]),
+  );
+  const push = (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    frame: Record<string, unknown>,
+  ) => controller.enqueue(encoder.encode(`${JSON.stringify(frame)}\n`));
+
+  try {
+    await client.open();
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, undefined);
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, undefined);
+    assert.ok(controllers[0]);
+    push(controllers[0]!, {
+      type: "bootstrap",
+      projectId: snapshot.project.id,
+      data: {
+        jobPhases: {},
+        jobActivity: {
+          "job-live": { stage: "queued", confirmedAt: 100 },
+        },
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, "queued");
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, 100);
+    const activeRevision = client.generationRevision();
+    controllers[0]!.error(new Error("stream dropped"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(jobActivities.at(-1), ["job-live", null]);
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, undefined);
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, undefined);
+    assert.ok(client.generationRevision() > activeRevision);
+    assert.equal(client.snapshot.eventCursor, snapshot.eventCursor);
+    for (let i = 0; i < 150 && controllers.length < 2; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(controllers.length, 2);
+    assert.ok(requests.filter((path) => path.includes("/subscribe")).length >= 2);
+    push(controllers[1]!, {
+      type: "bootstrap",
+      projectId: snapshot.project.id,
+      data: { jobPhases: {}, jobActivity: {} },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, undefined);
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, undefined);
+    push(controllers[1]!, {
+      type: "job_activity",
+      projectId: snapshot.project.id,
+      data: {
+        jobId: "job-live",
+        activity: { stage: "running", confirmedAt: 300 },
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, "running");
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, 300);
+    client.stopSubscription();
+    assert.deepEqual(jobActivities.at(-1), ["job-live", null]);
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, undefined);
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, undefined);
   } finally {
     client.close();
     globalThis.fetch = original;
@@ -2911,4 +3451,127 @@ test("new generation attempts use the current assistant model", async (t) => {
     { type: "pipeline.retry", model: "new-pick", runtime: "codex" },
     { type: "pipeline.retry", model: undefined, runtime: "codex" },
   ]);
+});
+
+test("linked send consent gates replay of the same command without changing its v2 payload", async () => {
+  const snapshot = empty(), client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const fetch = globalThis.fetch, original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const sent: string[] = [];
+  let approved = false;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    opendirectorDesktop: { confirmMedia: async ({ command }: { command: unknown }) => {
+      assert.deepEqual(command, JSON.parse(sent.at(-1)!));
+      return approved;
+    } },
+  } });
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    if (path.includes("/receipts/")) return Response.json({}, { status: 404 });
+    if (!path.endsWith("/commands")) return Response.json({ snapshot, edges: [] });
+    sent.push(String(options?.body));
+    if (sent.length < 3) {
+      return Response.json({ detail: "Consent", code: "media_consent_required" }, { status: 409 });
+    }
+    const body = JSON.parse(sent.at(-1)!);
+    return Response.json({ commandId: body.commandId, projectId: body.projectId, inputFingerprint: "a".repeat(64),
+      status: "noop", changed: [], jobIds: [], issues: [], eventCursor: 1 });
+  };
+  try {
+    const payload = { specId: crypto.randomUUID(), expectedSpecRevision: 1 };
+    await assert.rejects(client.command("generation.submit", payload));
+    assert.equal(sent.length, 1);
+    approved = true;
+    await client.command("generation.submit", payload);
+    assert.equal(sent.length, 3);
+    assert.equal(sent[1], sent[2]);
+    assert.deepEqual(JSON.parse(sent[2]).payload, payload);
+  } finally {
+    globalThis.fetch = fetch;
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("background asset-only project events allow canvas save basis to advance while non-asset events block", async (t) => {
+  const { client, projection, document, basis, item, node } = presentationFixture();
+  let cursor = basis.eventCursor;
+  const emitEvent = async (objectType: "asset" | "canvas_item", nextCursor: number) => {
+    await (client as unknown as {
+      handleProjectEvent: (event: Record<string, unknown>) => Promise<void>;
+    }).handleProjectEvent({
+      schemaVersion: 1,
+      projectId: basis.project.id,
+      cursor: nextCursor,
+      commandId: null,
+      source: "background",
+      changed: [{ version: { objectType, id: crypto.randomUUID(), revision: 1 }, change: "created" }],
+      jobIds: [],
+    });
+  };
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ snapshot: { ...basis, eventCursor: cursor }, edges: [] }),
+  );
+  t.mock.method(client, "batch", async () => {
+    const committed = ++cursor;
+    const afterAsset = ++cursor;
+    client.install({ ...basis, eventCursor: afterAsset, canvasItems: [{ ...item, revision: committed }] });
+    await emitEvent("asset", afterAsset);
+    return {
+      status: "applied",
+      eventCursor: committed,
+      changed: [{ objectType: "canvas_item", id: item.id, revision: committed }],
+    };
+  });
+  await emitEvent("asset", ++cursor);
+  await projection.save(
+    { ...document, nodes: [{ ...node, position: { x: 40, y: 30 } }] },
+    { saveView: false },
+  );
+  assert.equal(projection.basis, client.snapshot);
+  const saved = client.snapshot;
+  await emitEvent("canvas_item", ++cursor);
+  t.mock.method(client, "batch", async () => {
+    const committed = ++cursor;
+    client.install({ ...basis, eventCursor: committed, canvasItems: [{ ...item, revision: committed }] });
+    return {
+      status: "applied",
+      eventCursor: committed,
+      changed: [{ objectType: "canvas_item", id: item.id, revision: committed }],
+    };
+  });
+  await projection.save(
+    { ...document, nodes: [{ ...node, position: { x: 50, y: 30 } }] },
+    { saveView: false },
+  );
+  assert.equal(projection.basis, saved);
+  assert.notEqual(projection.basis, client.snapshot);
+  client.close();
+});
+
+test("hiding a baseline node missing from a lagging basis skips absent items and rejects newer remote items", async (t) => {
+  const { client, projection, document, basis, item } = presentationFixture();
+  const laggingBasis = { ...basis, canvasItems: [] };
+  projection.basis = laggingBasis;
+  projection.baseline = document;
+  client.install(laggingBasis);
+  const absentPrepared = await projection.prepare({ ...document, nodes: [] });
+  assert.equal(absentPrepared.operations.some((op) => op.type === "canvas.hide"), false);
+
+  const remoteItem = { ...item, revision: 2, position: { x: 240, y: 180 } };
+  client.install({ ...basis, eventCursor: 2, canvasItems: [remoteItem] });
+  let batchCalled = false;
+  t.mock.method(client, "batch", async () => {
+    batchCalled = true;
+    return undefined;
+  });
+  await assert.rejects(
+    () => projection.save({ ...document, nodes: [] }, { saveView: false }),
+    (error: unknown) =>
+      error instanceof CreationCommandError &&
+      error.receipt.issues[0]?.code === "revision_conflict",
+  );
+  assert.equal(batchCalled, false);
+  assert.deepEqual(client.snapshot.canvasItems[0], remoteItem);
+  client.close();
 });

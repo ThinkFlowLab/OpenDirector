@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 
 import type { AssistantModelSelection } from "../../../backend/chat.ts";
+import { assetSource } from "../../../backend/assetSource.ts";
 import { creationClient } from "../../../backend/creationClient.ts";
 import { CreationEditorSession } from "../../../backend/creationEditorSession";
 import { projectAssetMetadata } from "../../../backend/creationProjection.ts";
@@ -143,9 +144,7 @@ export function EditorHost({
         projectResources={creationClient(doc.id).snapshot.assets.map((asset) =>
           projectAssetMetadata(asset),
         )}
-        onReadProjectMedia={(assetId, signal) =>
-          creationClient(doc.id).mediaUrl(assetId, { signal })
-        }
+        onReadProjectMedia={async (assetId) => assetSource(doc.id, assetId)}
         resources={[
           ...resources,
           ...doc.nodes
@@ -285,12 +284,12 @@ export function EditorHost({
             editorSession.current!.projection.basis,
             editing.id,
           );
-          return async (result) => {
+          return Object.assign(async (result: Parameters<typeof publish>[0]) => {
             await publish(result);
             client.install(client.snapshot);
             notify(t("canvas.workspace.toast.compositeSaved"));
             return true;
-          };
+          }, { inputs: publish.inputs });
         }}
         onRender={(result) => editorOutputs([result])}
         onClose={handleClose}

@@ -31,7 +31,17 @@ class TextParameters(Contract):
     maxTokens: Annotated[int, Field(strict=True, ge=1, le=TEXT_MAX_TOKENS)] = Field(default=TEXT_DEFAULT_MAX_TOKENS, description='Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.')
 
 
+class QwenImageOptions(Contract):
+    mode: Literal['standard', 'consistent', 'rgba'] = Field(default='standard',
+        description='Consistent editing needs an RGB reference. RGBA requests transparent output.')
+    rewrite: Literal['agent', 'direct', 'off'] = Field(default='agent', description='Prompt enhancement method.')
+    thinking: bool = Field(default=True, strict=True, description='Enable thinking during prompt enhancement.')
+    seed: int | None = Field(default=None, strict=True, ge=0, le=2147483647, description='Optional generation seed.')
+
+
 class ImageParameters(Contract):
+    qwenImage: QwenImageOptions | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Qwen-Image 3.5 editing, rewrite and seed options.')
     quality: ImageQuality = Field(default='auto', exclude_if=lambda value: value == 'auto',
         description='Image rendering quality; auto leaves the provider request unchanged.')
     size: str = Field(default='auto', pattern=r'^(?:auto|2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Requested image dimensions or size preset.')
@@ -94,7 +104,7 @@ class VideoParameters(Contract):
     resolution: str = Field(default='auto', pattern=r'^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$', description='Requested output resolution.')
     referenceMediaUrls: tuple[VideoReferenceUrl, ...] = Field(
         default=(), max_length=sum(opendev_magi.REFERENCE_LIMITS.values()), exclude_if=lambda value: not value,
-        description='OpenDev MAGI-2 remote references, in the order supplied.')
+        description='Sand AI and OpenDev MAGI-2 remote references, in the order supplied.')
 
 
 # Music models count audio frames at 25 per second, between 200 and 9000 frames.
@@ -124,6 +134,8 @@ class AudioParameters(Contract):
     creationType: Literal['audio', 'music'] = Field(default='audio', description='Speech or music creation mode.')
     mode: Literal['tts', 'unified'] = Field(default='tts', description='Operation mode within this contract variant.')
     voice: str | None = Field(default=None, max_length=200, description='Provider voice identifier or name; library voices retain provider naming.')
+    speechSubjectId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Project character canvas item. On save, an omitted voice inherits its compatible default.")
     voiceSelection: VoiceSelection | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Connection-scoped voice selection; validated against the live registry before generation.')
     # Legacy: a release stored an explicit instrumental choice. It stays readable
@@ -416,6 +428,8 @@ class VideoExecution(Contract):
 
 
 class ImageExecution(Contract):
+    qwenImage: QwenImageOptions | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Qwen-Image 3.5 editing, rewrite and seed options.')
     kind: Literal['image'] = Field(description='Business object or media type.')
     quality: ImageQuality = Field(default='auto', exclude_if=lambda value: value == 'auto',
         description='Image rendering quality fixed for this execution; auto omits the provider field.')
@@ -489,6 +503,10 @@ class Job(ProjectEntity):
     execution: ExecutionParameters = Field(description='Fixed effective parameters submitted to the provider.')
     status: Literal['queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted'] = Field(default='queued', description='Current operation lifecycle state.')
     phase: Literal['queued', 'prepare', 'submit', 'poll', 'download', 'check', 'save', 'adopt', 'complete'] = Field(default='queued', description='Current execution phase.')
+    liveStage: Literal['queued', 'running'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Service-confirmed stage of a running execution; omitted unless a backend signal supplies it.')
+    liveConfirmedAt: Annotated[int, Field(strict=True, ge=0)] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Last confirmed backend response time for a running execution, in Unix milliseconds.')
     externalTaskId: str | None = Field(default=None, min_length=1, max_length=256, description='Provider task ID for polling or recovery.')
     klingDraftOutput: KlingDraftOutput | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Official Kling 480p output and conversion deadline.')
@@ -574,6 +592,24 @@ def is_kling_draft(job: Job) -> bool:
                      and job.adapterParameters.get('draft') is True)))
 
 
+ResultFeedbackCode = Literal[
+    'ignored_instruction', 'poor_quality', 'duplicate_content', 'text_error', 'blurry',
+    'unable_to_generate', 'too_slow', 'ignored_reference', 'other',
+]
+
+
+class ResultFeedbackReason(Contract):
+    code: ResultFeedbackCode = Field(description='Stable adoption or rejection reason code; presentation labels are localized separately.')
+    detail: str | None = Field(default=None, min_length=1, max_length=2000, exclude_if=lambda value: value is None,
+        description='Optional free-form explanation for the decision, including the other code fallback.')
+
+
+class ResultFeedback(Contract):
+    decision: Literal['adopted', 'rejected'] = Field(description='Latest explicit adoption or rejection decision recorded for the result.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured reason for the decision.')
+
+
 class ResultVersion(ProjectEntity):
     specId: UUID = Field(description='Generation configuration ID.')
     jobId: UUID = Field(description='Generation job ID.')
@@ -585,6 +621,8 @@ class ResultVersion(ProjectEntity):
         description='Same-role distinction, such as a target and a source subtitle.')
     track: str | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Separated stem identity, such as speaker:0.')
+    feedback: ResultFeedback | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative.')
 
 
 def execution_spec(spec, references, rules):
@@ -597,7 +635,7 @@ def execution_spec(spec, references, rules):
         return spec
     mode = effective_video_mode({
         'mode': spec.parameters.videoMode,
-        'allowedModes': rules.videoModes,
+        'allowedModes': rules.videoModes, 'profile': rules.profile,
         'hasNonTextMedia': bool(spec.parameters.referenceMediaUrls or (spec.parameters.seedance and spec.parameters.seedance.arkMedia)) or any(
             ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
         'configured': True,
@@ -672,7 +710,9 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     optional_prompt = prompt_optional_with_media({
         'profile': model.inputRules.profile,
         'mode': spec.parameters.videoMode if spec.kind == 'video' else None,
-        'hasMedia': any(ref.transmission != 'context_only' and ref.asset.kind in {'image', 'video', 'audio'} for ref in references),
+        'hasMedia': (spec.kind == 'video' and model.inputRules.profile == opendev_magi.SAND_PROFILE
+                     and bool(spec.parameters.referenceMediaUrls)) or any(
+            ref.transmission != 'context_only' and ref.asset.kind in {'image', 'video', 'audio'} for ref in references),
     })
     has_preset = spec.kind == 'image' and spec.parameters.preset in PRESETS
     dubbing = spec.kind == 'audio' and spec.parameters.taskType == 'dubbing'
@@ -682,7 +722,15 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     rules = model.inputRules
     if spec.kind == 'video':
         links = spec.parameters.referenceMediaUrls
-        if rules.profile == opendev_magi.PROFILE:
+        if rules.profile == opendev_magi.SAND_PROFILE:
+            urls = [link.model_dump() for link in links]
+            kinds = [ref.asset.kind for ref in references if ref.transmission != 'context_only']
+            opendev_magi.validate_sand_counts(kinds, urls)
+            opendev_magi.validate_reference_urls(urls)
+            opendev_magi.sand_frames(spec.parameters.videoMode, [
+                (str(ref.asset.assetId), ref.asset.kind, ref.role) for ref in references
+                if submitting or ref.transmission != 'context_only'], urls)
+        elif rules.profile == opendev_magi.PROFILE:
             if any(ref.asset.kind in {'video', 'audio'} or ref.asset.kind == 'image' and not rules.maxImages for ref in references):
                 raise ProjectError('本地图片需在模型服务中配置 NextLabs 上传令牌；视频和音频参考请使用公网链接。', 422,
                                    code='opendev_magi_local_reference')
@@ -703,10 +751,12 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         from opendirector.domain.providers.zhipu_speech import validate_zhipu_speech_input
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')
         validate_zhipu_speech_input(text, spec.parameters.voice)
-    elif rules.profile == 'bailian-image':
+    elif rules.profile in {'bailian-image', 'bailian-qwen35'}:
         from opendirector.domain.providers import bailian
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')
-        bailian.validate_image_input(text, has_images=any(ref.asset.kind == 'image' for ref in references))
+        bailian.validate_image_input(text, model=model.modelId,
+            mode=(spec.parameters.qwenImage or QwenImageOptions()).mode,
+            has_images=any(ref.asset.kind == 'image' and ref.transmission != 'context_only' for ref in references))
     elif rules.profile == 'bailian-speech':
         from opendirector.domain.providers import bailian
         text = spec.prompt if spec.promptContent is None else ''.join(part.text for part in spec.promptContent if part.type == 'text')
@@ -718,6 +768,7 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('提示词引用了未解析的参考素材。')
     h3_segment = spec.parameters.h3Segment if spec.kind == 'video' else None
     guide_id = h3_segment.guideReferenceId if h3_segment else None
+    guide = None
     if h3_segment is not None:
         timeline_guides = rules.videoCapabilities is not None and rules.videoCapabilities.timelineGuides
         if not supports_h3_segments(rules.profile, timeline_guides) or spec.parameters.videoMode != 'reference':
@@ -745,7 +796,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
                  else rules.audioBytes if ref.asset.kind == 'audio' and rules.audioBytes is not None else rules.requestBytes)
         if ref.metadata.size > limit:
             raise ValueError('参考文件超过模型的单文件大小限制。')
-    kinds = [ref.asset.kind for ref in references if ref.transmission != 'context_only']
+    kinds = [ref.asset.kind for ref in references
+             if ref.transmission != 'context_only' and ref.referenceId != guide_id]
     if spec.kind == 'audio' and rules.profile == 'vllm-omni-music':
         # Count connected recordings even where the policy would leave them
         # unsent: a music piece silently ignoring its reference would mislead.
@@ -766,6 +818,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError(f'{label}参考素材数量超过上限。')
     if spec.kind == 'image':
         from opendirector.domain.media.image_output import resolve_image_output
+        if spec.parameters.qwenImage is not None and rules.profile != 'bailian-qwen35':
+            raise ProjectError('这些参数仅适用于千问图像 3.5。', 422, code='qwen_image_model')
         if spec.parameters.quality != 'auto' and spec.parameters.quality not in (rules.imageQualities or ()):
             raise ProjectError('当前模型不支持所选图片质量，请选择自动或切换模型。', 422, code='image_quality_unsupported')
         # Only the legacy service-side preset is unsupported here.
@@ -851,6 +905,21 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError(f'首尾帧模式最多连接 {FRAME_IMAGE_LIMIT} 个图片节点，请先断开多余连线。')
     if params.videoMode not in rules.videoModes:
         raise ValueError(f"当前模型不支持视频模式 {params.videoMode}；允许值：{', '.join(rules.videoModes)}。")
+    if submitting and rules.videoInputs:
+        enabled = set(rules.videoInputs.modes)
+        if params.videoMode == 'reference':
+            media = {ref.asset.kind for ref in transmitted if ref.asset.kind != 'text'}
+            if h3_segment is not None and rules.profile == 'vllm-omni-h3':
+                enabled.add('video')
+            if not media and 'text' not in enabled and guide is None:
+                raise ProjectError('Text-only generation is disabled. Add reference media.', 422, code='video_input_text')
+            if media.difference(enabled):
+                raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
+        if params.videoMode == 'first_frame':
+            roles = {ref.role for ref in transmitted if ref.asset.kind == 'image'}
+            choice = 'pair' if len(roles) > 1 else 'last' if 'last_frame' in roles else 'first' if roles else 'text'
+            if choice not in enabled:
+                raise ProjectError('This frame combination is disabled. Check the service settings.', 422, code='video_input_frames')
     if submitting and model.videoAdapter == 'fasth3_dual' and params.videoMode == 'first_frame':
         # Both anchors are the point of this adapter; a lone anchor or a
         # text-to-video request belongs to another adapter or mode. Auxiliary

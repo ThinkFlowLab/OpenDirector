@@ -95,6 +95,7 @@ test("Provider Presets — BigModel video uses its native endpoint and preserves
       setActiveLocale(original);
     }
     for (const [id, protocol, modelId, url] of [
+      ["sandai-magi-2", "sandai_magi", "magi-2", "https://api.sandai.cn"],
       ["opendev-magi-2", "opendev_magi", "magi-2", "https://api.openai-next.com"],
       ["opendev-seedance", "volcengine", "doubao-seedance-2-0-260128", "https://api.openai-next.com/seedance/api/v3"],
       ["ark", "volcengine", "doubao-seedance-2.0", "https://ark.cn-beijing.volces.com/api/plan/v3"],
@@ -175,7 +176,7 @@ test("Provider Presets — MiniMax chat presets offer M4 and M3.1 Flash on both 
     assert.deepEqual(preset.kinds, ["agent", "image", "video", "audio"]);
     assert.deepEqual(preset.modelsByKind, {
       agent: ["qwen3.8-max"],
-      image: ["qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"],
+      image: ["qwen-image-3.5", "qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"],
       video: ["happywan", "happywan-prime"],
       audio: ["qwen3-tts-flash"],
     });
@@ -1087,6 +1088,17 @@ const config = (
 
 const zeta = config("video", "zeta-video");
 const alpha = config("video", "alpha-video");
+
+test("first run accepts single frame video inputs without universal references", () => {
+  const model = (modes: NonNullable<typeof alpha.inputRules.videoInputs>["modes"]): typeof alpha => ({
+    ...alpha,
+    inputRules: { ...alpha.inputRules, profile: "fasth3-omni", maxImages: 2,
+      videoModes: ["first_frame"], frameRoles: ["first_frame", "last_frame"],
+      videoInputs: { source: "manual" as const, interface: "h3" as const, sampling: "default" as const, modes } },
+  });
+  for (const input of ["first", "last"] as const) assert.ok(hasFirstCanvasModel([model([input])]));
+  assert.equal(hasFirstCanvasModel([model(["pair"])]), false);
+});
 const image = config("image", "alpha-image");
 const vision: ModelConfig = config("vision", "sam", { protocol: "openai" });
 
@@ -1469,16 +1481,19 @@ test("Model Resolution — config", () => {
   }
 });
 
-test("Kling preview keeps text ratios in its only video mode", () => {
+test("Kling Preview keeps the selected ratio in text and reference modes", () => {
   const model = config("video", "kling-4.5-preview", {
     protocol: "kling_video", connectionType: "api", authMode: "bearer",
-    inputRules: { profile: "kling-official", allowedKinds: ["text", "image"], maxImages: 2,
-      maxVideos: 0, maxAudios: 0, videoModes: ["first_frame"], aspectRatios: ["16:9", "3:4"] },
+    inputRules: { profile: "kling-official", allowedKinds: ["text", "image"], maxImages: 9,
+      maxVideos: 0, maxAudios: 0, videoModes: ["first_frame", "reference"], aspectRatios: ["16:9", "3:4"] },
   });
   const settings = serviceGenerationSettings({ ...generationDefaults("video"), modelConfigId: model.id,
     videoMode: "first-last", aspectRatio: "3:4" }, model);
   assert.deepEqual(backendAspectRatios(settings, model), ["auto", "16:9", "3:4"]);
   assert.equal(settings.aspectRatio, "3:4");
+  const reference = serviceGenerationSettings({ ...settings, videoMode: "reference" }, model);
+  assert.equal(reference.videoMode, "reference");
+  assert.equal(reference.aspectRatio, "3:4");
 });
 
 // Model Storage

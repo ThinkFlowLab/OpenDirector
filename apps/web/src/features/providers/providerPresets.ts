@@ -272,7 +272,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
     modelsByKind: {
       agent: ["qwen3.8-max"],
-      image: ["qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"],
+      image: ["qwen-image-3.5", "qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"],
       video: ["happywan", "happywan-prime"],
       audio: ["qwen3-tts-flash"],
     },
@@ -383,6 +383,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       // The voice API keys the model by X-Api-Resource-Id, not a model path.
       audio: ["seed-tts-2.0"],
     },
+  },
+  {
+    id: "sandai-magi-2",
+    logoOrganization: "SandAI",
+    name: "Sand AI",
+    kinds: ["video"],
+    url: "https://api.sandai.cn",
+    protocol: "sandai_magi",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["magi-2"] },
   },
   {
     id: "opendev-magi-2",

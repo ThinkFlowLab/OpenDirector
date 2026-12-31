@@ -15,6 +15,15 @@ from ..providers.openrouter import (
 
 
 def image_outputs(config, profile):
+    if profile == 'bailian-qwen35':
+        return [dict(aspectRatio=ratio, size=size) for ratio, size in [
+            ('1:1', '1024x1024'), ('1:1', '512x512'), ('1:1', '2048x2048'),
+            ('4:3', '1600x1200'), ('4:3', '2304x1728'), ('3:4', '1200x1600'), ('3:4', '1728x2304'),
+            ('16:9', '1920x1080'), ('16:9', '2688x1512'), ('9:16', '1080x1920'), ('9:16', '1512x2688'),
+            ('3:2', '1536x1024'), ('3:2', '2496x1664'), ('2:3', '1024x1536'), ('2:3', '1664x2496'),
+            ('21:9', '2240x960'), ('21:9', '3024x1296'), ('2:1', '2048x1024'), ('2:1', '2816x1408'),
+            ('5:4', '1600x1280'), ('5:4', '2240x1792'), ('4:5', '1280x1600'), ('4:5', '1792x2240'),
+        ]]
     if profile == 'bailian-image':
         return [dict(aspectRatio='1:1', size='2048x2048')]
     if profile == 'vllm-omni-moss-image':
@@ -25,7 +34,12 @@ def image_outputs(config, profile):
         return [dict(aspectRatio=ratio, size=size) for ratio, size in OPENROUTER_IMAGE_OUTPUTS]
     if profile == 'bigmodel-glm-image':
         return [dict(aspectRatio=ratio, size=size) for ratio, size in BIGMODEL_IMAGE_OUTPUTS]
-    if profile == 'minimax-h3-image':
+    if profile == 'comfyui-qwen-image':
+        return [dict(aspectRatio=ratio, size=size) for ratio, size in [
+            ('1:1', '1024x1024'), ('1:1', '2048x2048'), ('4:3', '2400x1792'), ('3:4', '1792x2400'),
+            ('3:2', '2528x1696'), ('2:3', '1696x2528'), ('16:9', '2752x1536'), ('9:16', '1536x2752'),
+        ]]
+    if profile in {'minimax-h3-image', 'comfyui-h3-image'}:
         return [dict(aspectRatio=ratio, size=size) for ratio, size in [
             ('1:1', '2048x2048'), ('4:3', '2368x1760'), ('3:4', '1760x2368'),
             ('16:9', '2720x1536'), ('9:16', '1536x2720'), ('3:2', '2496x1664'),

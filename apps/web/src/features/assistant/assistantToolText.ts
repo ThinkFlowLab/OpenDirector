@@ -7,7 +7,24 @@ import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
 
 const CJK = /[\u3400-\u9fff]/;
 
+const DECISION_ERRORS = new Map<string, MessageKey>([
+  ["network_error", "api.networkError"],
+  ["decision_answer_conflict", "assistant.question.conflictNotice"],
+  ["decision_version_invalidated", "assistant.question.invalidatedNotice"],
+  ["task_waiting_input", "assistant.reply.toolWaitingForAnswer"],
+  ["plan_confirmation_required", "assistant.reply.toolPlanConfirmationRequired"],
+  ["project_assistant_busy", "assistant.reply.toolAssistantBusy"],
+  ["plan_step_reexecution_required", "assistant.reply.toolPlanReexecution"],
+  ["plan_revision_stale", "assistant.reply.toolPlanRevisionStale"],
+  ["plan_step_kind_mismatch", "assistant.reply.toolPlanStepKindMismatch"],
+  ["continuation_status_unknown", "assistant.question.statusUnknownNotice"],
+]);
+
 const BY_MESSAGE: Record<string, MessageKey> = {
+  "请使用边长不超过 8000 像素、宽高比在 1:10 至 10:1 之间的有效参考图。": "errors.rules.qwenBounds",
+  "千问图像 3.5 输出宽高比须在 1:8 至 8:1 之间。": "errors.rules.qwenRatio",
+  "这些参数仅适用于千问图像 3.5。": "errors.rules.qwenModel",
+  "持续编辑需要参考图，请连接上一轮结果或其他底图。": "errors.rules.qwenReference",
   "本轮工具入口已关闭。": "assistant.reply.toolClosed",
   "工具调用标识被用于不同输入。": "assistant.reply.toolIdConflict",
   "查询身份与工程范围由宿主提供。": "assistant.reply.toolHostScope",
@@ -36,6 +53,9 @@ const DOCUMENT_BY_CODE: Record<string, MessageKey> = {
   csv_invalid: "errors.read.csvInvalid",
   csv_empty: "errors.read.csvEmpty",
   csv_limit: "errors.read.csvLimit",
+  csv_page_input: "errors.read.csvPageInput",
+  csv_cursor: "errors.read.csvCursor",
+  csv_record_limit: "errors.read.csvRecordLimit",
   xlsx_invalid: "errors.read.xlsxInvalid",
   xlsx_empty: "errors.read.xlsxEmpty",
   xlsx_limit: "errors.read.xlsxLimit",
@@ -52,7 +72,6 @@ const BY_CODE: Record<string, MessageKey> = {
   antigravity_denied_action: "assistant.reply.toolDenied",
 };
 
-/** Keep English tool errors and codes; replace Chinese detail in English UI. */
 export function assistantToolText(
   text: string,
   t: Translate = defaultTranslate,
@@ -60,6 +79,8 @@ export function assistantToolText(
 ): string {
   if (code && OBSERVATION_BY_CODE[code]) return t(OBSERVATION_BY_CODE[code]);
   if (code && DOCUMENT_BY_CODE[code]) return t(DOCUMENT_BY_CODE[code]);
+  const decisionError = code ? DECISION_ERRORS.get(code) : undefined;
+  if (decisionError) return t(decisionError);
   if (getActiveLocale() !== "en-US" || !CJK.test(text)) return text;
   const capability = capabilityErrorText(text, t);
   if (capability) return capability;

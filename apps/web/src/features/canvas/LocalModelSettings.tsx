@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { HuggingFaceLink } from "../providers/HuggingFaceLink";
+import { DeploymentSpacePlan } from "../providers/DeploymentSpacePlan";
 import { errorMessage } from "../../backend/api.ts";
 import {
   installLocalH3,
-  localH3Catalog,
+  localH3Setup,
   localH3Hardware,
-  localH3Status,
   pickLocalH3Folder,
   uninstallLocalH3,
   setLocalH3Root,
   type LocalH3Catalog,
+  type LocalH3Setup,
   type LocalH3Hardware,
   type LocalH3Status,
 } from "../../backend/localH3.ts";
+import {
+  capabilityIncrements,
+  formatGiB,
+} from "../../backend/localH3Space.ts";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types.ts";
 
@@ -28,6 +33,9 @@ const BLOCKER_KEYS = {
   busy: "models.localH3.blockerBusy",
   noCapability: "models.localH3.blockerNoCapability",
   license: "models.localH3.blockerLicense",
+  checking: "models.localH3.blockerChecking",
+  checkError: "models.localH3.blockerCheckError",
+  space: "models.localH3.blockerSpace",
 } as const;
 
 const CHECK_KEYS: Record<string, MessageKey> = {  os: "models.localH3.checkOs",
@@ -38,31 +46,27 @@ const CHECK_KEYS: Record<string, MessageKey> = {  os: "models.localH3.checkOs",
   driver: "models.localH3.checkDriver",
 };
 
-function gigabytes(bytes: number) {
-  return `${(bytes / 1000 ** 3).toFixed(1)} GB`;
-}
-
-export function H3DeploymentDialog({ remove, close, reload }: {
+export function H3DeploymentDialog({ recipeId, remove, close, reload }: {
+  recipeId: string;
   remove: boolean;
   close: () => void;
   reload: () => Promise<void>;
 }) {
   const t = useT();
-  const [modelCatalog, setModelCatalog] = useState<LocalH3Catalog | null>(null);
-  const [status, setStatus] = useState<LocalH3Status | null>(null);
+  const [setup, setSetup] = useState<LocalH3Setup | null>(null);
+  const status = setup?.status;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     try {
-      setStatus(await localH3Status());
+      setSetup(await localH3Setup(recipeId));
       await reload();
     } catch (failure) {
       setError(errorMessage(failure));
     }
-  }, [reload]);
+  }, [recipeId, reload]);
 
   useEffect(() => {
-    void localH3Catalog().then(setModelCatalog).catch(failure => setError(errorMessage(failure)));
     void refresh();
   }, [refresh]);
 
@@ -72,20 +76,21 @@ export function H3DeploymentDialog({ remove, close, reload }: {
     return () => window.clearInterval(timer);
   }, [status?.install.running, refresh]);
 
-  const model = modelCatalog?.models[0];
+  const model = setup?.catalog.models[0];
   if (!model || !status) return <div role="status">
     {error || t("models.localH3.loading")}
     <button className="cw-settings-button" onClick={close}>{t("models.localH3.close")}</button>
   </div>;
-  const props = { t, status, busy, setBusy, setError, onClose: close, refresh,
+  const props = { t, recipeId, status, busy, setBusy, setError, onClose: close, refresh,
     onRefreshCatalog: () => void reload(), error: error || status.install.error };
   return remove ? <RemoveLocalModelDialog {...props} /> : <LocalModelDialog {...props} model={model} />;
 }
 
 function LocalModelDialog({
-  t, model, status, error, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
+  t, recipeId, model, status, error, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
 }: {
   t: ReturnType<typeof useT>;
+  recipeId: string;
   model: LocalH3Catalog["models"][number];
   status: LocalH3Status | null;
   error: string | null;
@@ -105,7 +110,12 @@ function LocalModelDialog({
   );
   const [selected, setSelected] = useState<Set<string>>(initial);
   const [accepted, setAccepted] = useState(false);
-  const [localHardware, setLocalHardware] = useState<LocalH3Hardware | null>(null);
+  const [hardwareState, setHardwareState] = useState<{
+    key: string;
+    status: "pending" | "ready" | "error";
+    value: LocalH3Hardware | null;
+    error: string;
+  }>({ key: "", status: "pending", value: null, error: "" });
   const [rootPath, setRootPath] = useState(status?.root ?? "");
   const [picking, setPicking] = useState(false);
   const [probe, retry] = useState(0);
@@ -113,18 +123,45 @@ function LocalModelDialog({
   const progress = status?.install.progress;
   const percent = progress?.percent ?? 0;
   const currentArtifact = progress?.artifact ?? "";
+  const selectedKey = useMemo(() => [...selected].sort().join(","), [selected]);
+  const artifactSignature = useMemo(
+    () => (status?.artifacts ?? []).map((item) => `${item.path}:${item.installed ? "1" : "0"}`)
+      .sort().join("|"),
+    [status?.artifacts],
+  );
+  const capabilitySignature = useMemo(
+    () => Object.entries(status?.capabilities ?? {}).filter(([, ready]) => ready)
+      .map(([id]) => id).sort().join(","),
+    [status?.capabilities],
+  );
+  const planKey = `${selectedKey}|${status?.root ?? ""}|${artifactSignature}|${capabilitySignature}|${probe}`;
 
   useEffect(() => {
+    const key = planKey;
     const ids = [...selected];
     let active = true;
-    setLocalHardware(null);
-    void localH3Hardware(ids).then(value => {
-      if (active) setLocalHardware(value);
+    setHardwareState({ key, status: "pending", value: null, error: "" });
+    void localH3Hardware(recipeId, ids).then(value => {
+      if (active) setHardwareState({ key, status: "ready", value, error: "" });
     }).catch(failure => {
-      if (active) setError(errorMessage(failure));
+      if (active) setHardwareState({ key, status: "error", value: null, error: errorMessage(failure) });
     });
     return () => { active = false; };
-  }, [selected, setError, probe]);
+  }, [recipeId, planKey, selected]);
+
+  const localHardware = hardwareState.key === planKey && hardwareState.status === "ready"
+    ? hardwareState.value : null;
+  const verifiedArtifacts = useMemo(
+    () => localHardware?.space.verifiedArtifacts ?? [],
+    [localHardware],
+  );
+  const increments = useMemo(
+    () => capabilityIncrements(model, selected, verifiedArtifacts),
+    [model, selected, verifiedArtifacts],
+  );
+  const hardwarePending = hardwareState.key !== planKey || hardwareState.status === "pending";
+  const hardwareError = hardwareState.key === planKey && hardwareState.status === "error";
+  const hardwareErrorMessage = hardwareError ? hardwareState.error : "";
 
   useEffect(() => {
     if (status?.root) setRootPath(status.root);
@@ -157,7 +194,7 @@ function LocalModelDialog({
     setBusy(true);
     setError("");
     try {
-      await installLocalH3(true, selectedCaps);
+      await installLocalH3(recipeId, accepted, selectedCaps);
       await refresh();
     } catch (failure) {
       setError(errorMessage(failure));
@@ -171,7 +208,7 @@ function LocalModelDialog({
     setBusy(true);
     setError("");
     try {
-      await uninstallLocalH3({ capabilities: selectedInstalled });
+      await uninstallLocalH3(recipeId, { capabilities: selectedInstalled });
       setSelected(new Set());
       await refresh();
       onRefreshCatalog();
@@ -188,7 +225,7 @@ function LocalModelDialog({
     setBusy(true);
     setError("");
     try {
-      const value = await setLocalH3Root(next, true);
+      const value = await setLocalH3Root(recipeId, next, true);
       setRootPath(value.root);
       await refresh();
       onRefreshCatalog();
@@ -203,7 +240,7 @@ function LocalModelDialog({
     setError("");
     setPicking(true);
     try {
-      const value = await pickLocalH3Folder();
+      const value = await pickLocalH3Folder(recipeId);
       if (value.path) setRootPath(value.path);
     } catch (failure) {
       setError(errorMessage(failure));
@@ -228,16 +265,20 @@ function LocalModelDialog({
   const detected: Record<string, string | null> = localHardware ? {
     gpu: localHardware.detected.gpu ?? (localHardware.gpuProbe === "empty" ? t("localModels.noGpu") : null),
     driver: localHardware.detected.driver,
-    vram: localHardware.detected.vramMb ? (localHardware.detected.vramMb / 1024).toFixed(0) + " GB" : null,
-    ram: localHardware.detected.ramBytes ? (localHardware.detected.ramBytes / 2 ** 30).toFixed(1) + " GB" : null,
-    disk: localHardware.detected.diskFreeBytes ? (localHardware.detected.diskFreeBytes / 2 ** 30).toFixed(0) + " GB" : null,
+    vram: localHardware.detected.vramMb ? (localHardware.detected.vramMb / 1024).toFixed(0) + " GiB" : null,
+    ram: localHardware.detected.ramBytes ? formatGiB(localHardware.detected.ramBytes) : null,
+    disk: localHardware.detected.diskFreeBytes ? formatGiB(localHardware.detected.diskFreeBytes) : null,
   } : {};
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
+  const space = localHardware?.space;
   const blocker = installing ? "installing"
     : busy ? "busy"
       : !selectedCaps.length ? "noCapability"
         : !accepted ? "license"
-          : null;
+          : hardwarePending ? "checking"
+            : hardwareError ? "checkError"
+              : localHardware?.space?.ok !== true ? "space"
+                : null;
 
   return (
     <div className="cw-local-dialog-backdrop" role="presentation" onClick={onClose}>
@@ -275,7 +316,9 @@ function LocalModelDialog({
                   </span>
                   <span className={`cw-local-ability-state${isInstalled ? " is-installed" : ""}`}>
                     {isInstalled ? t("models.localH3.installed")
-                      : capability ? gigabytes(capability.totalBytes) : ""}
+                      : capability ? ((increments[ability.id] ?? 0) > 0
+                        ? `+${formatGiB(increments[ability.id] ?? 0)}`
+                        : t("models.localH3.noExtraDownload")) : ""}
                   </span>
                   {isInstalled && <span className="cw-local-ability-bar is-done" />}
                   {!isInstalled && capabilityProgress(ability.id) > 0 && (
@@ -286,6 +329,7 @@ function LocalModelDialog({
                 </label>
               );
             })}
+            <p className="cw-local-hint">{t("models.localH3.commonWeights", { size: formatGiB(model.commonBytes) })}</p>
             <p className="cw-local-hint">{t("models.localH3.uninstallHint")}</p>
           </div>
           <aside className="cw-local-hardware">
@@ -333,6 +377,14 @@ function LocalModelDialog({
                 ))}
               </tbody>
             </table>
+            <DeploymentSpacePlan
+              plan={space}
+              pending={hardwarePending}
+              error={hardwareError}
+              errorMessage={hardwareErrorMessage}
+              onRecheck={() => retry(probe + 1)}
+              disabled={installing || busy}
+            />
             <label className="cw-local-license">
               <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)}
                      aria-describedby={blocker ? "cw-local-install-blocker" : undefined} />
@@ -374,9 +426,10 @@ function LocalModelDialog({
 }
 
 function RemoveLocalModelDialog({
-  t, status, error, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
+  t, recipeId, status, error, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
 }: {
   t: ReturnType<typeof useT>;
+  recipeId: string;
   status: LocalH3Status;
   error: string | null;
   busy: boolean;
@@ -398,7 +451,7 @@ function RemoveLocalModelDialog({
     setBusy(true);
     setError("");
     try {
-      await uninstallLocalH3({ framework, models });
+      await uninstallLocalH3(recipeId, { framework, models });
       await refresh();
       onRefreshCatalog();
       onClose();
@@ -436,7 +489,7 @@ function RemoveLocalModelDialog({
                    onChange={(event) => setModels(event.target.checked)} />
             <span>
               <strong>{t("models.localH3.removeModels")}</strong>
-              <em>{t("models.localH3.removeModelsHint", { size: gigabytes(status.modelsBytes) })}</em>
+              <em>{t("models.localH3.removeModelsHint", { size: formatGiB(status.modelsBytes) })}</em>
             </span>
           </label>
         </div>

@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+from io import StringIO
 import json
 import os
 import socket
@@ -6,6 +8,7 @@ import subprocess
 import sys
 import threading
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
@@ -214,6 +217,61 @@ def test_desktop_rejects_bad_parent_handshake_without_starting(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize('control', ['{"type":"shutdown","requestId":1}\n', ''], ids=['quit', 'eof'])
+def test_desktop_cancels_setup_before_teardown_and_rejects_failed_cleanup(monkeypatch, capsys, control):
+    from opendirector_api import desktop
+
+    events = []
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        events.append('teardown')
+        raise RuntimeError('worker still running')
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.project_store = None
+    app.state.begin_comfy_shutdown = lambda: events.append('cancel')
+    monkeypatch.setattr(desktop, 'create_app', lambda **kwargs: app)
+    monkeypatch.setattr(desktop, 'initialize_folders', lambda: None)
+    monkeypatch.setattr(desktop, 'runtime_check', lambda: {})
+    monkeypatch.setattr(desktop, 'logging_config', lambda: None)
+    monkeypatch.setenv('OPENDIRECTOR_API_URL', '')
+    monkeypatch.setattr(sys, 'stdin', StringIO('{"type":"initialize","version":1,"port":0}\n' + control))
+
+    with pytest.raises(SystemExit) as exit_status:
+        desktop.main()
+    assert exit_status.value.code == 1
+    assert events == ['cancel', 'teardown']
+    assert 'shutdown-complete' not in [json.loads(line)['type'] for line in capsys.readouterr().out.splitlines()]
+
+
+@pytest.mark.parametrize('control', ['{"type":"shutdown","requestId":1}\n', ''], ids=['quit', 'eof'])
+def test_desktop_early_quit_respects_another_hosts_model_lock(tmp_path, monkeypatch, control):
+    from filelock import FileLock
+
+    from opendirector.application.providers.local_engines import ComfyEngine
+    from opendirector_api import desktop
+
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models'))
+    monkeypatch.setenv('OPENDIRECTOR_API_URL', '')
+    app = create_app(LocalProjects(tmp_path))
+    engine, _ = app.state.local_engines.resolve('comfyui-h3-lite')
+    stopped = []
+    monkeypatch.setattr(ComfyEngine, 'shutdown', lambda self, **kwargs: stopped.append(self))
+    monkeypatch.setattr(desktop, 'create_app', lambda **kwargs: app)
+    monkeypatch.setattr(desktop, 'initialize_folders', lambda: None)
+    monkeypatch.setattr(desktop, 'runtime_check', lambda: {})
+    monkeypatch.setattr(desktop, 'logging_config', lambda: None)
+    monkeypatch.setattr(sys, 'stdin', StringIO('{"type":"initialize","version":1,"port":0}\n' + control))
+
+    with FileLock(app.state.local_models.backend.root / 'manager.lock'), pytest.raises(SystemExit) as status:
+        desktop.main()
+    assert status.value.code == 3
+    assert not engine.manager.installer.cancel.is_set()
+    assert stopped == []
+
+
 def check_desktop_host_serves_local_web_and_api_with_port_stepping_end_to_end(tmp_path):
     dist = tmp_path / 'dist'
     dist.mkdir()
@@ -404,3 +462,60 @@ def check_ssh_listener_serves_authenticated_api_and_closes_with_workspace(tmp_pa
         assert all(not listener.is_serving() for listener in server.servers)
 
     asyncio.run(exercise())
+
+
+def test_desktop_media_handshake_is_private_and_separate(tmp_path):
+    base = dict(type='initialize', version=1, migrationToken='a' * 64)
+    fields = dict(mediaProfile=str(tmp_path), mediaToken='b' * 64)
+    valid = Initialize.model_validate({**base, **fields})
+    assert valid.mediaProfile == tmp_path
+    assert fields['mediaToken'] not in repr(valid)
+    for update in (dict(mediaToken='b' * 64), dict(mediaProfile=str(tmp_path)),
+                   {**fields, 'mediaToken': base['migrationToken']},
+                   {**fields, 'mediaToken': 'bad'}, {**fields, 'mediaProfile': 'relative'}):
+        with pytest.raises(ValueError):
+            Initialize.model_validate({**base, **update})
+
+
+def test_create_app_wires_confirm_media_and_linked_routes(tmp_path, monkeypatch):
+    from opendirector.infrastructure.local_projects import LocalProjects
+    import opendirector_api.main as api_main
+
+    captured = []
+    original = api_main.CreationGeneration
+
+    def capture(*args, **kwargs):
+        instance = original(*args, **kwargs)
+        captured.append(instance)
+        return instance
+
+    monkeypatch.setattr(api_main, 'CreationGeneration', capture)
+
+    async def confirm(_scope):
+        return True
+
+    async def pick(_action):
+        return []
+
+    store = LocalProjects(tmp_path / 'repo')
+    token = 'c' * 64
+    app = api_main.create_app(store, desktop_media=(tmp_path / 'profile', token), confirm_media=confirm, pick_media=pick)
+    assert len(captured) == 1
+    assert captured[0].confirm_media is confirm
+    routes = set(app.openapi()['paths'])
+    assert '/api/creation/projects/{project_id}/linked-media/disclosure' in routes
+    assert '/api/creation/projects/{project_id}/linked-media/renders/{operation_id}' in routes
+    assert '/api/creation/projects/{project_id}/canvas-archives/export' in routes
+
+
+def test_desktop_media_control_messages_and_pending_cancellation():
+    from opendirector_api.desktop import CONTROL, MediaResult, MediaSelection
+
+    confirm = CONTROL.validate_json(json.dumps({'type': 'media-result', 'requestId': 7, 'confirmed': True}))
+    assert isinstance(confirm, MediaResult) and confirm.confirmed is True
+    selection = CONTROL.validate_json(json.dumps({'type': 'media-selection', 'requestId': 8, 'files': ['a.mp4']}))
+    assert isinstance(selection, MediaSelection) and selection.files == ['a.mp4']
+    denied = CONTROL.validate_json(json.dumps({'type': 'media-selection', 'requestId': 9, 'files': None}))
+    assert isinstance(denied, MediaSelection) and denied.files is None
+    with pytest.raises(ValueError):
+        CONTROL.validate_json(json.dumps({'type': 'media-result', 'requestId': 10, 'confirmed': 'yes'}))

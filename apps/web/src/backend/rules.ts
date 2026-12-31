@@ -37,7 +37,7 @@ import type { ModelAvailability } from "../contracts/generated.ts";
 /** Model configurations and input rules published by the local API. */
 export type ModelKind = "agent" | "image" | "video" | "audio" | "vision";
 export type BackendVideoMode = "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
-export type VideoAdapter = "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
+export type VideoAdapter = "auto" | "h3" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
 export interface VideoCapabilities {
   outputs: {
     resolution: string;
@@ -50,7 +50,16 @@ export interface VideoCapabilities {
   dimensionStep: 1 | 2 | 8 | 16 | 32 | 64;
 }
 
+export type VideoInput = "text" | "image" | "video" | "audio" | "first" | "last" | "pair" | "continuation" | "control";
+export interface VideoInputs {
+  source: "service" | "preset" | "manual" | "pending";
+  interface: "auto" | "h3";
+  sampling: "default" | "eight";
+  modes: VideoInput[];
+}
+
 export interface InputRules {
+  videoInputs?: VideoInputs;
   fractionalDuration?: boolean;
   profile: string;
   allowedKinds: string[];
@@ -102,6 +111,7 @@ export interface ModelConfig {
     | "volcengine"
     | "openrouter"
     | "higgsfield_open"
+    | "sandai_magi"
     | "opendev_magi"
     | "minimax_video_v2"
     | "happywan_video"
@@ -520,9 +530,10 @@ export function backendVideoMode(
 ): BackendVideoMode {
   // Without media inputs a reference request is plain text-to-video.
   return effectiveVideoMode({
+    profile: config?.inputRules.profile,
     mode: settings.videoMode,
     allowedModes: config?.inputRules.videoModes ?? [],
-    hasNonTextMedia: !!settings.seedance?.arkMedia.length || (config?.protocol === "opendev_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+    hasNonTextMedia: !!settings.seedance?.arkMedia.length || ((config?.protocol === "opendev_magi" || config?.protocol === "sandai_magi") && Boolean(settings.referenceMediaUrls?.length)) ||
       references.some((item) => item.node.data.kind !== "text"),
     configured: config != null,
   });
@@ -666,18 +677,16 @@ export function serviceGenerationSettings(
   return next;
 }
 
-/** Drop a quality selection when the resolved service no longer supports it. */
 export function serviceImageSettings(
   settings: GenerationSettings,
   config: ModelConfig,
 ): GenerationSettings {
-  if (
-    settings.mode !== "image" ||
-    settings.imageQuality === undefined ||
-    config.inputRules.imageQualities?.includes(settings.imageQuality)
-  )
-    return settings;
-  return { ...settings, imageQuality: undefined };
+  if (settings.mode !== "image") return settings;
+  if (settings.qwenImage && config.inputRules.profile !== "bailian-qwen35")
+    settings = { ...settings, qwenImage: undefined };
+  if (settings.imageQuality && !config.inputRules.imageQualities?.includes(settings.imageQuality))
+    settings = { ...settings, imageQuality: undefined };
+  return settings;
 }
 
 /** Normalize a deliberate model/time change before persisting it to the canvas. */
@@ -689,7 +698,7 @@ export function serviceVideoSettings(
 ): GenerationSettings {
   let next = normalizeVideoFrameMode({ ...settings }, config.inputRules);
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
-  else if (modelChanged) next.referenceMediaUrls = undefined;
+  else if (modelChanged && config.protocol !== "sandai_magi") next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
@@ -811,6 +820,17 @@ export function backendBlocker(
     !connectedVideo
   )
     return tNow("errors.rules.outputVideoSource");
+  if (config.protocol === "sandai_magi") {
+    if (settings.videoMode === "first-last" && (settings.referenceMediaUrls?.length ||
+        (settings.lastFrameNodeId && !settings.firstFrameNodeId))) return tNow("generation.magiLinks.frames");
+    const { maxImages, maxVideos, maxAudios } = config.inputRules;
+    for (const [kind, limit] of [["image", maxImages], ["video", maxVideos], ["audio", maxAudios]] as const) {
+      const local = new Set(references.filter((ref) => ref.node.data.kind === kind)
+        .map((ref) => ref.node.data.assetId ?? ref.node.id));
+      const linked = settings.referenceMediaUrls?.filter((link) => link.kind === kind).length ?? 0;
+      if (local.size + linked > limit) return tNow("generation.magiLinks.combinedLimit");
+    }
+  }
   if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(
     (node) => ["video", "audio"].includes(node.data.kind) || node.data.kind === "image" && !config.inputRules.maxImages,
   )) return tNow("generation.magiLinks.localReference");
@@ -832,7 +852,8 @@ export function backendBlocker(
     !promptOptionalWithMedia({
       profile: config.inputRules.profile,
       mode: settings.videoMode,
-      hasMedia: references.some((ref) => ["image", "video", "audio"].includes(ref.node.data.kind)),
+      hasMedia: (config.protocol === "sandai_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+        references.some((ref) => ["image", "video", "audio"].includes(ref.node.data.kind)),
     })
   )
     return settings.mode !== "audio"
@@ -961,7 +982,24 @@ export function backendBlocker(
       !rules.videoModes.includes(backendVideoMode(settings, references, config))
     )
       return tNow("errors.rules.videoMode");
+    const enabled = rules.videoInputs?.modes;
+    if (enabled && settings.videoMode === "reference") {
+      const media = references.filter(item => item.node.data.kind !== "text");
+      if (!media.length && !enabled.includes("text")) return tNow("generation.mode.needsMedia");
+      if (media.some(item => !enabled.includes(item.node.data.kind as VideoInput)))
+        return tNow("generation.mode.unsupportedMedia");
+    }
     if (settings.videoMode === "first-last") {
+      if (enabled) {
+        const first = references.some(item => item.role === "firstFrame");
+        const last = references.some(item => item.role === "lastFrame");
+        if (!enabled.includes(first && last ? "pair" : first ? "first" : last ? "last" : "text"))
+          return tNow("generation.mode.unsupportedFrames");
+      }
+      if (config.videoAdapter === "fasth3_dual" &&
+          (!references.some((item) => item.role === "firstFrame") ||
+           !references.some((item) => item.role === "lastFrame")))
+        return tNow("generation.mode.dualHint");
       if (settings.lastFrameNodeId && !rules.frameRoles?.includes("last_frame"))
         return tNow("errors.rules.lastFrame");
       if (

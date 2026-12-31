@@ -6,6 +6,22 @@
 
 On first launch, select **Get started** and connect a language model or a ready local assistant. Choose **Create with chat** to start with an idea. You can open model settings during the conversation to add image, video, or audio models as needed. Choose **Create on canvas** to see the canvas starting options. Your first canvas requires one image or video generation model. If you use Codex and have verified image generation, you can enter without adding an image or video API. If you have none yet, choose **Create with chat instead** on that step and add a model later from the chat. You can then enter an empty canvas, start selected tasks, import media, or open an example. If you start in chat, you can complete this setup the first time you switch to the canvas.
 
+Choose **Home** at the top left of the editor, or open `/?home` in the web app. Type an idea or select an example to add it to your text. **Create** (`Ctrl` or `⌘` + `Enter`) opens a new canvas with an editable assistant draft. Review it and select **Send** when ready. **Blank canvas** starts a separate project and leaves your idea on Home in the same tab. Open an existing project by name to resume work.
+
+On Home, switch to **Canvas** to open a project card or start a blank canvas. Both keep your draft on Home. To start from a script, enter or paste it and select **Add to new canvas**. The editable text node contains only your original text. Choose **All canvases** to search by name. Projects with the same name show a folder name or short code. You can search for this identifier in both the canvas and project lists.
+
+The **Open a canvas** cards show a recent visible image or video frame, then fall back to media imported into the project. They only read files stored in the project. If no preview is available, the card shows a canvas icon and still opens the project.
+
+In the editor, **Switch project** accepts the same names and codes. Only automatic names change with the interface language. A name you enter stays as written.
+
+Type `@` in an image prompt to reference a script node, even after reopening the project. Open **Canvas** in the sidebar (top bar on narrow screens) to start fresh or resume a project under **Continue editing**. The last project opened in this browser is listed first.
+
+In the Home project list and the Canvas and Projects pages, select a title to open the project or the pencil to rename it. Press Enter to save or Esc to cancel. A project being edited in another window opens in read-only preview.
+
+Choose **Projects** in the sidebar (top bar on narrow screens) to search by name, reverse the name order, or switch between grid and list. In ascending order, episode 2 comes before episode 10. Your search, sort order and view stay in place as you switch between these three pages. To clear the search, use the clear button in the search field or choose **All projects** on Home or Canvas.
+
+If you started in chat without an image or video model, set one up before entering the canvas or choose **Back to chat** to keep working in the same project. During first-time setup, the text you brought to the canvas is also available as an unsent chat draft. Viewing a read-only canvas leaves setup available for your next editable project. If creation is interrupted, **Retry** resumes that project even after refreshing Home. Choose **Create separately** to start another project and leave the original intact.
+
 - In **Create with chat**, use the composer to describe a goal or attach a reference. Open **Conversation history** from the chat header to search and switch conversations in this project. Desktop chat also uses the full workspace. Switch projects from the top bar. Select **Float on canvas** to keep chatting while you edit. Press `Shift` twice to focus the composer.
 - In **Create on canvas**, chat starts docked on the right of a wide workspace, taking up about a third of its width. The browser restores any saved dock side, width, and collapsed state. Hover over a docking icon in the chat header or focus it with `Tab` to see its destination, then activate it to switch sides.
 - To float chat over the canvas, drag the chat title or select **Float chat**. Drag the floating title until the pointer reaches the left or right edge of the workspace. A preview shows where chat will dock when you release. Move away from the edge before releasing to keep chat floating, or press `Esc` to cancel the drag. You can also dock on either side using the icons in the chat header.
@@ -21,21 +37,35 @@ Change the interface language in **Settings → General → Language**. In **Cha
 
 ## Preview the same project in another browser window
 
-Open the project menu and select **Open in new tab** next to the project. The preview uses the same workspace and disables editing controls. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
+Open the project menu and select **Open in new tab** next to the project. The new tab starts in preview. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
 
-Select **Edit in this window** to request edit access. In the editing window, select **Save and hand off** to switch roles or **Keep editing here** to decline. If the editing window is already closed, edit access is granted as soon as its lease is released.
+In the local web app, keep the preview in the foreground. When the editing window closes or switches projects and the server confirms the project is free, the preview waits two seconds before requesting editing access automatically. This gives a reloading editor time to return. If the reload takes longer, the preview may get access first. Only one window can edit.
+
+In the local web app, start typing in chat or a generation prompt, drag a node, connect items, or select **Generate** or **Edit timeline**. This requests editing automatically. Viewing and selecting items leave the other window in control. While waiting, press Escape or choose **Cancel** to stop the pending action. If the target changes, review it before trying again. If a prompt cannot be applied, copy the text from **Prompt not saved** before closing the dialog. You can keep typing and add @ references while waiting. Settings are temporarily disabled. If a source changes, check it before adding the reference again. Choose **Edit in this window** before uploading a reference file or choosing the first and last frames. If the project changes during a pending deletion, check the latest references before pressing Delete again.
+
+If you reload the same tab while a request is pending, you can copy your latest chat text or generation prompt from the recovery notice when browser session storage is available. Reloading does not send the message or apply the prompt. Review the latest content and reinsert any references before retrying. Copy the text before dismissing the notice or closing the tab. If a request is canceled or declined while the message is still in the chat editor, keep typing to retry.
+
+The original window saves its assistant draft and canvas changes before transferring editing access. If it is dragging, has a conflict, cannot save or does not respond, return to that window and resolve the problem before trying again. Losing the connection alone does not release the project.
+
+If the original window has been offline for at least 5 seconds, choose **Edit in this window** in a preview using the same browser profile to see **Force takeover**. Try saving in the original window first. Confirming takeover revokes editing access there and may lose unsaved canvas changes and chat drafts. If the original window reconnects, request a normal handoff again.
+
+The browser tries to keep unsaved edits locally. Each tab, including a tab opened from another tab, keeps its own local recovery record, so another tab in the same browser does not overwrite it. Refresh the original tab and open the same project and conversation. Closing the tab can clear unsaved canvas changes. Review any conflicts with newer server edits. A forced takeover from the CLI can make the old window's backup unavailable; copy unsaved work first. If a newer local backup fails, the earlier backup may be missing later edits. After refresh, the saved canvas stays unchanged until you choose **Restore backup** to save the recovered edits or **Discard backup** to keep the saved version. For an older assistant draft, compare the local text with the saved line in the composer. Choose **Use local changes** or **Discard local changes**. If browser storage is unavailable, copy any unsaved work and retry saving before refreshing or closing the window.
 
 ## Connect models
+
+If the web app already has models configured, you can continue working even on an empty canvas without going through setup again. To inspect or change those models, open **Settings → Model connections**. If the list fails to load, select **Reload**.
 
 On the welcome screen, select **Get started**. Set up a language model for the built-in assistant or choose an existing harness. Then check one or more tasks. Each checked task shows its saved models or opens its setup form if you have none. **Start creating** places a node for each checked task on the same canvas. **Import media** opens the file picker. **Open an example canvas** opens an editable example project directly, with download progress in step two. Cancelling keeps your task selections. You can add more models in Settings anytime.
 
 Choose **Generate an image** to configure an online service or select **Set up a local image model**. The desktop app and local model downloads are separate. Return to image setup to keep an unfinished online form, or select a ready local model. Chat, images and voice-over may use different accounts and credits. Signing in to an assistant alone does not give the other services a balance.
 
-**Connecting DeepSeek Harness Desktop for the first time** requires the `dsh` command. Open DeepSeek Harness on the computer running the OpenDirector service and choose **Apps → Manage dsh command → Install**. Return to **Choose an existing harness** for an automatic check, or select **Check again**. Select DeepSeek Harness when available. If prompted, sign in to DeepSeek Harness and return. On Windows the check also reads the updated user PATH.
+**Connect DeepSeek Harness Desktop**. Select **DeepSeek Harness** on the welcome screen when it is ready. If OpenDirector cannot find `dsh`, open DeepSeek Harness on the computer running the OpenDirector service. Choose **Apps → Manage dsh command → Install**. Sign in if prompted. Return to the welcome screen or the harness list to check automatically, or select **Check again**. You can keep OpenDirector running throughout setup.
 
 **If DeepSeek can chat but cannot run a command**, check the folder shown under the failed reply. The path starts at `agent-work` under OpenDirector’s state directory. Check only your account’s read and write access there. If dsh could not start, check permission to run it. A tool failure after startup can occur after other work has already run. Review existing jobs first. Use **Edit and resend** on the original message to review the input and send it again when safe. OpenDirector does not automatically retry or request full access.
 
 For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm, Pi, Antigravity and WorkBuddy Code), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, Antigravity's `~/.gemini/bin`, the WorkBuddy desktop app's bundled CLI directory, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend.
+
+If Codex reports a configuration problem during setup or in chat, run `codex login status` in a terminal on the computer running OpenDirector. Follow the terminal instructions to correct `config.toml`. If you are signed out, run `codex login`. For a custom provider, check its credentials. Choose **Reload** in setup or **Check Codex again** under the failed reply. If sign-in succeeds but the model is unavailable, use **Choose Codex model**. For an unexplained failure, select **View turn trace**. Checking the connection or changing models keeps your draft and leaves it up to you when to resend.
 
 The desktop **Default** agent uses the bundled Pi runtime and the language model you saved in OpenDirector. You do not need to install Pi, sign in to Pi, or reenter your model settings. Open an existing conversation and send your next message. The first turn after the upgrade uses the conversation saved in the project. Earlier turns retain their OpenCode traces.
 
@@ -43,7 +73,7 @@ Choose **Pi** or **OpenCode** under external harnesses to use your own CLI and i
 
 Antigravity has been verified on macOS only. On Linux and Windows, whether `agy` applies OpenDirector's sandbox policy is unverified. Antigravity keeps its conversations in the global `agy` history under `~/.gemini/antigravity-cli/`.
 
-WorkBuddy Code runs the `codebuddy` or `cbc` executable. Install the standalone npm CLI with `npm install -g @tencent-ai/codebuddy-code`, or use the CLI bundled with the WorkBuddy desktop app. Run `codebuddy` in a terminal and sign in with `/login`, then check again in OpenDirector.
+WorkBuddy Code runs the `codebuddy` or `cbc` executable. Install the standalone npm CLI with `npm install -g @tencent-ai/codebuddy-code`, or use the CLI bundled with the WorkBuddy desktop app. Run `codebuddy` in a terminal on the computer running OpenDirector and sign in with `/login`. If you use an API key, check the key configured for the CLI. Select WorkBuddy Code in the Agent menu and click **Check again**. This reads the CLI account status without sending a test message. If the model service rejects your credentials, correct them, check again and resend your message manually.
 
 Open **Settings → Model connections**. Add models for chat, image, video, or audio generation as needed.
 
@@ -140,6 +170,8 @@ for either frame or both, **Reference** for mixed media, and **Edit video** or
 **Extend video** with a single source video. When editing, you can also attach reference images and audio. **Save final frame** adds a JPEG
 to the same generation's version history. [HappyWan API reference](https://docs.bailian.console.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)
 
+Select `qwen-image-3.5` in an image node or ask the Agent to use it. Enter a prompt to generate an image, or connect up to ten reference images in order (PNG, JPEG, WebP or GIF, up to 10 MB each). In **Generation settings**, choose **Consistent edit** and connect the previous RGB result to preserve areas outside the requested change. Use a single reference to fix the base image. Consistent edit sends an RGB copy with transparency composited over white. The original asset stays intact. Choose **Transparent** instead for an RGBA PNG. Choose a ratio and size, set an optional seed, and use Agent or Direct prompt rewriting with optional thinking, or turn rewriting off. Each requested candidate runs as a separate job. Model Studio bills input and output images. [Qwen Image API](https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference)
+
 In Beijing, Prime defaults to 1080P. Choose 4K in Generation settings to enable HDR. The output is an MP4 with 10-bit HEVC video. For text input, 16:9 selects UHD and 17:9 selects DCI. Frame-guided generation cannot request these two 4K formats. Editing and extension follow the source aspect ratio.
 
 ![Search for happywan in the video model picker and select happywan-prime](assets/happywan-en-US.png)
@@ -228,9 +260,22 @@ Selected voices are saved in the project; favorites are saved as browser prefere
 
 Agents use the same validation through `voice_list`, `voice_create`, and `voice_delete`. The [business CLI](cli.md) also exposes `voice list`, `voice create`, and `voice delete`.
 
+### Reuse a character's dialogue voice
+
+1. Create a Subject for the character, such as Alex, on the canvas.
+2. Add an audio node, enter Alex's dialogue, select a speech model, and choose a voice. If the character has no default voice yet, choose one manually.
+3. Choose Alex under **Dialogue character**, then select **Save as character default**.
+4. Add another audio node for the next line. Select the same model configuration and Alex to copy the saved default voice.
+
+To change only the second line, open the audio node containing that line and choose another voice in that node's voice control. The first line and Alex's default voice are stored independently.
+
+Changing or clearing the character default affects future character selections. Saved dialogue keeps its own voice. Deleting the character node from the canvas hides that node; voices saved in existing dialogue are retained. Check the current line's voice settings when selecting another character or voice.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.
+
+If the latest video attempt runs into a problem, the node keeps the previous video and shows the reason and next step, even after a reload. After a timeout the provider may still be generating the video. Choose **Check original task** to check progress. If the video is ready but the download failed, choose **Resume download** to retrieve the original result. Neither action submits a new generation request. If the submission status is unknown, check the provider console before trying again to avoid duplicate charges.
 
 - You can request cancellation of queued or running tasks.
 - For recoverable interrupted tasks, choose **Continue checking the original task**.
@@ -263,6 +308,16 @@ In **Create with chat**, assets the assistant writes to the project and complete
 - Select **View on canvas** to switch to the canvas and select the corresponding node. A hidden node is shown again. If no node displays that version yet, the canvas adds one for the existing asset. Viewing a candidate or earlier version preserves the generation node’s current result.
 
 For a local edit, open **Project assets** in the toolbar below the chat input. Search for an asset from this project and add it to your draft, or select **Import media** and **New timeline**. In the timeline editor, add the imported media to a track. You can save the edit, render an MP4 in the browser, publish it to the project, or download it. Import and local editing work before you send a message or configure a model.
+
+For assistants that support **Ask**, select it in the composer. Open a question to choose an option or type your own answer. After deferring a question, you can keep drafting a message and reopen any question that is still pending. Sending a new message in **Ask** mode invalidates the previous question for the current task.
+
+If you reload the same tab after your answer is saved while the reply is still streaming, the assistant continues once when the reply finishes. **Stop** keeps your answer for manual continuation. A plan awaiting confirmation uses the asset versions you reviewed. If a reference changes or is deleted, select the inputs again and send a new request.
+
+In **Auto**, ordinary progress plans run under the existing permissions without a confirmation card. After answering a question, use **Adjust plan** on that task’s card to change the steps or keep an earlier result. Check the current version before choosing **Confirm and run**. Review-only plans and preview windows have no execution controls. After an interruption, check the saved results before retrying.
+
+If a step fails, choose **Adjust plan**. For previous changes, choose **Keep result** for an unchanged step or **Run again** to repeat it. Repeating a step can duplicate changes or incur charges. After saving your changes, confirm the plan again before it runs.
+
+If the plan changed while editing or saving, copy any text you need from **Unsaved changes** into the latest plan before reloading. Review your step choices again. When uploading an attachment to a regular message, wait for the upload to finish before reopening a deferred question. The attachment stays in the regular draft.
 
 When the latest reply offers next steps, three to five suggested replies appear beneath it and stay visible as you type. Select one to fill the composer or replace the text you have already written. Attachments, references and skills stay in your draft. You can edit the text or undo the replacement. Press **Send** or `Enter` when you are ready.
 
@@ -308,6 +363,15 @@ Select a node, then choose an action from its toolbar.
 - **AI tools**: Extend images, erase content, remove backgrounds, edit images with AI, upscale, and more. Availability depends on the connected models.
 
 For a local edit, mark an area or create a selection first, then enter your instructions and confirm the action. If a required model capability is missing, follow the tool's instructions to configure it. Hover over a disabled control for an explanation.
+
+### Link media from a local drive, external drive, or mounted NAS
+
+On desktop, choosing images, video, or audio for the canvas or dropping files onto it links the originals by default. To keep an independent copy, open **Linked media** and select **Copy into project** before importing. Browser uploads still copy the files.
+
+- Check each file’s progress in **Linked media**. Once the app identifies the media, select **Preview** to play or seek. You can edit each file or use it with the agent as soon as verification and registration finish. An original can be available even if the player cannot decode a track.
+- Reconnect a disconnected drive. If you moved files, choose **Relink file** or **Relink from folder**. Relinking requires identical content. To adopt changed content, select the target node, choose **Replace selected node**, and pick the new file.
+- If generation or export is waiting for verification, confirm again when verification finishes. Check the provider and affected media before sending content to a remote service. If storage cannot keep the original stable during export, use **Copy into project** on the linked item first.
+- Removing a link leaves the original intact. To use the canvas on another machine, reconnect any missing media and export a `.canvas` file with the required media. Allow disk space for the archive and temporary copies during import.
 
 ### Import a video from a link
 

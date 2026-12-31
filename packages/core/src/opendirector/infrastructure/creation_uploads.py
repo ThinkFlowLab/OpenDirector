@@ -132,7 +132,7 @@ class CreationUploads:
     def lock(self, project_id, handle):
         project_id, handle = UUID(str(project_id)), UUID(str(handle))
         path = child(directory(self.projects.state_dir), f'creation-upload-{project_id}-{handle}.lock')
-        return FileLock(path, timeout=0, thread_local=False)
+        return FileLock(path, timeout=0, thread_local=False, preserve_lock_file=True)
 
     def _scope(self, project_id, session, trusted=False):
         if trusted:
@@ -160,7 +160,7 @@ class CreationUploads:
             self._scope(project_id, session, trusted)
             folder = upload_directory(self.projects.state_dir, project_id, handle)
             for parent in [folder.parent.parent, folder.parent, folder]:
-                directory(parent).mkdir(mode=0o700, exist_ok=True)
+                directory(parent).mkdir(mode=0o700, parents=True, exist_ok=True)
                 sync_directory(parent.parent)
             owner_path = child(folder, 'owner.json')
             if owner_path.exists():
@@ -241,8 +241,12 @@ class UploadWriter:
         self.digest.update(chunk)
         self.stream.write(chunk)
 
-    def finish(self, *, chat_document=False):
+    def finish(self, *, chat_document=False, expected_asset=None):
         try:
+            fingerprint = 'sha256:' + self.digest.hexdigest()
+            if expected_asset is not None and (self.size, fingerprint) != (
+                    expected_asset.metadata.size, expected_asset.fingerprint):
+                raise ProjectError('来源素材已变化。', 409, code='content_changed')
             self.stream.flush()
             os.fsync(self.stream.fileno())
             self.stream.close()
@@ -250,7 +254,7 @@ class UploadWriter:
                                           chat_document=chat_document)
             if self.owner.expectedKind is not None and kind != self.owner.expectedKind:
                 raise ProjectError('文件实际类型与声明类型不一致。')
-            record = UploadRecord(kind=kind, metadata=metadata, fingerprint='sha256:' + self.digest.hexdigest())
+            record = UploadRecord(kind=kind, metadata=metadata, fingerprint=fingerprint)
             snapshot = self.uploads._scope(self.owner.projectId, str(self.owner.sessionId) if self.owner.sessionId else None, self.trusted)
             ready = child(self.folder, 'ready.json')
             if ready.exists():
