@@ -139,6 +139,8 @@ In **Subject & structure**, choose **Video matting** for a black, green, or tran
 
 To reuse a mask, select the original or its depth video and choose **Apply mask**. A sole match is automatic. Choose the subject if several match. For an imported mask, select both videos and identify the mask. They must align frame by frame. Local compositing preserves brightness by default and offers optional stretching.
 
+For a variable-frame-rate clip with one video track and increasing timestamps, the mask follows the original frame times. Its task records the original frame rate for pairing with depth. **Apply mask** matches frames by position and plays the result on the content video's timeline, including when you reuse a fixed-rate mask from an older project.
+
 For example, choose **Rewrite → Partial reshoot**. If you have no model for editing a video region, the panel recommends MiniMax H3. Choose **Connect model**, then select a saved service to check it automatically. For a new service, enter its URL and an API key if required, then choose **Check service**.
 
 The panel selects a single match automatically. If several models match, choose one under **Compatible models**. A service that lists only SAM 3 offers no matches for partial reshoot. Choose a different service. For custom model aliases or services without a model list, open **Advanced settings** to configure the model manually.

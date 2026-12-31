@@ -571,6 +571,19 @@ class ToolTasks(ToolTaskLifecycle):
         if task['status'] in {'failed', 'cancelled', 'interrupted'}:
             task.update(await blocking(self._settle_terminal, task['projectId'], task['id']))
 
+    def _mask_source_fps(self, project_id, record):
+        if not record.get('toolTaskId'):
+            return None
+        try:
+            producer = self.get(project_id, str(record['toolTaskId']))
+        except ProjectError as error:
+            if error.status == 404:
+                return None
+            raise
+        if producer.get('videoRole') == 'mask' and any(item['id'] == record['id'] for item in producer['outputs']):
+            return producer.get('maskSourceFps')
+        return None
+
     async def _run(self, task, directory, records):
         spec = TOOLS[task['tool']]
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
@@ -584,7 +597,10 @@ class ToolTasks(ToolTaskLifecycle):
                 def read(asset_id):
                     record = records[asset_id]
                     data = self.assets.read_bytes(task['projectId'], asset_id, local=not task['modelConfigIds'])
-                    return Source(record['kind'], data, record['name'])
+                    mask_fps = None
+                    if task['tool'] == 'video-mask-composite' and asset_id == task['sourceAssetIds'][1]:
+                        mask_fps = self._mask_source_fps(task['projectId'], record)
+                    return Source(record['kind'], data, record['name'], mask_source_fps=mask_fps)
                 with ExitStack() as workspace_stack:
                     if task['tool'] == 'video-compress' and not task['modelConfigIds']:
                         work = workspace_stack.enter_context(media.Workspace())
@@ -698,7 +714,8 @@ class ToolTasks(ToolTaskLifecycle):
                     outputs = await spec.recipe(context)
 
                     async def preserve():
-                        await self._update(directory, task, phase='正在保存结果')
+                        timing = {'maskSourceFps': outputs[0].mask_source_fps} if outputs and outputs[0].mask_source_fps else {}
+                        await self._update(directory, task, phase='正在保存结果', **timing)
                         saved = list(self.get(task['projectId'], task['id'])['outputs'])
                         for index, output in enumerate(outputs):
                             asset_id = str(uuid5(UUID(task['id']), f'output-{index}'))

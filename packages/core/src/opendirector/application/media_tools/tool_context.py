@@ -25,6 +25,7 @@ class Source:
     data: bytes
     name: str
     path: Path | None = None
+    mask_source_fps: float | None = None
 
 @dataclass(frozen=True)
 class Output:
@@ -33,6 +34,7 @@ class Output:
     suffix: str
     title: str
     path: Path | None = None
+    mask_source_fps: float | None = None
 
 
 class ToolInputError(ProjectError):
