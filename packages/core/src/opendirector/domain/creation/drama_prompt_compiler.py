@@ -762,7 +762,7 @@ def compile_clip_prompts(
         for turn in extract_dialogue_turns(sh, assets_by_key, locale=locale):
             offscreen |= turn.deliveryMode != 'on_screen'
             on_screen |= turn.deliveryMode == 'on_screen'
-            spk_key = strip_at_prefix(getattr(turn, 'speakerKey', None) or '')
+            spk_key = strip_at_prefix(getattr(turn, 'speakerKey', None) or '', assets_by_key)
             if spk_key:
                 actual_speaker_keys.add(spk_key)
             spk_name = (getattr(turn, 'speakerName', None) or '').strip()
@@ -868,7 +868,7 @@ def compile_clip_prompts(
         )
     visible_cast = bool(clip.inFrameCharacterKeys) or any(
         sh.subjectRefs or sh.counterpartRefs or sh.characterKeys
-        or getattr(assets_by_key.get(strip_at_prefix(sh.dominantSubjectKey)), 'kind', '') == 'character'
+        or getattr(assets_by_key.get(strip_at_prefix(sh.dominantSubjectKey, assets_by_key)), 'kind', '') == 'character'
         for sh in clip.shots
     )
     if is_en:

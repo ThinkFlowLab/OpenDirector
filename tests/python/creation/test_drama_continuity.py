@@ -430,7 +430,8 @@ def test_explicit_detach_wins_over_saved_state_transition_and_implicit_text_refe
                propStateRefs=({'assetKey': '@prop_1'}, {'assetKey': '@prop_10'}),
                propTransitions=({'assetKey': '@prop_1', 'location': 'ground'},), excludedPropKeys=('prop_1',))
     plan = Storyboard.model_validate(_board(sh).model_dump(mode='json'))
+    reconciled = plan.scenes[0].shots[0]
     clip, = plan_capability_clips(plan, extract_video_capability_profile(None))
-    assert sh.propKeys == ('prop_10',) and not sh.propTransitions
-    assert [r.assetKey for r in sh.propStateRefs] == ['@prop_10']
+    assert reconciled.propKeys == ('prop_10',) and not reconciled.propTransitions
+    assert [r.assetKey for r in reconciled.propStateRefs] == ['@prop_10']
     assert 'prop_1' not in clip.attachedReferenceKeys and 'prop_10' in clip.attachedReferenceKeys

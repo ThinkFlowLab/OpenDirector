@@ -977,8 +977,15 @@ class L1Constitution(Contract):
 
     @model_validator(mode='after')
     def ensure_compiled_under_limit(self):
+        min_set = 'minClipDurationSec' in self.model_fields_set
+        max_set = 'maxClipDurationSec' in self.model_fields_set
         if self.minClipDurationSec > self.maxClipDurationSec:
-            raise ValueError('minClipDurationSec must not exceed maxClipDurationSec')
+            if max_set and not min_set:
+                object.__setattr__(self, 'minClipDurationSec', self.maxClipDurationSec)
+            elif min_set and not max_set:
+                object.__setattr__(self, 'maxClipDurationSec', self.minClipDurationSec)
+            else:
+                raise ValueError('minClipDurationSec must not exceed maxClipDurationSec')
         if not self.compiledText.strip():
             built = format_l1_constitution_text(
                 aspect_ratio=self.aspectRatio,
@@ -1152,8 +1159,15 @@ class DramaStyleSpec(Contract):
 
     @model_validator(mode='after')
     def validate_clip_duration_bounds(self):
+        min_set = 'minClipDurationMs' in self.model_fields_set
+        max_set = 'maxClipDurationMs' in self.model_fields_set
         if self.minClipDurationMs > self.maxClipDurationMs:
-            raise ValueError('minClipDurationMs must not exceed maxClipDurationMs')
+            if max_set and not min_set:
+                object.__setattr__(self, 'minClipDurationMs', self.maxClipDurationMs)
+            elif min_set and not max_set:
+                object.__setattr__(self, 'maxClipDurationMs', self.minClipDurationMs)
+            else:
+                raise ValueError('minClipDurationMs must not exceed maxClipDurationMs')
         return self
 
 
