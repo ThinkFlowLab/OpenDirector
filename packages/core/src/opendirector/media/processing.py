@@ -390,9 +390,13 @@ def _frame_sync_option(deadline: float | None = None) -> str:
     return _FRAME_SYNC[0]
 
 
-def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
-    """The silent picture resized to width x height, keeping every decoded frame and its timing."""
-    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'scale={width}:{height},setsar=1,format=yuv420p', '-an',
+def picture(source: Path, out: Path, *, width: int, height: int, match_orientation: bool = False) -> Path:
+    """Resize the silent picture, optionally matching the decoded frame orientation, and keep frame timing."""
+    size = f'{width}:{height}'
+    if match_orientation:
+        short, long = sorted((width, height))
+        size = f"'if(lt(iw,ih),{short},{long})':'if(lt(iw,ih),{long},{short})'"
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'scale={size},setsar=1,format=yuv420p', '-an',
           _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
     return out
 

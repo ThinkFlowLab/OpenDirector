@@ -242,7 +242,7 @@ async def depth_capture(ctx: ToolContext):
         # The depth service returns the size it receives, so the clip is sized here; every
         # source frame is kept so depth frame i lines up with source frame i.
         width, height = _depth_size(info['width'], info['height'], DEPTH_SHORT_EDGES[resolution])
-        clip = await blocking(media.picture, raw, work.path / 'clip.mp4', width=width, height=height)
+        clip = await blocking(media.picture, raw, work.path / 'clip.mp4', width=width, height=height, match_orientation=True)
         await ctx.progress('正在估计每一帧的深度')
         data = await ctx.depth(clip.read_bytes())
     return [Output('video', data, 'mp4', f'深度动作捕捉 {resolution}')]

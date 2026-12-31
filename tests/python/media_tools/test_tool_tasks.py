@@ -1047,6 +1047,24 @@ def test_depth_capture_sends_the_clip_at_the_chosen_resolution(project, tmp_path
     assert (log[-1]['width'], log[-1]['height']) == (64, 36) and task['outputs'][0]['title'] == '深度动作捕捉 720P'
 
 
+def test_depth_capture_preserves_the_display_orientation(project, tmp_path):
+    store, project_id, session = project
+    portrait = tmp_path / 'portrait.mp4'
+    options = subprocess.check_output(['ffmpeg', '-hide_banner', '-h', 'full'])
+    if b'-display_rotation' in options:
+        rotation = ['-display_rotation', '90', '-i', 'pipe:0']
+    else:
+        rotation = ['-i', 'pipe:0', '-metadata:s:v:0', 'rotate=90']
+    subprocess.run(['ffmpeg', '-v', 'error', *rotation, '-c', 'copy', str(portrait)], input=mp4(size='160x96'), check=True)
+    source = upload(store, project_id, session, portrait.name, portrait.read_bytes())
+    log = []
+    task = run(store, configure_depth(store), httpx.MockTransport(depth_server(log, tmp_path)), project_id, session,
+               {'tool': 'video-depth-capture', 'sourceAssetIds': [source], 'parameters': {'resolution': '480P'}})
+    assert task['status'] == 'succeeded', task['error']
+    assert (log[0]['width'], log[0]['height'], log[0]['frames']) == (96, 160, 24)
+    assert first_frame(store, project_id, task, tmp_path).size == (96, 160)
+
+
 def test_depth_capture_turns_metric_depth_into_inverse_depth(tmp_path_factory):
     for shade, low, high in [(0, 245, 256), (128, 50, 80), (255, 0, 12)]:
         tmp_path = tmp_path_factory.mktemp('case')
