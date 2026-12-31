@@ -136,3 +136,10 @@
   .cw-trace-overview { padding: 8px 12px; }
   .cw-trace-overview-row { grid-template-columns: 2em minmax(0, auto) minmax(0, 1fr) auto; gap: 6px; padding: 2px 4px; }
 }
+.cw-trace-evidence { padding: 0 20px 12px; overflow-wrap: anywhere; }
+.cw-trace-evidence h2 { display: flex; align-items: center; justify-content: space-between; padding-inline: 0; }
+.cw-trace-evidence button { font: inherit; font-size: 12px; color: inherit; background: transparent; border: 1px solid #666; border-radius: 5px; padding: 4px 10px; cursor: pointer; }
+.cw-trace-evidence p, .cw-trace-evidence details { margin: 4px 0; color: #bbb; font-size: 12px; }
+.cw-trace-evidence article { padding: 10px 0; border-top: 1px solid #333; font-size: 13px; }
+.cw-trace-evidence summary { cursor: pointer; }
+.cw-trace-evidence .cw-trace-job { padding-inline: 0; grid-template-columns: 7rem minmax(0, 1fr); }

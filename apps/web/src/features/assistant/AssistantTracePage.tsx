@@ -8,7 +8,7 @@ import { turnTiming, TURN_STATUS_KEYS } from "./turnTiming.ts";
 import { initialTurn, runtimeName, traceRuntime, traceSources, type ConversationTurn } from "./traceTurns.ts";
 
 import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
-import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
+import TraceEvidence from "./TraceEvidence.tsx";
 import { EMPTY_TURN_AUDIT, hasTurnAudit, readTurnAudit, type TurnAudit } from "./traceAudit.ts";
 import TraceAudit from "./TraceAudit.tsx";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
@@ -205,30 +205,9 @@ const TraceEntries = memo(function TraceEntries({ traces, rawModel }: {
   });
 });
 
-function TraceJobs({ jobs }: { jobs: TurnJob[] }) {
-  const t = useT();
-  return (
-    <section className="cw-trace-jobs" aria-label={t("trace.jobs.title")}>
-      <h2>{t("trace.jobs.title")}</h2>
-      {jobs.map((job) => {
-        const view = turnJobView(job, t);
-        return (
-          <div key={view.key} className="cw-trace-row cw-trace-job">
-            <span className={`cw-trace-badge is-job-${view.status}`}>{view.statusText}</span>
-            <span className="cw-trace-preview">
-              <code>{job.jobId}</code>
-              {[view.assetText, view.adoptedText, view.cancelText, view.errorText]
-                .filter(Boolean).map((text) => ` · ${text}`).join("")}
-            </span>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-function TurnTrace({ project, turn, runtime, traceEngine, live }: {
+function TurnTrace({ project, turn, runtime, traceEngine, live, evidenceLive = live, evidenceActive = true }: {
   project: string; turn: string; runtime: string; traceEngine?: "pi"; live: boolean;
+  evidenceLive?: boolean; evidenceActive?: boolean;
 }) {
   const [input, setInput] = useState<string | null>(null);
   const [traces, setTraces] = useState<readonly (TraceSnapshot | undefined)[]>([]);
@@ -238,7 +217,6 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
   const rawModel = hasModel && showModel;
   const [status, setStatus] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(live);
-  const [jobs, setJobs] = useState<TurnJob[]>([]);
   const [audit, setAudit] = useState<TurnAudit>(EMPTY_TURN_AUDIT);
   const t = useT();
 
@@ -256,7 +234,6 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
     }).catch(() => {});
     setStatus(null);
     setTraces([]);
-    setJobs([]);
     setAudit(EMPTY_TURN_AUDIT);
     let timer: number | undefined;
     let polling = live;
@@ -282,15 +259,8 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           delay = 0;
           return;
         }
-        const [nextJobs, nextAudit] = await Promise.all([
-          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
-            .then(readTurnJobs, () => null),
-          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/audit`, options)
-            .then(readTurnAudit, () => null),
-        ]);
-        if (!controller.signal.aborted && nextJobs) {
-          setJobs((previous) => JSON.stringify(previous) === JSON.stringify(nextJobs) ? previous : nextJobs);
-        }
+        const nextAudit = await fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/audit`, options)
+          .then(readTurnAudit, () => null);
         if (!controller.signal.aborted && nextAudit) {
           setAudit((previous) => JSON.stringify(previous) === JSON.stringify(nextAudit) ? previous : nextAudit);
         }
@@ -331,7 +301,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           t("trace.loadFailed")}</p>
       )}
       {hasTurnAudit(audit) && <TraceAudit audit={audit} />}
-      {jobs.length > 0 && <TraceJobs jobs={jobs} />}
+      <TraceEvidence key={`${project}:${turn}`} project={project} turn={turn} live={evidenceLive} active={evidenceActive} />
     </>
   );
 }
@@ -453,7 +423,8 @@ function ConversationTrace({ project, conversationId, target, turns }: {
             </span>
           </summary>
           {loaded.has(item.id) && (
-            <TurnTrace project={project} turn={item.id} runtime={item.runtime} traceEngine={item.traceEngine} live />
+            <TurnTrace project={project} turn={item.id} runtime={item.runtime} traceEngine={item.traceEngine} live
+              evidenceLive={item.status === "streaming"} evidenceActive={open.has(item.id)} />
           )}
         </details>
       ))}
@@ -475,24 +446,45 @@ export default function AssistantTracePage({ params }: { params: URLSearchParams
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
+    let following = false;
+    let hasSnapshot = false;
+    let failures = 0;
     const base = `/api/creation/projects/${encodeURIComponent(project)}/assistant`;
     const options = { headers: { "X-OpenDirector-Request": "1" }, signal: controller.signal };
+    function retry(status?: number) {
+      if ((hasSnapshot && !following) || controller.signal.aborted || (status !== undefined
+        && ![408, 409, 425, 429].includes(status) && status < 500)) return;
+      failures += 1;
+      timer = window.setTimeout(load, Math.min(60000, 2000 * 2 ** Math.min(failures, 5)));
+    }
     async function load() {
       try {
         let id = requested;
+        let lookupStatus: number | undefined;
         if (!id && turn) {
           const found = await fetch(`${base}/traces/${encodeURIComponent(turn)}/conversation`, options);
           if (found.ok) id = ((await found.json()) as { conversationId: string }).conversationId;
+          else lookupStatus = found.status;
         }
         const response = id ? await fetch(`${base}/conversations/${encodeURIComponent(id)}/trace`, options) : null;
         if (controller.signal.aborted) return;
-        if (!response?.ok) return setConversation((previous) => previous === undefined ? null : previous);
+        if (!response?.ok) {
+          setConversation((previous) => previous === undefined ? null : previous);
+          if (response || lookupStatus !== undefined) retry(response?.status ?? lookupStatus);
+          return;
+        }
         const body = await response.json() as { conversationId: string; turns: ConversationTurn[] };
+        if (controller.signal.aborted) return;
         setConversation((previous) => JSON.stringify(previous) === JSON.stringify(body) ? previous : { id: body.conversationId, turns: body.turns });
-        if (body.turns.some((item) => item.status === "streaming"))
-          timer = window.setTimeout(load, 2000);
+        following = body.turns.some((item) => item.status === "streaming");
+        hasSnapshot = true;
+        failures = 0;
+        if (following) timer = window.setTimeout(load, 2000);
       } catch {
-        if (!controller.signal.aborted) setConversation((previous) => previous === undefined ? null : previous);
+        if (!controller.signal.aborted) {
+          setConversation((previous) => previous === undefined ? null : previous);
+          retry();
+        }
       }
     }
     void load();

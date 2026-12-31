@@ -24,6 +24,7 @@ from opendirector.agent import attachments as agent_attachments
 from opendirector.agent import capabilities as agent_capabilities
 from opendirector.agent import memory as agent_memory
 from opendirector.agent import native, timing as agent_timing
+from opendirector.agent.turn_evidence import turn_evidence
 from opendirector.agent.budget import ContextBudgetError, fit_context
 from opendirector.agent.conversations import DRAFT_DEFAULTS, ConversationIndex, conversation_summary, reused_ids, superseded_turn_ids
 from opendirector.agent.catalog import model_choices
@@ -1347,6 +1348,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     @router.get('/turns/{turn_id}/audit')
     def turn_audit(project_id: UUID, turn_id: UUID):
         return conversations.trace_audit(project_id, turn_id)
+
+    @router.get('/turns/{turn_id}/evidence')
+    def execution_evidence(project_id: UUID, turn_id: UUID, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        return turn_evidence(projects, decisions, project_id, turn_id)
 
     @router.get('/turns/{turn_id}/jobs')
     def turn_jobs(project_id: UUID, turn_id: UUID):
