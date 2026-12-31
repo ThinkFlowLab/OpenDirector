@@ -168,3 +168,140 @@ def test_reopened_crop_undo_restores_prior_crop(project):
     restored = store.snapshot(pid)
     assert current_asset(restored, next(i for i in restored.canvasItems if i.id == item.id)).id == output.id
     assert next(d for d in restored.editorDocuments if d.id == doc.id).data == doc.data
+
+
+@pytest.mark.parametrize('orientation', [5, 6, 7, 8])
+def test_crop_rejects_raw_dimensions_for_transposed_source(project, orientation):
+    from opendirector.application.library.creation_assets import CreationAssets
+    from test_creation_canvas_service import send
+    from test_creation_node_versions import versions
+
+    store, pid, session = project
+    assets = CreationAssets(store)
+
+    def upload(data, name):
+        handle = uuid4()
+        writer = assets.uploads.begin(pid, handle, session, name, expected_kind='image')
+        writer.write(data.getvalue())
+        writer.finish()
+        assert send(store, pid, 'asset.import', session=session, uploadHandle=handle,
+                    name=name, expectedKind='image').status == 'applied'
+        return store.snapshot(pid).assets[-1]
+
+    image = Image.new('RGB', (24, 12), 'blue')
+    exif = image.getexif()
+    exif[274] = orientation
+    raw, false_output = BytesIO(), BytesIO()
+    image.save(raw, 'JPEG', exif=exif)
+    image.save(false_output, 'PNG')
+    source = upload(raw, 'phone.jpg')
+    assert send(store, pid, 'canvas.show', session=session, item=dict(id=uuid4(), projectId=pid,
+        kind='image', title='Phone', binding=dict(role='material', objectRef=asset_ref(source)))).status == 'applied'
+    item = store.snapshot(pid).canvasItems[-1]
+    output = upload(false_output, 'wrong.png')
+    before = store.snapshot(pid)
+    doc = dict(id=uuid4(), projectId=pid, kind='image_crop', data=dict(
+        source=asset_ref(source), width=24, height=12, options=ImageCropOptions().model_dump()))
+    receipt = send(store, pid, 'creation.batch', session=session, versions=versions(before), operations=[
+        dict(type='editor.create', payload=dict(document=doc)),
+        dict(type='canvas.attachEditor', payload=dict(itemId=item.id, editorId=doc['id'])),
+        dict(type='canvas.applyEdit', payload=dict(itemId=item.id, editorId=doc['id'],
+                                                   source=asset_ref(source), asset=asset_ref(output))),
+    ])
+    assert receipt.status == 'rejected', receipt
+    assert any(i.code == 'invalid_input' for i in receipt.issues)
+    assert store.snapshot(pid) == before
+
+
+@pytest.mark.parametrize('y,expected', [(0, (255, 0, 0)), (100, (0, 0, 255))])
+def test_crop_pixels_follow_exif_display_and_position(project, y, expected):
+    from opendirector.application.library.creation_assets import CreationAssets
+    from test_creation_canvas_service import send
+
+    store, pid, session = project
+    assets = CreationAssets(store)
+    image = Image.new('RGB', (80, 40), 'red')
+    image.paste('blue', (40, 0, 80, 40))
+    exif = image.getexif()
+    exif[274] = 6
+    raw = BytesIO()
+    image.save(raw, 'JPEG', quality=100, subsampling=0, exif=exif)
+    handle = uuid4()
+    writer = assets.uploads.begin(pid, handle, session, 'pattern.jpg', expected_kind='image')
+    writer.write(raw.getvalue())
+    writer.finish()
+    assert send(store, pid, 'asset.import', session=session, uploadHandle=handle,
+                name='pattern.jpg', expectedKind='image').status == 'applied'
+    source = store.snapshot(pid).assets[-1]
+    assert send(store, pid, 'canvas.show', session=session, item=dict(id=uuid4(), projectId=pid,
+        kind='image', title='Pattern', binding=dict(role='material', objectRef=asset_ref(source)))).status == 'applied'
+    item = store.snapshot(pid).canvasItems[-1]
+    receipt = send(store, pid, 'image.crop', session=session,
+        versions=[ver('canvas_item', item), ver('asset', source)], sourceItemId=item.id, source=asset_ref(source),
+        options=ImageCropOptions(aspect='free', freeHeight=50, y=y).model_dump())
+    assert receipt.status == 'applied', receipt.issues
+    snapshot = store.snapshot(pid)
+    result = current_asset(snapshot, next(i for i in snapshot.canvasItems if i.id == item.id))
+    with Image.open(BytesIO(assets.read_input(pid, result.id, snapshot=snapshot))) as rendered:
+        assert rendered.size == (40, 40)
+        pixel = rendered.convert('RGB').getpixel((20, 20))
+        assert max(abs(a - b) for a, b in zip(pixel, expected)) <= 2
+
+
+def test_crop_rejects_same_size_replaced_linked_source(project, tmp_path):
+    from hashlib import sha256
+    from opendirector.application.library.creation_assets import CreationAssets
+    from opendirector.infrastructure.linked_bindings import MediaBindings
+    from test_creation_canvas_service import send
+    from test_creation_node_versions import versions
+
+    store, pid, session = project
+    bindings = store.media_bindings = MediaBindings(store, tmp_path / 'profile')
+    assets = CreationAssets(store)
+    path = tmp_path / 'linked.jpg'
+
+    def jpeg(orientation):
+        image = Image.new('RGB', (24, 12), 'blue')
+        exif = image.getexif()
+        exif[274] = orientation
+        out = BytesIO()
+        image.save(out, 'JPEG', exif=exif)
+        return out.getvalue()
+
+    path.write_bytes(jpeg(1))
+    kind, metadata, signature = bindings.probe(path)
+    record = bindings.verified_record(kind=kind, metadata=metadata,
+        fingerprint='sha256:' + sha256(path.read_bytes()).hexdigest())
+    command = parse_command(dict(type='asset.import', projectId=pid, commandId=uuid4(),
+        payload=dict(uploadHandle=uuid4(), name=path.name, expectedKind=kind)))
+    with bindings.registration(command, record, path):
+        assert assets.register_linked(command, record, session=session).status == 'applied'
+        assert bindings.activate(pid, command.commandId, verified_signature=signature)
+    source = store.snapshot(pid).assets[-1]
+    assert send(store, pid, 'canvas.show', session=session, item=dict(id=uuid4(), projectId=pid,
+        kind='image', title='Linked', binding=dict(role='material', objectRef=asset_ref(source)))).status == 'applied'
+    item = store.snapshot(pid).canvasItems[-1]
+    output = BytesIO()
+    Image.new('RGB', (12, 24), 'blue').save(output, 'PNG')
+    handle = uuid4()
+    writer = assets.uploads.begin(pid, handle, session, 'output.png', expected_kind='image')
+    writer.write(output.getvalue())
+    writer.finish()
+    assert send(store, pid, 'asset.import', session=session, uploadHandle=handle,
+                name='output.png', expectedKind='image').status == 'applied'
+    result = store.snapshot(pid).assets[-1]
+    replacement = jpeg(6)
+    assert len(replacement) == path.stat().st_size
+    path.write_bytes(replacement)
+    before = store.snapshot(pid)
+    doc = dict(id=uuid4(), projectId=pid, kind='image_crop', data=dict(
+        source=asset_ref(source), width=12, height=24, options=ImageCropOptions().model_dump()))
+    receipt = send(store, pid, 'creation.batch', session=session, versions=versions(before), operations=[
+        dict(type='editor.create', payload=dict(document=doc)),
+        dict(type='canvas.attachEditor', payload=dict(itemId=item.id, editorId=doc['id'])),
+        dict(type='canvas.applyEdit', payload=dict(itemId=item.id, editorId=doc['id'],
+                                                   source=asset_ref(source), asset=asset_ref(result))),
+    ])
+    assert receipt.status == 'rejected', receipt
+    assert any(i.code == 'invalid_input' and '指纹' in i.message for i in receipt.issues), receipt.issues
+    assert store.snapshot(pid) == before

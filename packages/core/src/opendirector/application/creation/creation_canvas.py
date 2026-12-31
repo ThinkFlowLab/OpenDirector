@@ -538,15 +538,13 @@ class CreationCanvas:
             source_asset = self.assets._reference(snapshot, doc.data.source)
             if not source_asset.metadata.width or not source_asset.metadata.height:
                 raise ContractError('invalid_input', '裁剪来源缺少实际图片尺寸。', source_asset.id)
-            size = (source_asset.metadata.width, source_asset.metadata.height)
+            with Workspace() as workspace:
+                path = workspace.path / 'source'
+                self.assets.copy_input(snapshot, source_asset, path)
+                with path.open('rb') as stream:
+                    size = display_image_size(stream)
             if doc.data.options.output_size(*size) != (doc.data.width, doc.data.height):
-                with Workspace() as workspace:
-                    path = workspace.path / 'source'
-                    self.assets.copy_input(snapshot, source_asset, path)
-                    with path.open('rb') as stream:
-                        size = display_image_size(stream)
-                if doc.data.options.output_size(*size) != (doc.data.width, doc.data.height):
-                    raise ContractError('invalid_input', '裁剪参数与输出尺寸不一致。', doc.id)
+                raise ContractError('invalid_input', '裁剪参数与输出尺寸不一致。', doc.id)
 
         expected = {(v.objectType, v.id): v.revision for v in command.expectedVersions}
         if old_doc and expected.get(('editor_document', doc.id)) != old_doc.revision:
@@ -759,11 +757,25 @@ class CreationCanvas:
         for value in resolve_reference(snapshot, reference):
             self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
 
-    def _inherit_character_voice(self, data, spec):
+    def _inherit_character_speech(self, data, spec, previous=None):
         if spec['kind'] != 'audio':
             return
         parameters = spec['parameters']
         subject_id = parameters.get('speechSubjectId')
+        delivery_mode = parameters.get('speechDeliveryMode', 'inherit')
+        if delivery_mode == 'none':
+            parameters.pop('speechDelivery', None)
+        elif delivery_mode == 'inherit' and (previous is None
+                or previous['parameters'].get('speechSubjectId') != subject_id
+                or previous['parameters'].get('speechDeliveryMode', 'inherit') != 'inherit'):
+            item = next((item for item in data['canvasItems'] if item['id'] == subject_id
+                         and item['kind'] == 'subject' and item['binding']['role'] == 'editor'), None)
+            document = self._get(data, 'editor_document', item['binding']['objectRef']['id']) if item else None
+            delivery = document['data'].get('defaultSpeechDelivery') if document else None
+            if delivery is not None:
+                parameters['speechDelivery'] = dict(delivery)
+            else:
+                parameters.pop('speechDelivery', None)
         if (not subject_id or parameters['creationType'] != 'audio' or parameters['mode'] != 'tts'
                 or parameters.get('voice') or parameters.get('voiceSelection')):
             return
@@ -862,7 +874,7 @@ class CreationCanvas:
             if key == 'spec' and obj['currentResultId'] is not None:
                 raise ContractError('invalid_input', '新配置不能指定生成结果。')
             if key == 'spec':
-                self._inherit_character_voice(data, obj)
+                self._inherit_character_speech(data, obj)
             data[collection].append(obj)
         elif kind in {'generationSpec.update', 'editor.save'}:
             key, object_type = ('spec', 'generation_spec') if kind.startswith('generation') else ('document', 'editor_document')
@@ -873,7 +885,7 @@ class CreationCanvas:
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
             self.require_editable_owner(data, obj['id'])
             if key == 'spec':
-                self._inherit_character_voice(data, obj)
+                self._inherit_character_speech(data, obj, previous=old)
             old.update(obj)
         elif kind in {'canvas.layoutRuns', 'canvas.layoutPipelines'}:
             pass  # The commit arranges the authoritative canvas after validating edits.

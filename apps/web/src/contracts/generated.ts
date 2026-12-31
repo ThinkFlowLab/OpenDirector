@@ -138,6 +138,7 @@ export interface AudioCanvasItemInput extends MediaCanvasItemInput {
 }
 
 export interface AudioExecutionInput extends ContractInput {
+  readonly speechDelivery?: SpeechDeliveryInput | null;
   readonly kind: "audio";
   readonly voice?: string | null;
   readonly speaker?: string | null;
@@ -167,6 +168,8 @@ export interface AudioGenerationSpecInput extends GenerationSpecBaseInput {
 }
 
 export interface AudioParametersInput extends ContractInput {
+  readonly speechDeliveryMode?: "inherit" | "override" | "none";
+  readonly speechDelivery?: SpeechDeliveryInput | null;
   readonly creationType?: "audio" | "music";
   readonly mode?: "tts" | "unified";
   readonly voice?: string | null;
@@ -986,6 +989,7 @@ export interface ImageParametersInput extends ContractInput {
 
 export interface InputRulesInput extends ContractInput {
   readonly videoInputs?: VideoInputsInput | null;
+  readonly speechEmotions?: ReadonlyArray<string>;
   readonly fractionalDuration?: boolean;
   readonly profile: string;
   readonly voiceLibrary?: VoiceLibraryCapabilitiesInput | null;
@@ -2032,6 +2036,13 @@ export interface SpecWriteInput extends ContractInput {
   readonly spec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
 }
 
+export interface SpeechDeliveryInput extends ContractInput {
+  readonly emotion?: "happy" | "sad" | "angry" | "fearful" | "disgusted" | "surprised" | "calm" | "fluent" | "whisper" | null;
+  readonly speed?: number;
+  readonly pitch?: number;
+  readonly volume?: number;
+}
+
 export interface StackCanvasItemInput extends EditorCanvasItemInput {
   readonly kind: "stack";
 }
@@ -2085,6 +2096,7 @@ export interface SubjectCanvasItemInput extends EditorCanvasItemInput {
 }
 
 export interface SubjectDataInput extends ContractInput {
+  readonly defaultSpeechDelivery?: SpeechDeliveryInput | null;
   readonly defaultSpeechVoice?: SubjectSpeechVoiceInput | null;
   readonly description?: string;
   readonly category?: string;
@@ -2784,6 +2796,7 @@ export interface AudioCanvasItem extends MediaCanvasItem {
 }
 
 export interface AudioExecution extends Contract {
+  readonly speechDelivery?: SpeechDelivery | null;
   readonly kind: "audio";
   readonly voice: string | null;
   readonly speaker: string | null;
@@ -2813,6 +2826,8 @@ export interface AudioGenerationSpec extends GenerationSpecBase {
 }
 
 export interface AudioParameters extends Contract {
+  readonly speechDeliveryMode?: "inherit" | "override" | "none";
+  readonly speechDelivery?: SpeechDelivery | null;
   readonly creationType: "audio" | "music";
   readonly mode: "tts" | "unified";
   readonly voice: string | null;
@@ -3632,6 +3647,7 @@ export interface ImageParameters extends Contract {
 
 export interface InputRules extends Contract {
   readonly videoInputs?: VideoInputs | null;
+  readonly speechEmotions?: ReadonlyArray<string>;
   readonly fractionalDuration?: boolean;
   readonly profile: string;
   readonly voiceLibrary?: VoiceLibraryCapabilities | null;
@@ -4677,6 +4693,13 @@ export interface SpecWrite extends Contract {
   readonly spec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
 }
 
+export interface SpeechDelivery extends Contract {
+  readonly emotion: "happy" | "sad" | "angry" | "fearful" | "disgusted" | "surprised" | "calm" | "fluent" | "whisper" | null;
+  readonly speed: number;
+  readonly pitch: number;
+  readonly volume: number;
+}
+
 export interface StackCanvasItem extends EditorCanvasItem {
   readonly kind: "stack";
 }
@@ -4730,6 +4753,7 @@ export interface SubjectCanvasItem extends EditorCanvasItem {
 }
 
 export interface SubjectData extends Contract {
+  readonly defaultSpeechDelivery?: SpeechDelivery | null;
   readonly defaultSpeechVoice?: SubjectSpeechVoice | null;
   readonly description: string;
   readonly category: string;
