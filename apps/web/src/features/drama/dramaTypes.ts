@@ -380,6 +380,8 @@ export interface DramaPendingPlaceOperation {
   confirmedVersion: string;
   mode: DramaPlaceMode;
   storyboardKey: string;
+  sanitizedKey?: string;
+  submittedStyle?: DramaStyleSpec | null;
   status: "submitting" | "uncertain";
 }
 

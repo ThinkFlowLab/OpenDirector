@@ -44,7 +44,7 @@ import {
   placeStoryboard,
   previewStoryboard,
   readLocalWorkingDraft,
-  readPendingPlaceOperation,
+  readPendingPlaceOperations,
   rebreakStoryboardSegment,
   sanitizeStoryboardForBackend,
   ScriptFileFormatError,
@@ -292,10 +292,9 @@ export function ShortDramaStudioModal({
     payload: DramaStoryboard;
     response: DramaStoryboardPreviewResponse;
   } | null>(null);
-  const [pendingPlaceState, setPendingPlaceState] =
-    useState<DramaPendingPlaceOperation | null>(() =>
-      readPendingPlaceOperation(projectId),
-    );
+  const [pendingPlaceOps, setPendingPlaceOps] = useState<
+    DramaPendingPlaceOperation[]
+  >(() => readPendingPlaceOperations(projectId));
   const [assetFilter, setAssetFilter] = useState<AssetFilter>("all");
   const [placementChoice, setPlaceMode] = useState<DramaPlaceMode | undefined>();
   const [modelVoices, setModelVoices] = useState<VoiceRecord[]>([]);
@@ -444,34 +443,176 @@ export function ShortDramaStudioModal({
     userChangedModelFields?: DramaUserChangedModelFields;
   } | null>(null);
 
-  const activePendingPlace = useMemo(() => {
-    if (!pendingPlaceState) return null;
-    if (loadedProject === undefined) return pendingPlaceState;
-    if (loadedProject !== projectId) return null;
-    if (pendingPlaceState.status === "submitting") return pendingPlaceState;
-    return JSON.stringify({
-      storyboard,
-      placeMode: pendingPlaceState.mode,
-    }) === pendingPlaceState.storyboardKey
-      ? pendingPlaceState
-      : null;
-  }, [loadedProject, pendingPlaceState, projectId, storyboard]);
+  const upsertPendingPlaceState = useCallback(
+    (op: DramaPendingPlaceOperation) => {
+      setPendingPlaceOps((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            item.operationId !== op.operationId &&
+            item.storyboardKey !== op.storyboardKey &&
+            (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
+        );
+        return [...filtered, op].slice(-8);
+      });
+    },
+    [],
+  );
 
-  useEffect(() => {
-    if (
-      loadedProject !== projectId ||
-      pendingPlaceState === null ||
-      activePendingPlace !== null
-    ) {
-      return;
+  const removePendingPlaceState = useCallback(
+    (
+      op: Pick<
+        DramaPendingPlaceOperation,
+        "operationId" | "storyboardKey" | "sanitizedKey"
+      >,
+    ) => {
+      setPendingPlaceOps((prev) =>
+        prev.filter(
+          (item) =>
+            item.operationId !== op.operationId &&
+            item.storyboardKey !== op.storyboardKey &&
+            (!op.sanitizedKey || item.sanitizedKey !== op.sanitizedKey),
+        ),
+      );
+    },
+    [],
+  );
+
+  const knownFallbackSourceId = useMemo(
+    () =>
+      sourceAssetIds.find((id) => isValidUuid(id)) ??
+      (!scriptEditedSinceUpload
+        ? attachments.map((a) => a.assetId).find(isValidUuid)
+        : null) ??
+      null,
+    [attachments, scriptEditedSinceUpload, sourceAssetIds],
+  );
+
+  const buildSanitizedPendingKey = useCallback(
+    (
+      candStoryboard: DramaStoryboard,
+      candMode: DramaPlaceMode,
+      fallbackSourceId: string | null = knownFallbackSourceId,
+    ) =>
+      JSON.stringify({
+        storyboard: sanitizeStoryboardForBackend(candStoryboard, {
+          fallbackSourceAssetId: fallbackSourceId,
+          projectAssets: creationClient(projectId).snapshot?.assets ?? [],
+        }),
+        placeMode: candMode,
+      }),
+    [knownFallbackSourceId, projectId],
+  );
+
+  const matchesPendingPlaceEntry = useCallback(
+    (
+      entry: DramaPendingPlaceOperation,
+      candStoryboard: DramaStoryboard,
+      userFields: DramaUserChangedModelFields,
+      fallbackSourceId: string | null = knownFallbackSourceId,
+    ): boolean => {
+      if (
+        JSON.stringify({
+          storyboard: candStoryboard,
+          placeMode: entry.mode,
+        }) === entry.storyboardKey
+      ) {
+        return true;
+      }
+      if (
+        entry.sanitizedKey &&
+        buildSanitizedPendingKey(
+          candStoryboard,
+          entry.mode,
+          fallbackSourceId,
+        ) === entry.sanitizedKey
+      ) {
+        return true;
+      }
+      if (
+        entry.mode === "text_only" &&
+        entry.submittedStyle !== undefined &&
+        !userFields.imageModelConfigId &&
+        !userFields.videoModelConfigId &&
+        !userFields.speechModelConfigId
+      ) {
+        const withSubmittedStyle: DramaStoryboard = {
+          ...candStoryboard,
+          style: entry.submittedStyle ?? undefined,
+        };
+        if (
+          JSON.stringify({
+            storyboard: withSubmittedStyle,
+            placeMode: entry.mode,
+          }) === entry.storyboardKey
+        ) {
+          return true;
+        }
+        if (
+          entry.sanitizedKey &&
+          buildSanitizedPendingKey(
+            withSubmittedStyle,
+            entry.mode,
+            fallbackSourceId,
+          ) === entry.sanitizedKey
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+    [buildSanitizedPendingKey, knownFallbackSourceId],
+  );
+
+  const activePendingPlace = useMemo(() => {
+    if (pendingPlaceOps.length === 0) return null;
+    if (loadedProject === undefined) {
+      return pendingPlaceOps[pendingPlaceOps.length - 1] ?? null;
     }
-    clearPendingPlaceOperation(projectId);
-    setPendingPlaceState(null);
-  }, [activePendingPlace, loadedProject, pendingPlaceState, projectId]);
+    if (loadedProject !== projectId) return null;
+    for (let idx = pendingPlaceOps.length - 1; idx >= 0; idx -= 1) {
+      const entry = pendingPlaceOps[idx]!;
+      if (entry.status === "submitting") return entry;
+    }
+    if (placementChoice) {
+      for (let idx = pendingPlaceOps.length - 1; idx >= 0; idx -= 1) {
+        const entry = pendingPlaceOps[idx]!;
+        if (
+          entry.mode === placementChoice &&
+          matchesPendingPlaceEntry(
+            entry,
+            storyboard,
+            userChangedModelFieldsRef.current,
+          )
+        ) {
+          return entry;
+        }
+      }
+    }
+    for (let idx = pendingPlaceOps.length - 1; idx >= 0; idx -= 1) {
+      const entry = pendingPlaceOps[idx]!;
+      if (
+        matchesPendingPlaceEntry(
+          entry,
+          storyboard,
+          userChangedModelFieldsRef.current,
+        )
+      ) {
+        return entry;
+      }
+    }
+    return null;
+  }, [
+    loadedProject,
+    matchesPendingPlaceEntry,
+    pendingPlaceOps,
+    placementChoice,
+    projectId,
+    storyboard,
+  ]);
 
   useEffect(() => {
     if (loadedProject === projectId) return;
-    let nextPending = readPendingPlaceOperation(projectId);
+    const nextPendingOps = readPendingPlaceOperations(projectId);
     const cached = readLocalWorkingDraft(projectId);
     const catalogLoaded = serviceModels.length > 0;
     if (cached?.storyboard) {
@@ -493,18 +634,18 @@ export function ShortDramaStudioModal({
         style: baseCleanedStyle ?? initialStyle,
         assets: cached.storyboard.assets ?? [],
       };
-      if (
-        nextPending !== null &&
-        nextPending.status !== "submitting" &&
-        JSON.stringify({
-          storyboard: candidateRestoredStoryboard,
-          placeMode: nextPending.mode,
-        }) !== nextPending.storyboardKey
-      ) {
-        clearPendingPlaceOperation(projectId);
-        nextPending = null;
-      }
-      const deferForPending = nextPending !== null;
+      const cachedFallbackSourceId =
+        cached.sourceAssetIds?.find((id) => isValidUuid(id)) ?? null;
+      const deferForPending = nextPendingOps.some(
+        (entry) =>
+          entry.status === "submitting" ||
+          matchesPendingPlaceEntry(
+            entry,
+            candidateRestoredStoryboard,
+            cached.userChangedModelFields ?? {},
+            cachedFallbackSourceId,
+          ),
+      );
       const { style: cleanedCachedStyle, restoredUserChangedFields } =
         deferForPending
           ? {
@@ -577,17 +718,13 @@ export function ShortDramaStudioModal({
         setLlmModelConfigId(cached.llmModelConfigId ?? "");
       }
     } else {
-      if (nextPending !== null && nextPending.status !== "submitting") {
-        clearPendingPlaceOperation(projectId);
-        nextPending = null;
-      }
       pendingCatalogRestoreRef.current = null;
     }
-    setPendingPlaceState(nextPending);
+    setPendingPlaceOps(nextPendingOps);
     setPlaceMode(undefined);
     draftPlaced.current = false;
     setLoadedProject(projectId);
-  }, [projectId, initialStyle, loadedProject, serviceModels]);
+  }, [projectId, initialStyle, loadedProject, matchesPendingPlaceEntry, serviceModels]);
 
   useEffect(() => {
     const pendingRestore = pendingCatalogRestoreRef.current;
@@ -1249,8 +1386,6 @@ export function ShortDramaStudioModal({
       );
       setAnalyzedScriptSig(currentScriptSig);
       setPreviewState(null);
-      clearPendingPlaceOperation(capturedProjectId);
-      setPendingPlaceState(null);
 
       const hasBrowserRaf =
         typeof window !== "undefined" &&
@@ -1420,20 +1555,43 @@ export function ShortDramaStudioModal({
           ) {
             setPreviewState({ key: preparedPayloadKey, payload: sanitized, response });
             if (response.committedPlacement) {
-              setPendingPlaceState((prev) =>
-                prev &&
-                prev.mode === placeMode &&
-                prev.storyboardKey === preparedPayloadKey
-                  ? prev
-                  : {
-                      operationId: response.committedPlacement!.operationId,
-                      confirmedVersion:
-                        response.committedPlacement!.confirmedVersion,
-                      mode: placeMode,
-                      storyboardKey: preparedPayloadKey,
-                      status: "uncertain",
-                    },
-              );
+              const sanitizedKey = JSON.stringify({
+                storyboard: sanitized,
+                placeMode,
+              });
+              setPendingPlaceOps((prev) => {
+                if (
+                  prev.some(
+                    (item) =>
+                      item.operationId ===
+                        response.committedPlacement!.operationId &&
+                      item.mode === placeMode &&
+                      (item.storyboardKey === preparedPayloadKey ||
+                        item.sanitizedKey === sanitizedKey),
+                  )
+                ) {
+                  return prev;
+                }
+                const nextEntry: DramaPendingPlaceOperation = {
+                  operationId: response.committedPlacement!.operationId,
+                  confirmedVersion:
+                    response.committedPlacement!.confirmedVersion,
+                  mode: placeMode,
+                  storyboardKey: preparedPayloadKey,
+                  sanitizedKey,
+                  submittedStyle: sanitized.style ?? null,
+                  status: "uncertain",
+                };
+                return [
+                  ...prev.filter(
+                    (item) =>
+                      item.operationId !== nextEntry.operationId &&
+                      item.storyboardKey !== nextEntry.storyboardKey &&
+                      item.sanitizedKey !== nextEntry.sanitizedKey,
+                  ),
+                  nextEntry,
+                ].slice(-8);
+              });
             }
           }
         } catch (err) {
@@ -2154,13 +2312,41 @@ export function ShortDramaStudioModal({
     try {
       const { payload: sanitized, response: activePreview } = previewState;
       const committed = activePreview.committedPlacement ?? null;
-      const storedPending = readPendingPlaceOperation(capturedProjectId) ?? activePendingPlace;
-      const reusePending =
-        storedPending &&
-        storedPending.mode === placeMode &&
-        storedPending.storyboardKey === preparedPayloadKey
-          ? storedPending
-          : null;
+      const candidatePendingPool = [
+        ...pendingPlaceOps,
+        ...readPendingPlaceOperations(capturedProjectId),
+      ];
+      let reusePending: DramaPendingPlaceOperation | null = null;
+      for (let idx = candidatePendingPool.length - 1; idx >= 0; idx -= 1) {
+        const candidate = candidatePendingPool[idx]!;
+        if (
+          candidate.mode === placeMode &&
+          matchesPendingPlaceEntry(
+            candidate,
+            storyboard,
+            userChangedModelFieldsRef.current,
+          )
+        ) {
+          reusePending = candidate;
+          break;
+        }
+      }
+      const storyboardForPlace =
+        reusePending &&
+        reusePending.mode === "text_only" &&
+        reusePending.submittedStyle !== undefined
+          ? sanitizeStoryboardForBackend(
+              {
+                ...sanitized,
+                style: reusePending.submittedStyle ?? undefined,
+              },
+              {
+                fallbackSourceAssetId: knownFallbackSourceId,
+                projectAssets:
+                  creationClient(capturedProjectId).snapshot?.assets ?? [],
+              },
+            )
+          : sanitized;
       const confirmedVersion =
         committed?.confirmedVersion ??
         reusePending?.confirmedVersion ??
@@ -2174,7 +2360,14 @@ export function ShortDramaStudioModal({
         operationId,
         confirmedVersion,
         mode: placeMode,
-        storyboardKey: preparedPayloadKey,
+        storyboardKey: reusePending?.storyboardKey ?? preparedPayloadKey,
+        sanitizedKey:
+          reusePending?.sanitizedKey ??
+          JSON.stringify({ storyboard: storyboardForPlace, placeMode }),
+        submittedStyle:
+          reusePending?.submittedStyle !== undefined
+            ? reusePending.submittedStyle
+            : (storyboardForPlace.style ?? null),
         status: "submitting",
       };
       const persisted = writePendingPlaceOperation(capturedProjectId, pendingOp);
@@ -2185,7 +2378,7 @@ export function ShortDramaStudioModal({
         setError(t("drama.gate.pendingStorageUnavailableError"));
         return;
       }
-      setPendingPlaceState(pendingOp);
+      upsertPendingPlaceState(pendingOp);
 
       let receipt;
       try {
@@ -2194,7 +2387,7 @@ export function ShortDramaStudioModal({
           {
             confirmedVersion: pendingOp.confirmedVersion,
             mode: placeMode,
-            storyboard: sanitized,
+            storyboard: storyboardForPlace,
             operationId,
           },
           controller.signal,
@@ -2207,12 +2400,13 @@ export function ShortDramaStudioModal({
           return;
         }
         if (isPreviewExpiredError(placeErr)) {
-          clearPendingPlaceOperation(capturedProjectId);
-          setPendingPlaceState(null);
+          setPlaceMode(placeMode);
+          clearPendingPlaceOperation(capturedProjectId, pendingOp.operationId);
+          removePendingPlaceState(pendingOp);
           const refreshedPreview = await previewStoryboard(
             capturedProjectId,
             {
-              storyboard: sanitized,
+              storyboard: storyboardForPlace,
               mode: placeMode,
             },
             controller.signal,
@@ -2220,7 +2414,7 @@ export function ShortDramaStudioModal({
           if (isCurrentContext(capturedProjectId, capturedInstallVersion)) {
             setPreviewState({
               key: preparedPayloadKey,
-              payload: sanitized,
+              payload: storyboardForPlace,
               response: refreshedPreview,
             });
             setPreviewExpiredBanner(true);
@@ -2233,18 +2427,18 @@ export function ShortDramaStudioModal({
             status: "uncertain",
           };
           writePendingPlaceOperation(capturedProjectId, uncertainOp);
-          setPendingPlaceState(uncertainOp);
+          upsertPendingPlaceState(uncertainOp);
           setError(errorMessage(placeErr));
           return;
         }
-        clearPendingPlaceOperation(capturedProjectId);
-        setPendingPlaceState(null);
+        clearPendingPlaceOperation(capturedProjectId, pendingOp.operationId);
+        removePendingPlaceState(pendingOp);
         setError(errorMessage(placeErr));
         return;
       }
 
-      clearPendingPlaceOperation(capturedProjectId);
-      setPendingPlaceState(null);
+      clearPendingPlaceOperation(capturedProjectId, pendingOp.operationId);
+      removePendingPlaceState(pendingOp);
       draftPlaced.current = true;
       clearLocalWorkingDraft(capturedProjectId);
       if (
@@ -2409,10 +2603,7 @@ export function ShortDramaStudioModal({
   const placementBlocked =
     effectiveL5Checklist?.items.some((item) => item.severity === "blocker") ?? false;
 
-  const hasMatchingUncertainPlace = Boolean(
-    activePendingPlace &&
-      activePendingPlace.storyboardKey === preparedPayloadKey,
-  );
+  const hasMatchingUncertainPlace = activePendingPlace !== null;
   const canConfirmPlace =
     !readOnly &&
     !busy &&

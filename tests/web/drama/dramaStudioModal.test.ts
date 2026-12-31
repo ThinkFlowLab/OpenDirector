@@ -3481,13 +3481,26 @@ test("default placement mode matches backend direct-reference video rules and up
 
   const editUnlockPid = "66666666-1234-4234-8234-666666666666";
   let editDropOnce = true;
+  let editServerCursor = 2;
+  let editAppliedBatches = 0;
+  const editCommittedByOp = new Map<
+    string,
+    {
+      confirmedVersion: string;
+      mode: string;
+      storyboardJson: string;
+      eventCursor: number;
+    }
+  >();
   const editPreviewCalls: Array<{
+    version: string;
     mode: string;
     imageModelConfigId: string | null | undefined;
     videoModelConfigId: string | null | undefined;
   }> = [];
   const editPlaceCalls: Array<{
     operationId: string;
+    confirmedVersion: string;
     mode: string;
     shotCount: number;
   }> = [];
@@ -3529,15 +3542,33 @@ test("default placement mode matches backend direct-reference video rules and up
       });
     }
     if (url.endsWith("/storyboard/preview")) {
+      const nextVer = `eeeeeeee-0000-4000-8000-${String(editPreviewCalls.length + 1).padStart(12, "0")}`;
       editPreviewCalls.push({
+        version: nextVer,
         mode: String(body?.mode),
         imageModelConfigId: body?.storyboard?.style?.imageModelConfigId,
         videoModelConfigId: body?.storyboard?.style?.videoModelConfigId,
       });
+      const sbJson = JSON.stringify(body?.storyboard);
+      let serverCommitted: { operationId: string; confirmedVersion: string } | undefined;
+      for (const [opId, rec] of editCommittedByOp.entries()) {
+        if (
+          rec.mode === body?.mode &&
+          rec.storyboardJson === sbJson &&
+          rec.eventCursor === editServerCursor
+        ) {
+          serverCommitted = {
+            operationId: opId,
+            confirmedVersion: rec.confirmedVersion,
+          };
+        }
+      }
       return Response.json({
-        version: `eeeeeeee-0000-4000-8000-${String(editPreviewCalls.length).padStart(12, "0")}`,
+        version: nextVer,
+        operationId: serverCommitted?.operationId ?? nextVer,
+        ...(serverCommitted ? { committedPlacement: serverCommitted } : {}),
         projectId: editUnlockPid,
-        eventCursor: 2,
+        eventCursor: editServerCursor,
         mode: body?.mode ?? "text_only",
         workflowId: "wf_edit_unlock",
         title: "Edit Unlocks Pending Mode",
@@ -3552,9 +3583,25 @@ test("default placement mode matches backend direct-reference video rules and up
     if (url.endsWith("/storyboard/place")) {
       editPlaceCalls.push({
         operationId: body.operationId,
+        confirmedVersion: body.confirmedVersion,
         mode: body.mode,
         shotCount: body?.storyboard?.scenes?.[0]?.shots?.length ?? 0,
       });
+      const existing = editCommittedByOp.get(body.operationId);
+      if (existing) {
+        assert.equal(body.confirmedVersion, existing.confirmedVersion);
+        assert.equal(body.mode, existing.mode);
+        assert.equal(JSON.stringify(body.storyboard), existing.storyboardJson);
+      } else {
+        editServerCursor += 1;
+        editAppliedBatches += 1;
+        editCommittedByOp.set(body.operationId, {
+          confirmedVersion: body.confirmedVersion,
+          mode: body.mode,
+          storyboardJson: JSON.stringify(body.storyboard),
+          eventCursor: editServerCursor,
+        });
+      }
       if (editDropOnce) {
         editDropOnce = false;
         throw new TypeError("Failed to fetch");
@@ -3563,7 +3610,7 @@ test("default placement mode matches backend direct-reference video rules and up
         commandId: body.operationId,
         projectId: editUnlockPid,
         status: "applied",
-        eventCursor: 3,
+        eventCursor: existing?.eventCursor ?? editServerCursor,
         placedItemIds: ["item-edited-1"],
       });
     }
@@ -3583,6 +3630,7 @@ test("default placement mode matches backend direct-reference video rules and up
     await ui.click(placeBtn(), 40);
     assert.equal(editPlaceCalls.length, 1);
     assert.equal(editPlaceCalls[0]!.mode, "text_only");
+    assert.equal(editAppliedBatches, 1);
     assert.equal(readPendingPlaceOperation(editUnlockPid)?.status, "uncertain");
 
     await ui.render(editUnlockPid, "Edit Unlocks Pending Mode", {
@@ -3617,7 +3665,10 @@ test("default placement mode matches backend direct-reference video rules and up
     await ui.click(addShotBtn, 40);
     await settle(360);
 
-    assert.equal(readPendingPlaceOperation(editUnlockPid), null);
+    assert.equal(
+      readPendingPlaceOperation(editUnlockPid)?.operationId,
+      editPlaceCalls[0]!.operationId,
+    );
     assert.equal(
       getModeButtons().every((btn) => !btn.disabled),
       true,
@@ -3636,14 +3687,252 @@ test("default placement mode matches backend direct-reference video rules and up
     await settle(360);
     assert.equal(editPreviewCalls.at(-1)?.mode, "progressive_workflow");
 
+    editServerCursor += 1;
+
+    const deleteAddedShotBtn = ui.container.queryAll(
+      (n) =>
+        n.tagName === "BUTTON" &&
+        (n.getAttribute("aria-label") ?? "").includes("1-1-02"),
+    )[0]!;
+    assert.ok(deleteAddedShotBtn);
+    await ui.click(deleteAddedShotBtn, 40);
+    await settle(360);
+
+    assert.equal(editPreviewCalls.at(-1)?.mode, "text_only");
+    assert.equal(
+      getModeButtons().every((btn) => btn.disabled),
+      true,
+    );
+
     await ui.click(placeBtn(), 40);
     assert.equal(editPlaceCalls.length, 2);
-    assert.notEqual(
+    assert.equal(
       editPlaceCalls[1]!.operationId,
       editPlaceCalls[0]!.operationId,
     );
-    assert.equal(editPlaceCalls[1]!.mode, "progressive_workflow");
-    assert.equal(editPlaceCalls[1]!.shotCount, 2);
+    assert.equal(
+      editPlaceCalls[1]!.confirmedVersion,
+      editPlaceCalls[0]!.confirmedVersion,
+    );
+    assert.equal(editPlaceCalls[1]!.mode, "text_only");
+    assert.equal(editPlaceCalls[1]!.shotCount, 1);
+    assert.equal(editAppliedBatches, 1);
     assert.equal(readPendingPlaceOperation(editUnlockPid), null);
+  });
+
+  const revertPid = "55555555-1234-4234-8234-555555555555";
+  let revertDropOnce = true;
+  let revertServerCursor = 2;
+  let revertAppliedBatches = 0;
+  const revertCommittedByOp = new Map<
+    string,
+    {
+      confirmedVersion: string;
+      mode: string;
+      storyboardJson: string;
+      eventCursor: number;
+    }
+  >();
+  const revertPreviewCalls: Array<{
+    version: string;
+    mode: string;
+    eventCursor: number;
+    hasServerCommitted: boolean;
+  }> = [];
+  const revertPlaceCalls: Array<{
+    operationId: string;
+    confirmedVersion: string;
+    mode: string;
+  }> = [];
+
+  ctx.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url.endsWith("/storyboard/draft/stream")) {
+      return draftEvents({
+        type: "complete",
+        response: {
+          projectId: revertPid,
+          sourceAssetId: srcId,
+          sourceAssetIds: [srcId],
+          storyboard: {
+            episodeId: "1",
+            title: "Edit Revert Cursor Drift Recovery",
+            overview: "One shot.",
+            assets: [],
+            scenes: [
+              {
+                sceneId: "1-1",
+                title: "Scene 1",
+                shots: [
+                  {
+                    number: "1-1-01",
+                    shotKey: "s01_01",
+                    sceneId: "1-1",
+                    durationMs: 4000,
+                    text: "Hero enters.",
+                    sources: [{ assetId: srcId, locator: "L1" }],
+                  },
+                ],
+              },
+            ],
+          },
+          timingWarnings: [],
+        },
+      });
+    }
+    if (url.endsWith("/storyboard/preview")) {
+      const nextVer = `ffffffff-0000-4000-8000-${String(revertPreviewCalls.length + 1).padStart(12, "0")}`;
+      const sbJson = JSON.stringify(body?.storyboard);
+      let serverCommitted: { operationId: string; confirmedVersion: string } | undefined;
+      for (const [opId, rec] of revertCommittedByOp.entries()) {
+        if (
+          rec.mode === body?.mode &&
+          rec.storyboardJson === sbJson &&
+          rec.eventCursor === revertServerCursor
+        ) {
+          serverCommitted = {
+            operationId: opId,
+            confirmedVersion: rec.confirmedVersion,
+          };
+        }
+      }
+      revertPreviewCalls.push({
+        version: nextVer,
+        mode: String(body?.mode),
+        eventCursor: revertServerCursor,
+        hasServerCommitted: Boolean(serverCommitted),
+      });
+      return Response.json({
+        version: nextVer,
+        operationId: serverCommitted?.operationId ?? nextVer,
+        ...(serverCommitted ? { committedPlacement: serverCommitted } : {}),
+        projectId: revertPid,
+        eventCursor: revertServerCursor,
+        mode: body?.mode ?? "workbench_workflow",
+        workflowId: "wf_revert_cursor",
+        title: "Edit Revert Cursor Drift Recovery",
+        overview: "One shot.",
+        sources: [],
+        shotCount: body?.storyboard?.scenes?.[0]?.shots?.length ?? 1,
+        durationMs: body?.storyboard?.scenes?.[0]?.shots?.[0]?.durationMs ?? 4000,
+        scenes: [],
+        timingWarnings: [],
+      });
+    }
+    if (url.endsWith("/storyboard/place")) {
+      revertPlaceCalls.push({
+        operationId: body.operationId,
+        confirmedVersion: body.confirmedVersion,
+        mode: body.mode,
+      });
+      const existing = revertCommittedByOp.get(body.operationId);
+      if (existing) {
+        assert.equal(body.confirmedVersion, existing.confirmedVersion);
+        assert.equal(body.mode, existing.mode);
+        assert.equal(JSON.stringify(body.storyboard), existing.storyboardJson);
+      } else {
+        revertServerCursor += 1;
+        revertAppliedBatches += 1;
+        revertCommittedByOp.set(body.operationId, {
+          confirmedVersion: body.confirmedVersion,
+          mode: body.mode,
+          storyboardJson: JSON.stringify(body.storyboard),
+          eventCursor: revertServerCursor,
+        });
+      }
+      if (revertDropOnce) {
+        revertDropOnce = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        commandId: body.operationId,
+        projectId: revertPid,
+        status: "applied",
+        eventCursor: existing?.eventCursor ?? revertServerCursor,
+        placedItemIds: ["item-workbench-1"],
+      });
+    }
+    return projectResponse(revertPid, "Edit Revert Cursor Drift Recovery", srcId);
+  });
+
+  await withStudio(async (ui) => {
+    let placedCallbacks = 0;
+    await ui.render(revertPid, "Edit Revert Cursor Drift Recovery", {
+      models: [baseImageModel, mixedFirstFrameAndRefVideo] as never,
+      onBackendPlaced: async () => {
+        placedCallbacks += 1;
+      },
+    });
+    await ui.script("## Scene 1\nHero enters.");
+    await ui.step(3, 40);
+    await settle(320);
+    assert.equal(revertPreviewCalls.at(-1)?.mode, "workbench_workflow");
+
+    const placeBtn = () => ui.byTestId("drama-place-draft-only")[0]!;
+    await ui.click(placeBtn(), 40);
+    assert.equal(revertPlaceCalls.length, 1);
+    assert.equal(revertAppliedBatches, 1);
+    assert.equal(revertServerCursor, 3);
+    const firstCommittedOpId = revertPlaceCalls[0]!.operationId;
+    const firstConfirmedVer = revertPlaceCalls[0]!.confirmedVersion;
+    assert.equal(
+      readPendingPlaceOperation(revertPid)?.operationId,
+      firstCommittedOpId,
+    );
+
+    const footer = ui.container.queryAll((n) => n.tagName === "FOOTER")[0]!;
+    const optionsToggle = footer.queryAll((n) =>
+      (n.getAttribute("class") ?? "").includes("cw-drama-advanced-toggle"),
+    )[0]!;
+    await ui.click(optionsToggle, 20);
+    const getModeButtons = () =>
+      footer
+        .queryAll((n) =>
+          (n.getAttribute("class") ?? "").includes("cw-workspace-mode-switch"),
+        )[0]!
+        .queryAll((n) => n.tagName === "BUTTON");
+    assert.equal(
+      getModeButtons().every((btn) => btn.disabled),
+      true,
+    );
+
+    const durationInput = () =>
+      ui.byTestId("drama-inline-duration-input")[0]!;
+    await ui.change(durationInput(), "6");
+    await settle(360);
+    assert.equal(
+      getModeButtons().every((btn) => !btn.disabled),
+      true,
+    );
+    assert.equal(
+      readPendingPlaceOperation(revertPid)?.operationId,
+      firstCommittedOpId,
+    );
+
+    await ui.click(getModeButtons()[0]!, 40);
+    await settle(360);
+    assert.equal(revertPreviewCalls.at(-1)?.mode, "progressive_workflow");
+
+    revertServerCursor = 4;
+
+    await ui.change(durationInput(), "4");
+    await settle(360);
+    assert.equal(revertPreviewCalls.at(-1)?.mode, "workbench_workflow");
+    assert.equal(revertPreviewCalls.at(-1)?.eventCursor, 4);
+    assert.equal(revertPreviewCalls.at(-1)?.hasServerCommitted, false);
+    assert.equal(
+      getModeButtons().every((btn) => btn.disabled),
+      true,
+    );
+
+    await ui.click(placeBtn(), 40);
+    assert.equal(revertPlaceCalls.length, 2);
+    assert.equal(revertPlaceCalls[1]!.operationId, firstCommittedOpId);
+    assert.equal(revertPlaceCalls[1]!.confirmedVersion, firstConfirmedVer);
+    assert.equal(revertPlaceCalls[1]!.mode, "workbench_workflow");
+    assert.equal(revertAppliedBatches, 1);
+    assert.equal(placedCallbacks, 1);
+    assert.equal(readPendingPlaceOperation(revertPid), null);
   });
 });

@@ -19,6 +19,7 @@ import {
   placeStoryboard,
   previewStoryboard,
   readPendingPlaceOperation,
+  readPendingPlaceOperations,
   rebreakStoryboardSegment,
   sanitizeStoryboardForBackend,
   ScriptFileFormatError,
@@ -352,6 +353,7 @@ test("dramaApi strictly separates business 404s from offline fallback and preser
     );
   }
 
+  const secondOpId = "99999999-8888-4777-8666-555555555555";
   assert.equal(
     writePendingPlaceOperation(projectId, {
       operationId: fixedOpId,
@@ -362,6 +364,21 @@ test("dramaApi strictly separates business 404s from offline fallback and preser
     }),
     true,
   );
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: secondOpId,
+      confirmedVersion: previewVersion,
+      mode: "progressive_workflow",
+      storyboardKey: "key-2",
+      status: "uncertain",
+    }),
+    true,
+  );
+  assert.equal(readPendingPlaceOperations(projectId).length, 2);
+  assert.equal(readPendingPlaceOperation(projectId, "key-1")?.operationId, fixedOpId);
+  assert.equal(readPendingPlaceOperation(projectId, "key-2")?.operationId, secondOpId);
+  clearPendingPlaceOperation(projectId, secondOpId);
+  assert.equal(readPendingPlaceOperations(projectId).length, 1);
   assert.equal(readPendingPlaceOperation(projectId)?.operationId, fixedOpId);
   clearPendingPlaceOperation(projectId);
   assert.equal(readPendingPlaceOperation(projectId), null);
