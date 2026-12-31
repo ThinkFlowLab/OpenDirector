@@ -1251,4 +1251,39 @@ def test_storyboard_model_copy_reconciles_without_mutating_original_frozen_shots
 
     short_style_board = orig.model_copy(update={'style': DramaStyleSpec(maxClipDurationMs=3000)})
     assert storyboard_clip_bounds_ms(short_style_board) == (3000, 3000)
+    short_rt_dict = Storyboard.model_validate(short_style_board.model_dump())
+    short_rt_json = Storyboard.model_validate_json(short_style_board.model_dump_json())
+    assert storyboard_clip_bounds_ms(short_rt_dict) == (3000, 3000)
+    assert storyboard_clip_bounds_ms(short_rt_json) == (3000, 3000)
+    assert 'minClipDurationMs' not in short_rt_json.style.model_fields_set
+    assert DramaStyleSpec(maxClipDurationMs=3000).model_copy(update={'maxClipDurationMs': 8000}).minClipDurationMs == 4000
+
+    conflicting_l1_and_short_style = orig.model_copy(
+        update={
+            'l1Constitution': L1Constitution(minClipDurationSec=4, maxClipDurationSec=8),
+            'style': DramaStyleSpec(maxClipDurationMs=3000),
+        }
+    )
+    for candidate in (
+        conflicting_l1_and_short_style,
+        Storyboard.model_validate(conflicting_l1_and_short_style.model_dump()),
+        Storyboard.model_validate_json(conflicting_l1_and_short_style.model_dump_json()),
+    ):
+        assert 'minClipDurationMs' not in candidate.style.model_fields_set
+        with pytest.raises(ValueError, match='minClipDurationMs'):
+            storyboard_clip_bounds_ms(candidate)
+
+    explicit_default_min_override = orig.model_copy(
+        update={
+            'l1Constitution': L1Constitution(minClipDurationSec=6, maxClipDurationSec=10),
+            'style': DramaStyleSpec(minClipDurationMs=4000),
+        }
+    )
+    for candidate in (
+        explicit_default_min_override,
+        Storyboard.model_validate(explicit_default_min_override.model_dump()),
+        Storyboard.model_validate_json(explicit_default_min_override.model_dump_json()),
+    ):
+        assert storyboard_clip_bounds_ms(candidate) == (4000, 10000)
+
     assert L1Constitution(maxClipDurationSec=3).minClipDurationSec == 3

@@ -461,9 +461,6 @@ def extract_expected_node_contracts(operations: Sequence[Any]) -> dict[str, dict
     return contracts
 
 
-_extract_expected_node_contracts = extract_expected_node_contracts
-
-
 def _prepare_workbench_storyboard(
     project: ProjectSnapshot,
     plan: Storyboard,
