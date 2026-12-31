@@ -291,6 +291,9 @@ class MediaBindings:
 
     def _availability(self, asset, command_id):
         binding, key = self._authorized(asset, command_id)
+        return self._binding_availability(asset, binding, key)
+
+    def _binding_availability(self, asset, binding, key):
         with open_original(binding.path) as stream:
             signature = file_signature(stream)
         with self._verification_lock:
@@ -315,10 +318,11 @@ class MediaBindings:
             entry = valid.assets.get(asset.id)
             if not entry or os.path.lexists(child(child(path, 'assets'), str(asset.id))):
                 continue
-            binding = self.binding(project_id, asset.id)
-            version = binding.binding_version if binding and entry.commandId == binding.command_id else None
+            version = None
             try:
-                status = self._availability(asset, entry.commandId)
+                binding, key = self._authorized(asset, entry.commandId)
+                version = binding.binding_version
+                status = self._binding_availability(asset, binding, key)
             except ProjectError as error:
                 status = {'source_unbound': 'unbound', 'source_unauthorized': 'unauthorized',
                           'source_offline': 'offline'}.get(error.code, 'storage_unavailable')

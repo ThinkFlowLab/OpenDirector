@@ -6,6 +6,10 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Linked media status must use the same binding snapshot
+
+- The [linked-import regression in #1480 CI](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/52787303365/job/163392144344) exposed a status read spanning binding activation: availability could be online while the returned binding version was still null. Read availability and version from the same binding, and snapshot import tasks before reading links. Force activation between reads in a regression test; do not retry away version conflicts. / 链接素材激活期间，状态与版本必须取自同一绑定；先读取导入任务状态，再读取链接快照。用确定性插入激活的测试验证，不要忽略版本冲突。
+
 ## WorkBuddy can list models before sign-in
 
 [Issue #1497](https://github.com/ThinkFlowLab/OpenDirector/issues/1497) exposed a zero-turn probe that exited successfully without an account. Test a signed-out CLI with a populated model catalog. Then reject a real turn with HTTP 401 and check that the picker drops its cached ready state. A successful reply discussing the same error must still be delivered.

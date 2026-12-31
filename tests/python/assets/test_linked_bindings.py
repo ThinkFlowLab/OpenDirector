@@ -275,3 +275,31 @@ def test_render_open_retries_transient_verification_failure(linked, tmp_path, mo
         assert stream.read() == original
     status = db.status(cmd.projectId)[0]
     assert status['status'] == 'online' and 'errorCode' not in status
+
+
+def test_status_keeps_availability_and_binding_version_on_one_snapshot(linked, tmp_path, monkeypatch):
+    from opendirector.ports.files import file_signature
+
+    store, session, cmd, record, _ = linked
+    source = tmp_path / 'frame.png'
+    db = MediaBindings(store, tmp_path / 'profile')
+    with open_original(source) as stream:
+        signature = file_signature(stream)
+    with db.registration(cmd, record, source):
+        assert CreationAssets(store).register_linked(cmd, record, session=session).status == 'applied'
+        original = db.binding
+        activated = False
+
+        def activate_after_read(project_id, asset_id):
+            nonlocal activated
+            binding = original(project_id, asset_id)
+            if not activated:
+                activated = True
+                assert db.activate(cmd.projectId, cmd.commandId, verified_signature=signature)
+            return binding
+
+        monkeypatch.setattr(db, 'binding', activate_after_read)
+        first, = db.status(cmd.projectId)
+        assert first['status'] == 'unbound' and first['bindingVersion'] is None
+        second, = db.status(cmd.projectId)
+        assert second['status'] == 'online' and second['bindingVersion'] == 1

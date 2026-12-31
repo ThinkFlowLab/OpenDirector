@@ -69,7 +69,8 @@ class LinkedImports:
     async def request(self, pid, session, value: LinkedRequest):
         action = value.action
         if action == 'status':
-            return dict(links=await blocking(self.bindings.status, pid), tasks=self.statuses(pid, session))
+            tasks = self.statuses(pid, session)
+            return dict(links=await blocking(self.bindings.status, pid), tasks=tasks)
         if action == 'operation':
             return self.changes.status(pid, session, value.operationId)
         self.projects.verify_session(pid, session)
