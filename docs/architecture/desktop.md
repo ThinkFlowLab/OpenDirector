@@ -41,7 +41,7 @@ Startup checks listing and file creation in existing state directories. The excl
 
 ## Closing a window keeps the Host running
 
-Closing the main window hides it so work in progress can continue. Quitting the application checks local Agent runs, generation jobs, tool tasks, and renderer export activity before it stops the Host. The main process asks the user before interrupting active work, and cancelling that prompt cancels a pending restart. An explicit restart from the trusted renderer follows the same quit flow, then calls Electron's relaunch before exiting so the hidden process is actually replaced. The Host releases edit sessions registered by this desktop instance during shutdown. Loss of the parent control pipe also starts Host cleanup.
+Closing the main window hides it so work in progress can continue. Quitting the application checks local Agent runs, generation jobs, tool tasks, and renderer export activity before it stops the Host. The main process asks the user before interrupting active work, and cancelling that prompt cancels a pending restart and leaves the app running. An explicit restart from the trusted renderer follows the same quit flow, waits for confirmed Host shutdown, then calls Electron's relaunch before exiting so the hidden process is actually replaced; an unconfirmed shutdown or failed relaunch returns an error without relaunching and keeps the action retryable. The Host releases edit sessions registered by this desktop instance during shutdown. Loss of the parent control pipe also starts Host cleanup.
 
 A provider can continue running a submitted job and charge for it after the local application quits. Browser export requires the renderer process.
 

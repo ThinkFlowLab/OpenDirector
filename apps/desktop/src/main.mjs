@@ -13,6 +13,7 @@ import { messages, localeFor } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
+import { createQuitController } from './restart.mjs';
 
 app.setName('OpenDirector');
 const desktopChrome = ['darwin', 'win32'].includes(process.platform);
@@ -34,9 +35,6 @@ let preferredLegacyProject;
 let managingCommand = false;
 let exporting = false;
 let quitting = false;
-let quitPending = false;
-let restartPending = false;
-let restartResponse;
 let locale = localeFor(app.getLocale());
 const text = () => messages[locale];
 const userData = app.getPath('userData');
@@ -90,6 +88,18 @@ function trusted(event) {
   const current = liveWindow();
   return !!current && event.sender === current.webContents && event.senderFrame === current.webContents.mainFrame && ownedURL(event.senderFrame.url);
 }
+const quitController = createQuitController({
+  app, dialog,
+  getHost: () => host,
+  getMigration: () => migration,
+  destroyMainWindow,
+  text,
+  isExporting: () => exporting,
+  isQuitting: () => quitting,
+  setQuitting: value => { quitting = value; },
+  isTrusted: trusted,
+  onError: error => log.write(`Quit error: ${error?.message ?? error}\n`),
+});
 ipcMain.on('desktop:locale', (event, value) => {
   if (!trusted(event) || !['en-US', 'zh-CN'].includes(value)) return;
   locale = value;
@@ -116,14 +126,7 @@ ipcMain.on('desktop:legacy-project', (event, value) => {
 ipcMain.on('desktop:exporting', (event, value) => {
   if (trusted(event) && typeof value === 'boolean') exporting = value;
 });
-ipcMain.handle('desktop:restart', event => {
-  if (!trusted(event) || quitting || quitPending || restartPending) return false;
-  return new Promise(resolve => {
-    restartPending = true;
-    restartResponse = resolve;
-    app.quit();
-  });
-});
+ipcMain.handle('desktop:restart', event => quitController.restart(event));
 
 function migrationAction() {
   return { label: migrationMessages[locale].title, click: () => migration?.open(),
@@ -388,37 +391,5 @@ async function fatal(error) {
 app.on('window-all-closed', () => {});
 
 app.on('before-quit', event => {
-  if (quitting) return;
-  event.preventDefault();
-  if (quitPending) return;
-  quitPending = true;
-  void (async () => {
-    let restart = false;
-    try {
-      const state = await host?.inspect();
-      if (exporting || state === null || state && (state.agents || state.generations || state.tools)) {
-        const { response } = await dialog.showMessageBox({ type: 'warning', message: text().running,
-          buttons: [text().cancel, text().quit], defaultId: 0, cancelId: 0 });
-        if (response !== 1) return;
-      }
-      restart = restartPending;
-      restartPending = false;
-      quitting = true;
-      migration?.destroy();
-      destroyMainWindow();
-      await host?.stop();
-      if (restart) app.relaunch();
-      app.quit();
-    } finally {
-      quitPending = false;
-      if (restartPending) {
-        restartPending = false;
-        restartResponse?.(false);
-        restartResponse = undefined;
-      } else if (restart) {
-        restartResponse?.(true);
-        restartResponse = undefined;
-      }
-    }
-  })();
+  void quitController.beforeQuit(event);
 });

@@ -768,11 +768,32 @@
 }
 .cw-folder-recovery h2 { margin: 0; }
 .cw-folder-recovery .cw-workspace-field {
+  display: block;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--settings-border);
+}
+.cw-folder-recovery-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--settings-border);
+  gap: 12px;
+}
+.cw-folder-recovery-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.cw-folder-recovery-status {
+  display: block;
+  margin-top: 8px;
+  color: var(--settings-muted);
+}
+@media (max-height: 520px) {
+  .cw-folder-recovery.cw-model-editor {
+    margin-top: 16px;
+    padding: 16px;
+  }
 }

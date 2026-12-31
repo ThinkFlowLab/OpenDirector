@@ -6,11 +6,25 @@ import { FolderPicker } from "./FolderPicker";
 import { json, request } from "../../backend/api";
 import type { FolderKey } from "../../backend/folders";
 import { useI18n, type Translate } from "../../i18n/I18nProvider";
+import type { DesktopBridge, DesktopRestartResult } from "../../desktop";
 
 const endpoint = "/settings/folders/unavailable";
 
 export type FolderSaveResult = { saved: boolean; token?: string; custom?: boolean };
 export type RestartState = "idle" | "restarting" | "failed";
+
+export async function performDesktopRestart(
+  bridge: Pick<DesktopBridge, "restart"> | undefined,
+): Promise<RestartState> {
+  if (typeof bridge?.restart !== "function") return "idle";
+  try {
+    const result: DesktopRestartResult = await bridge.restart();
+    if (result === "cancelled") return "idle";
+    return result === "restarted" ? "restarting" : "failed";
+  } catch {
+    return "failed";
+  }
+}
 export type FolderRecoveryState = {
   issues: Partial<Record<FolderKey | "APP_CONFIG", string>>;
   custom: Partial<Record<FolderKey, boolean>>;
@@ -100,18 +114,20 @@ export function FolderRecoveryView({
         const keepCustom = custom[key] ?? token !== "missing";
         return (
           <div className="cw-workspace-field" key={key}>
-            <strong>{t(folderTitles[key])}</strong>
-            <div>
-              <button className="cw-settings-button" disabled={busy} onClick={() => onChoose(key)}>
-                {t("settings.workspaceChoose")}
-              </button>
-              {keepCustom && (
-                <button className="cw-settings-button cw-settings-button-quiet" disabled={busy} onClick={() => onClear(key)}>
-                  {t("settings.workspaceReset")}
+            <div className="cw-folder-recovery-row">
+              <strong>{t(folderTitles[key])}</strong>
+              <div>
+                <button className="cw-settings-button" disabled={busy} onClick={() => onChoose(key)}>
+                  {t("settings.workspaceChoose")}
                 </button>
-              )}
+                {keepCustom && (
+                  <button className="cw-settings-button cw-settings-button-quiet" disabled={busy} onClick={() => onClear(key)}>
+                    {t("settings.workspaceReset")}
+                  </button>
+                )}
+              </div>
             </div>
-            {saved[key] && <span role="status">{t("settings.folderCleared")}</span>}
+            {saved[key] && <span className="cw-folder-recovery-status" role="status">{t("settings.folderCleared")}</span>}
           </div>
         );
       })}
@@ -160,14 +176,9 @@ export default function FolderRecovery() {
 
   async function restart() {
     const bridge = globalThis.window?.opendirectorDesktop;
-    if (typeof bridge?.restart !== "function") return;
+    if (typeof bridge?.restart !== "function" || restartState === "restarting") return;
     setRestartState("restarting");
-    try {
-      const restarted = await bridge.restart();
-      if (!restarted) setRestartState("failed");
-    } catch {
-      setRestartState("failed");
-    }
+    setRestartState(await performDesktopRestart(bridge));
   }
 
   return (

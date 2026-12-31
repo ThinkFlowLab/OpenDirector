@@ -33,7 +33,7 @@ const hooks = registerHooks({
     };
   },
 });
-const { FolderRecoveryView, applyFolderSave } = await import(
+const { FolderRecoveryView, applyFolderSave, performDesktopRestart } = await import(
   "../../../apps/web/src/features/canvas/FolderRecovery.tsx"
 );
 hooks.deregister();
@@ -90,6 +90,8 @@ test("saving a recovery folder keeps choose, clear and desktop restart actions v
   assert.match(en, /<button[^>]*>Clear selection<\/button>/);
   assert.ok(en.includes("Selection updated. Restart to continue."));
   assert.match(en, /<button[^>]*>Restart OpenDirector<\/button>/);
+  assert.ok(en.includes('</div></div><span class="cw-folder-recovery-status" role="status">'));
+  assert.ok(en.indexOf('class="cw-folder-recovery-row"') < en.indexOf('class="cw-folder-recovery-status"'));
 
   const zh = render("zh-CN", state);
   assert.match(zh, /<button[^>]*>选择文件夹<\/button>/);
@@ -110,6 +112,7 @@ test("clearing a custom recovery folder keeps choose and restart but removes the
   assert.ok(!html.includes("Clear selection"));
   assert.ok(html.includes("Selection updated. Restart to continue."));
   assert.match(html, /<button[^>]*>Restart OpenDirector<\/button>/);
+  assert.ok(html.includes('</div></div><span class="cw-folder-recovery-status" role="status">'));
 });
 
 test("restart progress and failure notices render in both languages", () => {
@@ -124,4 +127,28 @@ test("the browser recovery page omits the desktop restart action when no bridge 
   const html = render("en-US", initial, { canRestart: false });
   assert.match(html, /<button[^>]*>Choose folder<\/button>/);
   assert.ok(!html.includes("Restart OpenDirector"));
+});
+
+test("desktop restart maps explicit bridge outcomes and calls the bridge once", async () => {
+  const calls: string[] = [];
+  const bridge = (result: "restarted" | "cancelled" | "failed" | Error) => ({
+    restart: async () => {
+      calls.push(String(result));
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  });
+  assert.equal(await performDesktopRestart(bridge("restarted")), "restarting");
+  assert.equal(await performDesktopRestart(bridge("cancelled")), "idle");
+  assert.equal(await performDesktopRestart(bridge("failed")), "failed");
+  assert.equal(await performDesktopRestart(bridge(new Error("boom"))), "failed");
+  assert.equal(await performDesktopRestart(undefined), "idle");
+  assert.deepEqual(calls, ["restarted", "cancelled", "failed", "Error: boom"]);
+});
+
+test("recovery layout keeps status text on its own full-width row", () => {
+  const css = readFileSync(new URL("../../../apps/web/src/features/canvas/settings.css", import.meta.url), "utf8");
+  assert.match(css, /\.cw-folder-recovery \.cw-workspace-field\s*\{[^}]*display:\s*block/);
+  assert.match(css, /\.cw-folder-recovery-row\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(css, /\.cw-folder-recovery-status\s*\{[^}]*display:\s*block/);
 });
