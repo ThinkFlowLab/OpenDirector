@@ -149,3 +149,24 @@ def test_fitted_milliseconds_survive_storage_and_compilation():
         assert compiled.editDurationMs == clip.durationMs
         for duration in ('3.736s', '2.964s', '6.5s'):
             assert duration in compiled.l4VideoBlock
+
+
+@pytest.mark.parametrize('moves', [1, 'bad', [None], [{'assetKey': 1}], [{'assetKey': 'lamp', 'holderRef': 1}]])
+def test_bad_director_json_is_repairable(moves):
+    from opendirector.application.creation.drama_llm_harness import (
+        HarnessValidationError, _diagnose_scene_l4_output, _direct_shot_fields,
+    )
+
+    raw = {'number': '01', 'propTransitions': moves}
+    with pytest.raises(HarnessValidationError, match='propTransitions'):
+        _direct_shot_fields(raw, lambda token: token)
+    issues = _diagnose_scene_l4_output([raw], (), [{'key': 'lamp', 'name': 'Light', 'kind': 'prop'}])
+    assert any('propTransitions' in issue for issue in issues)
+
+
+def test_wardrobe_instructions_defer_to_both_plainclothes_and_explicit_arms():
+    from opendirector.application.creation.drama_director_skill import appearance_rules
+
+    for locale, phrases in [('en-US', ('plainclothes', 'explicitly armed', 'unarmed')),
+                            ('zh-CN', ('便衣', '武装以原文为准', '非武装'))]:
+        assert all(term in appearance_rules(locale) for term in phrases)

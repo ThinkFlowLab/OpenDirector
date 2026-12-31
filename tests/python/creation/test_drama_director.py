@@ -1,8 +1,27 @@
+import json
 import re
 from uuid import uuid4
 
 import pytest
-from drama_fixtures import make_asset, make_shot, state_ref
+from drama_fixtures import (
+    llm_asset,
+    llm_segment,
+    make_asset,
+    make_shot,
+    one_scene,
+    state_ref,
+)
+from opendirector.application.creation.drama_director_skill import (
+    build_skill_l2_l3_messages,
+    build_skill_whole_scene_messages,
+)
+from opendirector.application.creation.drama_llm_harness import (
+    AnchoredScriptPlan,
+    ExpectedDialogue,
+    SourceSegment,
+    _compile_llm_storyboard_with_diagnostics,
+    _plan_l4_batches,
+)
 from opendirector.application.creation.drama_rule_draft_parser import (
     build_rule_draft_storyboard,
     try_build_ten_column_storyboard,
@@ -10,19 +29,31 @@ from opendirector.application.creation.drama_rule_draft_parser import (
 from opendirector.application.library.document_text import spreadsheet_text
 from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.creation.drama_continuity import PropTransition
+from opendirector.domain.creation.drama_l1_l5 import (
+    ShotDialogueSpec,
+    VideoCapabilityProfile,
+    compile_clip_prompts,
+    lint_clean_room_prompt_leaks,
+    parse_entity_token,
+    plan_capability_clips,
+    run_l5_gate_checklist,
+)
+from opendirector.domain.creation.drama_prompt_compiler import _trim_at_clause_boundary
 from opendirector.domain.creation.drama_registry import (
     DramaStyleSpec,
     L1Constitution,
     compute_compile_clip_duration_ms,
     count_prop_shot_references,
-    parse_entity_token,
+    resolve_entity_state_tag,
     scan_at_entity_keys,
 )
 from opendirector.domain.creation.drama_script import (
     Citation,
+    ExpectedSpokenLineSpec,
     ForeshadowingTag,
     Scene,
     Storyboard,
+    auto_optimize_storyboard_timing,
     collect_shot_referenced_asset_keys,
     estimate_dialogue_duration_ms,
     storyboard_clip_bounds_ms,
@@ -30,6 +61,19 @@ from opendirector.domain.creation.drama_script import (
 from opendirector.domain.projects import ProjectError
 
 pytestmark = pytest.mark.cpu
+
+
+def _anchored_plan(title, scene, segments, *characters, locale='zh-CN'):
+    return AnchoredScriptPlan(
+        input_mode='narrative_screenplay', content_locale=locale, inferred_title=title, stem_title=title,
+        segments=segments, segment_map={s.segment_id: s for s in segments},
+        expected_scene_headings=(scene,), expected_shot_rows=(),
+        expected_dialogues=tuple(
+            ExpectedDialogue(segment_id=s.segment_id, speaker=s.speaker_hint, text=s.dialogue_hint)
+            for s in segments if s.dialogue_hint
+        ),
+        character_hints=dict.fromkeys(characters, ''), prop_hints={},
+    )
 
 
 _DIRECTOR_COLUMNS = ['Shot', 'Start', 'Duration', 'Framing', 'Movement', 'First frame', 'Action', 'Dialogue', 'SFX', 'Super']
@@ -288,6 +332,589 @@ def test_entity_tokens_separate_versions_and_states():
         ('char_01', '换装态', 2),
         ('prop_red-cup', 'used', 3),
     ]
+
+
+def test_director_compiles_stateful_references_and_packs_long_turns():
+    doc_id = uuid4()
+    seg1 = SourceSegment(segment_id='seg_001', asset_id=doc_id, locator='L1', kind='action', text='校准室里核对坐标。')
+    seg2 = SourceSegment(
+        segment_id='seg_002', asset_id=doc_id, locator='L2', kind='dialogue',
+        text='瑞雅：快看！这幅星图上的亮线是蓝色的！这是不是一颗新的彗星？', speaker_hint='瑞雅',
+        dialogue_hint='快看！这幅星图上的亮线是蓝色的！这是不是一颗新的彗星？',
+    )
+    anchored = _anchored_plan('岬湾观测', '场 1-1 内 夜 星图校准室', (seg1, seg2), '米洛', '瑞雅')
+
+    raw_llm_json = {
+        'episodeId': '1',
+        'title': '岬湾观测',
+        'overview': '米洛与瑞雅确认蓝色星轨。',
+        'assets': [
+            llm_asset(
+                'char_01', 'character', '米洛', anchor='35岁男观测员，方脸短发', baseOutfit='灰色防风衣与护目镜',
+                stateOutfits={'1-1': '灰色防风衣与护目镜，眼镜带外露；后段护目镜被收入背包'},
+            ),
+            llm_asset(
+                'char_02', 'character', '瑞雅', anchor='29岁女摄影师，黑色短发', baseOutfit='蓝色夹克与运动裤',
+                stateOutfits={'1-1': '蓝色夹克与运动裤，肩上挂相机；后段调整设备后衣领别上徽章'},
+            ),
+            llm_asset(
+                'scene_01', 'scene', '星图校准室', anchor='环形台面铺满星图',
+                timeStates={'default': '台灯照亮坐标网；投影启动后台面可转为浅绿'},
+            ),
+            llm_asset(
+                'prop_01', 'prop', '蓝色星图', anchor='标有星轨的蓝色星图',
+                stateVariants={'initial': '折叠收纳', 'pushed': '推至台面中央摊平'},
+            ),
+            llm_asset(
+                'prop_06', 'prop', '透明直尺', anchor='带毫米刻度的直尺',
+                stateVariants={'initial': '刻线清晰', 'used': '边缘留有墨点'},
+            ),
+            llm_asset('prop_disposable', 'prop', '角落文件柜', anchor='白色文件柜'),
+        ],
+        'scenes': [
+            {
+                'sceneId': '1-1',
+                'title': '场 1-1 内 夜 星图校准室',
+                'shots': [
+                    dict(
+                        number='1-1-01', durationMs=3500, segmentIds=['seg_001', 'seg_002'],
+                        shotSizeAndAngle='中景·平视', cameraMove='固定',
+                        subjectRefs=[{'assetKey': '@char_02@1:1-1'}], counterpartRefs=['@char_01:1-1'],
+                        environmentRef={'assetKey': '@scene_01'},
+                        propStateRefs=[{'assetKey': '@prop_01:pushed'}, {'assetKey': '@prop_disposable'}],
+                        firstFrame='@scene_01 内，@prop_disposable 旁，@char_02-换装态 展开 @prop_01:pushed，画面左侧弹出人物字幕条',
+                        actionAndLanding='@char_01@1 挪动台灯，@char_02 将 @prop_01:pushed 推到台面中央，光束照亮星轨，字幕定格',
+                        dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'on_screen', 'line': '快看！这幅星图上的亮线是蓝色的！'},
+                        soundAndEdit='纸张摩擦声，音乐骤停，画面左侧弹出人物字幕条',
+                        overlayText={'screenText': '第1集 · 校准室'},
+                    ),
+                    dict(
+                        number='1-1-02', durationMs=3500, segmentIds=['seg_002'], shotSizeAndAngle='特写·低机位',
+                        cameraMove='固定', subjectRefs=[{'assetKey': '@char_01'}], counterpartRefs=['@char_02'],
+                        environmentRef={'assetKey': '@scene_01'},
+                        propStateRefs=[{'assetKey': '@prop_06:used'}, {'assetKey': '@prop_01:pushed'}],
+                        firstFrame='@prop_06:used 平放在星图上，@char_01:costume 转头看向 @char_02',
+                        actionAndLanding='@prop_08_prop_06_used 沿刻线移动，画面居中压上时间字幕',
+                        dialogueSpec={'speakerRef': '@char_02', 'deliveryMode': 'off_screen', 'isContinuation': True, 'line': '这是不是一颗新的彗星？'},
+                        soundAndEdit='海浪声压在音乐上，广播结束时字幕音效轻响', overlayText='8月12日21:10',
+                    ),
+                ],
+            }
+        ],
+    }
+
+    sb_compiled, _, unresolved = _compile_llm_storyboard_with_diagnostics(
+        json.dumps(raw_llm_json, ensure_ascii=False),
+        anchored,
+        explicit_title='岬湾观测',
+        style=DramaStyleSpec(aspectRatio='9:16', stylePreset='none'),
+        allow_unresolved=False,
+    )
+
+    assert unresolved == []
+
+    asset_keys = {a.key for a in sb_compiled.assets}
+    assert 'prop_disposable' not in asset_keys
+    assert not any('prop_06:used' in a.name or 'prop_08_' in a.key for a in sb_compiled.assets)
+
+    assert sb_compiled.scenes[0].shots[0].overlayText == '第1集 · 校准室'
+
+    sh1_ff = sb_compiled.scenes[0].shots[0].firstFrame or ''
+    assert '角落文件柜' in sh1_ff
+    assert '@scene_01' in sh1_ff and '@char_02' in sh1_ff and '@prop_01' in sh1_ff
+    assert '现场' not in sh1_ff and '物品' not in sh1_ff
+
+    clips_1 = plan_capability_clips(
+        sb_compiled,
+        VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, maxReferenceImages=6, directReferenceVideo=True),
+        available_anchor_keys={'char_01', 'char_02', 'scene_01'},
+    )
+    assert len(clips_1) == 1
+    comp_1 = compile_clip_prompts(sb_compiled, clips_1[0], locale='zh-CN')
+    vp = comp_1.videoPrompt
+
+    assert '米洛' in vp and '瑞雅' in vp and '星图校准室' in vp and '蓝色星图' in vp and '透明直尺' in vp
+    assert not re.search(r'(?:^|[，,；;。\s])(?:人物|物品|现场)(?:[，,；;。\s]|$)', comp_1.l4VideoBlock)
+    assert ':pushed' not in vp and ':used' not in vp and '-pushed' not in vp and '-used' not in vp
+    assert '@prop_06' not in vp and '@char_' not in vp and '@prop_' not in vp and '@scene_' not in vp
+
+    assert '后段' not in vp and '投影启动后' not in vp and '收入背包' not in vp and '衣领别上徽章' not in vp
+    assert '音乐' not in vp and '字幕条' not in vp and '时间字幕' not in vp and '字幕定格' not in vp and '字幕音效' not in vp
+    assert '禁 BGM、禁字幕' in comp_1.l5RulesBlock
+    assert lint_clean_room_prompt_leaks(vp) == ()
+
+    confront_shots = (
+        make_shot(
+            '1-1-01', 2500, '平台建立', doc_id, 'L1', shotKey='c01', firstFrame='@scene_01 薄云飘动',
+            actionAndLanding='云层散开', sceneKey='scene_01', environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='全景·平视', tensionIntensity=3,
+        ),
+        make_shot(
+            '1-1-02', 2500, '进场', doc_id, 'L1', shotKey='c02', firstFrame='@char_01 走向平台',
+            actionAndLanding='@char_01 举起相机', characterKeys=('char_01',), sceneKey='scene_01',
+            subjectRefs=(state_ref('@char_01'),), environmentRef=state_ref('@scene_01'), shotSizeAndAngle='中景·平视',
+            tensionIntensity=4,
+        ),
+        make_shot(
+            '1-1-03', 8000, '提醒', doc_id, 'L1', shotKey='c03', firstFrame='@char_01 抬眸提醒',
+            actionAndLanding='@char_01 转身半步', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+            speakerKey='char_01',
+            speech=ShotDialogueSpec(speakerRef='@char_01', line='云层散了。趁月亮没升，把北面所有的相机全部调到同一个方向。'),
+            subjectRefs=(state_ref('@char_01'),), counterpartRefs=('@char_02',), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='近景·平视', tensionIntensity=6,
+        ),
+        make_shot(
+            '1-1-04', 2500, '取图', doc_id, 'L1', shotKey='c04', firstFrame='@char_02 走到台边展开 @prop_01',
+            actionAndLanding='@char_02 打开台灯', characterKeys=('char_02',), sceneKey='scene_01',
+            propKeys=('prop_01',), subjectRefs=(state_ref('@char_02'),), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='中景·侧面', tensionIntensity=7,
+        ),
+        make_shot(
+            '1-1-05', 13500, '长提问', doc_id, 'L2', shotKey='c05', firstFrame='@char_02 指着 @prop_01',
+            actionAndLanding='@char_02 望向 @char_01', characterKeys=('char_02', 'char_01'), sceneKey='scene_01',
+            propKeys=('prop_01',), speakerKey='char_02',
+            speech=ShotDialogueSpec(
+                speakerRef='@char_02', line='快看！米洛，这两张照片都有两条并排的亮线！它们明明是在同一时间拍的，为什么颜色不同？',
+            ),
+            subjectRefs=(state_ref('@char_02'),), counterpartRefs=('@char_01',), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='近景·平视', tensionIntensity=8,
+        ),
+        make_shot(
+            '1-1-06', 15000, '解释', doc_id, 'L2', shotKey='c06', firstFrame='@char_01 俯身查看',
+            actionAndLanding='@char_01 抬起下颌', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+            speakerKey='char_01',
+            speech=ShotDialogueSpec(
+                speakerRef='@char_01',
+                line='蓝线？我记得，上次调试相机，弧形镜片把星光反射到边框上留下了一道蓝影。现在风速降下来了，瑞雅，换台相机试试。',
+            ),
+            subjectRefs=(state_ref('@char_01'),), counterpartRefs=('@char_02',), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='近景·微俯', tensionIntensity=8,
+        ),
+        make_shot(
+            '1-1-07', 13000, '补充', doc_id, 'L2', shotKey='c07', firstFrame='@char_02 取出照片',
+            actionAndLanding='@char_02 忽然停顿', characterKeys=('char_02', 'char_01'), sceneKey='scene_01',
+            propKeys=('prop_01',), speakerKey='char_02',
+            speech=ShotDialogueSpec(
+                speakerRef='@char_02', line='可我昨天拍照的时候，也试过换镜头，两张照片上都有这样的蓝线！如果北塔拍到的也是——',
+            ),
+            subjectRefs=(state_ref('@char_02'),), counterpartRefs=('@char_01',), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='中近景·微仰', tensionIntensity=9,
+        ),
+        make_shot(
+            '1-1-08', 2200, '发现亮光', doc_id, 'L2', shotKey='c08', firstFrame='@char_01 收起 @prop_01',
+            actionAndLanding='@char_01 示意 @char_02 抬头', characterKeys=('char_01', 'char_02'),
+            sceneKey='scene_01', propKeys=('prop_01',), subjectRefs=(state_ref('@char_01'), state_ref('@char_02')),
+            environmentRef=state_ref('@scene_01'), shotSizeAndAngle='中景·动感平视', tensionIntensity=9,
+        ),
+        make_shot(
+            '1-1-09', 7500, '示意', doc_id, 'L2', shotKey='c09', firstFrame='@char_01 指向北方',
+            actionAndLanding='@char_01 提高音量', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+            speakerKey='char_01',
+            speech=ShotDialogueSpec(speakerRef='@char_01', line='摄影师，先别换镜头。快看，灯塔的上空又出现了两道光！'),
+            subjectRefs=(state_ref('@char_01'),), counterpartRefs=('@char_02',), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='近景·平视', tensionIntensity=8,
+        ),
+        make_shot(
+            '1-1-10', 4500, '尾钩', doc_id, 'L2', shotKey='c10', firstFrame='@char_02 举起相机',
+            actionAndLanding='@char_02 按下快门定格', characterKeys=('char_02', 'char_01'), sceneKey='scene_01',
+            speakerKey='char_02',
+            speech=ShotDialogueSpec(speakerRef='@char_02', line='米洛！我拍到它们了！真的看见两道亮光！'),
+            subjectRefs=(state_ref('@char_02'),), counterpartRefs=('@char_01',), environmentRef=state_ref('@scene_01'),
+            shotSizeAndAngle='特写·低角度', tensionIntensity=9,
+        ),
+    )
+    bloated_sb = one_scene(
+        '岬湾星轨', '场 1-1 星图校准室', scene_id='1-1',
+        overview='观测场景因果时序与多镜聚合验证。',
+        assets=sb_compiled.assets,
+        expectedSpokenLines=tuple(
+            ExpectedSpokenLineSpec(segmentId=f'seg_{i:03d}', line=s.dialogue)
+            for i, s in enumerate(confront_shots, 1)
+            if s.dialogue
+        ),
+        shots=confront_shots,
+    )
+    opt_confront, opt_stats = auto_optimize_storyboard_timing(bloated_sb, max_clip_duration_ms=15000)
+    assert opt_stats['splitShotCount'] >= 3
+    opt_subshots = opt_confront.scenes[0].shots
+
+    assert all(sh.durationMs <= 7500 for sh in opt_subshots), [f'{s.number}:{s.durationMs}' for s in opt_subshots]
+    assert not any(sh.number.startswith('1-1-03a') for sh in opt_subshots)
+    l5_opt = run_l5_gate_checklist(opt_confront, locale='zh-CN')
+    assert l5_opt.missingDialogueCount == 0
+    assert not [it for it in l5_opt.items if it.code == 'l4_monologue_shot_bloated']
+    packed_confront = plan_capability_clips(
+        opt_confront,
+        VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, maxReferenceImages=6, directReferenceVideo=True),
+        available_anchor_keys={'char_01', 'char_02', 'scene_01'},
+    )
+    assert 4 <= len(packed_confront) <= 6
+    assert all(len(cp.shots) >= 2 for cp in packed_confront)
+    assert sum(len(cp.shots) >= 3 for cp in packed_confront) >= 3
+    total_confront_sec = sum(cp.durationMs for cp in packed_confront) / 1000.0
+    assert 50.0 <= total_confront_sec <= 78.0
+
+
+def test_whole_scene_batches_include_all_source_segments():
+    doc_id = uuid4()
+    many_segs = tuple(
+        SourceSegment(
+            segment_id=f'seg_{i:03d}', asset_id=doc_id, locator=f'L{i}',
+            kind='dialogue' if i % 3 == 0 else 'action', text=f'第{i}条动作或对白内容',
+        )
+        for i in range(1, 26)
+    )
+    big_plan = _anchored_plan('测试剧集', '场 1-1 校准室', many_segs)
+    whole_batches = _plan_l4_batches(
+        big_plan,
+        [
+            llm_segment('1-1-seg1', '1-1', '场 1-1 校准室', segmentIds=[s.segment_id for s in many_segs[:12]]),
+            llm_segment('1-1-seg2', '1-1', '场 1-1 校准室', segmentIds=[s.segment_id for s in many_segs[12:]]),
+        ],
+    )
+    assert len(whole_batches) == 1
+    assert len(whole_batches[0].source_segments) == 25
+
+
+def test_short_clip_director_instructions_follow_the_script_language():
+    en_seg = SourceSegment(
+        segment_id='seg_001', asset_id=uuid4(), locator='L1', kind='dialogue', text='Start the star tracker now!',
+        speaker_hint='Iris', dialogue_hint='Start the star tracker now!',
+    )
+    en_plan = _anchored_plan('First Starlight', 'Scene 1-1 North Tower Dome', (en_seg,), 'Iris', locale='en-US')
+    en_style_5s = DramaStyleSpec(
+        aspectRatio='16:9', stylePreset='urban-realistic', minClipDurationMs=3000, maxClipDurationMs=5000,
+    )
+    en_p1 = build_skill_l2_l3_messages(en_plan, explicit_title='First Starlight', style=en_style_5s)
+    en_p2 = build_skill_whole_scene_messages(
+        plan=en_plan,
+        style=en_style_5s,
+        l2_assets=[llm_asset('char_01', 'character', 'Iris', anchor='34yo astronomer')],
+        scene_id='1-1',
+        scene_title='Scene 1-1 North Tower Dome',
+        l3_segments=({'id': '1-1-seg1', 'sceneId': '1-1', 'event': 'Iris starts the tracker'},),
+        source_segments=(en_seg,),
+    )
+    cjk_re = re.compile(r'[\u4e00-\u9fff]')
+    assert not cjk_re.search(en_p1[0]['content']), 'en-US Pass 1 system prompt leaked Chinese!'
+    assert not cjk_re.search(en_p2[0]['content']), 'en-US Pass 2 system prompt leaked Chinese!'
+    assert 'SHORT-CLIP SINGLE-SHOT MODE' in en_p2[0]['content']
+
+
+@pytest.fixture
+def directed_scene():
+    doc_id = uuid4()
+    s1 = SourceSegment(segment_id='seg_001', asset_id=doc_id, locator='L1', kind='action', text='志愿者们在校准室核对坐标。')
+    s2 = SourceSegment(
+        segment_id='seg_002', asset_id=doc_id, locator='L2', kind='dialogue', speaker_hint='米洛',
+        dialogue_hint='北塔来电，请核对第二组坐标。', text='米洛：北塔来电，请核对第二组坐标。',
+    )
+    zh_plan = _anchored_plan('北塔来电', '场 1-1 校准室', (s1, s2), '米洛')
+    skill_direct_json = {
+        'episodeId': '1',
+        'title': '北塔来电',
+        'overview': '米洛提醒大家核对坐标。',
+        'assets': [
+            llm_asset('scene_01', 'scene', '场 1-1 校准室', baseStateLabel='基础场景', anchor='圆形校准室'),
+            llm_asset('char_01', 'character', '米洛', baseStateLabel='灰色防风衣态', anchor='35岁观测员'),
+            llm_asset(
+                'char_02', 'character', '蓝衣志愿者们', isEnsemble=True, baseStateLabel='统一蓝色制服态',
+                anchor='统一蓝制服志愿者',
+            ),
+            llm_asset(
+                'prop_01', 'prop', '蓝色星图', isPlotCritical=True, anchor='蓝色星图，后段被铅笔标满数字',
+                stateVariants={'initial': '空白星图平铺在台面', 'filled': '星图布满坐标'},
+            ),
+        ],
+        'l3Segments': [
+            llm_segment(
+                '1-1-seg1', '1-1', '场 1-1 校准室', function='钩子', event='志愿者们核对坐标，米洛提醒。',
+                emotionCurve='平静→好奇', budgetSec=9, segmentIds=['seg_001', 'seg_002'],
+            ),
+        ],
+        'scenes': [
+            {
+                'sceneId': '1-1',
+                'title': '场 1-1 校准室',
+                'clips': [
+                    {
+                        'clipId': '1-1-clip1',
+                        'sceneBlocking': (
+                            '@校准室-基础场景；夜空星光明亮；空间结构：北侧投影幕与中央圆台；统一光色：白光与蓝色投影交织。\n'
+                            '人物落位：@蓝衣志愿者们-统一蓝色制服态位于圆台右侧（画内中景），@米洛-灰色防风衣态站在投影幕前（画内后景），面向圆台'
+                            '；关键道具：@蓝色星图-完好初态（空白星图平铺在台面）。'
+                        ),
+                        'audioDirection': '禁 BGM、禁字幕；投影仪低鸣与翻纸声；人声质感：米洛（平静沉稳）。',
+                        'shots': [
+                            {
+                                'number': '1-1-01',
+                                'segmentId': '1-1-seg1',
+                                'durationMs': 4000,
+                                'tensionIntensity': 6,
+                                'segmentIds': ['seg_001'],
+                                'shotSizeAndAngle': '远景→中景·高机位斜俯',
+                                'cameraMove': '自天窗斜向下摇推入圆台',
+                                'subjectRefs': [{'assetKey': '@char_02'}],
+                                'environmentRef': {'assetKey': '@scene_01'},
+                                'propStateRefs': [{'assetKey': '@prop_01', 'stateKey': 'initial'}],
+                                'firstFrame': '@char_02 位于 @scene_01 圆台一侧',
+                                'shotProse': '星光透过天窗，@char_02 在 @scene_01 圆台展开 @prop_01 开始核对坐标',
+                            },
+                            {
+                                'number': '1-1-02',
+                                'segmentId': '1-1-seg1',
+                                'durationMs': 5000,
+                                'tensionIntensity': 8,
+                                'segmentIds': ['seg_002'],
+                                'shotSizeAndAngle': '近景·低角度仰拍',
+                                'cameraMove': '固定',
+                                'subjectRefs': [{'assetKey': '@char_01'}],
+                                'environmentRef': {'assetKey': '@scene_01'},
+                                'firstFrame': '@char_01 在投影幕前',
+                                'shotProse': '@char_01 站在投影幕前抬头提醒众人',
+                                'dialogueSpec': {
+                                    'speakerRef': '@char_01', 'emotionTone': '平静',
+                                    'deliveryMode': 'on_screen', 'line': '北塔来电，请核对第二组坐标。',
+                                },
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    return zh_plan, skill_direct_json
+
+
+@pytest.fixture
+def sb_direct(directed_scene):
+    zh_plan, skill_direct_json = directed_scene
+    sb_direct, _, diag_issues = _compile_llm_storyboard_with_diagnostics(
+        json.dumps(skill_direct_json, ensure_ascii=False),
+        zh_plan,
+        explicit_title='北塔来电',
+        style=DramaStyleSpec(aspectRatio='9:16', stylePreset='urban-realistic'),
+    )
+    assert diag_issues == []
+    return sb_direct
+
+
+def test_blocking_preserves_opening_state_with_or_without_director_prose(sb_direct):
+    clips_d = plan_capability_clips(
+        sb_direct,
+        VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, maxReferenceImages=6, directReferenceVideo=True),
+    )
+    assert len(clips_d) == 1
+    comp_d = compile_clip_prompts(sb_direct, clips_d[0], locale='zh-CN')
+    assert comp_d.l2Block.startswith('【场景与落位】@校准室-基础场景；夜空星光明亮')
+    assert '标满数字' not in comp_d.l2Block
+    assert '禁 BGM、禁字幕；投影仪低鸣与翻纸声' in comp_d.l5RulesBlock
+    assert lint_clean_room_prompt_leaks(comp_d.videoPrompt) == ()
+
+    no_direct_shots = tuple(sh.model_copy(update={'clipSceneBlocking': None, 'clipAudioDirection': None}) for sh in sb_direct.scenes[0].shots)
+    sb_fallback = sb_direct.model_copy(update={'scenes': (sb_direct.scenes[0].model_copy(update={'shots': no_direct_shots}),)})
+    clips_fb = plan_capability_clips(
+        sb_fallback,
+        VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, maxReferenceImages=6, directReferenceVideo=True),
+    )
+    comp_fb = compile_clip_prompts(sb_fallback, clips_fb[0], locale='zh-CN')
+    assert '空白星图平铺在台面' in comp_fb.l2Block
+    assert '标满数字' not in comp_fb.l2Block
+
+
+def test_duplicate_dialogue_is_reported_only_for_repeated_turns(sb_direct):
+    dup_shot = sb_direct.scenes[0].shots[1].model_copy(update={'number': '1-1-03', 'shotKey': 's01_sh003'})
+    sb_dup = sb_direct.model_copy(
+        update={'scenes': (sb_direct.scenes[0].model_copy(update={'shots': (*sb_direct.scenes[0].shots, dup_shot)}),)}
+    )
+    l5_dup = run_l5_gate_checklist(sb_dup, locale='zh-CN')
+    assert any(it.code == 'l5_duplicate_staged_dialogue' for it in l5_dup.items)
+    l5_clean = run_l5_gate_checklist(sb_direct, locale='zh-CN')
+    assert not any(it.code == 'l5_duplicate_staged_dialogue' for it in l5_clean.items)
+
+
+def test_localized_state_tags_and_voice_notes_end_at_word_boundaries():
+    doc_id = uuid4()
+    en_dome = make_asset('scene_01', 'scene', 'North Tower Dome', baseStateLabel='North Tower Dome Under Soft Moonlight')
+    en_iris = make_asset('char_01', 'character', 'Dr. Iris Ash', baseStateLabel='Blue Cotton Vest with Silver Compass on Belt')
+    dome_tag, _, _ = resolve_entity_state_tag(en_dome, shot_id='1-1-01', scene_id='1-1', locale='en-US')
+    iris_tag, _, _ = resolve_entity_state_tag(en_iris, shot_id='1-1-01', scene_id='1-1', locale='en-US')
+    assert dome_tag == '@North Tower Dome-Under-Soft-Moonlight'
+    assert not iris_tag.endswith('-wit') and not iris_tag.endswith('-with')
+    trimmed_note = _trim_at_clause_boundary('Camera fully focused and aligned beneath an open skylight', 48)
+    assert not trimmed_note.endswith(' an') and not trimmed_note.endswith(' beneath')
+
+    cjk_prop_dangling = make_asset('prop_09', 'prop', '手绘星图', stateVariants={'clipped': '被图夹同时夹住顶与底两端，边角翘起'})
+    dangling_tag, _, _ = resolve_entity_state_tag(
+        cjk_prop_dangling, shot_id='1-1-09', scene_id='1-1', explicit_key='clipped', locale='zh-CN'
+    )
+    assert not dangling_tag.endswith('与态') and dangling_tag.endswith('态')
+
+    en_speaking_none = make_shot(
+        '1-1-01', 4000, 'Shout', doc_id, 'L1', shotProse='Dr. Iris Ash calls out across the dome.',
+        characterKeys=('char_01',), sceneKey='scene_01', speakerKey='char_01',
+        speech=ShotDialogueSpec(
+            speakerRef='@char_01', emotionTone='urgent, breathless', line='Start the star tracker!',
+        ),
+        clipSceneBlocking=(
+            '@North Tower Dome-Under-Soft-Moonlight; moonlight falls across the lens.\n'
+            'Cast blocking: @Dr. Iris Ash-Blue-Cotton-Vest.'
+        ),
+        clipAudioDirection='No BGM, no burned-in subtitles; motor hum, vocal texture: none.',
+    )
+    sb_en_none = one_scene(
+        'First Starlight', 'Scene 1-1 Dome', scene_id='1-1',
+        overview='Check vocal texture none repair',
+        assets=(en_dome, en_iris),
+        shots=(en_speaking_none,),
+    )
+    comp_en_none = compile_clip_prompts(
+        sb_en_none,
+        plan_capability_clips(sb_en_none, VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000))[0],
+        locale='en-US',
+    )
+    assert 'vocal texture: none' not in comp_en_none.l5RulesBlock.lower()
+    assert 'Dr. Iris Ash' in comp_en_none.l5RulesBlock
+
+
+def test_monologue_continuations_do_not_repeat_the_opening_action(sb_direct):
+    doc_id = uuid4()
+    long_3beat = '星轨？我记得，上次校准设备的时候，我们也在两张星空照片中发现了同一颗星星留下的亮线。这回拍到的星星有两颗，我们，需要分别标记它们。'
+    mono_sh = make_shot(
+        '1-1-01', 14000, '独白', doc_id, 'L1', firstFrame='@char_01 用手指沿着星轨描了一遍',
+        actionAndLanding='@char_01 视线移向投影幕', shotProse='@char_01 用手指沿着星轨描了一遍，随后视线移向投影幕',
+        characterKeys=('char_01', 'char_02'), sceneKey='scene_01', speakerKey='char_01',
+        speech=ShotDialogueSpec(speakerRef='@char_01', line=long_3beat), subjectRefs=(state_ref('@char_01'),),
+        counterpartRefs=('@char_02',),
+    )
+    mono_sb = one_scene(
+        '独白测试', '场 1-1 校准室', scene_id='1-1',
+        overview='核验三段拆分不克隆画面文案',
+        assets=sb_direct.assets,
+        shots=(mono_sh,),
+    )
+    opt_mono, _ = auto_optimize_storyboard_timing(mono_sb, max_clip_duration_ms=15000)
+    assert len(opt_mono.scenes[0].shots) >= 3
+    assert '用手指沿着星轨描了一遍' not in (opt_mono.scenes[0].shots[2].shotProse or '')
+    assert '用手指沿着星轨描了一遍' not in (opt_mono.scenes[0].shots[2].firstFrame or '')
+
+
+def test_voice_notes_follow_the_current_speaker_only(sb_direct):
+    silent_with_bleed = sb_direct.scenes[0].shots[0].model_copy(
+        update={'clipAudioDirection': '禁 BGM、禁字幕；投影仪低鸣；人声质感：米洛（平静沉稳）。'}
+    )
+    sb_silent = sb_direct.model_copy(
+        update={'scenes': (sb_direct.scenes[0].model_copy(update={'shots': (silent_with_bleed,)}),)}
+    )
+    comp_silent = compile_clip_prompts(
+        sb_silent,
+        plan_capability_clips(sb_silent, VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000))[0],
+        locale='zh-CN',
+    )
+    assert '人声质感' not in comp_silent.l5RulesBlock and '投影仪低鸣' in comp_silent.l5RulesBlock
+
+    speaking_with_bleed = sb_direct.scenes[0].shots[1].model_copy(
+        update={
+            'clipSceneBlocking': sb_direct.scenes[0].shots[0].clipSceneBlocking,
+            'clipAudioDirection': '禁 BGM、禁字幕；纸张轻响；人声质感：米洛（平静沉稳）、蓝衣志愿者们（喧哗大喊）。',
+        }
+    )
+    sb_bleed = sb_direct.model_copy(
+        update={'scenes': (sb_direct.scenes[0].model_copy(update={'shots': (speaking_with_bleed,)}),)}
+    )
+    comp_bleed = compile_clip_prompts(
+        sb_bleed,
+        plan_capability_clips(sb_bleed, VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000))[0],
+        locale='zh-CN',
+    )
+    assert '米洛' in comp_bleed.l5RulesBlock and '蓝衣志愿者们' not in comp_bleed.l5RulesBlock
+
+
+def test_directed_overshoot_fits_the_clip_budget(directed_scene):
+    zh_plan, over_budget_json = directed_scene
+    over_budget_json['scenes'][0]['clips'][0]['shots'][0]['durationMs'] = 8000
+    over_budget_json['scenes'][0]['clips'][0]['shots'][1]['durationMs'] = 8000
+    sb_fitted, _, _ = _compile_llm_storyboard_with_diagnostics(
+        json.dumps(over_budget_json, ensure_ascii=False),
+        zh_plan,
+        explicit_title='北塔来电',
+        style=DramaStyleSpec(aspectRatio='9:16', stylePreset='urban-realistic', maxClipDurationMs=15000),
+    )
+    fitted_clips = plan_capability_clips(
+        sb_fitted,
+        VideoCapabilityProfile(minDurationMs=4000, maxDurationMs=15000, maxReferenceImages=6, directReferenceVideo=True),
+    )
+    assert len(fitted_clips) == 1 and fitted_clips[0].durationMs <= 15000
+
+
+def test_packed_offscreen_dialogue_keeps_english_audio_instructions():
+    source_id = uuid4()
+    long_profile = VideoCapabilityProfile(
+        minDurationMs=4000, maxDurationMs=15000, targetPackWindowMs=15000, maxReferenceImages=6,
+        directReferenceVideo=True, aspectRatios=('9:16', '16:9'),
+    )
+    eclipse_en = one_scene(
+        'Eclipse Watch', '1-1 North Tower Dome', scene_id='1-1',
+        overview='Finn and Iris align the telescope before the eclipse.',
+        visualMotifPolarity='blue starlight -> amber light on the dial',
+        style=DramaStyleSpec(aspectRatio='16:9', stylePreset='none', progressivePlacement=True),
+        assets=(
+            make_asset(
+                'char_01', 'character', 'Iris', anchor='30s astronomer, short dark hair',
+                baseOutfit='blue cotton vest',
+            ),
+            make_asset(
+                'char_02', 'character', 'Finn', anchor='40s photographer, silver hair',
+                baseOutfit='gray windbreaker',
+            ),
+            make_asset('scene_01', 'scene', 'North Tower Dome', anchor='observatory dome with a retractable roof'),
+            make_asset(
+                'prop_01', 'prop', 'Tracking Dial', anchor='silver dial with a red pointer', isPlotCritical=True,
+            ),
+        ),
+        shots=(
+            make_shot(
+                '1-1-01', 3000, 'Iris reaches for the dial as Finn calls out the time.', source_id,
+                'L1', shotKey='en_sh01', characterKeys=('char_01', 'char_02'), sceneKey='scene_01',
+                propKeys=('prop_01',), speakerKey='char_02',
+                dialogue='Thirty seconds until the eclipse starts.',
+                shotSizeAndAngle='Medium Shot · Eye-Level', cameraMove='Static',
+                subjectRefs=(state_ref('@char_01'),), environmentRef=state_ref('@scene_01'),
+                propStateRefs=(state_ref('@prop_01'),),
+                firstFrame='Inside @scene_01, @char_01 grips @prop_01 beside the telescope.',
+                actionAndLanding='@char_01 adjusts @prop_01 while listening in silence.',
+                dialogueSpec=ShotDialogueSpec(
+                    speakerRef='@char_02', speakerLabel='Finn', emotionTone='urgent',
+                    deliveryMode='off_screen', line='Finn: "Thirty seconds until the eclipse starts."',
+                ),
+                overlayText='ECLIPSE · 00:30', tensionIntensity=7,
+            ),
+            make_shot(
+                '1-1-02', 3000, 'Extreme close-up on the red pointer moving.', source_id, 'L2',
+                shotKey='en_sh02', characterKeys=('char_01',), sceneKey='scene_01',
+                propKeys=('prop_01',), speakerKey='char_01', shotSizeAndAngle='Close-Up · Low Angle',
+                cameraMove='Push in to the dial', subjectRefs=(state_ref('@char_01'),),
+                environmentRef=state_ref('@scene_01'), propStateRefs=(state_ref('@prop_01'),),
+                firstFrame='@char_01 holds @prop_01 steady beside the eyepiece.',
+                actionAndLanding='@char_01 turns @prop_01 until the pointer reaches zero.',
+                speech=ShotDialogueSpec(
+                    speakerRef='@char_01', speakerLabel='Iris', emotionTone='breathless',
+                    deliveryMode='on_screen', line='Target centered.',
+                ),
+                tensionIntensity=9,
+            ),
+        ),
+    )
+    en_clips = plan_capability_clips(eclipse_en, long_profile, available_anchor_keys={'char_01', 'char_02', 'scene_01'})
+    assert len(en_clips) == 1
+    en_comp = compile_clip_prompts(eclipse_en, en_clips[0], locale='en-US')
+    assert '[Scene & Blocking]' in en_comp.videoPrompt
+    assert '[Shot Sequence]' in en_comp.videoPrompt
+    assert '[Audio Direction]' in en_comp.videoPrompt
+    assert 'No BGM, no burned-in subtitles' in en_comp.videoPrompt
+    assert not re.search(r'[\u4e00-\u9fff]', en_comp.videoPrompt)
+    assert 'Finn: "Finn:' not in en_comp.videoPrompt
+    assert lint_clean_room_prompt_leaks(en_comp.videoPrompt) == ()
 
 
 def test_detached_prop_reconciliation_normalizes_prefixed_and_hyphenated_exclusions():
