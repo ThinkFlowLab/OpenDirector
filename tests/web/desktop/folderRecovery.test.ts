@@ -78,7 +78,7 @@ const initial = {
 } as const;
 
 test("saving a recovery folder keeps choose, clear and desktop restart actions visible", () => {
-  const state = applyFolderSave(initial, "OPENDIRECTOR_ROOT", "/new/projects", {
+  const state = applyFolderSave(initial, "OPENDIRECTOR_ROOT", {
     saved: true, token: "new-token", custom: true,
   });
   assert.equal(state.issues.OPENDIRECTOR_ROOT, "new-token");
@@ -101,7 +101,7 @@ test("saving a recovery folder keeps choose, clear and desktop restart actions v
 });
 
 test("clearing a custom recovery folder keeps choose and restart but removes the clear action", () => {
-  const state = applyFolderSave(initial, "OPENDIRECTOR_ROOT", null, {
+  const state = applyFolderSave(initial, "OPENDIRECTOR_ROOT", {
     saved: true, token: "missing", custom: false,
   });
   assert.equal(state.issues.OPENDIRECTOR_ROOT, "missing");

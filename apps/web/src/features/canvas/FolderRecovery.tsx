@@ -10,7 +10,7 @@ import type { DesktopBridge, DesktopRestartResult } from "../../desktop";
 
 const endpoint = "/settings/folders/unavailable";
 
-export type FolderSaveResult = { saved: boolean; token?: string; custom?: boolean };
+export type FolderSaveResult = { saved: true; token: string; custom: boolean };
 export type RestartState = "idle" | "restarting" | "failed";
 
 export async function performDesktopRestart(
@@ -34,18 +34,11 @@ export type FolderRecoveryState = {
 export function applyFolderSave(
   current: FolderRecoveryState,
   key: FolderKey,
-  path: string | null,
-  result: FolderSaveResult | undefined,
+  result: FolderSaveResult,
 ): FolderRecoveryState {
   return {
-    issues: {
-      ...current.issues,
-      [key]: typeof result?.token === "string" ? result.token : current.issues[key] ?? "",
-    },
-    custom: {
-      ...current.custom,
-      [key]: typeof result?.custom === "boolean" ? result.custom : path !== null,
-    },
+    issues: { ...current.issues, [key]: result.token },
+    custom: { ...current.custom, [key]: result.custom },
     saved: { ...current.saved, [key]: true },
   };
 }
@@ -165,7 +158,7 @@ export default function FolderRecovery() {
         json("PUT", { key, path }, { "If-Match": state.issues[key] ?? "" }),
       );
       setEditing(null);
-      setState(current => applyFolderSave(current, key, path, result));
+      setState(current => applyFolderSave(current, key, result));
     } catch {
       setFailed(true);
       setState(current => ({ ...current, saved: { ...current.saved, [key]: false } }));
