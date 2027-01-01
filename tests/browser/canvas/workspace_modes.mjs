@@ -8,6 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "../engine.mjs";
 import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { readSuppressedSessionDeletes, releasePageSession, suppressSessionDelete, trackPageHeader } from "../support/desktopSession.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5180";
 const headers = {
@@ -86,6 +87,7 @@ try {
     });
   }
   const commands = [], stops = [];
+  const readPageHeader = trackPageHeader(page);
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => {
     if (/\/assistant\/turns\/[^/]+\/stop$/.test(request.url()))
@@ -872,8 +874,31 @@ try {
     if (document.documentElement) markDesktop();
     else window.addEventListener("DOMContentLoaded", markDesktop, { once: true });
   });
-  await page.reload();
-  await page.locator('.cw-workspace[data-desktop-sidebar="closed"][aria-busy="false"]').waitFor();
+  const desktopPageHeader = readPageHeader();
+  const desktopSession = await releasePageSession({ page, base, pageHeader: desktopPageHeader });
+  const desktopSessionPath = await suppressSessionDelete(page, desktopSession);
+  const desktopOpenStatuses = [];
+  const recordDesktopOpen = (response) => {
+    if (response.url().endsWith(`${root}/open-canvas`)) desktopOpenStatuses.push(response.status());
+  };
+  page.on("response", recordDesktopOpen);
+  try {
+    await page.reload();
+    await page.locator('.cw-workspace[data-desktop-sidebar="closed"][aria-busy="false"]').waitFor();
+    const suppressedDeletes = await readSuppressedSessionDeletes(page);
+    assert.equal(suppressedDeletes.length, 1, "old page keepalive session release must be suppressed during desktop reload");
+    assert.deepEqual(suppressedDeletes[0], {
+      method: "DELETE",
+      path: desktopSessionPath,
+      keepalive: true,
+      pageHeader: desktopPageHeader,
+    });
+    assert.deepEqual(desktopOpenStatuses.filter(status => status === 409), [],
+      "desktop mode reload must not hit 409 session_expired while the old page releases");
+    assert.equal(desktopOpenStatuses.at(-1), 200, "desktop mode reload opens the canvas");
+  } finally {
+    page.off("response", recordDesktopOpen);
+  }
   const sidebarPanel = page.locator(".od-project-sidebar");
   const captionActions = page.locator(".od-caption-actions");
   const sidebarToggle = captionActions.getByRole("button", { name: "Toggle project sidebar", exact: true });
