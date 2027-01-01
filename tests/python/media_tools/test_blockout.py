@@ -291,21 +291,28 @@ def test_picture_preserves_variable_frame_timestamps_with_real_ffmpeg(tmp_path):
         assert times == pytest.approx([0, 0.1, 0.4, 0.8], abs=0.0001)
 
 
-def test_matting_keeps_every_video_frame_when_audio_ends_early(tmp_path_factory):
-    for background in ['black', 'transparent']:
-        tmp_path = tmp_path_factory.mktemp('case')
-        from PIL import Image
+@pytest.mark.parametrize('background,audio_duration', [
+    ('black', 0.5), ('green', 1.5), ('transparent', 0.5), ('transparent', 1.5),
+])
+def test_matting_keeps_every_video_frame_and_matches_audio_to_picture(tmp_path, background, audio_duration):
+    from PIL import Image
 
-        source = tmp_path / 'clip.mp4'
-        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x36:rate=24:duration=1',
-                        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', '-c:v', 'libx264', '-c:a', 'aac',
-                        str(source)], check=True, capture_output=True)
-        mask = Image.new('L', (64, 36), 255)
-        for index in range(24):
-            mask.save(tmp_path / f'{index:05d}.png')
-        _, suffix = processing.matte(source, str(tmp_path / '%05d.png'), 24, tmp_path / 'result', background=background)
-        output = tmp_path / f'result.{suffix}'
-        assert processing.frame_count(output) == 24
-        info = processing.video_info(output)
-        assert info['hasAudio'] and info['fps'] == 24
-        assert info['duration'] == pytest.approx(1, abs=1 / 24)
+    source = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x36:rate=24:duration=1',
+                    '-f', 'lavfi', '-i', f'sine=frequency=440:duration={audio_duration}', '-c:v', 'libx264', '-c:a', 'aac',
+                    str(source)], check=True, capture_output=True)
+    mask = Image.new('L', (64, 36), 255)
+    for index in range(24):
+        mask.save(tmp_path / f'{index:05d}.png')
+    _, suffix = processing.matte(source, str(tmp_path / '%05d.png'), 24, tmp_path / 'result', background=background)
+    output = tmp_path / f'result.{suffix}'
+    assert processing.frame_count(output) == 24
+    info = processing.video_info(output)
+    assert info['hasAudio'] and info['fps'] == 24
+    assert info['duration'] == pytest.approx(1, abs=1 / 24)
+    pcm = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '48000',
+                                   '-f', 's16le', 'pipe:1'])
+    samples = np.frombuffer(pcm, dtype='<i2')
+    assert len(samples) == pytest.approx(48000, abs=48000 / 24)
+    assert np.max(np.abs(samples[:12000])) > 1000
+    assert (np.max(np.abs(samples[36000:42000])) > 1000) == (audio_duration > 1)

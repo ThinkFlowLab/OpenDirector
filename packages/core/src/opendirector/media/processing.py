@@ -258,7 +258,8 @@ class Workspace:
 
 
 def video_info(path: Path) -> dict:
-    value = json.loads(_run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate',
+    value = json.loads(_run(['ffprobe', '-v', 'error', '-show_entries',
+                             'format=duration:stream=codec_type,width,height,r_frame_rate,duration',
                              '-of', 'json', str(path)], timeout=60))
     streams = value.get('streams', [])
     picture = next((item for item in streams if item.get('codec_type') == 'video'), None)
@@ -266,8 +267,9 @@ def video_info(path: Path) -> dict:
         raise ProjectError('素材中没有视频画面。', 422)
     numerator, _, denominator = (picture.get('r_frame_rate') or '24/1').partition('/')
     fps = float(numerator) / float(denominator or 1) if float(denominator or 1) else 24.0
-    return {'duration': float(value.get('format', {}).get('duration') or 0), 'width': int(picture['width']),
-            'height': int(picture['height']), 'fps': fps or 24.0,
+    return {'duration': float(value.get('format', {}).get('duration') or 0),
+            'videoDuration': float(picture.get('duration') or 0),
+            'width': int(picture['width']), 'height': int(picture['height']), 'fps': fps or 24.0,
             'hasAudio': any(item.get('codec_type') == 'audio' for item in streams)}
 
 
@@ -609,6 +611,7 @@ def matte(source: Path, masks: str, fps: float, out_stem: Path, *, background: s
                       '-map', '[out]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
                       '-c:a', 'aac', '-b:a', '192k']
     if info['hasAudio']:
-        arguments += ['-af', 'apad', '-shortest']
+        duration = info['videoDuration'] or frame_count(source) / fps
+        arguments += ['-af', f'apad,atrim=end={duration:.6f}']
     _run([*arguments, str(out)], timeout=3600)
     return out.read_bytes(), out.suffix[1:]
