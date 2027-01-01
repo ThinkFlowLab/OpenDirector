@@ -23,6 +23,7 @@ _REASONS = {
     'rate_limit': ('模型服务繁忙或请求受限。', '请稍后再试；批量提交时降低并发或调用频率，并逐步拉长重试间隔。'),
     'temporary': ('生成服务暂时不可用。', '请先核对已有任务，再处理当前步骤。'),
     'provider': ('生成服务未能完成当前操作。', '请核对原任务；错误码和请求标识可用于向供应商排查。'),
+    'submission_unknown': ('生成请求的提交结果不明。', '请先核对供应商是否已接收请求，避免重复生成。'),
 }
 
 # MiniMax content moderation: 1026 rejects the input, 1027 the generated output.
@@ -95,6 +96,8 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
             '1203': 'input', '1300': 'input', '1301': 'input', '1302': 'rate_limit',
             '1303': 'rate_limit', '1304': 'permission', '5000': 'temporary', '5001': 'temporary', '5002': 'temporary'}
         category = kling_categories.get(code, category)
+        if stage == 'submit' and category == 'temporary':
+            category = 'submission_unknown'
         message, suggestion = _REASONS[category]
         if code in {'1300', '1301'}:
             message, suggestion = ('供应商判定提示词或参考图片违反内容政策，已拒绝生成。',
@@ -197,10 +200,10 @@ def transport_failure(stage, *, timeout=False, status=None, kind=None):
             message='发送生成请求前未能建立连接。', suggestion='连接恢复后可继续原任务。'),
             status=status or (504 if timeout else 503))
     unknown = stage == 'submit'
+    message, suggestion = _REASONS['submission_unknown'] if unknown else (
+        '生成服务连接超时或中断。', '请核对已有任务，继续查询或下载前不要重新生成。')
     return GenerationError(GenerationFailure(category='submission_unknown' if unknown else 'temporary', stage=stage,
-        message='生成请求的提交结果不明。' if unknown else '生成服务连接超时或中断。',
-        suggestion='请先核对供应商是否已接收请求，避免重复生成。' if unknown else '请核对已有任务，继续查询或下载前不要重新生成。'),
-        status=status or (504 if timeout else 503))
+        message=message, suggestion=suggestion), status=status or (504 if timeout else 503))
 
 
 def protocol_failure(stage, *, message='生成服务返回了无法识别或不完整的结果。', suggestion=None):
