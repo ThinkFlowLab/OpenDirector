@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { addCanvasNode } from "../canvas_creation.mjs";
 import { chooseGenerationModel } from "../providers/model_picker.mjs";
 import { launchBrowser } from "../engine.mjs";
+import { attachPageDiagnostics, withFailureDiagnostics } from "../support/pageDiagnostics.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
@@ -384,20 +385,26 @@ try {
       const pattern = chat ? "**/edit-session/first-edit" : "**/edit-session/handoffs/*/confirm";
       let held;
       await focus();
-      await sender.route(pattern, route => { held = route; }, { times: 1 });
+      const diagnostics = await attachPageDiagnostics(owner);
       try {
-        await guest.keyboard.insertText(line);
-        await until(() => Boolean(held), Boolean, kind + " request intercepted before reload");
-        await guest.keyboard.insertText(suffix);
-        assert.equal(await saved(), "");
-        await guest.reload();
-        await root.waitFor();
+        await sender.route(pattern, route => { held = route; }, { times: 1 });
+        try {
+          await guest.keyboard.insertText(line);
+          await until(() => Boolean(held), Boolean, kind + " request intercepted before reload");
+          await guest.keyboard.insertText(suffix);
+          assert.equal(await saved(), "");
+          await guest.reload();
+          await root.waitFor();
+        } finally {
+          if (held) await held.abort().catch(error => {
+            if (!held.request().failure()) throw error;
+          });
+        }
+        await withFailureDiagnostics(diagnostics, `${locale} ${kind} owner after requester reload`, () =>
+          owner.locator(".cw-handoff-status").waitFor({ state: "hidden" }));
       } finally {
-        if (held) await held.abort().catch(error => {
-          if (!held.request().failure()) throw error;
-        });
+        await diagnostics.dispose();
       }
-      await owner.locator(".cw-handoff-status").waitFor({ state: "hidden" });
       await recovery.waitFor();
       const restored = await recovery.locator("textarea").inputValue();
       assert.equal(restored, line + suffix);

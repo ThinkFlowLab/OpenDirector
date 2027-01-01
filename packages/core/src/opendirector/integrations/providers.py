@@ -271,7 +271,7 @@ class GenerationProviders(VolcengineGeneration):
                 result_ready=result_ready, watermark=task['parameters'].get('watermark_enabled', True))
             return result.suffix, result.data
         adapter = self._profile_adapter(config)
-        if task['kind'] == 'video' and task['parameters'].get('audio_performance') is not None:
+        if task['kind'] == 'video' and task.get('parameters', {}).get('audio_performance') is not None:
             adapter = self.vllm_omni
         if task['kind'] == 'video' and (task.get('h3Segment') or task.get('h3Guide')) and input_rules(config)['profile'] == 'fasth3-omni':
             adapter = self.vllm_omni

@@ -78,6 +78,14 @@ Keep the browser interception configuration unchanged: inject the one failure th
 
 线上首页在模拟草稿写入 HTTP 503 后等待错误提示超时，仍显示“正在打开画布…”。本地在相同 PR 提交复现：目标 PUT 被拦截并返回 503，后续释放会话的 DELETE 被 Playwright 记录但近 30 秒无响应，隔离服务端日志无对应完成记录。此现象与 #1417 已验证的单次路由移除竞态一致，不据此断定所有线上超时原因。通过页面 fetch 包装器仅对同源目标 PUT 注入一次失败，分别检查未写入和写入成功但响应丢失的服务端草稿；保留错误提示、刷新、重试、原工程不重复创建及冲突保护等验证。
 
+## Handoff status after requester reload / 请求方刷新后的交接状态
+
+[Fork Release run 53109782147, attempt 2](https://github.com/chencio/OpenDirector/actions/runs/53109782147/attempts/2) failed isolated browser shard 4/6 at the owner status wait in `session_handoff.mjs`. The zh-CN prompt case had held the owner's confirmation request, appended more input and reloaded the requester. The owner's `.cw-handoff-status` remained visible for the existing 20-second locator timeout. The hosted log does not identify the pending request or prove a product defect.
+
+Local replay of the unchanged complete workflow passed both locales with system Chrome and with Playwright 1.58.2 / Chromium headless shell 145.0.7632.6 on macOS. Keep the held request, abort, recovery, unchanged server state and exactly-once retry assertions. Bounded owner-page diagnostics now wrap the original status wait and report pending requests, HTTP failures and browser errors while preserving the original error and timeout. This is diagnostic coverage, not a confirmed timeout fix; Linux hosted reproduction remains necessary.
+
+该 fork CI 在中文提示词“输入中刷新”用例等待原编辑者交接状态消失时超时。原完整用例在本机两种浏览器、两种语言下通过，尚不能确认产品缺陷或请求拦截竞态。保留原超时、请求中断、完整输入恢复、服务端未写入和单次重试断言，仅给原等待增加有界请求诊断；仍需后续 Linux CI 验证，不能宣称超时已修复。
+
 ## Workspace keyboard upload / 工作区键盘上传
 
 [Nightly #34](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47300922130/job/144931968554)
