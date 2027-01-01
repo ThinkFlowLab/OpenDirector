@@ -103,6 +103,7 @@ const workflows = [
   { name: "home creation", script: "tests/browser/canvas/home_creation.mjs" },
   { name: "session handoff", script: "tests/browser/canvas/session_handoff.mjs" },
   { name: "home projects", script: "tests/browser/canvas/home_projects.mjs" },
+  { name: "motion editor titlebar", script: "tests/browser/motion/motion_editor_titlebar.mjs" },
 ];
 
 const { values } = parseArgs({
