@@ -65,6 +65,7 @@ import {
   modelLabel,
   isGenerationModel,
   isMusicModel,
+  localComfyuiStopped,
   hasMusicReference,
   hasImplicitTextPrompt,
   MUSIC_SECONDS,
@@ -627,8 +628,7 @@ export function NodeComposer({
         (asset) => assetKind(asset) === "audio",
       ));
   const dubbingAudioConflict = dubbing && audioReferenceAttached;
-  const localStopped =
-    config?.protocol === "comfyui" && config.localRuntimeRunning === false;
+  const localStopped = localComfyuiStopped(config);
   const blocker = unconfigured
     ? t("generation.model.unconfigured")
     : localStopped
@@ -1616,11 +1616,11 @@ export function NodeComposer({
                   id: `config:${item.id}`,
                   name: modelLabel(item),
                   modelId: item.modelId,
-                  disabled: item.protocol === "comfyui" && item.localRuntimeRunning === false,
+                  disabled: localComfyuiStopped(item),
                   description:
                     [
                       modelDescription(item),
-                      item.protocol === "comfyui" && item.localRuntimeRunning === false
+                      localComfyuiStopped(item)
                         ? t("generation.model.localStopped")
                         : undefined,
                       availabilitySummary(item.availability),
