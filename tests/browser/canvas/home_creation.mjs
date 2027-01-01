@@ -78,22 +78,22 @@ async function checkAdmission(button, text, carry = false) {
   const prior = creates.length;
   if (carry) await home.locator(".od-home-modes button").last().click();
   await button.click();
-  const notice = page.locator("#settings-dialog .cw-settings-notice").filter({ hasText: "首次进入画布" });
-  const back = notice.getByRole("button", { name: "回到对话" });
-  await back.waitFor({ timeout: 10000 });
-  assert.ok(await notice.getByRole("button", { name: "进入画布" }).isDisabled());
-  await back.click();
-  await page.locator('[data-workspace-mode="agent"]').waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "chat-ready");
+  await page.locator('[data-workspace-mode="canvas"]').waitFor();
+  assert.equal(await page.locator("#settings-dialog").isVisible(), false);
+  if (carry) {
+    await page.locator(".cw-text-display").filter({ hasText: brief }).waitFor();
+    await checkReadOnlyResume(creates.at(-1));
+  }
+  await page.getByTestId("workspace-mode-agent").click();
   await composer.waitFor();
-  if (text) await composer.filter({ hasText: text }).waitFor();
-  if (carry) await checkReadOnlyResume(creates.at(-1));
+  if (text && !carry) await composer.filter({ hasText: text }).waitFor();
   await page.getByTestId("workspace-mode-canvas").click();
-  await back.click();
+  await page.locator('[data-workspace-mode="canvas"]').waitFor();
+  assert.equal(await page.locator("#settings-dialog").isVisible(), false);
   await page.unroute(catalog, languageOnly);
   assert.equal(creates.length, prior + 1);
   const saved = await read(projects + "/" + creates.at(-1) + "/assistant");
-  assert.equal(saved.draft, text);
+  assert.equal(saved.draft, carry ? "" : text);
   assert.deepEqual(saved.messages, []);
   await page.locator(".cw-home").click();
   await input.waitFor();
@@ -571,7 +571,7 @@ try {
   await create.click();
   await composer.waitFor();
   await checkDraft(creates.at(-1), brief);
-  assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "dismissed");
+  assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "chat-ready");
   assert.deepEqual(failures, []);
   assert.deepEqual(sends, []);
   console.log(JSON.stringify({ count, creates, sends, failures }));

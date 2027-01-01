@@ -46,7 +46,7 @@ import {
   newNodeGenerationSettings,
   resolveGenerationModel,
 } from "../../../apps/web/src/features/providers/modelResolution.ts";
-import { hasFirstCanvasModel } from "../../../apps/web/src/features/providers/firstRunModels.ts";
+import { firstRunModelIssue } from "../../../apps/web/src/features/providers/firstRunModels.ts";
 import { mergeLoadedStorage } from "../../../apps/web/src/features/providers/modelStorage.ts";
 import type { ModelAvailability } from "../../../apps/web/src/contracts/generated.ts";
 import type { Translate } from "../../../apps/web/src/i18n/I18nProvider";
@@ -1096,8 +1096,8 @@ test("first run accepts single frame video inputs without universal references",
       videoModes: ["first_frame"], frameRoles: ["first_frame", "last_frame"],
       videoInputs: { source: "manual" as const, interface: "h3" as const, sampling: "default" as const, modes } },
   });
-  for (const input of ["first", "last"] as const) assert.ok(hasFirstCanvasModel([model([input])]));
-  assert.equal(hasFirstCanvasModel([model(["pair"])]), false);
+  for (const input of ["first", "last"] as const) assert.equal(firstRunModelIssue(model([input]), "video_generation"), null);
+  assert.ok(firstRunModelIssue(model(["pair"]), "video_generation"));
 });
 const image = config("image", "alpha-image");
 const vision: ModelConfig = config("vision", "sam", { protocol: "openai" });
@@ -1136,13 +1136,7 @@ test("late image capabilities resolve catalog defaults without overriding other 
   }
 });
 
-test("Model Resolution — first canvas entry requires an image or supported video generator", () => {
-  // first canvas entry requires an image or supported video generator
-  {
-    assert.equal(hasFirstCanvasModel([config("agent", "chat"), config("audio", "speech"), vision]), false);
-    assert.equal(hasFirstCanvasModel([image]), true);
-    assert.equal(hasFirstCanvasModel([alpha]), true);
-  }
+test("Model Resolution — preserve configured models and choose deterministic defaults", () => {
   // a configured model that still exists is kept
   {
     const resolution = resolveGenerationModel(
