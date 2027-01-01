@@ -1,6 +1,11 @@
 {
   "scripts": [
     {
+      "file": "creation/audio_performance.mjs",
+      "lanes": ["manual"],
+      "note": "Run with audio_performance_server.py and Vite. Bilingual enable defaults, pinned inputs, save/reopen and later edits. Mock provider; no generation or TTS calls."
+    },
+    {
       "file": "creation/minimax_delivery.mjs",
       "lanes": ["manual"],
       "note": "Run with minimax_delivery_server.py and Vite. Bilingual character emotion/speed/pitch defaults, advanced volume, line overrides and reset, save/reopen, exact mocked MiniMax HTTP and frozen job execution. No real TTS."

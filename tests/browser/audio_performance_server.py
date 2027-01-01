@@ -103,7 +103,7 @@ def create_app(store, **kwargs):
                 payload=payload, expectedVersions=versions))
             receipt = projects.execute(request, session=session if kind != 'project.create' else None)
             assert receipt.status == 'applied', receipt
-        command('project.create', dict(name='配音驱动表演 · 无卡模拟验收'))
+        command('project.create', dict(name=f'配音驱动表演 · 模拟验收 {str(pid)[:8]}'))
         projects.open(pid, session)
         assets = CreationToolAssets(projects)
         audio = (evidence / 'dialogue.wav').read_bytes() if evidence else subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',

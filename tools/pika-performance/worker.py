@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
-import sys
 from time import perf_counter
 
 
@@ -40,7 +39,6 @@ def run(entry, video, audio, output, prompt, seed, num_frames=None):
 
     started = perf_counter()
     torch.cuda.reset_peak_memory_stats()
-    sys.path.insert(0, str(entry.parent / 'runtime' / 'src'))
     runtime = runpy.run_path(str(entry))
     runtime['configure_numerics_backend']('fp32_conditioning_v1', runtime='inference')
     geometry_rules = runtime['G']
@@ -109,11 +107,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('entry', 'video', 'audio', 'output'):
         parser.add_argument('--' + name, required=True, type=Path)
-    parser.add_argument('--prompt', required=True)
+    prompt = parser.add_mutually_exclusive_group(required=True)
+    prompt.add_argument('--prompt')
+    prompt.add_argument('--prompt-file', type=Path)
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--num-frames', type=int)
     args = parser.parse_args()
-    run(args.entry, args.video, args.audio, args.output, args.prompt, args.seed, args.num_frames)
+    text = args.prompt_file.read_text(encoding="utf-8") if args.prompt_file else args.prompt
+    run(args.entry, args.video, args.audio, args.output, text, args.seed, args.num_frames)
 
 
 if __name__ == '__main__':

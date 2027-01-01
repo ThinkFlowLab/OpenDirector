@@ -8,6 +8,11 @@ export interface VideoOutputDraft {
   height: string;
 }
 
+export function normalizeLockedAudio<T extends { lockedAudio?: boolean }>(value: T, adapter: VideoAdapter, protocol: string): T {
+  return protocol === "vllm_omni" && ["h3", "fasth3", "minimax_h3"].includes(adapter)
+    ? value : { ...value, lockedAudio: false };
+}
+
 export function parseVideoSeconds(value: string): number[] {
   const result = new Set<number>();
   for (const token of value.trim().split(/[,，\s]+/)) {

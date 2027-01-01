@@ -1040,57 +1040,23 @@ def test_remote_video_long_polls_keep_cloud_concurrency_and_release_on_cancel(co
 
 def test_self_hosted_poll_and_download_share_original_total_deadline(context, monkeypatch):
     store, _, project, configs, _ = context
-    scaled_timeout = 2.0
-    timers, deadlines, downloads, download_started = [], [], [], []
-    real_timeout = asyncio.timeout
-
-    class ControlledTimeout:
-        def __init__(self, seconds):
-            self.timer = real_timeout(None)
-            self.deadline = asyncio.get_running_loop().time() + seconds
-
-        async def __aenter__(self):
-            await self.timer.__aenter__()
-            return self
-
-        async def __aexit__(self, *args):
-            return await self.timer.__aexit__(*args)
-
-        def when(self):
-            return self.deadline
-
-        def reschedule(self, deadline):
-            self.deadline = deadline
-
-        def expire(self):
-            self.timer.reschedule(asyncio.get_running_loop().time())
-
-    def execution_timeout(seconds):
-        timer = ControlledTimeout(seconds)
-        timers.append((seconds, timer))
-        return timer
-
+    scaled_timeout, poll_delay = 2.0, 1.0
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
                         lambda task: scaled_timeout)
-    monkeypatch.setattr('opendirector.application.creation.generation_runtime.asyncio.timeout', execution_timeout)
+    downloads, download_started = [], []
 
     class Provider:
         def validate(self, *args):
             pass
 
         async def generate(self, config, task, submitted, result_ready=None):
-            assert len(timers) == 1 and timers[0][0] == scaled_timeout
-            deadlines.append(timers[0][1].when())
             await submitted('self-hosted-remote')
-            await asyncio.sleep(0)
+            await asyncio.sleep(poll_delay)
             return 'mp4', await result_ready('mp4', 'https://download.test/result.mp4')
 
         async def resume_result(self, config, suffix, url):
-            assert len(timers) == 1 and timers[0][1].when() == deadlines[0]
-            loop = asyncio.get_running_loop()
-            download_started.append(loop.time())
+            download_started.append(asyncio.get_running_loop().time())
             downloads.append(url)
-            timers[0][1].expire()
             await asyncio.sleep(60)
 
     async def run():

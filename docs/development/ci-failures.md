@@ -78,24 +78,6 @@ Keep the browser interception configuration unchanged: inject the one failure th
 
 线上首页在模拟草稿写入 HTTP 503 后等待错误提示超时，仍显示“正在打开画布…”。本地在相同 PR 提交复现：目标 PUT 被拦截并返回 503，后续释放会话的 DELETE 被 Playwright 记录但近 30 秒无响应，隔离服务端日志无对应完成记录。此现象与 #1417 已验证的单次路由移除竞态一致，不据此断定所有线上超时原因。通过页面 fetch 包装器仅对同源目标 PUT 注入一次失败，分别检查未写入和写入成功但响应丢失的服务端草稿；保留错误提示、刷新、重试、原工程不重复创建及冲突保护等验证。
 
-## Handoff status after requester reload / 请求方刷新后的交接状态
-
-[Fork Release run 53109782147, attempt 2](https://github.com/chencio/OpenDirector/actions/runs/53109782147/attempts/2) failed isolated browser shard 4/6 at the owner status wait in `session_handoff.mjs`. The zh-CN prompt case had held the owner's confirmation request, appended more input and reloaded the requester. The owner's `.cw-handoff-status` remained visible for the existing 20-second locator timeout. The hosted log does not identify the pending request or prove a product defect.
-
-Local replay of the unchanged complete workflow passed both locales with system Chrome and with Playwright 1.58.2 / Chromium headless shell 145.0.7632.6 on macOS. Keep the held request, abort, recovery, unchanged server state and exactly-once retry assertions. Bounded owner-page diagnostics now wrap the original status wait and report pending requests, HTTP failures and browser errors while preserving the original error and timeout. This is diagnostic coverage, not a confirmed timeout fix; Linux hosted reproduction remains necessary.
-
-该 fork CI 在中文提示词“输入中刷新”用例等待原编辑者交接状态消失时超时。原完整用例在本机两种浏览器、两种语言下通过，尚不能确认产品缺陷或请求拦截竞态。保留原超时、请求中断、完整输入恢复、服务端未写入和单次重试断言，仅给原等待增加有界请求诊断；仍需后续 Linux CI 验证，不能宣称超时已修复。
-
-**Follow-up:** [Run 53136856953, attempt 2](https://github.com/chencio/OpenDirector/actions/runs/53136856953/attempts/2) passed both pending-reload cases but failed `checkFirstEdit` in zh-CN: the requester remained in preview after the concurrent rename. That helper repeatedly installed one-shot context routes around confirmation and first-edit requests. It now keeps one interception installed for the scenario, arms a predicate for exactly one target POST, and releases it explicitly while unrelated requests fall through. Unit coverage verifies two successive holds, one continuation per release and one registration without automatic removal. All ownership, conflict, server-content, input recovery and request-count assertions remain. This removes the known interception-removal hazard; the hosted log alone does not prove the precise network mechanism of this failure.
-
-后续 CI 的原刷新用例已通过，新失败出现在并发改名后的编辑权检查。该场景改用持续安装的请求拦截器，按目标 POST 逐次挂起并显式释放，避免一次性拦截自动移除；保留原超时和全部编辑权、冲突保护及请求次数断言。单测验证连续挂起、单次放行和无自动移除。线上日志尚不足以证明具体网络竞态，仍需新提交 CI 验证。
-
-## Self-hosted shared execution deadline / 自托管任务共享执行截止时间
-
-The same run failed `test_self_hosted_poll_and_download_share_original_total_deadline` during polling before the download spy ran. The test gave setup, persistence, a real one-second sleep and downloading a shared two-second budget under four-worker CI load. Local isolated and full-media runs passed; those passes do not explain the hosted scheduling. The test now controls timeout activation, records the original deadline, verifies the same timer and unchanged deadline at download entry, and expires the underlying real `asyncio.Timeout` there. Original interruption, remote recovery, elapsed-download-time and no-asset assertions remain. A reset-at-download mutation must fail, so a fresh download budget cannot silently pass this test.
-
-该测试在线上尚未进入下载就于轮询阶段超时。本机通过不能解释线上调度。测试改为控制超时触发时机，直接检查下载沿用同一计时器及原截止时间，并在下载入口触发真实取消；保留原中断状态、远端恢复、下载耗时及无资产断言。隔离注入“下载时重置总时限”的错误实现应导致回归失败，不通过延长产品超时规避问题。
-
 ## Workspace keyboard upload / 工作区键盘上传
 
 [Nightly #34](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47300922130/job/144931968554)

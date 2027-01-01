@@ -8,7 +8,7 @@ import {
   type ModelOptions,
 } from "../../backend/models.ts";
 import type { ModelConfig, VideoCapabilities } from "../../backend/rules.ts";
-import { createVideoCapabilities } from "../../backend/videoCapabilities.ts";
+import { createVideoCapabilities, normalizeLockedAudio } from "../../backend/videoCapabilities.ts";
 import {
   VideoCapabilitiesEditor,
   capabilityDraft,
@@ -99,6 +99,7 @@ export function ModelCapabilityCard({
       connection.protocol,
     );
   const updateDraft = (next: VideoCapabilityDraft, nextAdapter = adapter) => {
+    next = normalizeLockedAudio(next, nextAdapter, connection.protocol);
     setDraft(next);
     try {
       const capabilities = next.custom
@@ -120,6 +121,10 @@ export function ModelCapabilityCard({
       onValidity(message);
     }
   };
+  useEffect(() => {
+    const next = normalizeLockedAudio(draft, adapter, connection.protocol);
+    if (draft.lockedAudio && !next.lockedAudio) updateDraft(next);
+  }, [adapter, connection.protocol, draft]);
   const load = async (source: "preset" | "service") => {
     setLoading(true);
     try {

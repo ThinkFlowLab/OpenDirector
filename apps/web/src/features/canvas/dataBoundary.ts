@@ -32,6 +32,13 @@ const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 const nonempty = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
+export function audioPerformancePatch(enabled: boolean): Partial<GenerationSettings> {
+  return enabled ? { videoMode: "reference", audioEnabled: true, videoAutoDuration: false,
+    aspectRatio: "16:9", resolution: "480P", audioPerformance: { sourceAssetId: null,
+      dialogueAssetId: null, speaker: "", listeners: "", directions: "" } }
+    : { audioPerformance: undefined };
+}
+
 const optionalString = (value: unknown) =>
   value === undefined || typeof value === "string";
 const uniqueIds = (items: readonly { id: string }[]) =>

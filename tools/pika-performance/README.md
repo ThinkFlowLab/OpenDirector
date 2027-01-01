@@ -10,14 +10,22 @@ Speaker identity and scene directions are **prompt/video-reference controls**, n
 
 After GPU acceptance is authorized, run in the existing Pika environment on Linux:
 
-The gateway needs FastAPI, python-multipart and Uvicorn. Check their availability first; the gateway does not install them or repair the qualified model runtime automatically. If those packages live in the existing vLLM-Omni environment, run the gateway with that Python and pass `--worker-python /root/autodl-tmp/pika8-locked-env/bin/python`. Only the worker loads the qualified Pika runtime. Offline flags and the thread limit are scoped to the worker child process.
+The gateway needs FastAPI, python-multipart, Uvicorn and httpx. Check their availability first; the gateway does not install them or repair the qualified model runtime automatically. If those packages live in the existing vLLM-Omni environment, run the gateway with that Python and pass `--worker-python "$PIKA_PYTHON"`. Only the worker loads the qualified Pika runtime. Offline flags and the thread limit are scoped to the worker child process.
 
 ```bash
-export OMP_NUM_THREADS=4
-/root/autodl-tmp/pika8-locked-env/bin/python tools/pika-performance/server.py \
-  --entry /root/autodl-tmp/road-a68/road-a68-turbo.py \
-  --jobs /root/autodl-tmp/restore-tests/pika-performance-jobs --port 8094
+OD_CHECKOUT=/absolute/path/to/OpenDirector
+PIKA_INSTALL=/absolute/path/to/qualified-pika-installation
+GATEWAY_PYTHON=/absolute/path/to/existing-gateway-env/bin/python
+PIKA_PYTHON=/absolute/path/to/existing-pika-env/bin/python
+
+"$GATEWAY_PYTHON" "$OD_CHECKOUT/tools/pika-performance/server.py" \
+  --entry "$PIKA_INSTALL/road-a68-turbo.py" \
+  --runtime-src "$PIKA_INSTALL/runtime/src" \
+  --worker-python "$PIKA_PYTHON" \
+  --jobs "$OD_CHECKOUT/.opendirector/pika-performance-jobs" --port 8094
 ```
+
+Set the four paths above for your existing installation. Use the qualified entry filename and the directory containing its runtime imports. Runtime imports are scoped to the worker PYTHONPATH without changing sys.path. The existing process supervisor watches a parent pipe, stops the worker process group and retains an inherited directory lease; a replacement gateway cannot start before old-worker cleanup. Graceful shutdown also cancels and waits for children. Interrupted admissions retain failed receipts; an unknown original fingerprint returns 409 rather than regenerating. The gateway accepts up to 60,000 prompt characters, covering the shared 52,000-character video prompt plus all performance fields and fixed instructions.
 
 The gateway binds loopback only. Access a remote instance through an SSH tunnel; do not expose an unauthenticated GPU gateway publicly. One process owns a job directory, with one active worker and at most four pending/active jobs. Repeated project job UUIDs return the existing receipt; changed inputs return 409. Worker failures and interrupted jobs are retained and not automatically regenerated.
 

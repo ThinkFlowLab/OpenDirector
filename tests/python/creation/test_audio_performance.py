@@ -211,7 +211,9 @@ def test_worker_uses_existing_reference_audio_interface_and_preserves_output_wav
     monkeypatch.setattr(worker, 'sample_video', lambda *args, **kwargs: 'mock latents')
     monkeypatch.setattr(subprocess, 'check_output', lambda *args, **kwargs: json.dumps(
         dict(streams=[dict(duration=str(124 / 24))], format=dict(duration=str(124 / 24)))))
+    before_path = list(sys.path)
     worker.run(tmp_path / 'entry.py', source, audio, output, 'acting', 1, 124)
+    assert sys.path == before_path
     assert calls == ['audio:' + str(audio), 'video:' + str(source)]
     report = json.loads(output.with_suffix('.json').read_text())
     assert report['frames'] == 124 and report['audioGridAdjustmentSamples'] == -1
@@ -269,7 +271,9 @@ def test_gateway_cancel_stops_worker_without_replay(tmp_path, monkeypatch):
     processes = []
     class Process:
         returncode = None
-        def __init__(self): self.finished = asyncio.Event()
+        def __init__(self):
+            self.finished = asyncio.Event()
+            self.stdin = SimpleNamespace(close=self.terminate)
         async def wait(self):
             await self.finished.wait()
             return self.returncode
@@ -278,7 +282,13 @@ def test_gateway_cancel_stops_worker_without_replay(tmp_path, monkeypatch):
             self.finished.set()
         def kill(self): self.terminate()
     async def spawn(*args, **kwargs):
-        assert args[0] == '/qualified/pika/python'
+        assert args[3] == 'serve' and args[4] == '/qualified/pika/python'
+        assert Path(args[2]).name == 'local_model_worker.py'
+        assert len(kwargs['pass_fds']) == 1
+        assert '--prompt' not in args
+        assert Path(args[args.index('--prompt-file') + 1]).read_text(encoding='utf-8') == '演' * 52000
+        assert kwargs['stdin'] == asyncio.subprocess.PIPE
+        assert kwargs['env']['PYTHONPATH'].split(os.pathsep)[0].endswith('/runtime/src')
         assert kwargs['env']['OMP_NUM_THREADS'] == '4'
         assert kwargs['env']['HF_HUB_OFFLINE'] == '1'
         process = Process()
@@ -291,7 +301,7 @@ def test_gateway_cancel_stops_worker_without_replay(tmp_path, monkeypatch):
     app = gateway.create_app(Path('never-executed'), tmp_path, worker_python=Path('/qualified/pika/python'))
     with TestClient(app) as client:
         def submit():
-            return client.post('/v1/videos', data=dict(request_id=identity, model='pika8-frozen-audio', prompt='acting', num_frames=124),
+            return client.post('/v1/videos', data=dict(request_id=identity, model='pika8-frozen-audio', prompt='演' * 52000, num_frames=124),
                 files=dict(input_references=('source.mp4', b'video'), frozen_audio=('approved.wav', b'audio')))
         assert submit().status_code == 200
         assert started.wait(2)
@@ -299,3 +309,131 @@ def test_gateway_cancel_stops_worker_without_replay(tmp_path, monkeypatch):
         assert processes[0].returncode == -15
         assert submit().json()['status'] == 'cancelled'
         assert len(processes) == 1
+
+
+def gateway_submission(client, identity, prompt='acting'):
+    return client.post('/v1/videos', data=dict(request_id=identity, model='pika8-frozen-audio',
+        prompt=prompt, num_frames=124), files=dict(input_references=('source.mp4', b'video'),
+        frozen_audio=('approved.wav', b'audio')))
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='Pika gateway uses POSIX process ownership')
+@pytest.mark.parametrize('boundary', ['receipt', 'source'])
+def test_interrupted_gateway_admission_restarts_without_generation(tmp_path, monkeypatch, boundary):
+    from fastapi.testclient import TestClient
+    gateway = module('server')
+    identity, calls = str(uuid4()), []
+    app = gateway.create_app(Path('unused'), tmp_path, execute=lambda *args: calls.append(args))
+    with TestClient(app, raise_server_exceptions=False) as client:
+        with monkeypatch.context() as failure:
+            if boundary == 'receipt':
+                failure.setattr(gateway, 'save_json', lambda *args: (_ for _ in ()).throw(OSError('Interrupted admission')))
+            else:
+                original = Path.write_bytes
+                def write(path, data):
+                    if path.name == 'source.mp4':
+                        raise OSError('Interrupted input write')
+                    return original(path, data)
+                failure.setattr(Path, 'write_bytes', write)
+            assert gateway_submission(client, identity).status_code == 500
+        assert (tmp_path / identity).is_dir()
+    with TestClient(app) as client:
+        assert client.get('/v1/videos/' + identity).json()['status'] == 'failed'
+        replay = gateway_submission(client, identity)
+        assert replay.status_code == (409 if boundary == 'receipt' else 200)
+        if boundary == 'source':
+            assert replay.json()['status'] == 'failed'
+        assert gateway_submission(client, identity, 'different inputs').status_code == 409
+    assert calls == []
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='Pika gateway uses POSIX process ownership')
+def test_gateway_accepts_maximum_shared_video_and_performance_prompt(tmp_path):
+    from fastapi.testclient import TestClient
+    from opendirector.domain.creation.audio_performance import AudioPerformance, performance_prompt
+    from opendirector.domain.rule_facts import VIDEO_PROMPT_MAX_LENGTH
+    gateway = module('server')
+    prompt = performance_prompt(AudioPerformance(speaker='s' * 500, listeners='l' * 2000,
+        directions='d' * 4000), 'p' * VIDEO_PROMPT_MAX_LENGTH)
+    assert 12000 < len(prompt) <= 60000
+    def execute(directory, text, seed):
+        assert text == prompt
+        (directory / 'result.mp4').write_bytes(b'fixture')
+    with TestClient(gateway.create_app(Path('unused'), tmp_path, execute=execute)) as client:
+        assert gateway_submission(client, str(uuid4()), prompt).status_code == 200
+        assert gateway_submission(client, str(uuid4()), 'p' * 60001).status_code == 422
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='Pika gateway uses POSIX process ownership')
+def test_abrupt_gateway_death_retains_lease_until_live_worker_stops(tmp_path):
+    import fcntl
+    import signal
+    import socket
+    import sys
+    import time
+    from fastapi.testclient import TestClient
+    gateway = module('server')
+    installation = tmp_path / 'installation'
+    (installation / 'runtime/src').mkdir(parents=True)
+    entry = installation / 'road-a68-turbo.py'
+    entry.write_text('')
+    pidfile = tmp_path / 'worker.pid'
+    worker = tmp_path / 'fixture-worker'
+    worker.write_text(f'#!{sys.executable}\nimport os, signal, time\nfrom pathlib import Path\n'
+        f'signal.signal(signal.SIGTERM, signal.SIG_IGN)\nPath({str(pidfile)!r}).write_text(str(os.getpid()))\n'
+        'while True: time.sleep(.1)\n')
+    worker.chmod(0o700)
+    with socket.socket() as port_socket:
+        port_socket.bind(('127.0.0.1', 0))
+        port = port_socket.getsockname()[1]
+    jobs, identity, calls = tmp_path / 'jobs', str(uuid4()), []
+    with (tmp_path / 'gateway.log').open('wb') as log:
+        process = subprocess.Popen([sys.executable, '-u', gateway.__file__, '--entry', str(entry),
+            '--jobs', str(jobs), '--worker-python', str(worker), '--port', str(port)], stdout=log, stderr=log)
+        child = None
+        try:
+            with httpx.Client(base_url=f'http://127.0.0.1:{port}', trust_env=False, timeout=1) as client:
+                deadline = time.monotonic() + 15
+                while True:
+                    try:
+                        if client.get('/v1/models').status_code == 200:
+                            break
+                    except httpx.TransportError:
+                        pass
+                    assert process.poll() is None and time.monotonic() < deadline
+                    time.sleep(.05)
+                assert gateway_submission(client, identity).status_code == 200
+            while not pidfile.exists():
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+            child = int(pidfile.read_text())
+            process.kill()
+            process.wait(timeout=5)
+            with pytest.raises(RuntimeError, match='already owns'):
+                with TestClient(gateway.create_app(entry, jobs, execute=lambda *args: calls.append(args))):
+                    pass
+            deadline = time.monotonic() + 15
+            while True:
+                with (jobs / '.gateway.lock').open('a') as lease:
+                    try:
+                        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        assert time.monotonic() < deadline
+                time.sleep(.05)
+            with pytest.raises(ProcessLookupError):
+                os.kill(child, 0)
+            child = None
+            with TestClient(gateway.create_app(entry, jobs, execute=lambda *args: calls.append(args))) as client:
+                assert gateway_submission(client, identity).json()['status'] == 'failed'
+                assert client.get('/v1/videos/' + identity).json()['status'] == 'failed'
+            assert calls == []
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            if child is not None:
+                try:
+                    os.kill(child, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass

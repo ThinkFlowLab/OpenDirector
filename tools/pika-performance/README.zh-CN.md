@@ -10,14 +10,22 @@
 
 得到实测授权后，在现有 Linux Pika 独立环境运行：
 
-网关需要 FastAPI、python-multipart 和 Uvicorn。启动前先检查可用性；网关不会自动安装依赖或修复模型运行库。若这些依赖在现有 vLLM-Omni 环境中，可用该环境的 Python 启动网关，并传入 `--worker-python /root/autodl-tmp/pika8-locked-env/bin/python`。只有子进程加载已验证的 Pika 运行库，离线标志与线程数也仅作用于模型子进程。
+网关需要 FastAPI、python-multipart、Uvicorn 和 httpx。启动前先检查可用性；网关不会自动安装依赖或修复模型运行库。若这些依赖在现有 vLLM-Omni 环境中，可用该环境的 Python 启动网关，并传入 `--worker-python "$PIKA_PYTHON"`。只有子进程加载已验证的 Pika 运行库，离线标志与线程数也仅作用于模型子进程。
 
 ```bash
-export OMP_NUM_THREADS=4
-/root/autodl-tmp/pika8-locked-env/bin/python tools/pika-performance/server.py \
-  --entry /root/autodl-tmp/road-a68/road-a68-turbo.py \
-  --jobs /root/autodl-tmp/restore-tests/pika-performance-jobs --port 8094
+OD_CHECKOUT=/absolute/path/to/OpenDirector
+PIKA_INSTALL=/absolute/path/to/qualified-pika-installation
+GATEWAY_PYTHON=/absolute/path/to/existing-gateway-env/bin/python
+PIKA_PYTHON=/absolute/path/to/existing-pika-env/bin/python
+
+"$GATEWAY_PYTHON" "$OD_CHECKOUT/tools/pika-performance/server.py" \
+  --entry "$PIKA_INSTALL/road-a68-turbo.py" \
+  --runtime-src "$PIKA_INSTALL/runtime/src" \
+  --worker-python "$PIKA_PYTHON" \
+  --jobs "$OD_CHECKOUT/.opendirector/pika-performance-jobs" --port 8094
 ```
+
+按实际安装位置填写四个路径，并核对入口文件名和运行库导入目录。运行库路径仅通过 worker 子进程的 PYTHONPATH 传入，不修改 sys.path。已有进程监督器通过父进程管道停止 worker 进程组，并持有继承的目录锁；旧 worker 清理完成前，新网关拒绝启动。正常停机也会取消并等待子进程。创建中断的目录保留为失败回执；无法确认原输入指纹的请求返回 409，禁止自动重新生成。提示词上限为 60,000 字符，覆盖共享视频提示词 52,000 字符和全部演绎字段及固定说明。
 
 服务只绑定本机回环地址。远端通过 SSH 隧道访问，不要直接公开无认证的 GPU 服务。每个任务目录只允许一个网关进程，一次执行一个任务，最多四个排队/执行任务。同一任务编号重复提交返回已有记录；输入不同返回 409；失败或重启中断后保留记录，不自动重新生成。
 

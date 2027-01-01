@@ -1,6 +1,7 @@
 import type { AudioPerformance } from "../../contracts/generated.ts";
 import type { CanvasNode, GenerationSettings } from "../providers/model.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
+import { audioPerformancePatch } from "./dataBoundary.ts";
 
 export function AudioPerformanceFields({ settings, incoming, supported, disabled, updateSettings }: {
   settings: GenerationSettings; incoming: readonly CanvasNode[]; supported: boolean; disabled: boolean;
@@ -14,13 +15,8 @@ export function AudioPerformanceFields({ settings, incoming, supported, disabled
   return <fieldset className="cw-speech-delivery cw-audio-performance nodrag" disabled={disabled}>
     <legend>{t("audioPerformance.title")}</legend>
     <div className="cw-audio-performance-body">
-    <label><input type="checkbox" checked={Boolean(value)} onChange={event => {
-      if (event.target.checked) {
-        updateSettings({ videoMode: "reference", audioEnabled: true, videoAutoDuration: false,
-          aspectRatio: "16:9", resolution: "480P", audioPerformance: { sourceAssetId: null, dialogueAssetId: null,
-            speaker: "", listeners: "", directions: "" } });
-      } else updateSettings({ audioPerformance: undefined });
-    }} />{t("audioPerformance.enable")}</label>
+    <label><input type="checkbox" checked={Boolean(value)} onChange={event =>
+      updateSettings(audioPerformancePatch(event.target.checked))} />{t("audioPerformance.enable")}</label>
     {value && <>
       {(["video", "audio"] as const).map(kind => {
         const key = kind === "video" ? "sourceAssetId" : "dialogueAssetId";

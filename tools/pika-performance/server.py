@@ -25,7 +25,7 @@ def save_json(path, value):
             os.unlink(temporary)
 
 
-def create_app(entry, root, *, execute=None, worker_python=None):
+def create_app(entry, root, *, execute=None, worker_python=None, runtime_src=None):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     running = {}
@@ -40,15 +40,29 @@ def create_app(entry, root, *, execute=None, worker_python=None):
         except OSError:
             lease.close()
             raise RuntimeError('Another Pika gateway already owns this job directory') from None
-        for receipt in root.glob('*/job.json'):
-            value = json.loads(receipt.read_text())
-            if value['status'] in {'queued', 'in_progress'}:
-                save_json(receipt, {**value, 'status': 'failed', 'error': 'Gateway restarted; inspect the existing job before a new attempt.'})
+        app.state.lease = lease
         try:
+            for directory in root.iterdir():
+                if not directory.is_dir():
+                    continue
+                try:
+                    if str(UUID(directory.name)) != directory.name:
+                        continue
+                except ValueError:
+                    continue
+                receipt = directory / 'job.json'
+                if not receipt.exists():
+                    save_json(receipt, dict(id=directory.name, status='failed', fingerprint=None,
+                        error='Admission interrupted before its receipt was published; inputs are retained. No automatic retry.'))
+                value = json.loads(receipt.read_text())
+                if value['status'] in {'admitting', 'queued', 'in_progress'}:
+                    save_json(receipt, {**value, 'status': 'failed', 'error': 'Gateway restarted; inspect the existing job before a new attempt.'})
             yield
         finally:
-            for task in tuple(running.values()):
-                await task
+            pending = tuple(running.values())
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
             lease.close()
 
     app = FastAPI(lifespan=lifespan)
@@ -71,26 +85,31 @@ def create_app(entry, root, *, execute=None, worker_python=None):
                 if execute is not None:
                     await asyncio.to_thread(execute, directory, prompt, seed)
                 else:
-                    command = [str(worker_python or sys.executable), '-u', str(Path(__file__).with_name('worker.py')),
+                    prompt_file = directory / "prompt.txt"
+                    prompt_file.write_text(prompt, encoding="utf-8")
+                    worker_command = [str(worker_python or sys.executable), '-u', str(Path(__file__).with_name('worker.py')),
                         '--entry', str(entry), '--video', str(directory / 'source.mp4'),
                         '--audio', str(directory / 'dialogue'), '--output', str(output),
-                        '--prompt', prompt, '--seed', str(seed), '--num-frames', str(value['numFrames'])]
+                        '--prompt-file', str(prompt_file), '--seed', str(seed), '--num-frames', str(value['numFrames'])]
+                    supervisor = Path(__file__).resolve().parents[2] / 'packages/core/src/opendirector/infrastructure/local_model_worker.py'
+                    command = [sys.executable, '-u', str(supervisor), 'serve', *worker_command]
+                    import_path = str(Path(runtime_src or Path(entry).parent / 'runtime' / 'src').resolve())
                     with (directory / 'worker.log').open('wb') as log:
-                        process = await asyncio.create_subprocess_exec(*command, stdout=log, stderr=log,
-                            env={**os.environ, 'OMP_NUM_THREADS': '4', 'HF_HUB_OFFLINE': '1',
+                        process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
+                            stdout=log, stderr=log, pass_fds=(app.state.lease.fileno(),),
+                            env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, [import_path, os.environ.get('PYTHONPATH')])),
+                                 'OMP_NUM_THREADS': '4', 'HF_HUB_OFFLINE': '1',
                                  'TRANSFORMERS_OFFLINE': '1', 'HF_DATASETS_OFFLINE': '1'})
                         try:
                             code = await asyncio.wait_for(process.wait(), 7200)
                             if code != 0:
                                 raise RuntimeError('Pika worker failed')
                         finally:
+                            if process.stdin is not None:
+                                process.stdin.close()
                             if process.returncode is None:
-                                process.terminate()
-                                try:
-                                    await asyncio.wait_for(process.wait(), 5)
-                                except TimeoutError:
-                                    process.kill()
-                                    await process.wait()
+                                await process.wait()
+
                 if not output.is_file() or output.stat().st_size == 0:
                     raise ValueError('No video output')
                 save_json(directory / 'job.json', {**value, 'status': 'completed'})
@@ -114,7 +133,7 @@ def create_app(entry, root, *, execute=None, worker_python=None):
             raise HTTPException(422, 'Use the qualified Pika model, 832x480 and eight steps')
         if not 4 <= num_frames / 24 <= 15 or num_frames % 17 != 5:
             raise HTTPException(422, 'Use a 24fps source shot on the qualified 17n+5 frame grid')
-        if not prompt.strip() or len(prompt) > 12000 or not 0 <= seed <= 2147483647:
+        if not prompt.strip() or len(prompt) > 60000 or not 0 <= seed <= 2147483647:
             raise HTTPException(422, 'Invalid performance prompt or seed')
         try:
             key = str(UUID(request_id))
@@ -125,14 +144,24 @@ def create_app(entry, root, *, execute=None, worker_python=None):
             raise HTTPException(413, 'Input size exceeds the frozen-audio contract')
         fingerprint = hashlib.sha256(json.dumps([hashlib.sha256(video).hexdigest(), hashlib.sha256(audio).hexdigest(), prompt, seed, model, num_frames]).encode()).hexdigest()
         directory = root / key
+        if directory.exists() and not (directory / 'job.json').exists():
+            save_json(directory / 'job.json', dict(id=key, status='failed', fingerprint=None,
+                error='Admission interrupted before its receipt was published; inputs are retained. No automatic retry.'))
         if (directory / 'job.json').exists():
             _, value = read_job(key)
+            if value.get('fingerprint') is None:
+                raise HTTPException(409, 'Incomplete admission retained; inspect the failed job before a new request')
             if value['fingerprint'] != fingerprint:
                 raise HTTPException(409, 'The same request_id has different inputs')
+            if value['status'] == 'admitting':
+                value = {**value, 'status': 'failed', 'error': 'Input admission was interrupted. No automatic retry.'}
+                save_json(directory / 'job.json', value)
             return {'id': key, 'status': value['status']}
         if len(running) >= 4:
             raise HTTPException(429, 'The local generation queue is full')
         directory.mkdir()
+        value = {'id': key, 'status': 'admitting', 'fingerprint': fingerprint, 'numFrames': num_frames}
+        save_json(directory / 'job.json', value)
         (directory / 'source.mp4').write_bytes(video)
         (directory / 'dialogue').write_bytes(audio)
         value = {'id': key, 'status': 'queued', 'fingerprint': fingerprint, 'numFrames': num_frames}
@@ -178,6 +207,7 @@ def main():
     parser.add_argument('--entry', type=Path, required=True)
     parser.add_argument('--jobs', type=Path, required=True)
     parser.add_argument('--port', type=int, default=8094)
+    parser.add_argument('--runtime-src', type=Path, help='Installed Pika runtime/src import directory for the worker')
     parser.add_argument('--worker-python', type=Path,
                         help='Existing qualified Pika Python; gateway dependencies may live in a separate environment')
     args = parser.parse_args()
@@ -185,8 +215,11 @@ def main():
         parser.error('Use the existing qualified road-a68-turbo.py entry')
     if args.worker_python is not None and (not args.worker_python.is_file() or not os.access(args.worker_python, os.X_OK)):
         parser.error('worker-python must be an existing executable Python')
+    runtime_src = (args.runtime_src or args.entry.parent / 'runtime' / 'src').resolve()
+    if not runtime_src.is_dir():
+        parser.error('runtime-src must be the existing qualified Pika import directory')
     import uvicorn
-    uvicorn.run(create_app(args.entry.resolve(), args.jobs.resolve(), worker_python=args.worker_python),
+    uvicorn.run(create_app(args.entry.resolve(), args.jobs.resolve(), worker_python=args.worker_python, runtime_src=runtime_src),
                 host='127.0.0.1', port=args.port)
 
 
