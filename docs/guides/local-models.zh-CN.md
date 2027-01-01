@@ -107,6 +107,28 @@ ssh -a -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveC
 
 运行 `opendirector model local` 查看配方和部署 ID。用 `opendirector model local --action start --recipe <配方> --deployment <部署 ID>` 启动，再次查看列表确认是否就绪。切换引擎后，历史生成任务仍保留原来的引擎和配方。
 
+## 从用户终端部署
+
+用 `opendirector model local` 查看运行中主机支持的配方。请求下载前请阅读模型条款并检查磁盘需求。命令与设置页共用同一份部署。请求受理后，服务可能仍在准备、下载或启动。
+
+```sh
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda --action status
+```
+
+查看回执中的 `deployment.progress`、`deployment.state` 和 `deployment.errorCode`。智能体会话仍只允许列出模型、启动或停止已安装的模型。
+
+**vLLM-Omni** 部署时会自动启动模型。请等状态变成 `ready` 再推理，并保留部署 UUID。加 `--action stop --deployment <UUID>` 可取消部署或停止空闲服务。失败、取消或主机重启后，加 `--action retry --deployment <UUID>` 可沿用原配置和缓存校验重试。任务执行中重复请求不会启动第二个实例。此引擎不传 `--accept-license` 和 `--capability`。
+
+**Windows H3 Lite** 分两步安装和启动。先在设置中阅读许可协议，仅在同意后执行 `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`。可重复指定 `--capability` 选择更多模式。重试安装时再次执行相同命令。
+
+用 `opendirector model deploy --recipe comfyui-h3-lite --action status` 查询状态。当 `deployment.installed` 为 `true` 且状态为 `stopped` 时，用配方 ID 作为部署 ID 启动 H3。确认状态变成 `running` 后再推理。工作流会按需加载权重。
+
+```sh
+opendirector model local --action start --recipe comfyui-h3-lite --deployment comfyui-h3-lite
+opendirector model deploy --recipe comfyui-h3-lite --action status
+```
+
 ## Apple Silicon
 
 在 macOS 15 及以上的 Apple Silicon Mac 上打开 **设置 → 模型接入 → 本地模型**。应用 Host
