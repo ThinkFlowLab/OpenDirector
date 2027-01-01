@@ -261,6 +261,8 @@ class LocalProjects:
             )""")
             if 'handoff' not in {row["name"] for row in db.execute("PRAGMA table_info(session_pages)")}:
                 db.execute("ALTER TABLE session_pages ADD COLUMN handoff INTEGER NOT NULL DEFAULT 0")
+            if 'recovery_guard' not in {row["name"] for row in db.execute("PRAGMA table_info(session_pages)")}:
+                db.execute("ALTER TABLE session_pages ADD COLUMN recovery_guard TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS edit_handoffs (
                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
                 from_session TEXT NOT NULL, from_page TEXT NOT NULL,
@@ -474,7 +476,7 @@ class LocalProjects:
 
     def editor(self, db, project_id, *, now=None):
         return db.execute(
-            "SELECT id, path, expires, client_partition, conn_count, detached_at, page_id, handoff FROM sessions "
+            "SELECT id, path, expires, client_partition, conn_count, detached_at, page_id, handoff, recovery_guard FROM sessions "
             "LEFT JOIN session_pages ON session_id=id "
             "WHERE project_id=? AND id NOT LIKE ? AND kind='browser' AND expires>? LIMIT 1",
             (project_id, self._AGENT_SESSION_PREFIX + "%", time.time() if now is None else now),
@@ -561,16 +563,34 @@ class LocalProjects:
             return {'mode': 'preview'}
         return {'mode': 'edit' if editor and editor['id'] == session else 'preview'}
 
+    def register_edit_guard(self, project_id, session, page_id, partition, guard):
+        with self.lease_db_write() as db:
+            editor = self.editor(db, str(project_id))
+            if not (editor and editor['handoff'] and editor['id'] == session and editor['page_id'] == page_id
+                    and editor['client_partition'] == partition and editor['recovery_guard'] in (None, guard)):
+                return False
+            db.execute("UPDATE session_pages SET recovery_guard=? WHERE session_id=?", (guard, session))
+            return True
+
     def take_edit_ownership(self, db, project, session, *, persistent=True, client_partition: str = "", page_id: str = "",
-                            only_if_free=False, handoff=False, client_kind='browser', require_handoff=False):
+                            only_if_free=False, handoff=False, client_kind='browser', require_handoff=False, recover_guard=None):
         editor = self.editor(db, project['id'])
         if only_if_free:
-            if editor:
-                same = (editor['id'] == session and editor['client_partition'] == client_partition
-                        and self.session_page(db, session) == page_id and editor['path'] == project['path'])
+            if recover_guard and not editor:
+                return {'mode': 'preview'}
+            if editor and editor['id'] == session:
+                same = (editor['client_partition'] == client_partition and editor['page_id'] == page_id
+                        and editor['path'] == project['path'])
                 return {'mode': 'edit' if same else 'preview'}
             if db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone():
                 return {'mode': 'preview'}
+            if editor:
+                if not (handoff and editor['handoff'] and recover_guard and editor['recovery_guard'] == recover_guard
+                        and client_partition and editor['client_partition'] == client_partition
+                        and page_id and editor['page_id'] != page_id and editor['path'] == project['path']
+                        and editor['conn_count'] == 0 and editor['detached_at'] is not None):
+                    return {'mode': 'preview'}
+                self._drop_editor(db, project['id'], editor['id'])
         else:
             if handoff:
                 if not page_id or not client_partition:
@@ -725,7 +745,15 @@ class LocalProjects:
     def release_agent_session(self, session: str):
         self.release(self.agent_session_key(session))
 
-    def release(self, session: str, *, page_id: str = ""):
+    @staticmethod
+    def _drop_editor(db, project_id, session):
+        if not db.execute("DELETE FROM sessions WHERE id=? AND project_id=?", (session, project_id)).rowcount:
+            return None
+        db.execute("UPDATE edit_handoffs SET status='rejected', reason='owner_closed' "
+                   "WHERE status='pending' AND project_id=? AND from_session=?", (project_id, session))
+        return project_id
+
+    def release(self, session: str, *, page_id: str = "", exiting_project=None, partition=""):
         with self.lease_db_read() as db:
             row = db.execute("SELECT project_id FROM sessions WHERE id=?", (session,)).fetchone()
             if row is None:
@@ -737,6 +765,13 @@ class LocalProjects:
         lock = self.project_write_lock(project_id) if project_id else nullcontext()
         with lock:
             with self.lease_db_write() as db:
+                if exiting_project is not None:
+                    editor = self.editor(db, project_id)
+                    if not (str(exiting_project) == project_id and editor and editor['handoff']
+                            and editor['id'] == session and editor['page_id'] == page_id
+                            and editor['client_partition'] == partition):
+                        return None
+                    return self._drop_editor(db, project_id, session)
                 canceled = db.execute("UPDATE edit_handoffs SET status='rejected', reason='canceled' "
                                       "WHERE status='pending' AND project_id=? AND to_session=? AND to_page=?",
                                       (project_id, session, page_id))
@@ -747,11 +782,7 @@ class LocalProjects:
                     return None
                 if not page_id and binding and binding['handoff']:
                     return None
-                if not db.execute("DELETE FROM sessions WHERE id=? AND project_id=?", (session, project_id)).rowcount:
-                    return None
-                db.execute("UPDATE edit_handoffs SET status='rejected', reason='owner_closed' "
-                           "WHERE status='pending' AND project_id=? AND from_session=?", (project_id, session))
-                return project_id
+                return self._drop_editor(db, project_id, session)
 
     def project_fence(self, db: sqlite3.Connection, project_id) -> int:
         return self.project_fence_state(db, project_id)[0]

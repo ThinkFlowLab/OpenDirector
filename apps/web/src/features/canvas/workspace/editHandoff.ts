@@ -66,6 +66,19 @@ export function workspaceBusy(rt: WorkspaceRuntime) {
     Boolean(rt.importAbort.current) || rt.subjectLibraryBusy || rt.historyReplaying;
 }
 
+function canvasDirty(rt: WorkspaceRuntime) {
+  const projection = workspaceProjection(rt.historyRef.current.present.id);
+  return !projection.baseline || !sameCanvasContent(rt.historyRef.current.present, projection.baseline) ||
+    Boolean(rt.saveQueue.current?.busy || rt.saveQueue.current?.inFlight);
+}
+
+export function canExitEditor(rt: WorkspaceRuntime) {
+  const id = rt.historyRef.current.present.id;
+  return getEditingState(id)?.mode === "edit" && !isHandoffLocked(id) && !workspaceBusy(rt) &&
+    !chatDraftDirty(id) && !chatDraftPending(id) && !chatDraftConflict(id) &&
+    getPendingRebase()?.projectId !== id && !canvasDirty(rt);
+}
+
 export async function prepareWorkspaceHandoff(rt: WorkspaceRuntime, timeoutMs = 25_000): Promise<HandoffPreparation> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,14 +103,11 @@ async function flushWorkspace(rt: WorkspaceRuntime, signal: AbortSignal): Promis
   if (conflict()) return { ok: false, reason: "conflict" };
 
   const projection = workspaceProjection(projectId);
-  const canvasDirty = () => !projection.baseline ||
-    !sameCanvasContent(rt.historyRef.current.present, projection.baseline) ||
-    Boolean(rt.saveQueue.current?.busy || rt.saveQueue.current?.inFlight);
   const notesDirty = () => chatDraftDirty(projectId) || chatDraftPending(projectId);
 
   try {
     const snapshot = rt.historyRef.current.present;
-    if (canvasDirty() && !writeCanvasDraft(projectId, snapshot, projection.baseline, rt.saveQueue.current?.activeSave?.snapshot))
+    if (canvasDirty(rt) && !writeCanvasDraft(projectId, snapshot, projection.baseline, rt.saveQueue.current?.activeSave?.snapshot))
       rt.notify(tNow("canvas.workspace.draft.canvasStorageFailed"));
     const saveNotes = async () => {
       await waitChatDraft(projectId);
@@ -106,7 +116,7 @@ async function flushWorkspace(rt: WorkspaceRuntime, signal: AbortSignal): Promis
     };
     const [notes, canvas] = await Promise.allSettled([
       notesDirty() ? saveNotes() : undefined,
-      canvasDirty() ? rt.persist(snapshot, false, false) : true,
+      canvasDirty(rt) ? rt.persist(snapshot, false, false) : true,
     ]);
     if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
     if (conflict()) return { ok: false, reason: "conflict" };
@@ -120,6 +130,6 @@ async function flushWorkspace(rt: WorkspaceRuntime, signal: AbortSignal): Promis
   }
   if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
   if (conflict()) return { ok: false, reason: "conflict" };
-  if (workspaceBusy(rt) || canvasDirty() || notesDirty()) return { ok: false, reason: "busy" };
+  if (workspaceBusy(rt) || canvasDirty(rt) || notesDirty()) return { ok: false, reason: "busy" };
   return { ok: true };
 }

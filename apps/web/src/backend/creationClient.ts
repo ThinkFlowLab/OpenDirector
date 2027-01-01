@@ -1,4 +1,5 @@
 import type { AgentRuntime } from "./chat.ts";
+import { forgetEditingPage } from "./editRecovery.ts";
 import { type EditingState, type EditHandoffNotice, idleClaimHeaders, installEditingState, parseEditHandoffNotice, parseEditingState } from "./editSession.ts";
 import type {
   Asset,
@@ -374,9 +375,11 @@ export class CreationClient {
         // still accepted for compatibility and falls back to a canvas read.
         // Listeners re-project during install and read referenceStates, so the
         // map is installed first, the same order as refresh().
-        if ("editing" in opened)
-          installEditingState(this.id, parseEditingState(opened.editing));
-        else
+        if ("editing" in opened) {
+          const state = parseEditingState(opened.editing);
+          if (state.mode === "preview") forgetEditingPage();
+          installEditingState(this.id, state);
+        } else
           installEditingState(this.id, { mode: "edit" });
         canvas = "snapshot" in opened ? opened : undefined;
         if (canvas)

@@ -104,7 +104,7 @@ export const canvasWorkspace = {
   "canvas.workspace.handoff.reason.conflict": "Resolve the conflicting edits in the original window first.",
   "canvas.workspace.handoff.reason.saveFailed": "The other window could not save its changes. Retry saving there before switching.",
   "canvas.workspace.handoff.reason.leaseLost": "Editing access changed. Check which window is editing.",
-  "canvas.workspace.handoff.reason.timeout": "The original window did not confirm saving in time. Check that window and retry.",
+  "canvas.workspace.handoff.reason.timeout": "Save unconfirmed. Reconnect and retry, or reopen in the original browser profile.",
   "canvas.workspace.handoff.reason.canceled": "The editing request was canceled.",
   "canvas.workspace.handoff.reason.ownerClosed": "The original window closed before confirming its save. Check the saved content.",
   "canvas.workspace.handoff.reason.stale": "The handoff request is no longer valid; editing was not transferred.",

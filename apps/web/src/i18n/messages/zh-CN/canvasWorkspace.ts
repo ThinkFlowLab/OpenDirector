@@ -105,7 +105,7 @@ export const canvasWorkspace = {
   "canvas.workspace.handoff.reason.conflict": "请先在原窗口处理尚未解决的修改冲突。",
   "canvas.workspace.handoff.reason.saveFailed": "另一个窗口保存失败，未交接编辑权。请在原窗口重试保存。",
   "canvas.workspace.handoff.reason.leaseLost": "编辑权已变化，请重新检查项目状态。",
-  "canvas.workspace.handoff.reason.timeout": "原窗口未及时确认保存，请检查该窗口后重试。",
+  "canvas.workspace.handoff.reason.timeout": "原窗口未确认保存。请恢复连接后重试，或用原浏览器配置重开项目。",
   "canvas.workspace.handoff.reason.canceled": "交接请求已取消。",
   "canvas.workspace.handoff.reason.ownerClosed": "原编辑窗口在确认保存前已关闭。请检查已保存的内容。",
   "canvas.workspace.handoff.reason.stale": "交接请求已失效，未转移编辑权。",

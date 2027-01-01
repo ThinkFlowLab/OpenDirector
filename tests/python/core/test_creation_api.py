@@ -838,6 +838,8 @@ def test_idle_claim_is_local_web_only(tmp_path):
             path, _, _ = create(client, name='LAN' if 'lan_access' in options else 'Desktop')
             assert client.get(path + '/edit-session').json() == {'mode': 'preview'}
             assert client.post(path + '/edit-session/claim-if-free').status_code == 404
+            assert client.post(path + '/edit-session/guard').status_code == 404
+            assert client.post(path + '/edit-session/exit').status_code == 404
             assert client.post(path + '/edit-session/first-edit').status_code == 404
             assert client.get(path + '/edit-session/handoffs/unknown').status_code == 404
             opted = {'X-OpenDirector-Allow-Preview': 'true', 'X-OpenDirector-Handoff': '1'}
@@ -1292,6 +1294,117 @@ def _poll_handoff(client, path, handoff, headers, status_value='pending'):
     return value
 
 
+def test_edit_guard_requires_detached_owner_and_matching_profile_after_restart(tmp_path):
+    guard = str(uuid4())
+    with make_api_case(tmp_path) as (client, local):
+        path, command, _ = create(client)
+        owner, viewer = _open_preview_pair(client, path)
+        endpoint = path + '/edit-session'
+        register = endpoint + '/guard'
+        claim = endpoint + '/claim-if-free'
+        for wrong in [viewer, {**owner, 'X-OpenDirector-Page': 'old'},
+                      {**owner, 'X-OpenDirector-Client-Partition': 'other'}]:
+            assert client.post(register, headers={**wrong, 'X-OpenDirector-Guard': guard}).json() == {'ok': False}
+        assert client.post(register, headers={**owner, 'X-OpenDirector-Guard': guard}).json() == {'ok': True}
+        with local.lease_db_write() as db:
+            db.execute('UPDATE sessions SET detached_at=0 WHERE project_id=?', (command['projectId'],))
+
+    with make_api_case(tmp_path) as (client, local):
+        recover = {**viewer, 'X-OpenDirector-Recover': guard}
+        for invalid in [viewer, {**recover, 'X-OpenDirector-Recover': str(uuid4())},
+                        {**recover, 'X-OpenDirector-Client-Partition': 'other'},
+                        {**recover, 'X-OpenDirector-Handoff': '0'},
+                        {**recover, 'X-OpenDirector-Page': owner['X-OpenDirector-Page']}]:
+            assert client.post(claim, headers=invalid).json() == {'mode': 'preview'}
+        stream = local.attach_stream(owner['X-OpenDirector-Session'], command['projectId'], owner['X-OpenDirector-Page'])
+        assert stream
+        assert client.post(claim, headers=recover).json() == {'mode': 'preview'}
+        local.detach_stream(stream)
+        other, _, _ = create(client, name='Switched project')
+        assert client.post(other + '/open-canvas', headers=viewer).json()['editing'] == {'mode': 'edit'}
+        assert client.post(claim, headers=recover).json() == {'mode': 'preview'}
+        assert client.get(other + '/edit-session', headers=viewer).json() == {'mode': 'edit'}
+        assert client.get(endpoint, headers=owner).json() == {'mode': 'edit'}
+        fresh = {**recover, 'X-OpenDirector-Session': str(uuid4()), 'X-OpenDirector-Page': 'fresh'}
+        assert client.post(claim, headers=fresh).json() == {'mode': 'edit'}
+
+
+def test_edit_guard_recovery_has_one_winner_and_rejects_late_owner_actions(api):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    client, _ = api
+    path, command, _ = create(client)
+    owner, viewer = _open_preview_pair(client, path)
+    endpoint = path + '/edit-session'
+    guard = str(uuid4())
+    assert client.post(endpoint + '/guard', headers={**owner, 'X-OpenDirector-Guard': guard}).json() == {'ok': True}
+    handoff = _start_handoff(client, path, viewer)['handoff']
+    _poll_handoff(client, path, handoff, viewer)
+    rivals = [{**viewer, 'X-OpenDirector-Session': str(uuid4()), 'X-OpenDirector-Page': page,
+               'X-OpenDirector-Recover': guard} for page in ('one', 'two')]
+    ready = Barrier(2)
+
+    def claim(headers):
+        ready.wait(5)
+        return client.post(endpoint + '/claim-if-free', headers=headers).json()['mode']
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        modes = list(pool.map(claim, rivals))
+    assert sorted(modes) == ['edit', 'preview']
+    winner = rivals[modes.index('edit')]
+    assert client.put(path + '/assistant/draft', headers=winner, json={'draft': 'new line'}).is_success
+    assert client.post(endpoint + '/exit', headers=owner).json() == {'ok': False}
+    assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'], headers=owner).is_success
+    confirm = endpoint + f'/handoffs/{handoff["id"]}/confirm'
+    assert client.post(confirm, headers=owner, json={'accepted': True}).json() == {'mode': 'preview'}
+    assert _poll_handoff(client, path, handoff, viewer, 'rejected')['reason'] == 'owner_closed'
+    assert client.post(path + '/commands', headers=owner, json=rename(command)).status_code == 409
+    assert client.put(path + '/assistant/draft', headers=owner, json={'draft': 'late'}).status_code == 409
+    assert client.get(path + '/assistant', headers=winner).json()['draft'] == 'new line'
+    assert client.get(endpoint, headers=winner).json() == {'mode': 'edit'}
+    assert client.post(path + '/commands', headers=winner, json=rename(command)).json()['status'] == 'applied'
+
+
+def test_late_guarded_claim_preserves_the_reloading_editors_grace_period(api):
+    client, _ = api
+    path, _, _ = create(client)
+    owner, viewer = _open_preview_pair(client, path)
+    endpoint = path + '/edit-session'
+    guard = str(uuid4())
+    assert client.post(endpoint + '/guard', headers={**owner, 'X-OpenDirector-Guard': guard}).json()['ok']
+    assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'], headers=owner).is_success
+    late = {**viewer, 'X-OpenDirector-Recover': guard}
+    assert client.post(endpoint + '/claim-if-free', headers=late).json()['mode'] == 'preview'
+    refreshed = {**owner, 'X-OpenDirector-Page': 'reloaded'}
+    assert client.post(path + '/open-canvas', headers=refreshed).json()['editing'] == {'mode': 'edit'}
+    assert client.get(endpoint, headers=viewer).json() == {'mode': 'preview'}
+
+
+def test_edit_exit_is_bound_to_the_current_page_project_and_partition(api):
+    client, _ = api
+    path, _, _ = create(client)
+    other, _, _ = create(client, name='Other project')
+    owner, viewer = _open_preview_pair(client, path)
+    endpoint = path + '/edit-session'
+    exit_url = endpoint + '/exit'
+    guard = str(uuid4())
+    assert client.post(endpoint + '/guard', headers={**owner, 'X-OpenDirector-Guard': guard}).json() == {'ok': True}
+    refreshed = {**owner, 'X-OpenDirector-Page': 'reloaded'}
+    assert client.post(path + '/open-canvas', headers=refreshed).json()['editing'] == {'mode': 'edit'}
+    stale_claim = {**viewer, 'X-OpenDirector-Recover': guard}
+    assert client.post(endpoint + '/claim-if-free', headers=stale_claim).json() == {'mode': 'preview'}
+    assert client.post(other + '/edit-session/exit', headers=refreshed).json() == {'ok': False}
+    for stale in [owner, viewer, {**refreshed, 'X-OpenDirector-Client-Partition': 'other'}]:
+        assert client.post(exit_url, headers=stale).json() == {'ok': False}
+    assert client.get(endpoint, headers=refreshed).json() == {'mode': 'edit'}
+    assert client.post(exit_url, headers=refreshed).json() == {'ok': True}
+    independent = {**viewer, 'X-OpenDirector-Client-Partition': 'other'}
+    assert client.post(endpoint + '/claim-if-free', headers=independent).json() == {'mode': 'edit'}
+    assert client.post(exit_url, headers=refreshed).json() == {'ok': False}
+    assert client.get(endpoint, headers=independent).json() == {'mode': 'edit'}
+
+
 @pytest.mark.parametrize('endpoint', ['/open', '/open-canvas'])
 def test_browser_edit_handoff_survives_reopening_a_released_project(api, endpoint):
     client, _ = api
@@ -1363,6 +1476,39 @@ def test_offline_handoff_requires_explicit_recovery_and_rechecks_owner(api, reco
                 payload=dict(name='late.txt', text='late'))
     assert client.post(path + '/commands', json=late, headers=owner).json()['code'] == 'session_expired'
     assert client.post(path + '/commands', json=late, headers=requester).json()['status'] == 'applied'
+
+
+@pytest.mark.parametrize('first', ['guard', 'exit', 'manual'])
+def test_offline_handoff_and_closed_editor_recovery_cannot_displace_each_other(api, first):
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    viewer = {**requester, 'X-OpenDirector-Session': str(uuid4()), 'X-OpenDirector-Page': 'other'}
+    endpoint = path + '/edit-session'
+    guard = str(uuid4())
+    assert client.post(endpoint + '/guard', headers={**owner, 'X-OpenDirector-Guard': guard}).json()['ok']
+    with local.lease_db_write() as db:
+        db.execute('UPDATE sessions SET detached_at=0 WHERE id=?', (owner['X-OpenDirector-Session'],))
+    handoff = _start_handoff(client, path, requester)['handoff']
+    assert _poll_handoff(client, path, handoff, requester, 'rejected')['reason'] == 'disconnected'
+    recover = endpoint + f'/handoffs/{handoff["id"]}/recover'
+    claim = endpoint + '/claim-if-free'
+    guarded = {**viewer, 'X-OpenDirector-Recover': guard}
+    if first == 'manual':
+        assert client.post(recover, headers=requester).json() == {'mode': 'edit'}
+        assert client.post(claim, headers=guarded).json() == {'mode': 'preview'}
+        winner, loser = requester, viewer
+    else:
+        if first == 'exit':
+            assert client.post(endpoint + '/exit', headers=owner).json()['ok']
+            assert client.post(claim, headers=viewer).json() == {'mode': 'edit'}
+        else:
+            assert client.post(claim, headers=guarded).json() == {'mode': 'edit'}
+        assert client.post(recover, headers=requester).json()['code'] == 'edit_handoff_changed'
+        winner, loser = viewer, requester
+    assert client.post(endpoint + '/exit', headers=owner).json() == {'ok': False}
+    assert client.post(path + '/commands', headers=loser, json=rename(command)).status_code == 409
+    assert client.post(path + '/commands', headers=winner, json=rename(command)).json()['status'] == 'applied'
 
 
 def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):

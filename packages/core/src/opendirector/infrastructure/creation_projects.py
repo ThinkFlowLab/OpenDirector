@@ -368,7 +368,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
 
     def take_edit_ownership(self, project_id, session, *, persistent=True, client_partition='', page_id='',
                             only_if_free=False, handoff=False, client_kind='browser', require_handoff=False,
-                            recovery_id=None):
+                            recovery_id=None, recover_guard=None):
         with self._publication_lock(project_id):
             def take(db, resolved):
                 path, _ = resolved
@@ -379,7 +379,8 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                 return self.local.take_edit_ownership(db, dict(id=str(project_id), path=str(path)), session,
                                                       persistent=persistent, client_partition=client_partition,
                                                       page_id=page_id, only_if_free=only_if_free, handoff=handoff,
-                                                      client_kind=client_kind, require_handoff=require_handoff)
+                                                      client_kind=client_kind, require_handoff=require_handoff,
+                                                      recover_guard=recover_guard)
 
             return self._with_project_fence(project_id, lambda: self._published_manifest(project_id), take, write=True)
 

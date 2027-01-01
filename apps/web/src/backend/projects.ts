@@ -1,4 +1,5 @@
 import { getEditingState, idleClaimHeaders, installEditingState } from "./editSession.ts";
+import { forgetEditingPage } from "./editRecovery.ts";
 import {
   ApiError,
   errorMessage,
@@ -79,8 +80,9 @@ setLeaseRecovery((projectId) => {
   return renewed;
 });
 
-function closeProjectSession() {
-  return request(`/creation/sessions/${sessionId}`, { method: "DELETE" });
+async function closeProjectSession() {
+  await request(`/creation/sessions/${sessionId}`, { method: "DELETE" });
+  forgetEditingPage();
 }
 
 export function serializeSessionChange<T>(operation: () => Promise<T>): Promise<T> {

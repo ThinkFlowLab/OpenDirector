@@ -295,6 +295,28 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                                       report_idle=local_web and x_opendirector_idle_claim, page_id=x_opendirector_page)
 
     if local_web:
+        @router.post('/projects/{project_id}/edit-session/guard')
+        def register_guard(project_id: UUID, x_opendirector_session: UUID = Header(),
+                           x_opendirector_guard: UUID = Header(),
+                           x_opendirector_client_partition: str = Header(min_length=1, max_length=64),
+                           x_opendirector_page: str = Header(min_length=1, max_length=64)):
+            return {'ok': projects.local.register_edit_guard(
+                project_id, str(x_opendirector_session), x_opendirector_page,
+                x_opendirector_client_partition, str(x_opendirector_guard))}
+
+        @router.post('/projects/{project_id}/edit-session/exit')
+        def exit_editor(project_id: UUID, x_opendirector_session: UUID = Header(),
+                        x_opendirector_client_partition: str = Header(min_length=1, max_length=64),
+                        x_opendirector_page: str = Header(min_length=1, max_length=64)):
+            session = str(x_opendirector_session)
+            released = projects.local.release(session, page_id=x_opendirector_page, exiting_project=project_id,
+                                               partition=x_opendirector_client_partition)
+            if released:
+                if linked_imports:
+                    linked_imports.release(session)
+                hub.publish_edit_session(project_id)
+            return {'ok': bool(released)}
+
         @router.post('/projects/{project_id}/edit-session/first-edit')
         def first_edit(project_id: UUID, x_opendirector_session: UUID = Header(),
                        x_opendirector_client_partition: str = Header(min_length=1, max_length=64),
@@ -310,11 +332,13 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         @router.post('/projects/{project_id}/edit-session/claim-if-free')
         def claim_idle_project(project_id: UUID, x_opendirector_session: UUID = Header(),
                                x_opendirector_handoff: bool = Header(default=False),
+                               x_opendirector_recover: UUID | None = Header(default=None),
                                x_opendirector_client_partition: str = Header(min_length=1, max_length=64),
                                x_opendirector_page: str = Header(min_length=1, max_length=64)):
             state = projects.take_edit_ownership(
                 project_id, str(x_opendirector_session), only_if_free=True, handoff=x_opendirector_handoff,
                 client_partition=x_opendirector_client_partition, page_id=x_opendirector_page,
+                recover_guard=str(x_opendirector_recover) if x_opendirector_recover else None,
             )
             if state['mode'] == 'edit':
                 hub.publish_edit_session(project_id)
