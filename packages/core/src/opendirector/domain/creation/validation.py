@@ -38,6 +38,14 @@ class BatchPreview(Contract):
     payload: BatchPayload = Field(description='Exact ordered operations for confirmation.')
 
 
+def _submits_from_unchanged_binding(command: Command, obj, version: int) -> bool:
+    return (command.type == 'generation.submit' and isinstance(obj, MediaCanvasItem)
+            and obj.id == command.payload.originItemId and version < obj.revision
+            and obj.visible and not obj.locked
+            and obj.binding.role == 'generation' and obj.binding.objectRef.id == command.payload.specId
+            and obj.binding.materialOverride is None and not obj.editors)
+
+
 def validate_command(command: Command, project: ProjectSnapshot):
     """Validate scope, versions and role intent; C03/C06 execute and persist.
 
@@ -79,7 +87,7 @@ def validate_command(command: Command, project: ProjectSnapshot):
         obj = index.get(key)
         if obj is None:
             raise ContractError('missing_object', 'Expected object does not exist', key[1])
-        if obj.revision != version:
+        if obj.revision != version and not _submits_from_unchanged_binding(command, obj, version):
             raise ContractError('revision_conflict', contract_text(
                 'revision_conflict', current=obj.revision, expected=version), key[1])
     payload = command.payload

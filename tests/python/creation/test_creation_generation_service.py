@@ -2923,3 +2923,232 @@ async def test_accepted_job_resumes_while_another_change_is_publishing(project, 
     assert snapshot.jobs[0].status == 'succeeded'
     assert snapshot.jobs[0].inputSnapshot.spec.id == spec.id
     assert len(provider.calls) == len(snapshot.results) == 1
+
+
+def generation_node(project, config, *, kind='text'):
+    store, pid, session = project
+    item, spec = media(project, kind=kind, purpose='generation')
+    changed = spec.model_copy(update={'prompt': 'Use the source', 'modelConfigId': UUID(config['id'])})
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=changed).status == 'applied'
+    return item, next(s for s in store.snapshot(pid).generationSpecs if s.id == spec.id)
+
+
+def submission(pid, item, spec, *, item_revision=None, include_item=True):
+    versions = [ver('generation_spec', spec)]
+    if include_item:
+        versions.append({**ver('canvas_item', item), 'revision': item_revision or item.revision})
+    return parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit', expectedVersions=versions,
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id)))
+
+
+def canvas_node(store, pid, item):
+    return next(i for i in store.snapshot(pid).canvasItems if i.id == item.id)
+
+
+def change_node(project, item, kind, **payload):
+    store, pid, session = project
+    receipt = send(store, pid, kind, session=session,
+                   versions=[ver('canvas_item', canvas_node(store, pid, item))], **payload)
+    assert receipt.status == 'applied', receipt
+    return receipt
+
+
+def move_node(project, item):
+    return change_node(project, item, 'canvas.move', items=[dict(itemId=item.id, position=dict(x=640, y=320))])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('change', ['rename', 'move', 'resize', 'group', 'undo'])
+async def test_submit_accepts_an_origin_node_whose_presentation_changed(project, change):
+    store, pid, session = project
+    provider = Provider()
+    provider.finish.set()
+    runner, config = runtime(project, provider)
+    item, spec = generation_node(project, config)
+    command = submission(pid, item, spec)
+    if change == 'move':
+        move_node(project, item)
+    elif change == 'resize':
+        change_node(project, item, 'canvas.update', itemId=item.id, width=640, height=480)
+    elif change == 'group':
+        group = uuid4()
+        assert send(store, pid, 'canvas.show', session=session, item=dict(id=group, projectId=pid, kind='group',
+            title='Group', width=800, height=600, binding=dict(role='container'))).status == 'applied'
+        change_node(project, item, 'canvas.update', itemId=item.id, parentId=group, preserveCanvasPosition=True)
+    else:
+        renamed = change_node(project, item, 'canvas.update', itemId=item.id, title='Renamed')
+        if change == 'undo':
+            change_node(project, item, 'history.undo', targetCommandId=renamed.commandId)
+    current = canvas_node(store, pid, item)
+    assert current.revision > item.revision
+    try:
+        receipt = await runner.execute(command, session=session)
+        assert receipt.status == 'accepted', receipt.issues
+        assert canvas_node(store, pid, item) == current
+        assert await runner.execute(command, session=session) == receipt
+        await asyncio.wait_for(runner.wait_for_job(pid, receipt.jobIds[0]), 5)
+        assert len(provider.calls) == 1
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_result_is_adopted_after_moves_before_submit_and_during_generation(project):
+    store, pid, session = project
+    provider = Provider()
+    runner, config = runtime(project, provider)
+    item, spec = generation_node(project, config)
+    command = submission(pid, item, spec)
+    move_node(project, item)
+    try:
+        receipt = await runner.execute(command, session=session)
+        assert receipt.status == 'accepted', receipt.issues
+        await asyncio.wait_for(provider.started.wait(), 2)
+        change_node(project, item, 'canvas.move', items=[dict(itemId=item.id, position=dict(x=900, y=700))])
+        provider.finish.set()
+        job = await asyncio.wait_for(runner.wait_for_job(pid, receipt.jobIds[0]), 5)
+    finally:
+        await runner.close()
+    snapshot = store.snapshot(pid)
+    assert job.status == 'succeeded' and job.adopted
+    assert len(snapshot.jobs) == len(snapshot.results) == 1
+    assert next(s for s in snapshot.generationSpecs if s.id == spec.id).currentResultId == snapshot.results[0].id
+    position = canvas_node(store, pid, item).position
+    assert (position.x, position.y) == (900, 700)
+
+
+@pytest.mark.parametrize('change', ['prompt', 'parameters'])
+def test_submit_rejects_changed_settings_after_the_node_moved(project, change):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    item, spec = generation_node(project, config, kind='text' if change == 'prompt' else 'image')
+    command = submission(pid, item, spec)
+    move_node(project, item)
+    update = ({'prompt': 'Another prompt'} if change == 'prompt' else
+              {'parameters': type(spec.parameters).model_validate({**spec.parameters.model_dump(), 'aspectRatio': '9:16'})})
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=spec.model_copy(update=update)).status == 'applied'
+    receipt = runner.prepare(command, session=session)
+    assert receipt.status == 'rejected'
+    assert (receipt.issues[0].code, receipt.issues[0].objectId) == ('revision_conflict', spec.id)
+    assert not store.snapshot(pid).jobs
+
+
+@pytest.mark.parametrize('change', ['hidden', 'locked', 'rebound', 'replaced', 'editor', 'draft', 'future'])
+def test_submit_keeps_the_origin_version_check_for_other_node_changes(project, change):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    prepare = configure if change == 'draft' else generation_node
+    item, spec = prepare(project, config, kind='image' if change == 'editor' else 'text')
+    command = submission(pid, item, spec, item_revision=item.revision + 1 if change == 'future' else None)
+    if change == 'hidden':
+        change_node(project, item, 'canvas.hide', itemId=item.id)
+    elif change == 'locked':
+        change_node(project, item, 'canvas.update', itemId=item.id, locked=True)
+    elif change == 'rebound':
+        _, other = generation_node(project, config)
+        command = submission(pid, item, other)
+        move_node(project, item)
+    elif change == 'replaced':
+        assert send(store, pid, 'asset.writeText', session=session, name='Mine.md', text='Mine').status == 'applied'
+        change_node(project, item, 'canvas.materialize', itemId=item.id,
+                    asset=asset_ref(store.snapshot(pid).assets[-1]), discardGenerationDraft=True)
+        assert canvas_node(store, pid, item).binding.materialOverride is not None
+    elif change == 'editor':
+        document = dict(id=uuid4(), projectId=pid, kind='layers',
+                        data=dict(width=64, height=64, background='#00ff00', layers=[]))
+        assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+        change_node(project, item, 'canvas.attachEditor', itemId=item.id, editorId=document['id'])
+    elif change == 'draft':
+        move_node(project, item)
+    before = store.snapshot(pid)
+    receipt = runner.prepare(command, session=session)
+    assert receipt.status == 'rejected'
+    assert (receipt.issues[0].code, receipt.issues[0].objectId) == ('revision_conflict', item.id)
+    assert store.snapshot(pid) == before
+
+
+def test_submit_rejects_a_moved_origin_in_a_locked_group(project):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    item, spec = generation_node(project, config)
+    command = submission(pid, item, spec)
+    group = uuid4()
+    assert send(store, pid, 'canvas.show', session=session, item=dict(id=group, projectId=pid, kind='group',
+        title='Group', width=800, height=600, binding=dict(role='container'))).status == 'applied'
+    change_node(project, item, 'canvas.update', itemId=item.id, parentId=group, preserveCanvasPosition=True)
+    move_node(project, item)
+    container = next(i for i in store.snapshot(pid).canvasItems if i.id == group)
+    change_node(project, container, 'canvas.update', itemId=group, locked=True)
+    before = store.snapshot(pid)
+    receipt = runner.prepare(command, session=session)
+    assert receipt.status == 'rejected'
+    assert (receipt.issues[0].code, receipt.issues[0].objectId) == ('role_restricted', item.id)
+    assert store.snapshot(pid) == before
+
+
+@pytest.mark.anyio
+async def test_submit_rejects_another_selected_result_after_the_node_moved(project):
+    store, pid, session = project
+    provider = Provider()
+    provider.finish.set()
+    runner, config = runtime(project, provider)
+    item, spec = generation_node(project, config)
+    try:
+        for _ in range(2):
+            current = next(s for s in store.snapshot(pid).generationSpecs if s.id == spec.id)
+            receipt = await runner.execute(submission(pid, canvas_node(store, pid, item), current), session=session)
+            assert receipt.status == 'accepted', receipt.issues
+            await asyncio.wait_for(runner.wait_for_job(pid, receipt.jobIds[0]), 5)
+        snapshot = store.snapshot(pid)
+        current = next(s for s in snapshot.generationSpecs if s.id == spec.id)
+        command = submission(pid, canvas_node(store, pid, item), current)
+        move_node(project, item)
+        other = next(r for r in snapshot.results if r.id != current.currentResultId)
+        assert send(store, pid, 'result.select', session=session, versions=[ver('generation_spec', current)],
+                    specId=spec.id, resultId=other.id).status == 'applied'
+        before = store.snapshot(pid)
+        receipt = runner.prepare(command, session=session)
+        assert receipt.status == 'rejected'
+        assert (receipt.issues[0].code, receipt.issues[0].objectId) == ('revision_conflict', spec.id)
+        assert store.snapshot(pid) == before
+    finally:
+        await runner.close()
+
+
+def test_submit_promotes_a_moved_draft_with_its_current_version(project):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    item, spec = configure(project, config)
+    move_node(project, item)
+    current = canvas_node(store, pid, item)
+    receipt = runner.prepare(submission(pid, current, spec), session=session)
+    assert receipt.status == 'accepted', receipt.issues
+    promoted = canvas_node(store, pid, item)
+    assert promoted.binding.role == 'generation' and promoted.revision == current.revision + 1
+
+
+def test_moved_origin_still_needs_a_supplied_version(project):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    item, spec = generation_node(project, config)
+    move_node(project, item)
+    receipt = runner.prepare(submission(pid, item, spec, include_item=False), session=session)
+    assert receipt.status == 'rejected'
+    assert receipt.issues[0].code == 'version_required'
+
+
+@pytest.mark.parametrize('kind', ['canvas.update', 'canvas.move', 'canvas.hide', 'creation.batch'])
+def test_other_commands_still_reject_a_stale_node_version(project, kind):
+    store, pid, session = project
+    _, config = runtime(project, Provider())
+    item, _ = generation_node(project, config)
+    move_node(project, item)
+    rename = dict(itemId=item.id, title='Renamed')
+    payload = {'canvas.update': rename, 'canvas.hide': dict(itemId=item.id),
+               'canvas.move': dict(items=[dict(itemId=item.id, position=dict(x=0, y=0))]),
+               'creation.batch': dict(operations=[dict(type='canvas.update', payload=rename)])}[kind]
+    receipt = send(store, pid, kind, session=session, versions=[ver('canvas_item', item)], **payload)
+    assert receipt.status == 'rejected'
+    assert receipt.issues[0].code == 'revision_conflict'

@@ -106,6 +106,25 @@ def test_submit_freezes_verified_input_outside_lock_and_rechecks_authorization(p
     assert denied.value.code == 'media_consent_required'
 
 
+def test_moved_origin_submits_with_frozen_linked_input(project, generation_input):
+    store, pid, session = project
+    runner, first, _, _ = generation_input
+    runner.media_inputs.confirm(session, first, runner.media_scope(first))
+    assert runner.prepare(first, session=session).status == 'accepted'
+    snapshot = store.snapshot(pid)
+    item, spec = snapshot.canvasItems[0], snapshot.generationSpecs[0]
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', item), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id)))
+    assert send(store, pid, 'canvas.move', session=session, versions=[ver('canvas_item', item)],
+                items=[dict(itemId=item.id, position=dict(x=640, y=320))]).status == 'applied'
+    runner.media_inputs.confirm(session, command, runner.media_scope(command))
+    receipt = runner.prepare(command, session=session)
+    assert receipt.status == 'accepted', receipt.issues
+    job = next(job for job in store.snapshot(pid).jobs if job.id == receipt.jobIds[0])
+    assert (runner.media_inputs._folder(pid, job.id) / 'inputs.json').is_file()
+
+
 def test_queued_pipeline_retains_link_scope_after_consolidation_and_restart(project, generation_input):
     from opendirector.application.creation.creation_pipeline import PipelineExecutor
     from opendirector.domain.creation.commands import command_fingerprint

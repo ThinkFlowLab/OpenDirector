@@ -2509,7 +2509,7 @@ def test_supplied_but_stale_version_is_a_conflict_with_current_revision(tmp_path
 
 def check_supplied_but_stale_version_is_a_conflict_with_current_revision(project):
     store, pid, session = project
-    item, spec = media(project, purpose='generation')
+    item, spec = media(project)
     stale = ver('canvas_item', item)
     assert send(store, pid, 'canvas.update', session=session, versions=[stale], itemId=item.id, title='Moved on').status == 'applied'
     with pytest.raises(ContractError) as error:
