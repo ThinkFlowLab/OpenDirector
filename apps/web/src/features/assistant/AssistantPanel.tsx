@@ -1015,6 +1015,9 @@ export function AssistantPanel({
               </details>
             )}
             {message.role === "user" && !!message.assets?.length && <AttachmentStrip projectId={documentId} assets={message.assets.map(resolveAsset)} />}
+            {message.role === "user" && (message.status as string) === "queued" && (
+              <small className="cw-assistant-message-status">{t("assistant.queue.queued")}</small>
+            )}
             {(message.status === "stopped" ||
               (message.status === "interrupted" && !message.error)) && (
               <small className="cw-assistant-message-status">
@@ -1028,6 +1031,23 @@ export function AssistantPanel({
         })}
       </div>
       {!browsing && <div className={`cw-assistant-composer-area${chat.editing ? " is-editing" : ""}`}>
+        {!readOnly && !browsing && chat.queuePending && !chat.sending && !chat.peerRunning &&
+          !(value.conversationId && chat.runningIds.includes(value.conversationId)) && (
+          <div className="cw-assistant-editing" role="status" data-assistant-queue={value.conversationId}>
+            <span>
+              {chat.queuedCount > 0
+                ? t("assistant.queue.pending", { count: chat.queuedCount })
+                : t("assistant.queue.retained")}
+            </span>
+            <button
+              type="button"
+              disabled={!chat.canResumeQueue}
+              onClick={() => void chat.resumeQueue()}
+            >
+              {t("assistant.queue.resume")}
+            </button>
+          </div>
+        )}
         {chat.editing && (
           <div className="cw-assistant-editing" role="status">
             <span>{t("assistant.panel.editingNotice")}</span>

@@ -379,6 +379,16 @@ export function streamChat(
   return streamSegmentPost(id, "/turns", value, signal, onEvent, t);
 }
 
+export function streamQueueDispatch(
+  id: string,
+  conversationId: string,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate = defaultTranslate,
+) {
+  return streamSegmentPost(id, "/queue/dispatch" + threadQuery(conversationId), {}, signal, onEvent, t);
+}
+
 /** Thrown when the turn already ended; read the conversation instead. */
 export class ChatTurnEnded extends Error {}
 

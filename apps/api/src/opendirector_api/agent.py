@@ -748,6 +748,17 @@ class Conversations:
             index.save(value, publish_guard=guard)
         return cancelled
 
+    def queued_head(self, project_id: UUID, conversation_id: UUID | None = None, *,
+                    missing_ok: bool = False) -> dict | None:
+        with self._conv_scope(project_id) as (directory, _):
+            index = self.index(directory, project_id)
+            self._settle_index(project_id, directory, index)
+            resolved = index.resolve(conversation_id)
+            if missing_ok and (resolved in index.data['deletingIds'] or resolved not in index.data['items']):
+                return None
+            value = index.get(conversation_id)
+            return next((item for item in value['messages'] if item.get('status') == 'queued'), None)
+
     def _cleanup_sessions(self, runs: Path, removed: set[str]) -> list[str]:
         pending = []
         for sessions in runs.glob('*-sessions'):
@@ -2710,6 +2721,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if running(project_id, cid):
                 raise ProjectError('当前工程已有回复正在执行。', 409)
             plan = await prepare(project_id, value, session, accept_language)
+            if await asyncio.to_thread(lambda: conversations.queued_head(project_id, cid, missing_ok=True)) is not None:
+                await asyncio.to_thread(conversations.queue, project_id, session,
+                                        plan['message'], cid, client_id, recover_streaming=True)
+                raise ProjectError(
+                    '还有更早提交、尚未执行的排队消息。新消息已排入队列，请先继续这些消息后再执行。', 409,
+                    code='assistant_queue_pending')
             run_session = str(uuid4())
             try:
                 plan['start'] = await asyncio.to_thread(conversations.update, project_id, session,
@@ -2755,14 +2772,50 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             check = revalidate(plan)
             if check is not None:
                 await asyncio.to_thread(check)
-            await asyncio.to_thread(conversations.queue, project_id, session, plan['message'], cid,
-                                    client_id, recover_streaming=True)
+            pending = await asyncio.to_thread(lambda: conversations.queued_head(project_id, cid, missing_ok=True))
+            queued = await asyncio.to_thread(conversations.queue, project_id, session, plan['message'], cid,
+                                             client_id, recover_streaming=True)
+            if pending is not None:
+                return JSONResponse({'queued': queued, 'chainId': None, 'turnId': None}, status_code=202)
+            started = await plan_for(project_id, queued, session, plan['directory'], accept_language)
             start_session = str(uuid4())
             dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session, cid,
                                                  client_id)
             if dispatched is None:
                 raise ProjectError('这条消息未能开始执行，请重新发送。', 409)
-            started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
+            started['message'] = dispatched['message']
+            started['start'] = dispatched['conversation']
+            started['run_session'] = start_session
+            started['client_id'] = client_id
+            return launch(project_id, started, cid, ownership)
+
+    @router.post('/queue/dispatch')
+    async def dispatch_queue(project_id: UUID, x_opendirector_session: UUID = Header(),
+                             accept_language: AcceptLanguage = None,
+                             x_opendirector_client_partition: str = Header(default=''),
+                             conversationId: UUID | None = None):
+        """Start the oldest queued message when nothing is running.
+
+        A failed or interrupted turn, or a process restart, leaves later
+        messages waiting. This continues them in submission order, and only
+        when the user asks.
+        """
+        session = str(x_opendirector_session)
+        client_id = client_partition(x_opendirector_client_partition)
+        async with admit_turn(project_id, session, conversationId) as (cid, ownership):
+            if running(project_id, cid):
+                raise ProjectError('当前工程已有回复正在执行。', 409)
+            pending = await asyncio.to_thread(conversations.queued_head, project_id, cid)
+            if pending is None:
+                raise ProjectError('没有等待执行的排队消息。', 409, code='assistant_queue_empty')
+            directory = await asyncio.to_thread(conversations.path, project_id, session)
+            started = await plan_for(project_id, pending, session, directory, accept_language)
+            start_session = str(uuid4())
+            dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session, cid,
+                                                 client_id)
+            if dispatched is None:
+                raise ProjectError('没有等待执行的排队消息。', 409, code='assistant_queue_empty')
+            started['message'] = dispatched['message']
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
             started['client_id'] = client_id

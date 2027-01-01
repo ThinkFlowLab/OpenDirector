@@ -26,12 +26,14 @@ import {
   type AgentRuntime,
   type RuntimeInfo,
   streamChat,
+  streamQueueDispatch,
   stopChat,
   type ChatAsset,
   type Conversation,
   type ChatMessage,
   type ModelSelections,
   conversationIsEmpty,
+  draftContentIsEmpty,
   type InteractionMode,
   type PlanAdjustment,
   type LogicalTaskRecord,
@@ -227,6 +229,7 @@ export function useAssistantChat(
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
   const [changing, setChanging] = useState(false);
+  const [queueFallback, setQueueFallback] = useState<string | null>(null);
   const [browsingConversation, setBrowsingConversation] =
     useState<Conversation | null>(null);
   const [runningIds, setRunningIds] = useState<string[]>([]);
@@ -848,7 +851,44 @@ export function useAssistantChat(
         if (signal.aborted) return;
         rememberPendingTurn(key, digest ? `${id}|${digest}` : id);
       }
-      await streamChat(projectId, { ...request, id }, signal, onEvent, t);
+      try {
+        await streamChat(projectId, { ...request, id }, signal, onEvent, t);
+      } catch (reason) {
+        if (!(reason instanceof ApiError) || reason.status !== 409 || reason.code !== "assistant_queue_pending")
+          throw reason;
+        rememberPendingTurn(key);
+        recovered = true;
+        if (signal.aborted || !alive.current || current.current.conversationId !== cid) return;
+        const cleared: Pick<Conversation, "draft" | "draftContent" | "assets" | "skills"> = {
+          draft: "",
+          draftContent: null,
+          assets: [],
+          skills: [],
+        };
+        markDraftSubmitted(projectId, input, { ...input, ...cleared });
+        const apply = (previous: Conversation, saved?: Conversation): Conversation => {
+          if (previous.conversationId !== cid) return previous;
+          const unchanged = sameComposer(previous, input) ||
+            (!previous.draft && !previous.assets.length && !previous.skills?.length &&
+              draftContentIsEmpty(previous.draftContent));
+          const next = saved ? mergeConversation(previous, saved) : previous;
+          return unchanged ? { ...next, ...cleared } : next;
+        };
+        setValue((previous) => apply(previous));
+        try {
+          const saved = await readConversationById(projectId, cid, signal);
+          if (signal.aborted || !alive.current || current.current.conversationId !== cid ||
+              saved.conversationId !== cid) return;
+          const confirmed = restoreConversation(projectId, saved);
+          setQueueFallback(null);
+          setValue((previous) => apply(previous, confirmed));
+        } catch {
+          if (!signal.aborted && alive.current && current.current.conversationId === cid) {
+            setQueueFallback(cid);
+            setError(requestError(reason));
+          }
+        }
+      }
     });
     if (editing && (recovered || accepted)) setEditing(null);
   };
@@ -913,6 +953,31 @@ export function useAssistantChat(
         return false;
     } while (current.current.modelSelections !== selections);
     return true;
+  };
+  const queuedCount = value.messages.filter((message) => message.role === "user" && (message.status as string) === "queued").length;
+  const queuePending = queuedCount > 0 || (!!value.conversationId && queueFallback === value.conversationId);
+  const canResumeQueue =
+    queuePending && !readOnly && loaded && !draftConflict && !changing && !browsingConversation &&
+    !sending && !peerRunning && !stopping && !reattach && !editing && !adding &&
+    !submittingDecision && !(value.conversationId && runningIds.includes(value.conversationId));
+  const resumeQueue = async (): Promise<void> => {
+    const cid = current.current.conversationId;
+    if (!cid || !canResumeQueue || !canWrite.current || switching.current || submitting.current || uploading.current)
+      return;
+    if (!current.current.messages.some((message) => message.role === "user" && (message.status as string) === "queued") &&
+        queueFallback !== cid) return;
+    await follow(
+      crypto.randomUUID(),
+      async (_id, signal, onEvent) => {
+        if (!(await saveSegmentDraft(signal))) return;
+        await streamQueueDispatch(projectId, cid, signal, (event) => {
+          if ((event.type === "start" || event.type === "end") && event.conversation?.conversationId === cid)
+            setQueueFallback((previous) => previous === cid ? null : previous);
+          onEvent(event);
+        }, t);
+      },
+      { preserveComposer: true },
+    );
   };
   const continueDecision = async (continuationId: string): Promise<void> => {
     if (!canWrite.current || !loaded || editing || switching.current || submitting.current || uploading.current)
@@ -1503,6 +1568,10 @@ export function useAssistantChat(
     addNodes,
     addAssets,
     send,
+    queuedCount,
+    queuePending,
+    canResumeQueue,
+    resumeQueue,
     editing,
     beginEdit,
     cancelEdit,

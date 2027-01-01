@@ -504,4 +504,8 @@ export const assistant = {
     "\"{name}\" differs from the version in the message; review the reference, nothing was inserted.",
   "assistant.error.limitExceeded":
     "The combined message would exceed the text, reference count or {max}-image limit; nothing was inserted.",
+  "assistant.queue.pending": "Queued messages waiting to run: {count}",
+  "assistant.queue.retained": "Some queued messages are waiting to run.",
+  "assistant.queue.resume": "Resume queued messages",
+  "assistant.queue.queued": "Queued",
 } as const;

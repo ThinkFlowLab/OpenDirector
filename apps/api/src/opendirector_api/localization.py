@@ -483,6 +483,8 @@ ENGLISH_BY_CODE = {
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
+    "assistant_queue_empty": "No queued message is waiting to run.",
+    "assistant_queue_pending": "Earlier queued messages have not run yet. The new message was added behind them; continue the queued messages first.",
     "ask_mode_runtime_unsupported": "This Agent runtime does not support Ask mode. Choose a runtime that supports Ask mode.",
     "task_conversation_changed": "Switch back to the conversation that owns this task before continuing.",
     "conversation_corrupt": "The conversation messages or draft are malformed. Reload the conversation and try again.",

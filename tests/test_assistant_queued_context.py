@@ -232,12 +232,13 @@ def test_a_runtime_error_stops_the_chain_and_the_next_turn_keeps_the_boundary(ha
     assert [text for text, _ in seen] == ['一']
     assert [item[:2] for item in stored()][:2] == [('user', 'complete'), ('assistant', 'interrupted')]
     failing.clear()
-    frames(turn('三'))
-    # The stranded 二 stays queued. 三 starts a new chain and sees 二 as stored history
-    # without a reply, and 二 then runs as the next turn of that chain.
+    assert turn('三').status_code == 409
+    assert [text for text, _ in seen] == ['一']
+    continued = client.post(path + '/queue/dispatch')
+    assert continued.status_code == 200, continued.text
     assert seen[1:] == [
-        ('三', [user('一'), ('assistant', '(empty reply)'), user('二'), user('三', True)]),
         ('二', [user('一'), ('assistant', '(empty reply)'), user('二', True)]),
+        ('三', [user('一'), ('assistant', '(empty reply)'), user('二'), reply('二'), user('三', True)]),
     ]
     assert stored() == [('user', 'complete', '一'), ('assistant', 'interrupted', ''), ('user', 'complete', '二'),
                         ('assistant', 'complete', '回复二'), ('user', 'complete', '三'), ('assistant', 'complete', '回复三')]

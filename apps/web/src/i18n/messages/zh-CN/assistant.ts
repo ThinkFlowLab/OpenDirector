@@ -494,4 +494,8 @@ export const assistant = {
     "“{name}”与正文中的版本不同，请重新核对参考，整批未插入。",
   "assistant.error.limitExceeded":
     "合并后超过正文、参考数量或 {max} 张图片限制，整批未插入。",
+  "assistant.queue.pending": "有 {count} 条排队消息等待执行。",
+  "assistant.queue.retained": "还有排队消息等待执行。",
+  "assistant.queue.resume": "继续执行排队消息",
+  "assistant.queue.queued": "排队中",
 } as const;
