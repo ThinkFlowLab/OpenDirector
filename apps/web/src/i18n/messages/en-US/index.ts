@@ -11,6 +11,7 @@ import { firstRun } from "./firstRun.ts";
 import type { MessageEntry } from "../../types.ts";
 import { api } from "./api.ts";
 import { assistant } from "./assistant.ts";
+import { assistantActions } from "./assistantActions.ts";
 import { assistantQuestion } from "./assistantQuestion.ts";
 import { canvas } from "./canvas.ts";
 import { canvasNodes } from "./canvasNodes.ts";
@@ -58,6 +59,7 @@ export const enUS: Record<keyof ZhCatalog, MessageEntry> = {
   ...motion,
   ...library,
   ...assistant,
+  ...assistantActions,
   ...assistantQuestion,
   ...models,
   ...api,

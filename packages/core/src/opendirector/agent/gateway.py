@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 import json
+import logging
 import threading
 from pathlib import Path
 from typing import Annotated
@@ -11,12 +12,14 @@ from uuid import UUID
 
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
+from opendirector.agent.call_targets import CallTargets
 from opendirector.agent.context import AgentEvent, RunContext
 from opendirector.agent.tools import TASK_ACTION, TASK_TOOLS, AgentTools, parse_query, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_text
 
+logger = logging.getLogger(__name__)
 REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1)])
 
 
@@ -313,6 +316,16 @@ class ToolGateway:
         self._key_locks: dict[str, asyncio.Lock] = {}
         self._renewal = None
         self.names = {item['function']['name'] for item in tools()}
+        self._targets = None
+
+    async def target_name(self, name: str, arguments: dict[str, JsonValue]) -> str | None:
+        if self._targets is None:
+            self._targets = CallTargets(self.business.projects, self.run.project_id)
+        try:
+            return await asyncio.to_thread(self._targets.name, name, arguments)
+        except Exception:
+            logger.exception('agent.call_target.failed')
+            return None
 
     async def _current_stage(self) -> str:
         if self.waiting_input:

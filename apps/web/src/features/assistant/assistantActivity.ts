@@ -2,6 +2,7 @@ import type { ChatMessage, ChatTool } from "../../backend/chat.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
+import { businessTitle, type BusinessTitle } from "./businessActions.ts";
 import type { CommandRow } from "./commandRows.ts";
 import type { DecisionRecord, DecisionTask } from "./decisionTypes.ts";
 
@@ -68,27 +69,22 @@ const TOOL_NAMES: Readonly<Partial<Record<string, MessageKey>>> = {
   ask_user: "assistant.tool.ask_user",
   update_plan: "assistant.tool.update_plan",
   complete_step: "assistant.tool.complete_step",
-  "opendirector ask-user": "assistant.tool.ask_user",
-  "opendirector plan save": "assistant.tool.update_plan",
-  "opendirector plan complete-step": "assistant.tool.complete_step",
-  "opendirector asset write-text": "assistant.tool.save_text_asset",
 };
 
-export function toolLabel(
-  tool: CommandRow,
-  t: Translate = defaultTranslate,
-): string {
+export function toolTitle(tool: CommandRow, t: Translate = defaultTranslate): BusinessTitle {
   const key = TOOL_NAMES[tool.name];
   // An unknown tool keeps its technical name; only known tools get a label.
-  const name = key ? t(key) : tool.name;
-  const operation = tool.calls?.some((call) => call.arguments?.type !== tool.arguments?.type)
-    ? undefined : tool.arguments?.type;
-  return typeof operation === "string" ? `${name} ${operation}` : name;
+  return businessTitle(tool, t) ?? { action: key ? t(key) : tool.name, object: "" };
 }
 
-export function requestLabel(call: ChatTool, t: Translate = defaultTranslate): string {
+export function toolLabel(tool: CommandRow, t: Translate = defaultTranslate): string {
+  const { action, object } = toolTitle(tool, t);
+  return object ? `${action} · ${object}` : action;
+}
+
+export function requestLabel(call: ChatTool): string {
   const operation = call.arguments?.type;
-  return typeof operation === "string" ? operation : toolLabel(call, t);
+  return typeof operation === "string" ? operation : call.name;
 }
 
 export type ToolDisplayStatus = ChatTool["status"] | "unsettled" | "jobsRunning";

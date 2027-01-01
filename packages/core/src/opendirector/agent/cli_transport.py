@@ -156,8 +156,10 @@ async def start_server(gateway, queue, endpoint, pending):
                 display_name = request['cliCommand']
                 spawn = _spawn(request.get('timing'))
                 invocation, tolerate = _invocation(request)
+                target = None if '*' in tolerate else await gateway.target_name(name, arguments)
+                recorded = {**invocation, **({} if target is None else {'targetName': target})}
                 await queue.put({'type': 'tool', 'id': 'cli:' + key, 'name': display_name,
-                    'status': 'running', 'arguments': arguments, **invocation,
+                    'status': 'running', 'arguments': arguments, **recorded,
                     **({'timing': {'spawn': spawn}} if spawn is not None else {})})
                 outcome = await gateway.call('cli:' + key, name, arguments)
                 response = {'value': outcome.value, 'error': outcome.error}
@@ -169,7 +171,7 @@ async def start_server(gateway, queue, endpoint, pending):
                     observed = wait_outcome(name, arguments, outcome.value)
                 tolerated = bool(outcome.error) and ('*' in tolerate or response.get('code', '') in tolerate)
                 await queue.put({**outcome.event(display_name), 'id': 'cli:' + key,
-                    'arguments': arguments, 'result': detail[:65536], **invocation,
+                    'arguments': arguments, 'result': detail[:65536], **recorded,
                     **({'tolerated': True} if tolerated else {}),
                     'resultTruncated': len(detail) > 65536,
                     **({'waitOutcome': observed} if observed else {}),

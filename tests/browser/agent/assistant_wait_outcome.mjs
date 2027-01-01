@@ -37,12 +37,14 @@ const expected = {
     unsettled: "Not finished",
     jobsRunning: "Jobs running",
     done: "Completed",
+    actions: ["Wait for generation", "View project"],
   },
   "zh-CN": {
     summary: "5/5 已完成 · 1 次等待未结束 · 2 次返回时仍有任务运行",
     unsettled: "未结束",
     jobsRunning: "仍有任务运行",
     done: "已完成",
+    actions: ["等待生成", "查看项目"],
   },
 };
 try {
@@ -73,6 +75,8 @@ try {
     ]);
     assert.deepEqual(await records.locator(":scope > summary small").allInnerTexts(),
       [text.unsettled, text.jobsRunning, text.jobsRunning, text.done, text.done]);
+    assert.deepEqual(await records.locator(":scope > summary .cw-chat-activity-action").evaluateAll((items) =>
+      [items.at(-2), items.at(-1)].map((item) => item.textContent)), text.actions);
     const other = locale === "en-US" ? expected["zh-CN"] : expected["en-US"];
     assert.equal(await page.getByText(other.unsettled, { exact: true }).count(), 0);
     assert.equal(await page.getByText(other.jobsRunning, { exact: true }).count(), 0);

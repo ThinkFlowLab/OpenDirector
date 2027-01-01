@@ -633,6 +633,9 @@ class _Gateway:
     async def call(self, key, name, arguments):
         return self.result
 
+    async def target_name(self, name, arguments):
+        return None
+
 
 def transported(result, arguments):
     directory = Path(tempfile.mkdtemp(prefix='od-'))

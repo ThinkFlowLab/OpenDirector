@@ -8,8 +8,9 @@ import { CanvasIcon } from "../canvas/CanvasIcon";
 import type { CanvasNode } from "../providers/model";
 import { canvasTargets, parseCanvasLinks } from "./canvasLinks.ts";
 import { AssistantLinkInfo } from "./AssistantLinkInfo";
-import { activityProgress, activitySegments, replySections, requestKey, requestLabel, toolDisplayStatus, toolLabel } from "./assistantActivity.ts";
+import { activityProgress, activitySegments, replySections, requestKey, requestLabel, toolDisplayStatus, toolTitle } from "./assistantActivity.ts";
 import { commandRows, type CommandRow } from "./commandRows.ts";
+import type { BusinessTitle } from "./businessActions.ts";
 import { ExecutionHistory, ToolIcon, useDisclosure } from "./AssistantExecutionHistory.tsx";
 import { PlanConfirmationCard, QuestionSummaryCard, type AdjustPlan } from "./QuestionSummaryCard.tsx";
 import type { ToolDisplayStatus } from "./assistantActivity.ts";
@@ -54,13 +55,13 @@ function ToolData({ tool, t }: { tool: ChatTool; t: Translate }) {
   );
 }
 
-function ToolActivity({ tool, label, t, open, onOpenChange, renderTool }: {
+function ToolActivity({ tool, title, t, open, onOpenChange, renderTool }: {
   tool: CommandRow;
-  label: string;
+  title: BusinessTitle;
   t: Translate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  renderTool: (tool: CommandRow, label?: string) => ReactNode;
+  renderTool: (tool: CommandRow, title?: BusinessTitle) => ReactNode;
 }) {
   const status = toolDisplayStatus(tool);
   const statusClass = status === "jobsRunning" ? "jobs-running" : status;
@@ -72,15 +73,17 @@ function ToolActivity({ tool, label, t, open, onOpenChange, renderTool }: {
     >
       <summary>
         <ToolIcon tool={tool} />
-        <span>{label}</span>
+        <span className="cw-chat-activity-action">{title.action}</span>
+        {title.object && <span title={title.object}>· {title.object}</span>}
         <small>{t(STATUS[status])}</small>
         <CanvasIcon name="chevronRight" size={14} />
       </summary>
       <div className="cw-chat-activity-detail">
+        {tool.source && title.action !== tool.name && tool.name.startsWith("opendirector ") && <p><code>{tool.name}</code></p>}
         {(tool.error || tool.message) && (
           <p>{assistantToolText(tool.error || tool.message!, t, tool.code)}</p>
         )}
-        {tool.calls ? open && tool.calls.map((call) => renderTool(call, requestLabel(call, t))) : <ToolData tool={tool} t={t} />}
+        {tool.calls ? open && tool.calls.map((call) => renderTool(call, { action: requestLabel(call), object: "" })) : <ToolData tool={tool} t={t} />}
         {tool.terminal && <details className="cw-chat-tool-data">
           <summary><CanvasIcon name="chevronRight" size={12} />{t("assistant.reply.terminal")}</summary>
           <ToolData tool={tool.terminal} t={t} />
@@ -315,11 +318,11 @@ export const AssistantReply = memo(function AssistantReply({
   const renderPart = (part: ReturnType<typeof replySections>["reply"][number]) => part.type === "text"
     ? markdown(part.id === "tail" ? tailText : part.text, part.id)
     : null;
-  const renderTool = (tool: CommandRow, label = toolLabel(tool, t)): ReactNode => (
+  const renderTool = (tool: CommandRow, title = toolTitle(tool, t)): ReactNode => (
     <ToolActivity
       key={requestKey(tool)}
       tool={tool}
-      label={label}
+      title={title}
       t={t}
       open={disclosure.isOpen(`tool:${requestKey(tool)}`)}
       onOpenChange={(open) => disclosure.set(`tool:${requestKey(tool)}`, open)}

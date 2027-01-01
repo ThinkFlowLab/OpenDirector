@@ -1302,7 +1302,7 @@ test("decision tool errors show the action to take in both locales", () => {
     ["decision_answer_conflict", "A different answer was submitted in another tab. Review the saved answer before continuing.", "其他页面已提交不同答案，请核对已保存的回答后再继续。"],
     ["decision_version_invalidated", "This question is no longer valid. Check the current task status before continuing.", "该问题已失效，请查看当前任务状态后再继续。"],
     ["task_waiting_input", "Answer the current question before continuing this task.", "请先回答当前问题，再继续任务。"],
-    ["plan_confirmation_required", "Confirm the current plan before modifying the project or starting generation.", "请先确认当前计划，再修改工程或发起生成。"],
+    ["plan_confirmation_required", "Confirm the current plan before modifying the project or starting generation.", "请先确认当前计划，再修改项目或发起生成。"],
     ["project_assistant_busy", "A reply is still running. Wait for it to finish and try again.", "当前回复仍在进行中，请等回复结束后重试。"],
     ["plan_step_reexecution_required", "Choose which completed steps to keep or run again before adjusting the plan.", "请先选择哪些已完成的步骤要保留或重新执行，再调整计划。"],
     ["plan_revision_stale", "The plan changed. Review the latest version before continuing.", "计划已更新，请查看最新版本后再继续。"],

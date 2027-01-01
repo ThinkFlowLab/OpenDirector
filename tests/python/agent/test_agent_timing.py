@@ -122,6 +122,9 @@ class _Gateway:
     async def call(self, key, name, arguments):
         return _Outcome()
 
+    async def target_name(self, name, arguments):
+        return None
+
 
 @requires_posix()
 def test_the_cli_reports_its_own_start_up_through_the_transport(tmp_path):

@@ -405,7 +405,7 @@ try {
   const updated = '{"status": "applied", "revision": 2}';
   await render(message([
     { id: "deepseek:1", name: "bash", status: "complete", textOffset: Array.from(prefix).length, arguments: { command: "opendirector canvas text update --id 1 | head" }, result: JSON.stringify({ code: 0, out: updated }) },
-    step(1, "object.get"), step(2, "canvas.update", { result: updated }), step(3, "object.get", { status: "failed", error: "Gone", tolerated: true }),
+    step(1, "object.get", { targetName: "Outline" }), step(2, "canvas.update", { result: updated, targetName: "Outline" }), step(3, "object.get", { status: "failed", error: "Gone", tolerated: true }),
     step(4, "object.get", { name: "opendirector canvas text show", invocationId: "run-2", commandHash: "00000000", status: "failed", error: "Not found" }),
     step(1, "object.get", { invocationId: "run-3", commandHash: "11111111" }), step(2, "canvas.update", { invocationId: "run-3", commandHash: "11111111" }),
   ]));
@@ -415,11 +415,11 @@ try {
     items.map((item) => [...item.querySelectorAll("span, small")].map((part) => part.textContent).join(" | ")));
   await commandList.first().waitFor();
   assert.deepEqual(await rowTexts(commandList), [
-    "opendirector canvas text update | Completed", "opendirector canvas text show object.get | Failed",
-    "opendirector canvas text update | Completed"]);
+    "Edit text | · Outline | Completed", "Read text | Failed", "Edit text | Completed"]);
   await commandList.first().locator(":scope > summary").click();
   await commandList.first().locator(".cw-chat-activity").last().waitFor();
   assert.ok(await commandList.first().getByText("Terminal command", { exact: true }).isVisible());
+  assert.equal(await commandList.first().locator("p code").innerText(), "opendirector canvas text update");
   assert.deepEqual(await rowTexts(commandList.first().locator(".cw-chat-activity")), [
     "object.get | Completed", "canvas.update | Completed", "object.get | Failed"]);
   const nested = (row) => row.locator(".cw-chat-activity").first();
@@ -431,6 +431,28 @@ try {
   const statusHeights = await commandList.locator("summary > small").evaluateAll((items) =>
     items.map((item) => item.getBoundingClientRect().height));
   assert.ok(statusHeights.every((height) => height < 24), `call status wraps: ${statusHeights}`);
+  const longName = "Harbor at night with every lantern lit ".repeat(4).trim();
+  const named = message([
+    step(1, "canvas.exportVersion", { name: "opendirector canvas export-version", invocationId: undefined, targetName: longName }),
+    step(2, "scene.plan", { name: "opendirector scene plan-every-shot-in-the-current-sequence", invocationId: undefined, status: "failed" }),
+  ]);
+  for (const width of [320, 420]) {
+    for (const [locale, action] of [["zh-CN", "版本另存为节点"], ["en-US", "Save version as node"]]) {
+      await page.evaluate(({ value, locale, width }) => {
+        document.getElementById("activity-test").parentElement.style.width = `${width}px`;
+        window.replyFixture.render(value, false, locale);
+      }, { value: named, locale, width });
+      if (!(await listed.evaluate((element) => element.open))) await listed.locator(":scope > summary").click();
+      await commandList.first().locator("summary").getByText(action, { exact: true }).waitFor();
+      const [known, unknown] = await commandList.locator(":scope > summary").evaluateAll((rows) => rows.map((row) => ({
+        overflow: row.scrollWidth - row.clientWidth, height: row.getBoundingClientRect().height,
+        cut: [...row.querySelectorAll("span")].map((part) => part.scrollWidth > part.clientWidth),
+      })));
+      assert.deepEqual(known.cut, [false, true], `${locale} ${width}: ${JSON.stringify(known)}`);
+      for (const row of [known, unknown]) assert.ok(row.overflow <= 1 && row.height < 40, `${locale} ${width}: ${JSON.stringify(row)}`);
+      assert.equal(await commandList.last().locator("summary > span").innerText(), "opendirector scene plan-every-shot-in-the-current-sequence");
+    }
+  }
   await historySummary.focus();
   await page.keyboard.press("Enter");
   await page.evaluate(() => {

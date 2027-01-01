@@ -72,6 +72,7 @@ export interface ChatTool {
   };
   invocationId?: string;
   commandHash?: string;
+  targetName?: string;
   tolerated?: boolean;
 }
 export interface ConversationSummary {

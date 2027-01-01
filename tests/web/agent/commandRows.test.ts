@@ -32,7 +32,7 @@ test("one command is one row that keeps every request", () => {
   const [row, ...rest] = commandRows(calls);
   assert.equal(rest.length, 0);
   assert.deepEqual(row!.calls, calls);
-  assert.equal(toolLabel(row!), UPDATE);
+  assert.equal(toolLabel(row!), "修改文本");
   assert.equal(toolCounts([row!]).complete, 1);
   assert.deepEqual(row!.calls!.slice(0, 2).map((item) => requestLabel(item)), ["object.get", "asset.writeText"]);
   assert.equal(requestLabel(call("a", UPDATE)), UPDATE);
@@ -75,7 +75,7 @@ test("a polled wait shows its last outcome", () => {
   const [settled, ...rest] = commandRows([poll(false), poll(true)]);
   assert.equal(rest.length, 0);
   assert.equal(toolDisplayStatus(settled!), "complete");
-  assert.equal(toolLabel(settled!), "opendirector job wait job.status");
+  assert.equal(toolLabel(settled!), "等待生成");
 });
 
 test("saved conversations without a command id are unchanged", () => {

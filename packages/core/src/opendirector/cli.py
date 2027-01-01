@@ -1792,6 +1792,7 @@ def linked_media(ctx: typer.Context,
                  operation_id: Annotated[UUID | None, typer.Option()] = None):
     from opendirector.application.library.linked_changes import LinkedRequest
     client = ctx.obj
+    client.command = ctx.command_path
     try:
         value = LinkedRequest(action=action, targets=json.loads(targets), importId=import_id, operationId=operation_id)
     except ValueError as error:
@@ -2795,6 +2796,7 @@ for command_type, command_model in COMMAND_MODELS.items():
 @group('workshop').command('run', help='Read a workshop, or submit an action JSON file. Actions: save, detect, anchor, split, merge, keep, deleteResult, prompt, generate, generateBatch, frame, resume, cancel, adopt, exportTimeline, download. exportTimeline creates a new editable timeline node; download creates the same timeline document for browser rendering without a canvas node. generateBatch admits the selected segmentIds together. split/merge edit both tracks; keep requires replaceConfirmed for occupied results. prompt compiles without video submission. Include revision and a stable operationId. Use editor create and canvas show to create a character_workshop document/node.')
 def workshop_run(ctx: typer.Context, editor_id: UUID, file: Annotated[Path | None, typer.Option(help='JSON action request, or omit for read.')] = None):
     client = ctx.obj
+    client.command = ctx.command_path
     value = json.loads(file.read_text(encoding='utf-8')) if file else None
     if client.live:
         args = {'editorId': str(editor_id)}
