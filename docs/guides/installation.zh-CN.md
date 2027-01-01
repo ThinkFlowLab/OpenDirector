@@ -185,7 +185,7 @@ if ($LASTEXITCODE -ne 0) { throw "install_source.py ($LASTEXITCODE)" }
 
 源码安装和 wheel 安装默认使用 `~/.opendirector/`。可通过 `OPENDIRECTOR_ROOT` 指定其他数据目录，例如已保存源码版工程的检出目录。应用资源仍从安装位置读取。
 
-抽帧默认使用软件解码。通过源码或 wheel 安装时，在 Apple Silicon Mac 上可以用 `OPENDIRECTOR_HWACCEL=auto` 启动 `opendirector serve` 来试用硬件解码；不设置或设为 `off` 即恢复软件解码。目前仅适用于只含一条视频流、格式为有限范围 8-bit 4:2:0（`yuv420p`）H.264、且不带旋转等流附加数据的素材，且要求 `PATH` 中的 FFmpeg 在 `ffmpeg -hwaccels` 里列出 `videotoolbox`；其他平台、格式和构建仍走软件解码。在已验证的样片（B 帧、变帧率）中，FFmpeg 6.1 和 9.1 抽出的帧都与软件结果逐像素一致；带旋转的素材仍走软件解码。VideoToolbox 不可用时，由 FFmpeg 自身回退，操作照常完成；硬解报错或解码格式在中途变化时，在原时限内用软件重试一次并替换其结果。服务日志会记录 FFmpeg 路径和版本、请求的解码器、实际确认的后端（`videotoolbox`、`software` 或 `unknown`）以及回退原因。
+抽帧默认使用软件解码。通过源码或 wheel 安装时，在 Apple Silicon Mac 或配备 NVIDIA GPU 的 Linux 上可以用 `OPENDIRECTOR_HWACCEL=auto` 启动 `opendirector serve` 来试用硬件解码；不设置或设为 `off` 即恢复软件解码。目前仅适用于只含一条视频流、格式为有限范围 8-bit 4:2:0（`yuv420p`）H.264、且不带旋转等流附加数据的素材，且要求 `PATH` 中的 FFmpeg 在 `ffmpeg -hwaccels` 里列出 `videotoolbox`（Apple Silicon Mac）或 `cuda`（Linux NVIDIA，需可访问 `/dev/nvidiactl` 与 GPU/MIG 设备节点并可加载 `libnvcuvid.so.1`——容器部署需配置 `NVIDIA_DRIVER_CAPABILITIES=compute,utility,video` 或等效参数）；其他平台、格式和构建仍走软件解码。在已验证的样片（B 帧、变帧率）中，VideoToolbox（FFmpeg 6.1 与 9.1）以及 Linux NVIDIA NVDEC（FFmpeg 6.1）抽出的帧均与软件结果逐像素一致；带旋转的素材仍走软件解码。硬件解码器不可用时，由 FFmpeg 自身回退，操作照常完成；硬解报错或解码格式在中途变化时，在原时限内用软件重试一次并替换其结果。服务日志会记录 FFmpeg 路径和版本、请求的解码器、实际确认的后端（`videotoolbox`、`cuda`、`software` 或 `unknown`）以及回退原因（`no-device`、`no-driver-lib`、`ffmpeg-build`、`input-format`、`hardware-failure` 等）。
 
 更新源码后在 Windows 重新运行 `py -3.12 scripts/install_source.py`，在 macOS/Linux 的虚拟环境中运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。
 

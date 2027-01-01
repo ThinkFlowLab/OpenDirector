@@ -1,5 +1,6 @@
 """Local, model-free media steps that operations compose with model capabilities."""
 
+import ctypes
 import io
 import json
 import logging
@@ -136,7 +137,12 @@ def _run(arguments, *, timeout=900):
 
 HWACCEL_SETTING = 'OPENDIRECTOR_HWACCEL'
 VIDEOTOOLBOX_INPUTS = frozenset({('h264', 'yuv420p')})
-_HARDWARE_FAILURE = re.compile(r'videotoolbox|hwaccel|hardware accelerat|device creation|hw_?frames?|transfer(?:ring)? data', re.I)
+NVDEC_INPUTS = frozenset({('h264', 'yuv420p')})
+_HARDWARE_FAILURE = re.compile(
+    r'videotoolbox|hwaccel|hardware accelerat|device creation|hw_?frames?|transfer(?:ring)? data'
+    r'|cuda|cuvid|nvdec|libnvcuvid|cuInit|cuCtxCreate|cannot load libnvcuvid',
+    re.I,
+)
 _DECODE_STATS = re.compile(r'^(?:\[[^\]\n]*\] )+\s*Input stream #\d+:\d+ \(video\): \d+ packets read \(\d+ bytes\); \d+ frames decoded; (\d+) decode errors;', re.M)
 _LEVEL = re.compile(r'\[(error|fatal)\] ')
 _GRAPH_INPUT = re.compile(r'^\[graph [^\]\n]* input from stream [^\]\n]*\] (?:\[verbose\] )?w:\d+ h:\d+ pixfmt:(\w+)', re.M)
@@ -169,8 +175,41 @@ def _apple_silicon() -> bool:
     return sys.platform == 'darwin' and platform.machine() == 'arm64'
 
 
+def _linux_platform() -> bool:
+    return sys.platform.startswith('linux')
+
+
+def _linux_nvidia_device() -> bool:
+    dev = Path('/dev')
+    if not (dev / 'nvidiactl').exists() or not os.access(dev / 'nvidiactl', os.R_OK):
+        return False
+    for path in dev.glob('nvidia[0-9]*'):
+        if os.access(path, os.R_OK):
+            return True
+    caps = dev / 'nvidia-caps'
+    if caps.is_dir():
+        for path in caps.glob('nvidia-cap*'):
+            if os.access(path, os.R_OK):
+                return True
+    return False
+
+
+def _linux_nvidia_cuvid() -> bool:
+    for name in ('libnvcuvid.so.1', 'libnvcuvid.so'):
+        try:
+            ctypes.CDLL(name)
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def _hardware_decoder(source: Path, executable: str | None, deadline: float) -> tuple[str | None, str, str]:
-    if not _apple_silicon():
+    if _apple_silicon():
+        candidate, supported = 'videotoolbox', VIDEOTOOLBOX_INPUTS
+    elif _linux_platform():
+        candidate, supported = 'cuda', NVDEC_INPUTS
+    else:
         return None, 'platform', 'unknown'
     if executable is None:
         return None, 'ffmpeg-probe', 'unknown'
@@ -178,8 +217,13 @@ def _hardware_decoder(source: Path, executable: str | None, deadline: float) -> 
         version, methods = _ffmpeg_build(executable, deadline)
     except ProjectError:
         return None, 'ffmpeg-probe', 'unknown'
-    if 'videotoolbox' not in methods:
+    if candidate not in methods:
         return None, 'ffmpeg-build', version
+    if candidate == 'cuda':
+        if not _linux_nvidia_device():
+            return None, 'no-device', version
+        if not _linux_nvidia_cuvid():
+            return None, 'no-driver-lib', version
     try:
         value = json.loads(_run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries',
                                  'stream=codec_name,pix_fmt:stream_disposition=attached_pic:stream_side_data=side_data_type', '-of', 'json', str(source)],
@@ -187,10 +231,10 @@ def _hardware_decoder(source: Path, executable: str | None, deadline: float) -> 
     except (ProjectError, ValueError):
         return None, 'probe', version
     pictures = [stream for stream in value.get('streams') or [] if not (stream.get('disposition') or {}).get('attached_pic')]
-    if len(pictures) != 1 or (pictures[0].get('codec_name'), pictures[0].get('pix_fmt')) not in VIDEOTOOLBOX_INPUTS \
+    if len(pictures) != 1 or (pictures[0].get('codec_name'), pictures[0].get('pix_fmt')) not in supported \
             or pictures[0].get('side_data_list'):
         return None, 'input-format', version
-    return 'videotoolbox', '', version
+    return candidate, '', version
 
 
 def _hardware_outcome(decoder: str, log: str) -> str:
