@@ -1,5 +1,6 @@
 import { ToolModelSetup, type ToolSetup } from "../providers/ToolModelSetup";
 import { availabilitySummary } from "../providers/availabilityPresentation.ts";
+import { MiniMaxSpeechFields } from "./MiniMaxSpeechFields.tsx";
 import { VoiceLibrary } from "../library/VoiceLibrary";
 import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "../providers/modelDescriptions";
@@ -118,6 +119,7 @@ import { inheritedSubjectVoice } from "./subjectSpeechVoice.ts";
 
 export interface NodeComposerProps {
   speechSubjects?: readonly CanvasNode[];
+  onSetSubjectDelivery?: (id: string, delivery: import("../../contracts/generated.ts").SpeechDelivery | undefined) => void;
   onSetSubjectVoice?: (id: string, voice: import("../../contracts/generated.ts").SubjectSpeechVoice | undefined) => void;
   selectedNode: CanvasNode | null;
   projectId: string;
@@ -225,6 +227,7 @@ export function NodeComposer({
   selectedNode,
   speechSubjects = [],
   onSetSubjectVoice,
+  onSetSubjectDelivery,
   projectId,
   focusRequest = null,
   promptFocusBlocked = false,
@@ -480,6 +483,7 @@ export function NodeComposer({
   const config = backendModel(settings, backendModels);
   const voiceRequired = Boolean(config?.inputRules.voiceRequired);
   const voiceLibrary = config?.inputRules.voiceLibrary;
+  const qwen = settings.qwenImage ?? { mode: "standard", rewrite: "agent", thinking: true, seed: null };
   const imageQualities =
     mode === "image" ? config?.inputRules.imageQualities : undefined;
   const serviceModels = backendModels.filter(
@@ -1547,6 +1551,16 @@ export function NodeComposer({
           {generatingDraft && <> · {t("generation.klingDraft.charge")}</>}
         </p>
       )}
+            {mode === "audio" && config ? (
+              <MiniMaxSpeechFields key={`minimax-${speechSubject?.id ?? "none"}`}
+                reading={reading}
+                settings={settings} updateSettings={updateSettings} subject={speechSubject?.data.subject}
+                disabled={running || optimizing} subjectLocked={Boolean(speechSubject?.locked)}
+                emotions={config.inputRules.speechEmotions ?? []}
+                onSaveDefault={speechSubject && onSetSubjectDelivery
+                  ? (value) => onSetSubjectDelivery(speechSubject.id, value) : undefined} />
+            ) : null}
+
       <div className="cw-composer-footer">
         <div className="cw-composer-options">
           {!serviceModels.length && onConfigureModel ? (
@@ -1915,6 +1929,9 @@ export function NodeComposer({
                     const inherited = inheritedSubjectVoice(binding, config);
                     updateSettings({
                       speechSubjectId: id || undefined,
+                      speechDelivery: (settings.speechDeliveryMode ?? "inherit") === "inherit"
+                        ? speechSubjects.find((subject) => subject.id === id)?.data.subject?.defaultSpeechDelivery
+                        : settings.speechDelivery,
                       ...(inherited ?? (settings.speechSubjectId
                         ? { voiceName: undefined, voiceSelection: undefined }
                         : {})),
@@ -2258,6 +2275,49 @@ export function NodeComposer({
               {settings.videoMode === "extend" && (
                 <p className="cw-model-note">{t("generation.extendOutput")}</p>
               )}
+            </div>
+          )}
+          {mode === "image" && config?.inputRules.profile === "bailian-qwen35" && (
+            <div className="cw-parameter-section cw-qwen-options">
+              <span className="cw-field-label">{t("generation.qwen.mode")}</span>
+              <div className="cw-segment-options">
+                {(["standard", "consistent", "rgba"] as const).map((value) => (
+                  <button type="button" key={value} aria-pressed={qwen.mode === value}
+                    className={qwen.mode === value ? "cw-is-active" : ""}
+                    onClick={() => updateSettings({ qwenImage: { ...qwen, mode: value } })}>
+                    {t(`generation.qwen.${value}`)}
+                  </button>
+                ))}
+              </div>
+              {qwen.mode === "consistent" && <p className="cw-model-note">{t("generation.qwen.hint")}</p>}
+              <span className="cw-field-label">{t("generation.qwen.rewrite")}</span>
+              <div className="cw-segment-options">
+                {(["agent", "direct", "off"] as const).map((value) => (
+                  <button type="button" key={value} aria-pressed={qwen.rewrite === value}
+                    className={qwen.rewrite === value ? "cw-is-active" : ""}
+                    onClick={() => updateSettings({ qwenImage: { ...qwen, rewrite: value } })}>
+                    {t(`generation.qwen.${value}`)}
+                  </button>
+                ))}
+              </div>
+              <div className="cw-qwen-details">
+                {qwen.rewrite !== "off" && (
+                  <label className="cw-audio-toggle">
+                    {t("generation.qwen.thinking")}
+                    <input type="checkbox" checked={qwen.thinking}
+                      onChange={(event) => updateSettings({ qwenImage: { ...qwen, thinking: event.target.checked } })} />
+                  </label>
+                )}
+                <label className="cw-audio-toggle">
+                  {t("generation.qwen.seed")}
+                  <input type="number" min={0} max={2147483647} value={qwen.seed ?? ""}
+                    placeholder={t("generation.qwen.random")}
+                    onChange={(event) => {
+                      if (event.target.validity.valid)
+                        updateSettings({ qwenImage: { ...qwen, seed: event.target.value === "" ? null : event.target.valueAsNumber } });
+                    }} />
+                </label>
+              </div>
             </div>
           )}
           {Boolean(imageQualities?.length) && (

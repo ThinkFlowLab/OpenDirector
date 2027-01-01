@@ -7,7 +7,7 @@ from opendirector.domain.providers.video_capabilities import capability_fields, 
 from .providers import bailian, happywan, openrouter
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
-from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
+from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech, minimax_speech_emotions
 from .projects import ProjectError
 from .creation.contract_messages import contract_text
 from .providers.higgsfield import AUDIO_BYTES, IMAGE_BYTES, VIDEO_BYTES, PROFILE, RATIOS, validate_model
@@ -110,6 +110,9 @@ def _adapter_rules(config):
         bailian.validate_connection(kind, config)
         rules.update(profile='bailian-image', allowedKinds=['text'], maxImages=0,
                      maxPromptCharacters=bailian.IMAGE_PROMPT_LIMIT)
+        if config['modelId'] == bailian.QWEN35:
+            rules.update(profile='bailian-qwen35', allowedKinds=['text', 'image'], maxImages=10,
+                         imageBytes=10 * 1024 * 1024, requestBytes=141_000_000)
         return rules
     if is_bigmodel_image(config):
         rules.update(profile='bigmodel-glm-image', allowedKinds=['text'], maxImages=0)
@@ -157,6 +160,7 @@ def _adapter_rules(config):
         if config['modelId'] not in MINIMAX_SPEECH_MODELS:
             raise ProjectError('不支持该 MiniMax 语音型号，请选择预设中的型号。', 422, code='minimax_speech_model')
         rules.update(profile='minimax-speech', allowedKinds=[], maxImages=0, voiceRequired=True,
+                     speechEmotions=minimax_speech_emotions(config['modelId']),
                      referencesAllowed=False, maxPromptCharacters=MINIMAX_SPEECH_TEXT_CHARACTERS)
         return rules
     if is_zhipu_speech(config):

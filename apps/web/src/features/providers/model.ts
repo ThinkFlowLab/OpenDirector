@@ -88,6 +88,8 @@ export interface GenerationSettings {
   generateSubtitles?: boolean;
   videoUrl?: string;
   speechSubjectId?: string;
+  speechDeliveryMode?: "inherit" | "override" | "none";
+  speechDelivery?: import("../../contracts/generated.ts").SpeechDelivery;
   voiceName?: string;
   voiceSelection?: VoiceSelection;
   /** Music models: words to sing; empty asks for an instrumental piece. */
@@ -102,6 +104,7 @@ one), a catalog preset used as a prompt skill, or the
   imagePreset?: string;
   /** The preset's alternate framing; only meaningful for presets offering it. */
   faceEmphasis?: boolean;
+  qwenImage?: NonNullable<ImageParameters["qwenImage"]>;
   imageQuality?: ImageParameters["quality"];
   /** A model configured in the local API; catalog models leave it unset. */
   modelConfigId?: string;
@@ -191,6 +194,7 @@ export interface TimelineData {
 }
 
 export interface SubjectData {
+  defaultSpeechDelivery?: import("../../contracts/generated.ts").SpeechDelivery;
   defaultSpeechVoice?: import("../../contracts/generated.ts").SubjectSpeechVoice;
   /** User-facing annotation; excluded from subject content and all model references. */
   description: string;

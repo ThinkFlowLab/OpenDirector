@@ -250,8 +250,10 @@ class GenerationProviders(VolcengineGeneration):
         if config.get('protocol') == 'bailian_image':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
             width, height = map(int, task['parameters']['size'].split('x'))
-            result = await self.bailian_image.image(config, ImageRequest(prepared['prompt'], width, height),
-                                                    result_ready=result_ready)
+            result = await self.bailian_image.image(
+                config, ImageRequest(prepared['prompt'], width, height), images=prepared['images'],
+                options=task['parameters'].get('qwenImage'), watermark=task['parameters'].get('watermark', False),
+                result_ready=result_ready)
             return result.suffix, result.data
         if config.get('protocol') == 'bailian_audio':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
@@ -293,7 +295,8 @@ class GenerationProviders(VolcengineGeneration):
             return result.suffix, result.data
         if input_rules(config)['profile'] == 'minimax-speech':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
-            result = await self.minimax_speech.speech(config, SpeechRequest(prepared['prompt'], task['parameters'].get('voice')),
+            result = await self.minimax_speech.speech(config, SpeechRequest(prepared['prompt'], task['parameters'].get('voice'),
+                delivery=task['parameters'].get('speech_delivery')),
                 result_ready=result_ready)
             return result.suffix, result.data
         if input_rules(config)['profile'] == 'zhipu-speech':
