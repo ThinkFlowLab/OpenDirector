@@ -2037,8 +2037,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     selection, context_fingerprint=context_fingerprint,
                     summary_message=summary_message)
 
-            session_fingerprint, resume_fingerprint = session_fingerprints(
-                history, chain.conversation_id, segment=segment_meta is not None)
             if selection.summary_changed and selection.summary and chain.conversation_id:
                 problem = compaction.summary_problem(selection.summary)
                 if problem:
@@ -2050,6 +2048,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     except Exception as failure:
                         logger.exception(f'agent.summary.write.failed project_id={project_id} turn_id={turn_id}')
                         drop_unpersisted_summary(failure)
+            session_fingerprint, resume_fingerprint = session_fingerprints(
+                history, chain.conversation_id, segment=segment_meta is not None)
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
