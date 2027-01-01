@@ -838,6 +838,68 @@ def test_canvas_source_thumbnail_failure_returns_404_without_original_bytes(
     projects.heartbeat(session, owner)
 
 
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='requires local FFmpeg')
+def test_canvas_source_video_thumb_failure_never_falls_back_to_video(
+        client, store, monkeypatch, tmp_path):
+    from opendirector.media import thumbnails
+
+    target = tmp_path / 'source.mp4'
+    subprocess.run([
+        'ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=32x32:r=25',
+        '-t', '1', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', str(target),
+    ], check=True)
+    video = target.read_bytes()
+    streams = _wrap_open_media_bounded(monkeypatch)
+    monkeypatch.setattr(thumbnails, 'preview_stream', lambda *args, **kwargs: None)
+    owner, session, node_id, projects, _ = canvas_source(store, kind='video', payload=video)
+    revision = CanvasSources(projects).list(owner)[0]['revision']
+    url = f'/api/library/canvases/{owner}/nodes/{node_id}/media/main'
+
+    failed = client.get(
+        url,
+        params=dict(revision=revision, size='thumb'),
+        headers={'Accept-Language': 'en-US'},
+    )
+    assert failed.status_code == 404, failed.text
+    assert failed.headers['content-type'].startswith('application/json')
+    assert failed.json() == {
+        'code': 'thumbnail_unavailable',
+        'detail': 'A preview of this media could not be generated.',
+    }
+    assert failed.headers['cache-control'] == 'no-store'
+    assert 'immutable' not in failed.headers['cache-control']
+    assert not failed.headers['content-type'].startswith('video/')
+    assert failed.content != video
+    assert streams and streams[-1].closed
+
+    original = client.get(url, params=dict(revision=revision))
+    assert original.status_code == 200
+    assert original.content == video
+    assert original.headers['accept-ranges'] == 'bytes'
+    assert 'immutable' in original.headers['cache-control']
+    projects.heartbeat(session, owner)
+
+
+def test_canvas_source_thumb_propagates_source_resolution_errors(client, store, monkeypatch):
+    from opendirector.media import thumbnails
+
+    owner, session, node_id, projects, _ = canvas_source(store, payload=png('red', (64, 48)))
+    revision = CanvasSources(projects).list(owner)[0]['revision']
+    url = f'/api/library/canvases/{owner}/nodes/{node_id}/media/main'
+    monkeypatch.setattr(
+        thumbnails, 'preview_stream', lambda *args, **kwargs: pytest.fail('thumbnail must not run'),
+    )
+
+    stale = client.get(url, params=dict(revision='0' * 64, size='thumb'))
+    assert stale.status_code == 409, stale.text
+    gone = client.get(
+        f'/api/library/canvases/{owner}/nodes/{uuid4()}/media/main',
+        params=dict(revision=revision, size='thumb'),
+    )
+    assert gone.status_code == 410, gone.text
+    projects.heartbeat(session, owner)
+
+
 # Hidden reference roundtrip
 
 # Real frontend preparation and persisted commands agree on hidden inputs.
