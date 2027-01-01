@@ -34,7 +34,7 @@ from opendirector.domain.creation.commands import Command, CommandReceipt, Query
 from opendirector.domain.creation.project import ProjectSnapshot, ViewState
 from opendirector.domain.projects import ProjectError
 from opendirector.application.prompt_optimization import PromptOptimizationInput
-from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
+from opendirector.domain.timeline_errors import timeline_error
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.ports.execution import live_snapshot
 from opendirector.media.fonts import MAX_FONT_BYTES, inspect_font
@@ -45,6 +45,7 @@ from opendirector_api.localization import localized_receipt
 from opendirector_api.media_responses import media_response
 
 from opendirector_api.localization import localized_error_for_language, localized_pipeline_issue
+from opendirector_api.storyboard import register_storyboard_routes
 
 
 CanvasHarness = Annotated[HarnessRuntime | Literal['default'] | None, Header(alias='X-OpenDirector-Harness')]
@@ -110,6 +111,13 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     history = CreationHistory(projects, assets=assets)
     timeline_packages = CreationTimelinePackages(projects)
     video_compat = CreationVideoCompatibility(projects)
+    register_storyboard_routes(
+        router,
+        projects,
+        hub,
+        configs=getattr(generation, 'configs', None),
+        availability=getattr(generation, 'availability', None),
+    )
 
     def localized_video_task(request: Request, task: VideoConversionTask) -> VideoConversionTask:
         if not task.error:

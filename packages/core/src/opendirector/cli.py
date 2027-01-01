@@ -7,7 +7,7 @@ import time
 # for the whole process, and each request says whether it is the process's
 # first, because a command that waits in a loop must not bill its earlier waits
 # as start-up.
-STARTED = time.monotonic()
+__started_at__ = time.monotonic()
 
 from contextlib import contextmanager, redirect_stdout
 from enum import Enum
@@ -47,6 +47,8 @@ from opendirector.domain.timeline_errors import timeline_error, timeline_error_m
 from opendirector.domain.library.url_import import url_import_error, url_import_message
 from opendirector.infrastructure.rename import rename_path
 from opendirector.ports.files import CHUNK_BYTES, copy_verified_asset, stream_identity
+
+STARTED = __started_at__
 
 # Set once this process has told the transport how it started, so later requests
 # from the same process are not charged that start-up again.
@@ -161,10 +163,12 @@ def timeline_export(ctx: typer.Context, editor_id: Annotated[UUID, typer.Option(
         # Exclusive creation keeps a failed download from overwriting a user's file.
         try:
             with output.open("xb") as stream:
-                for chunk in response.iter_bytes(): stream.write(chunk)
+                for chunk in response.iter_bytes():
+                    stream.write(chunk)
         except BaseException:
             # An existing destination is never ours to remove.
-            if not isinstance(sys.exc_info()[1], FileExistsError): output.unlink(missing_ok=True)
+            if not isinstance(sys.exc_info()[1], FileExistsError):
+                output.unlink(missing_ok=True)
             raise
     emit(dict(path=str(output), editorId=str(editor_id), revision=revision))
 
@@ -1080,7 +1084,8 @@ def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID
             client.request("GET", client.path(f"/timeline-package-imports/{operation_id}"))
             existing = True
         except ProjectError as error:
-            if error.status != 404: raise
+            if error.status != 404:
+                raise
             existing = False
         if not existing:
             with file.open('rb') as stream:
@@ -1088,7 +1093,8 @@ def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID
                     headers={"X-Asset-Name": quote(file.name, safe=''), "X-Asset-Kind": "file"})
         value = client.request("POST", client.path("/timeline-package-imports"), json=request.model_dump(mode='json'))
     emit(value)
-    if value['status'] != 'applied': raise typer.Exit(1)
+    if value['status'] != 'applied':
+        raise typer.Exit(1)
 
 
 @group("audio").command("transcribe", help="Transcribe one audio or video asset into text. Speaker segments depend on the model. Query the returned task ID.")
@@ -1350,14 +1356,7 @@ class Client:
             # success only because the project it already listed is gone; a CLI
             # caller can pass a wrong id, and there is no receipt to replay.
             value = self.request("POST", self.path("/commands"), json=command.model_dump(mode="json"))
-        if value.get("status") == "rejected":
-            for issue in value.get("issues", []):
-                message = contract_message(issue["code"], os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US"),
-                                           issue["message"])
-                if message:
-                    issue["message"] = message
-            emit(value)
-            raise typer.Exit(1)
+        _check_command_result(value)
         if value.get("status") == "accepted" and value.get("jobIds"):
             wait_command = ["opendirector"]
             if not self.live:
@@ -1573,6 +1572,17 @@ def dev(port: PortOption = 8000, web_port: WebPortOption = 5173, log_level: LogL
         video_gateway: VideoGatewayOption = None):
     from opendirector.launcher import start
     raise typer.Exit(start("dev", port, web_port, log_level.value, video_gateway))
+
+
+def _check_command_result(value):
+    if value.get("status") == "rejected":
+        for issue in value.get("issues", []):
+            message = contract_message(issue["code"], os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US"),
+                                       issue["message"])
+            if message:
+                issue["message"] = message
+        emit(value)
+        raise typer.Exit(1)
 
 
 def emit(value, *, compact=False):
@@ -2001,12 +2011,51 @@ def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Regist
     emit(value, compact=True)
 
 
-@group("canvas").command("storyboard-preview", help="Preview grouped text shots without editing the project.",
+@group("canvas").command("storyboard-draft", help="Extract a structured short-drama storyboard draft from an uploaded script asset or text file.")
+def storyboard_draft_command(
+    ctx: typer.Context,
+    asset_id: Annotated[UUID | None, typer.Option(help="Registered script/shot-list project asset ID (TXT/MD/DOCX/XLSX/CSV).")] = None,
+    file: Annotated[Path | None, typer.Option(help="Optional local UTF-8 script text file when no asset is uploaded yet.")] = None,
+    title: Annotated[str | None, typer.Option(help="Optional short-drama title override.")] = None,
+    aspect_ratio: Annotated[Literal['9:16', '16:9', '1:1', '4:3', '3:4'], typer.Option(help="Global drama aspect ratio.")] = '9:16',
+    style_preset: Annotated[str, typer.Option(help="Visual style preset key.")] = 'cinematic-realistic',
+    style_prompt: Annotated[str, typer.Option(help="Shared visual style prompt prefix.")] = '',
+    parse_mode: Annotated[Literal['auto', 'llm', 'rule'], typer.Option(help="Breakdown mode: auto (prefer configured LLM), llm (strict LLM), or rule (deterministic parser).")] = 'auto',
+    llm_model_config_id: Annotated[UUID | None, typer.Option(help="Optional configured chat/text model UUID for LLM breakdown.")] = None,
+):
+    from opendirector.domain.creation.storyboard import DramaStyleSpec, storyboard_error
+
+    client = ctx.obj
+    client.command = ctx.command_path
+    if asset_id is not None and file is not None:
+        raise storyboard_error('storyboard_source_conflict')
+    raw_text = _read_cli_text_source(file, max_bytes=1024 * 1024) if file is not None else None
+    if asset_id is None and not (raw_text or '').strip():
+        raise storyboard_error('storyboard_script_empty')
+    style = DramaStyleSpec(aspectRatio=aspect_ratio, stylePreset=style_preset, stylePrompt=style_prompt)
+    payload = dict(
+        **({'assetId': str(asset_id)} if asset_id is not None else {}),
+        **({'text': raw_text} if raw_text is not None else {}),
+        **({'title': title} if title is not None else {}),
+        style=style.model_dump(mode='json'),
+        parseMode=parse_mode,
+        **({'llmModelConfigId': str(llm_model_config_id)} if llm_model_config_id is not None else {}),
+        **({'operationId': str(client.operation_id)} if getattr(client, 'operation_id', None) else {}),
+    )
+    if client.live:
+        emit(_call_with_identity(client.call, "storyboard_draft", payload, identity=getattr(client, "operation_id", None)))
+        return
+    client.open()
+    emit(client.request("POST", client.path("/storyboard/draft"), json=payload))
+
+
+@group("canvas").command("storyboard-preview", help="Preview a storyboard without editing the project.",
     epilog='JSON: {"title":"Film","overview":"Night","scenes":[{"title":"Shop","shots":[{"number":"01",'
            '"durationMs":4000,"text":"Door opens","sources":[{"assetId":"UUID","locator":"P4"}]}]}]}')
 def storyboard_preview(ctx: typer.Context,
                        file: Annotated[Path, typer.Option(help="UTF-8 JSON up to 512 KiB. Use - for stdin.")],
                        shot: Annotated[int | None, typer.Option(help="One-based position across all scenes.")] = None,
+                       mode: Annotated[Literal['text_only', 'workbench_workflow', 'progressive_workflow'], typer.Option(help="Preview text cards only or full short-drama workbench workflow.")] = 'text_only',
                        save: Annotated[Path | None, typer.Option(help="Save the full draft to a new file.")] = None):
     from opendirector.domain.creation.project import ProjectSnapshot
     from opendirector.domain.creation.storyboard import Storyboard, prepare_storyboard, storyboard_error
@@ -2017,25 +2066,65 @@ def storyboard_preview(ctx: typer.Context,
         plan = Storyboard.model_validate_json(_read_cli_text_source(file))
     except ValueError as error:
         raise storyboard_error('storyboard_input') from error
-    batch, result = prepare_storyboard(ProjectSnapshot.model_validate(client.snapshot()), plan, shot)
+    if save is not None and shot is not None:
+        raise storyboard_error('storyboard_save')
+
+    if mode == 'text_only' and save is None:
+        _, result = prepare_storyboard(ProjectSnapshot.model_validate(client.snapshot()), plan, shot)
+        emit(result)
+        return
+
+    request = {
+        'storyboard': plan.model_dump(mode='json'),
+        **({'shot': shot} if shot is not None else {}),
+        'mode': mode,
+        'includeDraft': save is not None,
+    }
+    result = (
+        client.call('storyboard_preview', request)
+        if client.live
+        else client.request('POST', client.path('/storyboard/preview'), json=request)
+    )
     if save is not None:
-        if shot is not None:
+        draft = result.pop('draft', None)
+        if draft is None:
             raise storyboard_error('storyboard_save')
         try:
             with open(save, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
-                output.write(batch.model_dump_json())
+                json.dump(draft, output, ensure_ascii=False, separators=(',', ':'))
         except OSError as error:
             raise storyboard_error('storyboard_save') from error
     emit(result)
 
 
-def _storyboard_draft(file, version):
-    from opendirector.domain.creation.storyboard import confirmed_storyboard, storyboard_error
+def _storyboard_draft_envelope(file, version):
+    from opendirector.domain.creation.storyboard import Storyboard, confirmed_storyboard, storyboard_error
 
     try:
-        return confirmed_storyboard(_read_cli_text_source(file, max_bytes=4 * 1024 * 1024), version)
-    except (OSError, ValueError) as error:
+        raw_text = _read_cli_text_source(file, max_bytes=4 * 1024 * 1024)
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed, dict):
+            raise storyboard_error('storyboard_draft')
+        embedded_storyboard: dict | None = None
+        if 'batch' in parsed and isinstance(parsed.get('batch'), dict):
+            batch_dict = parsed['batch']
+            if parsed.get('storyboard') is not None:
+                embedded_storyboard = Storyboard.model_validate(parsed['storyboard']).model_dump(mode='json')
+            raw_batch = json.dumps(batch_dict, ensure_ascii=False)
+        else:
+            batch_dict = parsed
+            raw_batch = raw_text
+        payload, fingerprint = confirmed_storyboard(raw_batch, version)
+        return payload, fingerprint, batch_dict, embedded_storyboard
+    except ProjectError:
+        raise
+    except (OSError, ValueError, TypeError) as error:
         raise storyboard_error('storyboard_draft') from error
+
+
+def _storyboard_draft(file, version):
+    payload, fingerprint, _, _ = _storyboard_draft_envelope(file, version)
+    return payload, fingerprint
 
 
 @group("canvas").command("storyboard-diff", help="Compare proposed shot text with the placed draft and current canvas.",
@@ -2071,15 +2160,36 @@ def storyboard_diff_command(
     emit(storyboard_diff(snapshot, payload, revision, read_text), compact=True)
 
 
-@group("canvas").command("storyboard-place", help="Place a saved text storyboard after explicit confirmation.")
+@group("canvas").command("storyboard-place", help="Place a saved storyboard after explicit confirmation.")
 def storyboard_place(ctx: typer.Context,
                      file: Annotated[Path, typer.Option(help="Draft from storyboard-preview --save.")],
                      confirmed_version: Annotated[UUID, typer.Option(help="Version the user approved for placement.")]):
     client = ctx.obj
     client.command = ctx.command_path
-    batch, fingerprint = _storyboard_draft(file, confirmed_version)
-    emit(client.execute('creation.batch', batch.model_dump(mode='json'), preview=fingerprint,
-                        identity=client.operation_id or confirmed_version, read_geometry=False), compact=True)
+    from opendirector.domain.creation.storyboard import storyboard_placement_mode
+
+    batch, _, batch_dict, embedded_storyboard = _storyboard_draft_envelope(file, confirmed_version)
+    mode = storyboard_placement_mode(batch)
+    op_id = client.operation_id or confirmed_version
+    payload = dict(
+        confirmedVersion=str(confirmed_version),
+        mode=mode,
+        draft=batch_dict,
+        **({'storyboard': embedded_storyboard} if embedded_storyboard is not None else {}),
+        operationId=str(op_id),
+    )
+    if client.live:
+        result = _call_with_identity(client.call, 'storyboard_place', payload, identity=op_id)
+    else:
+        client.open()
+        try:
+            result = client.request('POST', client.path('/storyboard/place'), json=payload)
+        except ProjectError as error:
+            if error.code != 'preview_expired':
+                raise
+            result = {'status': 'rejected', 'issues': [{'code': error.code, 'message': str(error)}]}
+    _check_command_result(result)
+    emit(result, compact=True)
 
 
 @group("asset").command("download", help="Download the original bytes of an exact project asset revision to a new file.")
@@ -2880,9 +2990,12 @@ def voice_list(ctx: typer.Context,
     client = ctx.obj
     client.command = ctx.command_path
     arguments = {'modelConfigId': str(model)}
-    if page_size is not None: arguments['pageSize'] = page_size
-    if after is not None: arguments['after'] = after
-    if connection is not None: arguments['connectionId'] = connection
+    if page_size is not None:
+        arguments['pageSize'] = page_size
+    if after is not None:
+        arguments['after'] = after
+    if connection is not None:
+        arguments['connectionId'] = connection
     emit(_call_with_identity(client.call, 'voice_list', arguments, identity=getattr(client, "operation_id", None)) if client.live
          else client.request('GET', '/api/voices', params=arguments))
 
@@ -2899,16 +3012,21 @@ def voice_create(ctx: typer.Context,
     client = ctx.obj
     client.command = ctx.command_path
     fields = dict(connectionId=connection, name=name)
-    if consent is not None: fields['consent'] = consent
-    if ref_text is not None: fields['refText'] = ref_text
-    if speaker_description is not None: fields['speakerDescription'] = speaker_description
+    if consent is not None:
+        fields['consent'] = consent
+    if ref_text is not None:
+        fields['refText'] = ref_text
+    if speaker_description is not None:
+        fields['speakerDescription'] = speaker_description
     if client.live:
         emit(client.call('voice_create', {**fields, 'modelConfigId': str(model), 'path': str(file.resolve())},
                          identity=client.operation_id))
     else:
         from opendirector.domain.voices import voice_error
-        with file.open('rb') as stream: data = stream.read(10 * 1024 * 1024 + 1)
-        if len(data) > 10 * 1024 * 1024: raise voice_error('voice_size', 413)
+        with file.open('rb') as stream:
+            data = stream.read(10 * 1024 * 1024 + 1)
+        if len(data) > 10 * 1024 * 1024:
+            raise voice_error('voice_size', 413)
         emit(client.request('POST', '/api/voices', params={'modelConfigId': str(model)},
                             data=fields, files={'audio_sample': (file.name, data)}))
 
@@ -2925,7 +3043,8 @@ def voice_delete(ctx: typer.Context,
         emit(client.call('voice_delete', arguments, identity=client.operation_id))
     else:
         response = client.http.delete('/api/voices/' + quote(voice_id, safe=''), params={'modelConfigId': str(model), 'connectionId': connection})
-        if not response.is_success: raise ProjectError(response.text, response.status_code)
+        if not response.is_success:
+            raise ProjectError(response.text, response.status_code)
         emit({'deleted': True, 'voiceId': voice_id, 'connectionId': connection})
 
 
