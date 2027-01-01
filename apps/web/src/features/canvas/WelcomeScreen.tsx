@@ -275,7 +275,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         await Promise.all(rows.map(async (item) => {
           if (item.id === "deepseek") return;
           if (!item.available || (item.status !== "checking" && runtimeAttempt === 0)) return;
-          update(await chatRuntimeStatus(projectId, item.id, abort.signal, runtimeAttempt > 0)
+          update(await chatRuntimeStatus(projectId, item.id, abort.signal, runtimeAttempt > 0, runtimeAttempt > 0)
             .catch(() => ({ ...item, status: "unknown" as const })));
         }));
       } catch {

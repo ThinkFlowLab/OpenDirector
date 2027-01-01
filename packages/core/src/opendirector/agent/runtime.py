@@ -1,6 +1,7 @@
 """Runtime catalog and shared per-turn execution boundary."""
 import asyncio
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
@@ -135,11 +136,32 @@ async def runtime_catalog_cached() -> list[dict]:
             for spec, exe in zip(specs, executables)]
 
 
+_authentication_failures: set[str] = set()
+
+
+def note_authentication_failure(engine: str) -> None:
+    _authentication_failures.add(engine)
+
+
+def clear_authentication_failure(engine: str) -> None:
+    _authentication_failures.discard(engine)
+
+
+def authentication_failure_details(engine: str, status: str) -> dict[str, bool]:
+    return {'authenticationFailed': True} if status == 'needs_login' and engine in _authentication_failures else {}
+
+
+def claude_gateway_credentials_configured() -> bool:
+    return any(os.environ.get(name, '').strip() for name in ('ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'))
+
+
 async def runtime_readiness(engine: str, *, account_identity: dict | None = None) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
     executable = await installation_cached(engine, refresh=engine == 'deepseek')
     if executable is None:
         return 'not_installed'
+    if engine in _authentication_failures:
+        return 'needs_login'
     if engine == 'deepseek':
         from opendirector.agent.deepseek import model_choices
         try:
@@ -206,7 +228,7 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
                 account_identity.update({key: status[key] for key in
                     ('authMethod', 'apiProvider', 'configDirectory', 'userId', 'email', 'orgId', 'organizationId')
                     if isinstance(status.get(key), str) and status[key]})
-            return 'ready' if logged_in is True else 'needs_login'
+            return 'ready' if logged_in is True or claude_gateway_credentials_configured() else 'needs_login'
         return 'ready' if process.returncode == 0 else 'needs_login'
     except TimeoutError:
         return 'unknown'
@@ -217,7 +239,9 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
 async def configured_runtimes() -> list[dict]:
     engines = tuple(RUNTIMES)
     states = dict(zip(engines, await asyncio.gather(*(runtime_readiness(engine) for engine in engines))))
-    return [{**item, 'status': states[item['engine']]} for item in await runtime_catalog_cached()]
+    return [{**item, 'status': states[item['engine']],
+             **authentication_failure_details(item['engine'], states[item['engine']])}
+            for item in await runtime_catalog_cached()]
 
 
 async def resolve_runtime_model(runtime: str, model: str | None) -> str | None:

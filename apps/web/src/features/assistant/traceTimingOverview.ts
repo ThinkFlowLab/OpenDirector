@@ -25,7 +25,7 @@ export const statusBadgeClass = (status: TurnStatus | null): string => `is-turn-
 /** Smallest bar width, in percent of the track, for any nonzero duration. Used by the CSS and the component. */
 export const MIN_BAR_PERCENT = 2;
 
-const STATUSES: readonly string[] = ["streaming", "complete", "stopped", "interrupted"];
+const STATUSES: readonly string[] = ["streaming", "complete", "stopped", "interrupted", "failed"];
 
 const validMs = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;

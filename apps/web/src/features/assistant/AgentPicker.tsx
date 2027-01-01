@@ -17,6 +17,7 @@ import {
   type RuntimeModel,
   type AgentRuntime,
   type Conversation,
+  canRetryRuntimeAuthentication,
   type RuntimeInfo,
 } from "../../backend/chat";
 import { isGenerationModel, type ModelConfig } from "../../backend/rules";
@@ -57,7 +58,7 @@ export function AgentPicker({
   onChange: (patch: Partial<Conversation>) => void;
   onConfigure: () => void;
   visible: boolean;
-  onRefresh: (runtime: AgentRuntime, signal?: AbortSignal, force?: boolean) => Promise<void>;
+  onRefresh: (runtime: AgentRuntime, signal?: AbortSignal, force?: boolean, retry?: boolean) => Promise<void>;
 }) {
   const t = useT();
   const harnesses = runtimes.filter(
@@ -404,7 +405,9 @@ export function AgentPicker({
               </button>
               <h3>{t("assistant.agent.configureTitle", { name: setupSpec.label })}</h3>
               <p>{codexHint ? t(codexHint) : ready(setupSpec) ? t("assistant.agent.ready") : reason(setupSpec)}</p>
-              {!codexHint && <p>{t("assistant.agent.configureHint")}</p>}
+              {canRetryRuntimeAuthentication(setupSpec)
+                ? <p>{t("assistant.claude.retry")}</p>
+                : !codexHint && <p>{t("assistant.agent.configureHint")}</p>}
               {setupSpec.id === "jiuwenswarm" && (
                 <p>{t("assistant.agent.jiuwenswarmHint")}</p>
               )}
@@ -474,7 +477,7 @@ export function AgentPicker({
                     setChecking(true);
                     setCheckError("");
                     try {
-                      await onRefresh(setupSpec.id, undefined, true);
+                      await onRefresh(setupSpec.id, undefined, true, true);
                     } catch {
                       setCheckError(t("assistant.agent.checkFailed"));
                     } finally {
@@ -484,7 +487,7 @@ export function AgentPicker({
                 >
                   {checking ? t("assistant.agent.status.checking") : t("assistant.agent.recheck")}
                 </button>
-                {ready(setupSpec) && (
+                {(ready(setupSpec) || canRetryRuntimeAuthentication(setupSpec)) && (
                   <button
                     type="button"
                     onClick={() => chooseHarness(setupSpec.id)}

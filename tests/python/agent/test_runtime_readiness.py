@@ -623,3 +623,63 @@ for line in sys.stdin:
     default = asyncio.run(catalog.codex_default_choice(verification_context=context))
     assert default['id'] == 'configured' and default['inputModalities'] == ['text', 'image']
     assert context == {'modelProvider': 'fixture', 'user': 'fixture-user', 'type': 'chatgpt', 'imageGeneration': False}
+
+
+def _claude_auth_status_cli(tmp_path, logged_in: bool, exit_code: int = 0):
+    payload = json.dumps({'loggedIn': logged_in})
+    return python_cli(
+        tmp_path / f'claude-{logged_in}-{exit_code}',
+        f'import sys\nprint({payload!r})\nsys.exit({exit_code})\n',
+    )
+
+
+@pytest.mark.parametrize('env_var', ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'])
+@requires_posix()
+def test_claude_readiness_with_gateway_credentials_when_logged_out(tmp_path, monkeypatch, env_var):
+    monkeypatch.setattr(runtime, '_install_cache', {})
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(_claude_auth_status_cli(tmp_path, False, 1)))
+    monkeypatch.delenv('ANTHROPIC_AUTH_TOKEN', raising=False)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    monkeypatch.delenv('ANTHROPIC_BASE_URL', raising=False)
+    monkeypatch.setenv(env_var, 'sk-gateway')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'
+
+
+@pytest.mark.parametrize('env', [
+    {},
+    {'ANTHROPIC_AUTH_TOKEN': ''},
+    {'ANTHROPIC_AUTH_TOKEN': '   '},
+    {'ANTHROPIC_API_KEY': ''},
+    {'ANTHROPIC_BASE_URL': 'https://gateway.example.com'},
+])
+@requires_posix()
+def test_claude_readiness_requires_non_empty_gateway_credentials(tmp_path, monkeypatch, env):
+    monkeypatch.setattr(runtime, '_install_cache', {})
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(_claude_auth_status_cli(tmp_path, False, 1)))
+    monkeypatch.delenv('ANTHROPIC_AUTH_TOKEN', raising=False)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    monkeypatch.delenv('ANTHROPIC_BASE_URL', raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+
+
+@requires_posix()
+def test_authentication_failure_overrides_a_logged_in_auth_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, '_install_cache', {})
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(_claude_auth_status_cli(tmp_path, True, 0)))
+    runtime.note_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+    runtime.clear_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'
+
+
+@requires_posix()
+def test_authentication_failure_overrides_gateway_credentials(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, '_install_cache', {})
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: str(_claude_auth_status_cli(tmp_path, False, 1)))
+    monkeypatch.setenv('ANTHROPIC_AUTH_TOKEN', 'sk-gateway')
+    runtime.note_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+    runtime.clear_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'

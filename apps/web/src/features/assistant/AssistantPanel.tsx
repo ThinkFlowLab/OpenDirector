@@ -11,11 +11,12 @@ import {
   type DecisionRecord,
   type LogicalTaskRecord,
   type ModelSelections,
+  canRetryRuntimeAuthentication,
   type RuntimeInfo,
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
 import type { CanvasNodeState } from "./assistantCanvasLink";
-import { assistantFailureText, codexFailure, codexSetupHint } from "./assistantFailure";
+import { assistantFailureText, codexFailure, codexSetupHint, isEditableReplyStatus } from "./assistantFailure";
 import { creationClient } from "../../backend/creationClient.ts";
 import { fingerprint } from "../../backend/generation.ts";
 import type { BackendModels } from "../../backend/models";
@@ -787,7 +788,7 @@ export function AssistantPanel({
           const next = displayed.messages[index + 1];
           const editable = !answerScope && !readOnly && chat.loaded && !chat.changing && message.role === "user" &&
             next?.role === "assistant" &&
-            (next.status === "stopped" || next.status === "interrupted") &&
+            isEditableReplyStatus(next.status) &&
             index === displayed.messages.length - 2 &&
             !chat.sending && !chat.submittingDecision &&
             !browsing;
@@ -979,7 +980,7 @@ export function AssistantPanel({
                 runtime={chat.runtimes.find((item) => item.id === "codex")}
                 canChoose={!readOnly && !browsing && chat.loaded}
                 onChoose={() => agentPicker.current?.openModels("codex")}
-                onCheck={() => chat.refreshRuntimes("codex", undefined, true)}
+                onCheck={() => chat.refreshRuntimes("codex", undefined, true, true)}
               />
             ) : trace && (
               <a className="cw-assistant-message-status cw-assistant-trace-link"
@@ -1016,11 +1017,14 @@ export function AssistantPanel({
             )}
             {message.role === "user" && !!message.assets?.length && <AttachmentStrip projectId={documentId} assets={message.assets.map(resolveAsset)} />}
             {(message.status === "stopped" ||
+              message.status === "failed" ||
               (message.status === "interrupted" && !message.error)) && (
               <small className="cw-assistant-message-status">
                 {message.status === "stopped"
                   ? t("assistant.panel.stopped")
-                  : t("assistant.panel.interrupted")}
+                  : message.status === "failed"
+                    ? t("assistant.panel.failed")
+                    : t("assistant.panel.interrupted")}
               </small>
             )}
           </article>
@@ -1437,6 +1441,8 @@ export function AssistantPanel({
             t("assistant.panel.checkingEngine")
           ) : chat.adding ? (
             t("assistant.panel.addingReferences")
+          ) : canRetryRuntimeAuthentication(currentRuntime) ? (
+            t("assistant.claude.retry")
           ) : missingAgentModel ? (
             <>
               {t("assistant.agent.noAgentModels")}{" · "}

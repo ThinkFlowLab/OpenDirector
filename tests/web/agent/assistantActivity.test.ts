@@ -42,7 +42,7 @@ import type { CreationClient } from "../../../apps/web/src/backend/creationClien
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
-import { assistantFailureText, codexFailure, codexSetupHint } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
+import { assistantFailureText, claudeLoginFailed, codexFailure, codexSetupHint, isEditableReplyStatus } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
 import { defaultTranslate as tNow } from "../../../apps/web/src/features/assistant/assistantTranslate.ts";
 import { turnRequest } from "../../../apps/web/src/features/assistant/chatTurnRequest.ts";
 import { assistantCitationFormatter } from "../../../apps/web/src/features/assistant/assistantCitations.ts";
@@ -906,6 +906,28 @@ test("WorkBuddy login failures name the CLI and recovery steps in either languag
   assert.match(en, /codebuddy.*\/login.*Check again/);
   assert.doesNotMatch(zh + en, /raw diagnostic/);
   assert.doesNotMatch(assistantFailureText({ ...message, runtime: "claude" }), /codebuddy/);
+});
+
+test("Claude login failures name claude auth login and gateway settings in either language", () => {
+  const message = { runtime: "claude", errorCode: "agent_cli_login", error: "raw diagnostic" } as const;
+  assert.equal(claudeLoginFailed(message), true);
+  assert.equal(claudeLoginFailed({ runtime: "codex", errorCode: "agent_cli_login" }), false);
+  const zh = inLocale("zh-CN", () => assistantFailureText(message, tNow));
+  const en = inLocale("en-US", () => assistantFailureText(message, tNow));
+  assert.match(zh, /claude auth login/);
+  assert.match(zh, /自定义网关|接口地址|令牌/);
+  assert.match(en, /claude auth login/);
+  assert.match(en, /gateway endpoint and token/i);
+  assert.doesNotMatch(zh + en, /raw diagnostic/);
+});
+
+test("failed replies keep edit-and-resend enabled alongside stopped and interrupted", () => {
+  assert.equal(isEditableReplyStatus("stopped"), true);
+  assert.equal(isEditableReplyStatus("interrupted"), true);
+  assert.equal(isEditableReplyStatus("failed"), true);
+  assert.equal(isEditableReplyStatus("complete"), false);
+  assert.equal(isEditableReplyStatus("streaming"), false);
+  assert.equal(isEditableReplyStatus(undefined), false);
 });
 
 test("Codex recovery uses the failed turn's runtime and code, never the raw diagnostic", () => {

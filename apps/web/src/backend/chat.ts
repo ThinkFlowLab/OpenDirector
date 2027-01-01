@@ -42,6 +42,7 @@ export interface RuntimeInfo {
     | "unknown";
   supportsSkills?: boolean;
   supportsAsk?: boolean;
+  authenticationFailed?: boolean;
 }
 export interface ChatSkill {
   source?: "builtin" | "workspace" | "project";
@@ -122,7 +123,7 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   content?: ReferenceContent | null;
-  status: "complete" | "streaming" | "stopped" | "interrupted";
+  status: "complete" | "streaming" | "stopped" | "interrupted" | "failed";
   error?: string;
   errorCode?: string;
   errorWorkspace?: string;
@@ -318,8 +319,13 @@ type RuntimeDiscovery =
 const runtimeStatuses = new Map<AgentRuntime, RuntimeDiscovery>();
 const discoveryTtlMs = 30_000;
 
+const runtimeRecoveries = new Map<AgentRuntime, number>();
+
 function discoveryResult(value: RuntimeInfo, cached: RuntimeDiscovery): RuntimeInfo {
-  return cached.loginFailed ? { ...value, status: "needs_login" } : value;
+  if (!cached.loginFailed) return value;
+  return value.id === "claude"
+    ? { ...value, status: "needs_login", authenticationFailed: true }
+    : { ...value, status: "needs_login" };
 }
 
 export function recordRuntimeLoginFailure(runtime: AgentRuntime) {
@@ -328,16 +334,59 @@ export function recordRuntimeLoginFailure(runtime: AgentRuntime) {
   });
 }
 
-export async function chatRuntimeStatus(
-  id: string, runtime: AgentRuntime, signal?: AbortSignal, refresh: boolean | "background" = false,
-) {
+export function canRetryRuntimeAuthentication(runtime?: RuntimeInfo): boolean {
+  return !!runtime && runtime.id === "claude" && runtime.status === "needs_login" &&
+    runtime.available && runtime.authenticationFailed === true;
+}
+
+export function recoverRuntimeAfterTurn(
+  items: RuntimeInfo[],
+  reply?: Pick<ChatMessage, "status" | "runtime">,
+): RuntimeInfo[] {
+  if (reply?.status !== "complete" || reply.runtime !== "claude") return items;
+  return items.map((item) => {
+    if (!canRetryRuntimeAuthentication(item)) return item;
+    const recovered = { ...item, status: "ready" as const };
+    delete recovered.authenticationFailed;
+    return recovered;
+  });
+}
+
+export function clearRuntimeLoginFailure(runtime?: AgentRuntime | null) {
+  if (!runtime) return;
   const cached = runtimeStatuses.get(runtime);
-  if (cached?.value && (cached.loginFailed ? refresh !== true : !refresh && cached.expires > Date.now())) {
+  if (cached?.loginFailed || cached?.value?.authenticationFailed) {
+    runtimeStatuses.delete(runtime);
+    if (runtime === "claude") runtimeRecoveries.set(runtime, (runtimeRecoveries.get(runtime) ?? 0) + 1);
+  }
+}
+
+export async function chatRuntimeStatus(
+  id: string,
+  runtime: AgentRuntime,
+  signal?: AbortSignal,
+  refresh: boolean | "background" = false,
+  retry = false,
+) {
+  const bypass = refresh === true || retry;
+  const cached = runtimeStatuses.get(runtime);
+  if (cached?.value && (cached.loginFailed ? !bypass : !refresh && !retry && cached.expires > Date.now())) {
     return discoveryResult(cached.value, cached);
   }
-  const value = await request<RuntimeInfo>(path(id) + `/runtimes/${runtime}/status`, { signal });
+  const query = retry ? "?retry=true" : "";
+  const recovery = runtimeRecoveries.get(runtime) ?? 0;
+  const value = await request<RuntimeInfo>(path(id) + `/runtimes/${runtime}/status${query}`, { signal });
   const latest = runtimeStatuses.get(runtime);
-  if (latest?.loginFailed && (latest !== cached || refresh !== true || value.status !== "ready" || signal?.aborted)) {
+  if ((runtimeRecoveries.get(runtime) ?? 0) !== recovery && !signal?.aborted) {
+    if (latest?.value) return discoveryResult(latest.value, latest);
+    if (!latest && value.authenticationFailed) {
+      const recovered = { ...value, status: "ready" as const };
+      delete recovered.authenticationFailed;
+      runtimeStatuses.set(runtime, { value: recovered, expires: Date.now() + discoveryTtlMs });
+      return recovered;
+    }
+  }
+  if (latest?.loginFailed && (latest !== cached || !bypass || value.status !== "ready" || signal?.aborted)) {
     return discoveryResult(value, latest);
   }
   runtimeStatuses.set(runtime, { value, expires: Date.now() + discoveryTtlMs });

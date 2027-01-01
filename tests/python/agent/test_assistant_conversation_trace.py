@@ -676,7 +676,7 @@ def check_finish_write_delay_is_excluded_too(assistant, manual, tmp_path, monkey
 
 
 def test_every_terminal_status_excludes_the_initial_write(tmp_path_factory):
-    for status in ['complete', 'stopped', 'interrupted']:
+    for status in ['complete', 'stopped', 'interrupted', 'failed']:
         tmp_path = tmp_path_factory.mktemp('case')
         with pytest.MonkeyPatch.context() as monkeypatch:
             with make_assistant_case(tmp_path, monkeypatch) as assistant:

@@ -16,6 +16,14 @@ configure_runtime()
 
 
 @pytest.fixture(autouse=True)
+def reset_authentication_failures():
+    from opendirector.agent import runtime
+    runtime._authentication_failures.clear()
+    yield
+    runtime._authentication_failures.clear()
+
+
+@pytest.fixture(autouse=True)
 def optional_capability_endpoint(monkeypatch):
     """Existing provider doubles predate discovery: never query real hosts.
 

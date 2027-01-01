@@ -132,10 +132,11 @@ import { parseZip } from "./traceZip.ts";
   test("Trace Timing Overview — stopped and interrupted keep status and bar when duration is valid", () => {
     // stopped and interrupted keep status and bar when duration is valid
     {
-      const { rows } = buildTimingOverview([turn("a", 1, 2000, "stopped"), turn("b", 2, 1000, "interrupted"), turn("c", 3, undefined, "stopped")]);
-      assert.deepEqual(rows.map((r) => r.status), ["stopped", "interrupted", "stopped"]);
-      assert.deepEqual(rows.map((r) => r.kind), ["timed", "timed", "unavailable"]);
+      const { rows } = buildTimingOverview([turn("a", 1, 2000, "stopped"), turn("b", 2, 1000, "interrupted"), turn("c", 3, 500, "failed"), turn("d", 4, undefined, "stopped")]);
+      assert.deepEqual(rows.map((r) => r.status), ["stopped", "interrupted", "failed", "stopped"]);
+      assert.deepEqual(rows.map((r) => r.kind), ["timed", "timed", "timed", "unavailable"]);
       assert.equal(rows[1].fraction, 0.5);
+      assert.equal(statusBadgeClass(rows[2].status), "is-turn-failed");
     }
     // magnitudes from ms to hours stay linear with a minimum visible width
     {

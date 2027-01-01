@@ -1,5 +1,5 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
-import { codexFailure, workbuddyLoginFailed } from "./assistantFailure";
+import { claudeLoginFailed, codexFailure, workbuddyLoginFailed } from "./assistantFailure";
 import { canReviewPlan, requestKey } from "./assistantActivity.ts";
 import { assistantTurnId } from "./assistantResults.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -20,8 +20,11 @@ import {
   deleteConversation,
   renameConversation,
   type ConversationSummary,
+  canRetryRuntimeAuthentication,
   chatRuntimeInventory,
   chatRuntimeStatus,
+  recoverRuntimeAfterTurn,
+  clearRuntimeLoginFailure,
   recordRuntimeLoginFailure,
   type AgentRuntime,
   type RuntimeInfo,
@@ -640,9 +643,9 @@ export function useAssistantChat(
     (model) =>
       model.kind === "agent" && model.id === value.modelSelections.agent,
   );
-  const refreshRuntimes = useCallback(async (runtime: AgentRuntime, signal?: AbortSignal, force = false) => {
+  const refreshRuntimes = useCallback(async (runtime: AgentRuntime, signal?: AbortSignal, force = false, retry = false) => {
     try {
-      const status = await chatRuntimeStatus(projectId, runtime, signal, force);
+      const status = await chatRuntimeStatus(projectId, runtime, signal, force, retry);
       if (!signal?.aborted && alive.current)
         setRuntimes((items) => items.map((item) => item.id === runtime ? status : item));
     } catch (reason) {
@@ -668,7 +671,8 @@ export function useAssistantChat(
   const canSend =
     !draftConflict && !peerRunning &&
     !availabilityIssue &&
-    currentRuntime?.status === "ready" &&
+    currentRuntime !== undefined &&
+    (currentRuntime.status === "ready" || canRetryRuntimeAuthentication(currentRuntime)) &&
     !!currentRuntime.available &&
     (currentRuntime.modelSource === "cli" || !!agent);
   const addAssets = (assets: ChatAsset[]) => {
@@ -1218,12 +1222,24 @@ export function useAssistantChat(
             }
             if (event.nextTurnId) turnId.current = event.nextTurnId;
             const reply = saved?.messages.at(-1);
-            if (workbuddyLoginFailed(reply)) {
-              recordRuntimeLoginFailure("workbuddy");
+            if (workbuddyLoginFailed(reply) || claudeLoginFailed(reply)) {
+              const failedRuntime = reply!.runtime!;
+              recordRuntimeLoginFailure(failedRuntime);
               setRuntimes((items) => items.map((item) =>
-                item.id === "workbuddy" ? { ...item, status: "needs_login" } : item));
-            } else if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
-              setError(displayError(event.error));
+                item.id === failedRuntime
+                  ? { ...item, status: "needs_login", ...(failedRuntime === "claude" ? { authenticationFailed: true } : {}) }
+                  : item));
+            } else {
+              if (reply?.status === "complete" && reply.runtime) {
+                clearRuntimeLoginFailure(reply.runtime);
+                if (reply.runtime === "claude") {
+                  const savedReply = { status: reply.status, runtime: reply.runtime };
+                  setRuntimes((items) => recoverRuntimeAfterTurn(items, savedReply));
+                }
+              }
+              if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
+                setError(displayError(event.error));
+              }
             }
           }
         },

@@ -348,7 +348,7 @@ def check_cli_login(runtime: str, raw: dict) -> None:
     if runtime == 'workbuddy' and workbuddy.login_failure(raw):
         raise workbuddy.login_error()
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
-        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401, code='agent_cli_login')
+        raise ProjectError('Claude Code 未登录或凭据被拒绝。请在终端执行 claude auth login，如使用自定义网关请检查配置的接口地址与令牌，然后重试。', 401, code='agent_cli_login')
 
 
 def cli_turn_failed(raw: dict) -> bool:

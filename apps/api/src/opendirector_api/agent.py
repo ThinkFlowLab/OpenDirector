@@ -41,7 +41,7 @@ from opendirector.agent.decisions import (
 from opendirector.domain.creation.chat import ChatCanvasLink
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
-from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status
+from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status, note_authentication_failure, clear_authentication_failure, authentication_failure_details
 from opendirector.agent.skills import skills
 from opendirector.agent.skill_resources import present as present_skills
 from opendirector.application.creation.creation_canvas import asset_ref
@@ -156,7 +156,7 @@ def revision_error(messages, revision_of, *, recover_streaming: bool = False):
     status = reply.get('status') if reply else None
     if recover_streaming and status == 'streaming':
         status = 'interrupted'
-    if status not in {'stopped', 'interrupted'}:
+    if status not in {'stopped', 'interrupted', 'failed'}:
         return '只能修订已停止的消息。'
     return None
 
@@ -269,7 +269,7 @@ def _timestamp(value):
     return value if isinstance(value, str) and value else None
 
 
-TIMED_STATUSES = {'complete', 'stopped', 'interrupted'}
+TIMED_STATUSES = {'complete', 'stopped', 'interrupted', 'failed'}
 
 
 @dataclass(frozen=True)
@@ -1485,13 +1485,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 for item in catalog]
 
     @router.get('/runtimes/{runtime}/status')
-    async def runtime_detail(project_id: UUID, runtime: Runtime):
+    async def runtime_detail(project_id: UUID, runtime: Runtime, retry: bool = False):
         await asyncio.to_thread(conversations.path, project_id)
         previous = await asyncio.to_thread(configs.harness_verification_snapshot, runtime)
         status = await runtime_status(runtime)
         if status == 'needs_login':
             await asyncio.to_thread(configs.expire_harness_verifications, previous, {runtime})
-        return {**asdict(runtime_spec(runtime)), 'available': status != 'not_installed', 'status': status}
+        return {**asdict(runtime_spec(runtime)), 'available': status != 'not_installed', 'status': status,
+                **authentication_failure_details(runtime, status)}
 
     @router.get('/runtimes/{runtime}/models')
     async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'antigravity', 'workbuddy'], selected: str | None = None):
@@ -1733,6 +1734,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 failure = ProjectError('项目存储正忙，请稍后重试。', 409, code='storage_busy')
             elif not isinstance(failure, ProjectError):
                 failure = ProjectError('Agent 执行失败，请检查后端日志。', 500)
+            if failure.code == 'agent_cli_login' and message['runtime'] == 'claude':
+                status = 'failed'
+                note_authentication_failure(message['runtime'])
             error = {'error': str(failure), 'errorCode': failure.code, '_errorStatus': failure.status}
             if failure.code in {'dsh_workspace_denied', 'dsh_launch_denied', 'dsh_sandbox_denied'} and failure.details:
                 error['errorWorkspace'] = failure.details['workspace']
@@ -2077,6 +2081,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                     for link in resolved]
                 except Exception:
                     logger.exception('agent.canvas_links.failed')
+                if status == 'complete':
+                    clear_authentication_failure(message['runtime'])
                 saved = await asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'author': 'assistant',
                     'text': text, 'status': status,

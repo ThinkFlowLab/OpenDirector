@@ -23,6 +23,10 @@ export function workbuddyLoginFailed(message?: Failure) {
   return message?.runtime === "workbuddy" && message.errorCode === "agent_cli_login";
 }
 
+export function claudeLoginFailed(message?: Failure) {
+  return message?.runtime === "claude" && message.errorCode === "agent_cli_login";
+}
+
 export function codexFailure(message?: Failure): MessageKey | undefined {
   if (message?.runtime !== "codex") return;
   if ((!message.errorCode || message.errorCode === "operation_rejected") &&
@@ -52,7 +56,12 @@ export function assistantFailureText(
   t: Translate = defaultTranslate,
 ): string {
   const key = workbuddyLoginFailed(message) ? "assistant.workbuddy.login"
+    : claudeLoginFailed(message) ? "assistant.claude.login"
     : codexFailure(message) ?? (message.errorCode ? BY_CODE[message.errorCode] : undefined);
   if (key) return [t(key), message.errorWorkspace].filter(Boolean).join(" ");
   return message.error ?? "";
+}
+
+export function isEditableReplyStatus(status?: string): boolean {
+  return status === "stopped" || status === "interrupted" || status === "failed";
 }
