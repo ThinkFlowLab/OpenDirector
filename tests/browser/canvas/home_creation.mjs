@@ -133,6 +133,7 @@ async function checkReference(path, item, text) {
   const token = prompt.locator("[data-reference]");
   assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
   await waitForProject(path, project => project.references.some(r => r.active && r.source.id === item.id));
+  await page.getByText("已保存到本机", { exact: true }).waitFor({ state: "attached" });
   await verify();
   await page.reload();
   await page.locator(".react-flow__node-image").click();
@@ -472,6 +473,300 @@ async function checkLostResponse(stage) {
   assert.equal(await input.inputValue(), "");
 }
 
+async function checkTabCanvasSaves(id, otherId, tab, active) {
+  const path = projects + "/" + id;
+  const open = target => tab(target).locator(".od-project-tab-open");
+  await page.locator('.cw-rail [data-node-kind="text"]').click();
+  const [item] = (await waitForProject(path, project => project.canvasItems.length === 1)).canvasItems;
+  const node = page.locator(`.react-flow__node[data-id="${item.id}"]`);
+  const savedItem = async () => (await read(path)).canvasItems.find(candidate => candidate.id === item.id);
+
+  const leave = async (editor, value, operation, destination) => {
+    const commands = `**/${path}/commands`;
+    const matches = request => request.method() === "POST" && request.url().endsWith("/" + path + "/commands") &&
+      request.postDataJSON().payload?.operations?.some(op => op.type === operation && op.payload.itemId === item.id &&
+        (operation !== "canvas.update" || op.payload.title === value));
+    const held = Promise.withResolvers();
+    const delay = route => matches(route.request()) ? held.resolve(route) : route.continue();
+    await page.route(commands, delay);
+    try {
+      await editor.fill(value);
+      assert.ok(await editor.evaluate(field => document.activeElement === field));
+      const opened = opens.length;
+      await Promise.all([page.waitForRequest(matches, { timeout: 10000 }), destination.click()]);
+      const request = await held.promise;
+      try {
+        await page.locator('.cw-workspace[aria-busy="true"]').waitFor({ timeout: 5000 });
+        const pending = await savedItem();
+        if (operation === "canvas.update") assert.equal(pending.title, item.title);
+        else assert.deepEqual(pending.binding, item.binding);
+        assert.equal(await open(id).getAttribute("aria-current"), "page");
+        assert.ok(await destination.isDisabled());
+        assert.equal(page.url(), base + "/projects/" + id);
+        assert.equal(opens.length, opened, "a project cannot open before the canvas save completes");
+      } finally {
+        await request.continue();
+      }
+    } finally {
+      await page.unroute(commands, delay);
+    }
+  };
+
+  const title = "开场镜头";
+  await node.locator(".cw-node-title").dblclick();
+  await leave(node.locator(".cw-node-title-input"), title, "canvas.update", open(otherId));
+  await active(otherId, 2);
+  assert.equal((await savedItem()).title, title);
+  await open(id).click();
+  await active(id, 2);
+  assert.equal(await node.locator(".cw-node-title").innerText(), title);
+
+  const text = "清晨，镜头沿街道缓慢推进。";
+  await node.locator(".cw-text-display").dblclick();
+  await leave(node.locator(".cw-text-editor"), text, "canvas.materialize", page.locator(".cw-home"));
+  await page.waitForURL(base + "/?home");
+  const { binding } = await savedItem();
+  const asset = binding.role === "generation" ? binding.materialOverride : binding.objectRef;
+  assert.equal(await read(path + "/assets/" + asset.assetId + "/text"), text);
+  await open(id).click();
+  await active(id, 2);
+  await node.locator(".cw-text-display").filter({ hasText: text }).waitFor();
+}
+
+async function checkTabRecovery(first, second, manual, tab, active) {
+  const catalogUrl = "**/api/creation/projects";
+  const savedSecond = () => page.evaluate(id =>
+    JSON.parse(sessionStorage.getItem("opendirector.web.tabs.v1")).find(tab => tab.id === id), second);
+  const result = await read(projects);
+  const project = result.projects.find(item => item.id === second);
+  result.projects = result.projects.filter(item => item.id !== second);
+  result.unreadable.push({ ...project, reason: "Storage recovery required" });
+  const verifyReopened = async () => {
+    await active(second, 2);
+    assert.equal(await tab(second).locator(".od-project-tab-open").getAttribute("title"), manual);
+    await page.locator(".cw-project-chevron").click();
+    await page.getByRole("menuitemradio", { name: manual, exact: true, checked: true }).waitFor({ timeout: 5000 });
+    await page.locator(".cw-project-create:enabled").waitFor();
+    assert.equal(await page.locator(".cw-project-cleanup").count(), 0);
+    await page.keyboard.press("Escape");
+    await page.locator(".od-tab-back").click();
+    await active(first, 2);
+  };
+  const held = Promise.withResolvers();
+  await page.route(catalogUrl, route => held.resolve(route), { times: 1 });
+  await page.reload();
+  await active(first, 2);
+  const stale = await held.promise;
+  await tab(second).locator(".od-project-tab-open").click();
+  await active(second, 2);
+  await Promise.all([page.waitForResponse(catalogUrl), stale.fulfill({ json: result })]);
+  await verifyReopened();
+
+  const visit = (await savedSecond()).visit;
+  const blockSecond = route => route.fulfill({ json: result });
+  await page.route(catalogUrl, blockSecond);
+  await page.reload();
+  await tab(first).waitFor();
+  const retry = tab(second).getByRole("button", { name: /Unavailable.*retry/i });
+  await retry.waitFor({ timeout: 5000 });
+  await page.locator(".od-tab-search").click();
+  await page.locator(".od-tab-picker").getByRole("option").filter({ hasText: manual }).getByText("Retry").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".cw-language-toggle button").first().click();
+  await tab(second).getByRole("button", { name: /暂时不可用.*重试/ }).waitFor();
+  await page.locator(".cw-language-toggle button").last().click();
+  result.unreadable[0].id = null;
+  await page.locator(".cw-home").click();
+  await home.locator(".od-home-project").first().waitFor();
+  await retry.waitFor({ timeout: 5000 });
+  assert.equal((await savedSecond()).visit, visit);
+  result.unreadable[0].id = second;
+  await Promise.all([
+    page.waitForResponse(catalogUrl),
+    tab(first).locator(".od-project-tab-open").click(),
+  ]);
+  await active(first, 2);
+  await page.unroute(catalogUrl, blockSecond);
+  await retry.click();
+  await verifyReopened();
+}
+
+async function checkProjectTabs() {
+  const tabs = page.locator(".od-project-tab-item[data-tab-id]");
+  const tab = id => page.locator(`.od-project-tab-item[data-tab-id="${id}"]`);
+  const close = async id => {
+    await tab(id).hover();
+    await tab(id).locator(".od-project-tab-close").click();
+    await tab(id).waitFor({ state: "detached" });
+  };
+  const active = async (id, count) => {
+    await page.waitForURL(base + "/projects/" + id);
+    await tab(id).locator('.od-project-tab-open[aria-current="page"]:enabled').waitFor();
+    assert.equal(await tabs.count(), count);
+    assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
+  };
+
+  await page.locator(".cw-home").click();
+  await input.waitFor();
+  for (const id of await tabs.evaluateAll(items => items.map(item => item.dataset.tabId))) await close(id);
+  const before = creates.length;
+  const idea = "留在首页的想法";
+  await input.fill(idea);
+  await blank.click();
+  await page.locator('[data-workspace-mode="canvas"][data-edit-mode="edit"]').waitFor();
+  const first = creates[before];
+  await active(first, 1);
+  await page.locator(".cw-home").click();
+  await page.waitForURL(base + "/?home");
+  assert.equal(await input.inputValue(), idea);
+  await tab(first).waitFor();
+  await home.locator(`[data-project-id="${first}"] .od-library-open`).click();
+  await active(first, 1);
+
+  const rejectOpen = route => route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+  await page.route("**/open-canvas", rejectOpen, { times: 2 });
+  const newTab = page.locator(".od-home-blank");
+  const fromSelector = async () => {
+    await page.locator(".cw-project-chevron").click();
+    await page.locator(".cw-project-create").click();
+  };
+  for (const create of [() => newTab.click(), fromSelector]) {
+    const rejected = page.waitForResponse(r => r.url().endsWith("/open-canvas") && r.status() === 503);
+    await create();
+    await rejected;
+    await active(first, 1);
+    assert.equal(creates.length, before + 2, "retry must reopen the pending project");
+  }
+  const second = creates[before + 1];
+  await fromSelector();
+  await page.locator(".cw-project-name-editor input").press("Escape");
+  assert.equal(creates.length, before + 2, "the selector must reuse the same creation ID");
+  await active(second, 2);
+  await checkTabCanvasSaves(second, first, tab, active);
+  const original = (await read(projects + "/" + first)).project;
+  const manual = "未命名项目（87）";
+  await page.locator(".cw-project-name").click();
+  const name = page.locator(".cw-project-name-editor input");
+  await name.fill(manual);
+  await name.press("Enter");
+  await tab(second).getByText(manual, { exact: true }).waitFor();
+  await page.locator(".cw-language-toggle button").last().click();
+  const translated = await tab(first).locator(".od-project-tab-open").innerText();
+  assert.match(translated, /^Untitled project/);
+  assert.equal(await tab(second).locator(".od-project-tab-open").innerText(), manual);
+  assert.equal(await page.locator(".cw-project-name").innerText(), manual);
+  await page.locator(".cw-project-chevron").click();
+  await page.getByRole("menuitemradio", { name: translated, exact: true }).waitFor();
+  await page.getByRole("menuitemradio", { name: manual, exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  const search = page.locator(".od-tab-search");
+  const query = page.getByRole("combobox", { name: "Search open projects" });
+  const back = page.locator(".od-tab-back");
+  const opened = opens.length;
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 760, height: 540 });
+  await search.click();
+  const picker = page.locator(".od-tab-picker");
+  await query.waitFor();
+  const box = await picker.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 760 && box.y + box.height <= 540);
+  await query.fill("missing tab");
+  await page.getByText("No matching tabs").waitFor();
+  await query.press("Enter");
+  await query.press("Escape");
+  assert.ok(await search.evaluate(button => document.activeElement === button));
+  await page.setViewportSize(viewport);
+  await search.click();
+  await query.fill("project UNTITLED");
+  assert.equal(await picker.getByRole("option").count(), 1);
+  assert.equal(opens.length, opened, "filtering does not open projects");
+  await picker.getByRole("option").click();
+  await active(first, 2);
+  await back.getByText(manual, { exact: true }).waitFor({ state: "attached" });
+  const missing = crypto.randomUUID();
+  await page.evaluate(({ second, missing }) => {
+    const key = "opendirector.web.tabs.v1";
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    saved.find(tab => tab.id === second).name = "Outdated title";
+    saved.splice(1, 0, { id: missing, name: "未命名项目" });
+    sessionStorage.setItem(key, JSON.stringify(saved));
+  }, { second, missing });
+  const partial = await read(projects);
+  partial.unreadable.push({ id: null, name: "Unidentified", path: "/fixture", reason: "Missing manifest" });
+  await page.route("**/api/creation/projects", route => route.fulfill({ json: partial }), { times: 1 });
+  await page.reload();
+  await tab(missing).getByRole("button", { name: /Unavailable.*retry/i }).waitFor({ timeout: 5000 });
+  await search.click();
+  await query.fill("未命名项目");
+  assert.deepEqual(await picker.getByRole("option").locator("span").allTextContents(), [manual, "未命名项目"]);
+  await page.reload();
+  await tab(first).waitFor();
+  await tab(missing).waitFor({ state: "detached", timeout: 10000 });
+  await back.getByText(manual, { exact: true }).waitFor({ state: "attached" });
+  await active(first, 2);
+  await checkTabRecovery(first, second, manual, tab, active);
+  await back.click();
+  await active(second, 2);
+  await search.click();
+  assert.ok((await picker.getByRole("option").first().innerText()).includes(translated));
+  await query.press("ArrowDown");
+  await query.press("ArrowUp");
+  await query.press("Enter");
+  await active(first, 2);
+  await back.click();
+  await active(second, 2);
+  assert.deepEqual(await tabs.evaluateAll(items => items.map(item => item.dataset.tabId)), [first, second]);
+  await page.locator(".cw-language-toggle button").first().click();
+  assert.deepEqual((await read(projects + "/" + first)).project, original);
+  assert.equal((await read(projects + "/" + second)).project.name, manual);
+  const draft = "第二个项目的助手草稿";
+  await page.route("**/assistant/draft", rejectOpen);
+  await composer.fill(draft);
+  const blocked = page.waitForResponse(r => r.url().endsWith("/assistant/draft") && r.status() === 503);
+  await back.click();
+  await blocked;
+  await active(second, 2);
+  assert.ok((await back.getAttribute("title")).includes(await tab(first).locator(".od-project-tab-open").innerText()));
+  await tab(second).locator(".od-project-tab-close").click();
+  await active(second, 2);
+  await composer.filter({ hasText: draft }).waitFor();
+  await page.unroute("**/assistant/draft", rejectOpen);
+  await tab(first).locator(".od-project-tab-open").click();
+  await active(first, 2);
+  assert.equal((await read(projects + "/" + second + "/assistant")).draft, draft);
+  await close(second);
+  await active(first, 1);
+  assert.equal(await back.count(), 0);
+
+  await page.locator(".cw-home").click();
+  const card = home.locator(`[data-project-id="${second}"] .od-library-open`);
+  await home.locator(".od-home-project").first().waitFor();
+  const more = home.locator(".od-home-more");
+  while (!(await card.count()) && await more.isVisible()) await more.click();
+  await card.click();
+  await active(second, 2);
+  await composer.filter({ hasText: draft }).waitFor();
+  await newTab.click();
+  await tabs.nth(2).waitFor();
+  const third = creates[before + 2];
+  await active(third, 3);
+  await back.click();
+  await active(second, 3);
+  await close(second);
+  await active(third, 2);
+  await close(third);
+  await active(first, 1);
+  await close(first);
+  await page.waitForURL(base + "/?home");
+  assert.equal(await input.inputValue(), idea);
+  assert.equal(await tabs.count(), 0);
+  assert.equal(creates.length, before + 3);
+  const catalog = (await read(projects)).projects;
+  for (const id of [first, second, third]) assert.ok(catalog.some(project => project.id === id));
+  assert.deepEqual(failures, []);
+  assert.deepEqual(sends, []);
+}
+
 try {
   const count = (await read(projects)).projects.length;
   await page.goto(base + "/?home");
@@ -574,6 +869,7 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "dismissed");
   assert.deepEqual(failures, []);
   assert.deepEqual(sends, []);
+  await checkProjectTabs();
   console.log(JSON.stringify({ count, creates, sends, failures }));
 } catch (error) {
   console.error(page.url(), (await page.locator("body").innerText()).slice(0, 600), { failures, creates, opens, sends });

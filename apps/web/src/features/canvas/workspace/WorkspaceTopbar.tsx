@@ -120,12 +120,12 @@ export function WorkspaceTopbar({
   return (
     <header className="cw-topbar">
       <div className="cw-project-heading">
-        <button type="button" className="cw-home" onClick={onHome}
+        {desktop && <button type="button" className="cw-home" onClick={onHome}
           disabled={!ready || switching || projectRenaming}
           title={t("home.title")} aria-label={t("home.title")}>
           <img className="cw-brand" src={openDirectorLogoAnimation} alt="OpenDirector" draggable={false} />
           <span>{t("home.title")}</span>
-        </button>
+        </button>}
         <ProjectSelector
           currentId={docId}
           editNameForId={editProjectNameId}

@@ -470,10 +470,10 @@
 .cw-project-dropdown {
   position: absolute;
   top: calc(100% + 8px);
-  left: -56px;
-  width: 270px;
+  left: 0;
+  width: 300px;
   max-width: calc(100vw - 28px);
-  max-height: min(540px, calc(100dvh - 86px));
+  max-height: min(540px, calc(100dvh - var(--od-project-bar-height, 0px) - var(--cw-topbar-height) - 14px));
   display: flex;
   flex-direction: column;
   padding: 4px;
@@ -1947,9 +1947,6 @@ html[data-desktop-chrome] .cw-rail {
     width: 30px;
     height: 30px;
     margin-right: 0;
-  }
-  .cw-project-dropdown {
-    left: -38px;
   }
   .cw-topbar .cw-icon-button {
     width: 30px;

@@ -392,3 +392,22 @@ test("the plan editor warns about repeated changes and charges in both locales",
     for (const text of copy) assert.ok(html.includes(text), text);
   }
 });
+
+test("plan edits protect every conversation until saved, discarded or deleted", () => {
+  const drafts = createPlanDrafts();
+  const first = {
+    conversationId: "a", taskId: "scene", revision: 1, context: "", prompt: "Storyboard", steps: ["Cut"], choices: {},
+  };
+  const second = { ...first, conversationId: "b" };
+  const saving = { ...second, saving: true };
+  drafts.replace(first, first);
+  drafts.replace(second, saving);
+  drafts.discardConversation("a");
+  assert.ok(!drafts.has(first));
+  assert.equal(drafts.hasEdits(), true);
+  drafts.replace(saving);
+  assert.equal(drafts.hasEdits(), false);
+  drafts.replace(first, first);
+  drafts.discardConversation("a");
+  assert.equal(drafts.hasEdits(), false);
+});

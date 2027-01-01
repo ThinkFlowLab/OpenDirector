@@ -34,6 +34,13 @@ export function createPlanDrafts() {
   return {
     get,
     clear: () => tasks.clear(),
+    hasEdits: () => tasks.size > 0,
+    discardConversation(id: string) {
+      for (const [key, drafts] of tasks) {
+        if (drafts[0].conversationId === id) tasks.delete(key);
+      }
+      listeners.forEach(notify => notify());
+    },
     has: (draft: PlanDraft) => get(draft)?.includes(draft),
     pending: (id: string) => [...tasks.values()].flat().filter(d => d.saving && d.conversationId === id),
     subscribe(listener: () => void) {

@@ -5,7 +5,7 @@ export type CanvasConflictChoices = Record<string, NodeConflictResolution> | "di
 
 export interface PendingCanvasRebase {
   projectId: string;
-  rebased: CanvasRebaseResult & { stale?: boolean };
+  rebased: CanvasRebaseResult & { stale?: boolean; backupMatches?: () => boolean };
   partial?: Promise<boolean>;
 }
 

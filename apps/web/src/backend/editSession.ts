@@ -74,17 +74,18 @@ export function editHandoffFailureMessage(reason: string | undefined) {
 }
 
 const preparing = new Set<string>();
-const pendingInput = new Set<{ projectId: string; check: () => boolean }>();
+type InputCheck = (action: "handoff" | "navigate") => boolean;
+const pendingInput = new Set<{ projectId: string; check: InputCheck }>();
 
-export function watchPendingInput(projectId: string, check: () => boolean) {
+export function watchPendingInput(projectId: string, check: InputCheck) {
   const input = { projectId, check };
   pendingInput.add(input);
   return () => { pendingInput.delete(input); };
 }
 
-export function hasPendingInput(projectId: string) {
+export function hasPendingInput(projectId: string, action: "handoff" | "navigate" = "handoff") {
   for (const input of pendingInput)
-    if (input.projectId === projectId && input.check()) return true;
+    if (input.projectId === projectId && input.check(action)) return true;
   return false;
 }
 

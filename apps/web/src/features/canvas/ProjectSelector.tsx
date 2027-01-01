@@ -139,12 +139,15 @@ export function ProjectSelector({
     return () => { active = false; };
   }, [deleteTarget, cleanupOpen]);
   const loadProjects = useCallback(async (isActive: () => boolean = () => true) => {
-    const result = await listWorkspaceProjects();
+    let result = await listWorkspaceProjects();
+    if (!isActive()) return;
+    if (!result.projects.some(project => project.id === currentId))
+      result = await listWorkspaceProjects({ fresh: true });
     if (!isActive()) return;
     setProjects(result.projects);
     setUnreadable(result.unreadable);
     setError(result.warnings.join("\n"));
-  }, []);
+  }, [currentId]);
   useEffect(() => window.opendirectorDesktop?.onMigrationDone?.(() => {
     invalidateWorkspaceProjects();
     if (!disabled && !editingRef.current) {
@@ -206,9 +209,10 @@ export function ProjectSelector({
     if (!open) return;
     let active = true;
     const cached = peekWorkspaceProjects();
-    setProjects(cached?.projects ?? []);
-    setUnreadable(cached?.unreadable ?? []);
-    setLoading(!peekProjectCatalog());
+    const current = cached?.projects.some(project => project.id === currentId) ? cached : undefined;
+    setProjects(current?.projects ?? []);
+    setUnreadable(current?.unreadable ?? []);
+    setLoading(!current || !peekProjectCatalog());
     setError("");
     setNotice("");
     async function populatePicker() {
@@ -240,7 +244,7 @@ export function ProjectSelector({
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("focusin", dismiss);
     };
-  }, [open, loadProjects]);
+  }, [open, loadProjects, currentId]);
   useEffect(() => {
     if (!open) setActions(null);
   }, [open]);

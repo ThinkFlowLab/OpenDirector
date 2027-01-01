@@ -16,7 +16,7 @@ type Backup = {
 type DraftState = {
   value: Conversation;
   submitted: boolean;
-  session: { saved?: ChatDraft; controller: AbortController };
+  session: { saved?: ChatDraft; unconfirmed?: boolean; controller: AbortController };
   backup?: Backup;
   conflict?: boolean;
 };
@@ -232,6 +232,15 @@ export function chatDraftMemoryOnly(projectId: string) {
   return !!cid && memoryOnly.has(backupKey(projectId, cid));
 }
 
+export function canLeaveChatPreview(projectId: string) {
+  if (chatDraftPending(projectId) || chatDraftMemoryOnly(projectId)) return false;
+  const entry = latest.get(projectId);
+  if (!entry?.backup) return !chatDraftDirty(projectId) && !entry?.conflict;
+  const stored = readBackup(projectId, entry.value.conversationId);
+  const snapshot = (record: Backup) => JSON.stringify({ ...record, stale: !!record.stale });
+  return !!stored && snapshot(stored) === snapshot(entry.backup);
+}
+
 export function resolveChatDraft(projectId: string, preferLocal: boolean) {
   const entry = latest.get(projectId);
   if (!entry?.conflict || !entry.backup ||
@@ -249,6 +258,10 @@ export function resolveChatDraft(projectId: string, preferLocal: boolean) {
 
 const signature = (value: Conversation | undefined) => value ? JSON.stringify(draftOf(value)) : "";
 
+function matchesSaved(session: DraftState["session"], draft: ChatDraft) {
+  return !session.unconfirmed && JSON.stringify(draft) === JSON.stringify(session.saved);
+}
+
 export function rememberChat(projectId: string, value: Conversation) {
   const previous = latest.get(projectId);
   if (previous?.value === value) return;
@@ -261,9 +274,10 @@ export function rememberChat(projectId: string, value: Conversation) {
   const session: DraftState["session"] = same ? previous.session : { controller: new AbortController() };
   const draft = draftOf(value);
   const next: DraftState = { value, session, submitted: false };
-  if (draft.conversationId && (pending.has(projectId) || signature(value) !== JSON.stringify(session.saved))) {
+  const unsettled = pending.has(projectId) || session.unconfirmed;
+  if (draft.conversationId && (unsettled || !matchesSaved(session, draft))) {
     next.backup = { projectId, generation: crypto.randomUUID(), clientId: clientPartitionId, draft, base: session.saved };
-    if (same && pending.has(projectId)) {
+    if (same && unsettled) {
       next.backup.pendingEdits = fields
         .filter(group => previous.backup?.pendingEdits?.includes(group[0]) ||
           fieldSignature(previous.value, group) !== fieldSignature(draft, group))
@@ -282,7 +296,7 @@ export function currentChat(projectId: string) {
 
 export function chatDraftDirty(projectId: string) {
   const draft = latest.get(projectId);
-  return !!draft && !draft.submitted && signature(draft.value) !== JSON.stringify(draft.session.saved);
+  return !!draft && !draft.submitted && !matchesSaved(draft.session, draftOf(draft.value));
 }
 
 export function chatDraftPending(projectId: string) {
@@ -297,7 +311,10 @@ export function markDraftSubmitted(projectId: string, value: Conversation, accep
   const entry = latest.get(projectId);
   if (entry?.value !== value || entry.conflict) return false;
   entry.submitted = true;
-  if (accepted) entry.session.saved = draftOf(accepted);
+  if (accepted) {
+    entry.session.saved = draftOf(accepted);
+    entry.session.unconfirmed = false;
+  }
   remove(entry.backup);
   entry.backup = undefined;
   return true;
@@ -311,7 +328,7 @@ export async function settleChatDraft(projectId: string): Promise<void> {
   }
 }
 
-export function flushChatDraft(projectId: string, { forSend = false } = {}): Promise<void> {
+export function flushChatDraft(projectId: string, { forSend = false, autoSave = false } = {}): Promise<void> {
   const draft = latest.get(projectId);
   if (!draft) return waitChatDraft(projectId);
   if (draft.conflict)
@@ -322,14 +339,17 @@ export function flushChatDraft(projectId: string, { forSend = false } = {}): Pro
       const { signal } = draft.session.controller;
       if (signal.aborted || (draft.submitted && !forSend)) return;
       const payload = draftOf(draft.value);
+      if (autoSave && !forSend && !draft.backup && matchesSaved(draft.session, payload)) return;
       try {
         await saveChatDraft(projectId, payload, signal);
       } catch (error) {
         if (signal.aborted) return;
+        draft.session.unconfirmed = true;
         throw error;
       }
       if (signal.aborted || draft.submitted) return;
       draft.session.saved = payload;
+      draft.session.unconfirmed = false;
       const current = latest.get(projectId);
       if (current === draft) {
         remove(draft.backup);

@@ -8,6 +8,7 @@ import {
 } from "./autosave.ts";
 import { useCallback, useEffect, useRef } from "react";
 import { saveAndPublishCanvas } from "./editHandoff.ts";
+import { saveBeforeNavigation } from "./saveBeforeNavigation.ts";
 import { errorMessage } from "../../../backend/api.ts";
 import { creationClient, CreationCommandError, itemSpec } from "../../../backend/creationClient.ts";
 import { rebaseCanvasDocument } from "../../../backend/canvasRebase.ts";
@@ -425,26 +426,18 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       const source = creationClient(historyRef.current.present.id);
       source.pauseDisplayReads();
       let installed = false;
+      let opening = false;
       // The workspace is inert until saving and loading finish, so later edits cannot be lost.
-      importAbort.current?.abort();
       try {
-        if (
-          getEditingState(historyRef.current.present.id)?.mode !== "preview" &&
-          !(await persistCurrentDocument(
-            () => historyRef.current.present,
-            persist,
-          ))
-        ) {
-          if (throwOnFailure) throw new Error(t("canvas.workspace.error.switchSaveFailed"));
-          return false;
-        }
+        await saveBeforeNavigation(rt, true);
+        opening = true;
         openDocument(await read(), fit);
         installed = true;
         return true;
       } catch (error) {
         try {
           const current = historyRef.current.present;
-          if (getEditingState(current.id)?.mode !== "preview") await openBackendProject(current.id, current.title);
+          if (opening && getEditingState(current.id)?.mode !== "preview") await openBackendProject(current.id, current.title);
         } catch (reopenError) {
           const message = t("canvas.workspace.error.switchReopenFailed", {
             error: errorMessage(reopenError),
@@ -462,7 +455,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
         setSwitching(false);
       }
     },
-    [openDocument, persist, notify],
+    [openDocument, rt, notify, t],
   );
 
   const renameCurrentProject = async (name: string) => {

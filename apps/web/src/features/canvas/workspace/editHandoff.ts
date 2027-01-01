@@ -59,11 +59,16 @@ export async function saveAndPublishCanvas(
   }
 }
 
-export function workspaceBusy(rt: WorkspaceRuntime) {
-  return !rt.ready || hasPendingInput(rt.historyRef.current.present.id) || rt.switchPending.current || rt.switching || rt.projectRenaming ||
-    rt.interacting || Boolean(rt.rename || rt.editing || rt.textWindowId || rt.textEditingId) || Boolean(rt.historyRef.current.transaction) ||
+export function workspaceInputPending(rt: WorkspaceRuntime, action: "handoff" | "navigate" = "handoff") {
+  return hasPendingInput(rt.historyRef.current.present.id, action) || rt.projectRenaming ||
+    rt.interacting || Boolean(rt.editing || rt.historyRef.current.transaction) ||
     Boolean(rt.pointerGesture.current?.active) || rt.editorSaving.current ||
     Boolean(rt.importAbort.current) || rt.subjectLibraryBusy || rt.historyReplaying;
+}
+
+export function workspaceBusy(rt: WorkspaceRuntime) {
+  return !rt.ready || rt.switchPending.current || rt.switching || workspaceInputPending(rt) ||
+    Boolean(rt.rename || rt.textWindowId || rt.textEditingId);
 }
 
 export async function prepareWorkspaceHandoff(rt: WorkspaceRuntime, timeoutMs = 25_000): Promise<HandoffPreparation> {

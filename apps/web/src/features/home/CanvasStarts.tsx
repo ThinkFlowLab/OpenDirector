@@ -9,6 +9,7 @@ import "./CanvasStarts.css";
 interface Props {
   projects: WorkspaceProject[];
   lastId?: string;
+  openIds: ReadonlySet<string>;
   openingId?: string;
   busy: boolean;
   loading: boolean;
@@ -18,7 +19,7 @@ interface Props {
   onAll: () => void;
 }
 
-export function CanvasStarts({ projects, lastId, openingId, busy, loading, labels, onBlank, onOpen, onAll }: Props) {
+export function CanvasStarts({ projects, lastId, openIds, openingId, busy, loading, labels, onBlank, onOpen, onAll }: Props) {
   const t = useT();
   return (
     <div className="od-canvas-starts" role="group" aria-label={t("home.canvas")}>
@@ -36,7 +37,8 @@ export function CanvasStarts({ projects, lastId, openingId, busy, loading, label
           const title = projectDisplayName(t, name, defaultNameIndex);
           const label = labels.get(id);
           const opening = openingId === id;
-          const state = opening ? t("home.projectOpening") : lastId === id ? t("home.last") : undefined;
+          const state = opening ? t("home.projectOpening") : lastId === id ? t("home.last") :
+            openIds.has(id) ? t("home.tabOpen") : undefined;
           return (
             <button key={id} type="button" className="od-canvas-start-project" data-project-id={id}
               disabled={busy} aria-busy={opening} title={withProjectLabel(title, label)}

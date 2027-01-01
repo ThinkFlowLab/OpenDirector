@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { replaceProjectLocation, useOpenTabs } from "./projectSession";
+import { useTabCatalog } from "./useTabCatalog";
+import { useRef, useState } from "react";
 import { errorMessage } from "../../backend/api";
 import { conversation, conversationIsEmpty, saveChatDraft } from "../../backend/chat";
 import { draftOf } from "../../backend/chatDrafts";
 import { getEditingState } from "../../backend/editSession";
 import { releaseBackendProject } from "../../backend/projects";
 import {
-  createWorkspaceProject, lastWorkspaceProjectId, listWorkspaceProjects,
-  openWorkspaceProject, primeInitialWorkspace, renameWorkspaceProject, workspaceProjection, workspaceProjectPath, type WorkspaceProjectList,
+  lastWorkspaceProjectId,
+  openWorkspaceProject, primeInitialWorkspace, renameWorkspaceProject, workspaceProjection, workspaceProjectPath,
 } from "../../backend/workspace";
-import { tNow } from "../../i18n/messages";
+import { ensureNewProject } from "./newProject";
 import { useT, type Translate } from "../../i18n/I18nProvider";
-import { projectDisplayName } from "../canvas/projectDisplayName";
 import { needsFirstCanvasSetup } from "../providers/ModelSetup";
 import HomePage from "./HomePage";
 
@@ -23,10 +24,6 @@ function isCreation(kind: HomeEntry): kind is Creation {
 }
 
 const draftKey = "opendirector.home.idea.v1";
-
-function defaultName(suffix: number) {
-  return suffix === 1 ? tNow("errors.backend.untitled") : tNow("errors.backend.untitledSuffix", { suffix });
-}
 
 function pendingCreation(): Action | null {
   const action = window.history.state?.homeCreation;
@@ -44,20 +41,7 @@ function readIdea() {
 
 async function openFromHome(action: Action, idea: string, t: Translate) {
   const { id, kind } = action;
-  if (isCreation(kind)) {
-    const { projects, unreadable } = await listWorkspaceProjects({ fresh: true });
-    if (!projects.some(p => p.id === id)) {
-      const names = new Set([...projects, ...unreadable].map(p => p.name.toLowerCase()));
-      const indices = new Set(projects.map(p => p.defaultNameIndex));
-      let index = 1;
-      while (
-        indices.has(index) ||
-        names.has(defaultName(index).toLowerCase()) ||
-        names.has(projectDisplayName(t, "", index).toLowerCase())
-      ) index++;
-      await createWorkspaceProject(defaultName(index), id, index);
-    }
-  }
+  if (isCreation(kind)) await ensureNewProject(id, t);
   let document = await openWorkspaceProject({ id });
   if (kind !== "idea" && kind !== "text") return document;
   try {
@@ -87,26 +71,14 @@ async function openFromHome(action: Action, idea: string, t: Translate) {
 
 export default function Home({ onEnter }: { onEnter: (entry: HomeEntry) => void }) {
   const t = useT();
+  const { rename } = useOpenTabs();
   const [idea, setIdea] = useState(readIdea);
-  const [catalog, setCatalog] = useState<WorkspaceProjectList>();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(pendingCreation);
   const [error, setError] = useState("");
-  const [catalogError, setCatalogError] = useState("");
   const [reload, setReload] = useState(0);
-  const [settledReload, setSettledReload] = useState<number>();
+  const { catalog, setCatalog, catalogError, loading } = useTabCatalog({ reload });
   const running = useRef(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setCatalogError("");
-    listWorkspaceProjects({ fresh: true }).then(result => {
-      if (!cancelled) setCatalog(result);
-    }).catch(reason => {
-      if (!cancelled) setCatalogError(errorMessage(reason));
-    }).finally(() => { if (!cancelled) setSettledReload(reload); });
-    return () => { cancelled = true; };
-  }, [reload]);
 
   function changeIdea(text: string) {
     setIdea(text);
@@ -132,7 +104,7 @@ export default function Home({ onEnter }: { onEnter: (entry: HomeEntry) => void 
         window.history.replaceState({ ...window.history.state, homeCreation: action }, "");
       }
       const document = await openFromHome(action, idea, t);
-      window.history.replaceState(null, "", workspaceProjectPath(id));
+      replaceProjectLocation(workspaceProjectPath(id));
       if (usesIdea) changeIdea("");
       primeInitialWorkspace(document);
       onEnter(kind);
@@ -149,6 +121,7 @@ export default function Home({ onEnter }: { onEnter: (entry: HomeEntry) => void 
     onRename={async (project, name) => {
       try {
         const renamed = await renameWorkspaceProject(project, name);
+        rename(project.id, renamed.name);
         setCatalog(current => current && ({
           ...current,
           projects: current.projects.map(item => item.id === project.id ? { ...item, ...renamed } : item),
@@ -157,7 +130,7 @@ export default function Home({ onEnter }: { onEnter: (entry: HomeEntry) => void 
         setReload(value => value + 1);
       }
     }}
-    lastId={lastWorkspaceProjectId()} loading={settledReload !== reload}
+    lastId={lastWorkspaceProjectId()} loading={loading}
     openingId={busy ? pending?.id : undefined}
     busy={busy} idea={idea} onIdeaChange={changeIdea}
     error={catalogError ? (catalog ? t("canvas.project.refreshFailed") : catalogError) : error || (!busy && pending ? t("home.resume") : "")}

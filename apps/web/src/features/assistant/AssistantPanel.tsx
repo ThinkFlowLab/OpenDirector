@@ -108,6 +108,7 @@ function submittedJobs(message: ChatMessage) {
 export function AssistantPanel({
   documentId,
   readOnly = false,
+  switchingProject,
   firstEdit,
   documentTitle,
   catalog,
@@ -144,6 +145,7 @@ export function AssistantPanel({
 }: {
   documentId: string;
   readOnly?: boolean;
+  switchingProject: boolean;
   firstEdit?: import("../canvas/workspace/firstEdit.ts").FirstEdit;
   documentTitle: string;
   catalog: BackendModels;
@@ -184,7 +186,7 @@ export function AssistantPanel({
 }) {
   const t = useT();
   const navigationSequence = useRef(0);
-  const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly, firstEdit);
+  const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly, firstEdit, switchingProject);
   const { value } = chat;
   const browsing = chat.browsingWhileRunning;
   const displayed = chat.browsingConversation ?? value;

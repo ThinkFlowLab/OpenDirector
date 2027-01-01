@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import logo from "../../assets/open_director_logo.png";
+import { HomeIcon } from "./HomeIcon";
+import { TabSwitcher } from "./TabSwitcher";
+import { ProjectTabs } from "./ProjectTabs";
+import { useOpenTabs } from "./projectSession";
 import { ProjectCard, projectPage } from "./ProjectCard";
 import { initialLibraryView, ProjectLibrary, ProjectSearch } from "./ProjectLibrary";
 import type { UnreadableWorkspaceProject, WorkspaceProject } from "../../backend/workspace";
@@ -40,15 +44,6 @@ const examples = [
   { label: "home.story", idea: "home.storyIdea", image: story },
 ] as const;
 
-function HomeIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z" />
-    </svg>
-  );
-}
-
 const pageSize = 12;
 
 export default function HomePage({
@@ -57,7 +52,9 @@ export default function HomePage({
 }: HomePageProps) {
   const { locale, setLocale, t } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
-  const [library, setLibrary] = useState(initialLibraryView);
+  const session = useOpenTabs();
+  const [library, setLibrary] = useState(session.library.current ?? initialLibraryView);
+  useEffect(() => { session.library.current = library; }, [library, session.library]);
   const [target, setTarget] = useState<WorkspaceProject>();
   const [renamedId, setRenamedId] = useState<string>();
   const renameTrigger = useRef<string | null>(null);
@@ -81,15 +78,18 @@ export default function HomePage({
       else sessionStorage.removeItem("opendirector.home.canvas");
     } catch { return; }
   }, [canvas, hasDraft]);
+  const openIds = useMemo(() => new Set(session.tabs.map(tab => tab.id)), [session.tabs]);
   const canCreate = !busy && !!idea.trim();
   const create = () => onCreate(canvas ? "text" : "idea");
   const open = (id: string) => onOpen(id, workspace);
   const ordered = useMemo(() => {
     const items = sortedProjectNames(t, projects, locale);
+    const visits = new Map(session.tabs.map(tab => [tab.id, tab.visit ?? 0]));
+    items.sort((a, b) => (visits.get(b.project.id) ?? 0) - (visits.get(a.project.id) ?? 0));
     const last = items.findIndex(item => item.project.id === lastId);
     if (last > 0) items.unshift(...items.splice(last, 1));
     return items;
-  }, [projects, lastId, locale, t]);
+  }, [projects, lastId, locale, t, session.tabs]);
 
   const labels = useMemo(() => projectLabels(ordered), [ordered]);
   const canvases = useMemo(() => ordered.slice(0, 3).map(item => item.project), [ordered]);
@@ -163,9 +163,11 @@ export default function HomePage({
     <div className="od-home">
       <header className="od-home-bar">
         {navigation}
+        <ProjectTabs tabs={session.tabs} disabled={busy} onSelect={open} onClose={session.remove} />
         <button className="od-home-blank" aria-label={t("home.blank")} title={t("home.blank")} disabled={busy} onClick={onBlank}>
           <CanvasIcon name="plus" size={16} />{t("home.blank")}
         </button>
+        <TabSwitcher disabled={busy} onSelect={open} />
         <div className="od-home-language" role="group" aria-label={t("common.language")}>
           <button aria-pressed={locale === "zh-CN"} onClick={() => setLocale("zh-CN")}>{t("common.chinese")}</button>
           <button aria-pressed={locale === "en-US"} onClick={() => setLocale("en-US")}>{t("common.englishShort")}</button>
@@ -215,7 +217,7 @@ export default function HomePage({
                 <CanvasIcon name="canvas" size={16} />{t("home.canvas")}
               </button>
             </div>
-            {canvas && <CanvasStarts projects={canvases} lastId={lastId} labels={labels}
+            {canvas && <CanvasStarts projects={canvases} lastId={lastId} openIds={openIds} labels={labels}
               openingId={openingId} busy={busy} loading={loading} onBlank={onBlank}
               onOpen={id => onOpen(id, true)} onAll={() => { setCanvasQuery(""); navigate("canvas"); }} />}
             {canvas && <div className="od-canvas-script-title">{t("home.canvasFromScript")}</div>}
@@ -248,7 +250,7 @@ export default function HomePage({
             </div>
           </>
         )}
-        {busy && <div className="od-home-progress" role="status"><span className="canvas-loading-spinner" />{t("app.loading")}</div>}
+        {busy && !openIds.has(openingId ?? "") && <div className="od-home-progress" role="status"><span className="canvas-loading-spinner" />{t("app.loading")}</div>}
         {error && (
           <div role="alert" ref={failure}>
             <span>{error}</span>
@@ -274,7 +276,7 @@ export default function HomePage({
         )}
 
         {page === "projects" ? (
-          <ProjectLibrary openingId={openingId} projects={projects} unreadable={unreadable} lastId={lastId} renamedId={renamedId}
+          <ProjectLibrary openIds={openIds} openingId={openingId} projects={projects} unreadable={unreadable} lastId={lastId} renamedId={renamedId}
             busy={busy} loading={loading} error={error} onRename={startRename}
             view={library} onViewChange={setLibrary}
             onBlank={onBlank} onOpen={open} />
@@ -291,7 +293,7 @@ export default function HomePage({
             <div className="od-library-empty" role="status">{t("canvas.project.noSearchResults")}</div>}
           <div className="od-home-projects">
             {cards.map(({ project }) => (
-              <ProjectCard openingId={openingId} key={project.id} project={project} label={labels.get(project.id)} last={project.id === lastId}
+              <ProjectCard openIds={openIds} openingId={openingId} key={project.id} project={project} label={labels.get(project.id)} last={project.id === lastId}
                 disabled={busy} canRename={!loading} canvas={workspace}
                 onOpen={open} onRename={startRename} />
             ))}

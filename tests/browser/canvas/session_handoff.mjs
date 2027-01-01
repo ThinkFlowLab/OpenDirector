@@ -420,6 +420,47 @@ try {
       console.log("PASS", locale, kind, "pending reload preserves the entire input and retries once");
     };
 
+    const checkUnbackedChat = async () => {
+      const { id } = await createProject("Unbacked chat " + crypto.randomUUID().slice(0, 8));
+      const { page: owner } = await openEditor(base + "/projects/" + id);
+      await addTextNode(owner, id);
+      const { page: guest, root } = await openPreview(owner);
+      const partition = await partitionFor(guest);
+      const draft = async () => (await read("/api/creation/projects/" + id + "/assistant", partition)).draft;
+      await guest.evaluate(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (this === sessionStorage && key.startsWith("opendirector.unappliedChat."))
+            throw new DOMException("Storage full", "QuotaExceededError");
+          return setItem.call(this, key, value);
+        };
+      });
+      await owner.locator(".cw-node-title").dblclick();
+      await owner.locator(".cw-node-title-input").fill("Busy");
+      await guest.bringToFront();
+      await (await assistantEditor(guest)).editor.click();
+      const line = locale === "zh-CN" ? "保留这句台词" : "Keep this line";
+      await Promise.all([guest.waitForRequest("**/edit-session/first-edit"), guest.keyboard.insertText(line)]);
+      const recovery = guest.locator("[data-unapplied-chat]");
+      await recovery.waitFor();
+      await guest.locator("[data-chat-draft-storage-error]").waitFor();
+      const home = guest.locator(".cw-home");
+      await home.click();
+      const blocked = guest.getByText(locale === "zh-CN" ? "请先完成当前编辑" : "Finish your edit");
+      await blocked.or(guest.locator(".od-home")).waitFor();
+      assert.ok(await blocked.isVisible(), "Leaving would lose the rejected chat input");
+      assert.ok(await root.isVisible());
+      assert.equal(await recovery.locator("textarea").inputValue(), line);
+      assert.equal(await draft(), "");
+      await recovery.getByRole("button").click();
+      await home.click();
+      await guest.locator(".od-home").waitFor();
+      assert.equal(await draft(), "");
+      await guest.close();
+      await owner.close();
+      console.log("PASS", locale, "rejected chat without session storage blocks leaving until dismissed");
+    };
+
     const checkFirstEdit = async () => {
       const { id } = await createProject("First edit " + crypto.randomUUID().slice(0, 8));
       const { page: owner } = await openEditor(base + "/projects/" + id);
@@ -631,6 +672,7 @@ try {
       }
     };
     try {
+      await checkUnbackedChat();
       await checkOfflineRecovery();
       await checkPendingReload("chat");
       await checkPendingReload("prompt");

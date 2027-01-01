@@ -48,6 +48,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Editing ownership and the change stream can diverge
 
+- In [PR #1491](https://github.com/ThinkFlowLab/OpenDirector/pull/1491), a restored conflict blocked navigation in a preview where only an editor could resolve it. Change the same node from another window, then switch away, reopen and reload in preview. Verify both versions survive and a missing or changed backup still blocks leaving.
+
+- In [PR #1491](https://github.com/ThinkFlowLab/OpenDirector/pull/1491), a draft write could commit and lose its response. Undoing to the last acknowledged text then looked clean and a switch lost the undo. Drop the response after commit, undo, and switch both immediately and after autosave. Check the backup, the next write and the reopened text.
 - [PR #1438](https://github.com/ThinkFlowLab/OpenDirector/pull/1438#discussion_r5072359333) saved a recovery copy only after a handoff ended. Reload could interrupt that callback. Hold the request or confirmation, append more text and reload before releasing it. Check the complete local copy, unchanged server state, a single explicit retry and no stale notice after success.
 
 - [PR #1438](https://github.com/ThinkFlowLab/OpenDirector/pull/1438) left the first chat line pending when the requester stayed in preview. Refuse admission, reject a delayed request and cancel with Escape. Check the full local text, cleared pending state and unchanged server draft before retrying and reloading. Add an @ reference after typing starts, change its source in the other window and check that neither the prompt nor the reference was committed. Reverse the roles and hold Delete on the source while the editor adds a new outgoing reference. Its destination can change without a revision bump on the source. Check both the prompt and the reference after reload.

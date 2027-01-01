@@ -21,6 +21,7 @@ interface Props {
   unreadable: UnreadableWorkspaceProject[];
   lastId?: string;
   renamedId?: string;
+  openIds: ReadonlySet<string>;
   openingId?: string;
   loading: boolean;
   busy: boolean;
@@ -61,7 +62,7 @@ export function ProjectSearch({ query, onChange, input, label }: {
 }
 
 export function ProjectLibrary({
-  projects, unreadable, lastId, renamedId, openingId, loading, busy, error, view, onViewChange, onOpen, onBlank, onRename,
+  projects, unreadable, lastId, renamedId, openIds, openingId, loading, busy, error, view, onViewChange, onOpen, onBlank, onRename,
 }: Props) {
   const { locale, t } = useI18n();
   const search = useRef<HTMLInputElement>(null);
@@ -134,7 +135,7 @@ export function ProjectLibrary({
             {cards.map(({ project }) => (
               <ProjectCard key={project.id} project={project} label={labels.get(project.id)}
                 last={lastId === project.id} disabled={busy}
-                openingId={openingId} canRename={!loading} onOpen={onOpen} onRename={onRename} />
+                openIds={openIds} openingId={openingId} canRename={!loading} onOpen={onOpen} onRename={onRename} />
             ))}
           </div>
           {matches.length > cards.length && <button className="od-home-more"

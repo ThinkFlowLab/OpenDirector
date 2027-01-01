@@ -1,3 +1,7 @@
+import { WebProjectBar } from "../../home/WebProjectBar";
+import { useOpenTabs } from "../../home/projectSession";
+import { ensureNewProject } from "../../home/newProject";
+import { releaseBackendProject } from "../../../backend/projects";
 import { LeaveWorkspace } from "../folderSwitch";
 import { EditorModeSwitchContext, WorkspaceModeSwitch } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
@@ -25,7 +29,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { type CanvasConflictChoices, checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
 import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
-import { settleChatDraft } from "../../../backend/chatDrafts.ts";
+import { saveBeforeNavigation } from "./saveBeforeNavigation.ts";
 import { clearCanvasDraft } from "../../../backend/workspaceDrafts.ts";
 import { createNode, type CanvasNode } from "../../providers/model.ts";
 
@@ -125,6 +129,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
   editingState?: EditingState;
   editSession: EditSession;
 }) {
+  const tabs = useOpenTabs();
   const readOnly = editingState?.mode === "preview";
   const editHandoffPending = editSession.working && !readOnly;
   const assistantModel = useRef<{ projectId: string; selection: AssistantModelSelection | null }>(null);
@@ -644,8 +649,8 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
     }).catch(error => notify(errorMessage(error)));
   };
 
-  const leaveWorkspace = async (apply: () => Promise<boolean>) => {
-    if (switchPending.current || pendingRebase || importAbort.current) {
+  const leaveWorkspace = async (apply: () => Promise<boolean>, samePage = false) => {
+    if (switchPending.current) {
       throw new Error(t("canvas.workspace.error.switchSaveFailed"));
     }
     switchPending.current = true;
@@ -654,17 +659,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
     source.pauseDisplayReads();
     let leaving = false;
     try {
-      if (!readOnly) {
-        for (;;) {
-          invalidateScheduledAutosave();
-          if (!(await persistCurrentDocument(() => historyRef.current.present, persist))) {
-            throw new Error(t("canvas.workspace.error.switchSaveFailed"));
-          }
-          const snapshot = historyRef.current.present;
-          await settleChatDraft(doc.id);
-          if (historyRef.current.present === snapshot) break;
-        }
-      }
+      await saveBeforeNavigation(rt, samePage);
       leaving = await apply();
     } finally {
       if (!leaving) {
@@ -675,8 +670,39 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
     }
   };
 
+  const returnHome = (close = false) => {
+    void leaveWorkspace(async () => {
+      if (window.opendirectorDesktop) {
+        window.location.replace("/?home");
+      } else {
+        await releaseBackendProject();
+        creationClient(doc.id).close();
+        if (close) tabs.remove(doc.id);
+        tabs.onHome();
+      }
+      return true;
+    }, !window.opendirectorDesktop).catch(error => notify(errorMessage(error)));
+  };
+
+  const pendingBlank = useRef<string | null>(null);
+  const openNewWebProject = async (source: "tab" | "selector") => {
+    const switchToCanvas = source === "tab" && workspaceMode !== "canvas";
+    if (switchToCanvas && !(await requestCanvasEntry())) return;
+    const id = pendingBlank.current ?? crypto.randomUUID();
+    const opened = await switchDocument(async () => {
+      pendingBlank.current = id;
+      await ensureNewProject(id, t);
+      return openWorkspaceProject({ id });
+    });
+    if (!opened) return;
+    pendingBlank.current = null;
+    if (source === "selector") setEditProjectNameId(id);
+    if (switchToCanvas) changeWorkspaceMode("canvas");
+  };
+
   const routedFocus = useRef<string | null>(null);
   useEffect(() => {
+    if (pendingBlank.current === doc.id) pendingBlank.current = null;
     if (!ready || routedFocus.current === doc.id) return;
     routedFocus.current = doc.id;
     const target = new URLSearchParams(window.location.search).get("focus");
@@ -847,7 +873,8 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
     try { localStorage.setItem("opendirector.desktop.sidebar.v1", desktopSidebarOpen ? "open" : "closed"); }
     catch { notify(t("desktop.sidebar.saveFailed")); }
   }, [desktop, desktopSidebarOpen]);
-  const createDesktopProject = () => {
+  const createProject = () => {
+    if (!desktop) return void openNewWebProject("selector");
     const id = crypto.randomUUID();
     void switchDocument(async () => {
       const { projects } = await listWorkspaceProjects();
@@ -913,7 +940,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
   useAppShortcuts({
     enabled: ready && !switching && !editHandoffPending && !help && !settingsOpen && !projectRenaming,
     handlers: {
-      "new-project": createDesktopProject,
+      "new-project": createProject,
       "switch-project": () => {
         setDesktopSidebarOpen(true);
         setDesktopSearchRequest((n) => n + 1);
@@ -1088,10 +1115,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
       }}
     >
       <WorkspaceTopbar
-        onHome={() => void leaveWorkspace(async () => {
-          window.location.replace("/?home");
-          return true;
-        }).catch(error => notify(errorMessage(error)))}
+        onHome={returnHome}
         docId={doc.id}
         docTitle={doc.title}
         docDefaultNameIndex={doc.defaultNameIndex}
@@ -1125,11 +1149,18 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
         onChangeWorkspaceMode={changeWorkspaceMode}
         onRequestCanvasEntry={requestCanvasEntry}
         onSelectProject={(read) => switchDocument(read)}
-        onCreateProject={createDesktopProject}
+        onCreateProject={createProject}
         onOpenExamples={() => void openExamplePicker()}
         onRenameCurrent={renameCurrentProject}
-        onRenameProject={renameProject}
-        onDeleteProject={deleteProject}
+        onRenameProject={async (project, name) => {
+          await renameProject(project, name);
+          tabs.rename(project.id, name);
+        }}
+        onDeleteProject={async project => {
+          await deleteProject(project);
+          if (pendingBlank.current === project.id) pendingBlank.current = null;
+          tabs.remove(project.id);
+        }}
         onExportDocument={() => void exportDocument()}
         onInstallDocument={(next) => {
           clearCanvasDraft(next.id);
@@ -1147,7 +1178,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
         switchingStatus={switchingStatus}
         disabled={!ready || switching || projectRenaming}
         onToggle={() => setDesktopSidebarOpen(value => !value)}
-        onCreate={createDesktopProject}
+        onCreate={createProject}
         onDelete={deleteProject}
         onSelect={project => switchDocument(() => openWorkspaceProject(project))}
         onSettings={() => openModelSettings()} />}
@@ -2286,6 +2317,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
           key={doc.id}
           documentId={doc.id}
           readOnly={readOnly}
+          switchingProject={switching}
           firstEdit={rt.firstEdit}
           documentTitle={projectDisplayName(t, doc.title, doc.defaultNameIndex)}
           catalog={backendCatalog}
@@ -2552,6 +2584,12 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
   );
   return (
     <>
+      {ready && !desktop && <WebProjectBar
+        active={{ id: doc.id, name: doc.title, defaultNameIndex: doc.defaultNameIndex }}
+        disabled={switching || projectRenaming || editSession.working}
+        onHome={returnHome} onBlank={() => void openNewWebProject("tab")}
+        onSelect={id => switchDocument(() => openWorkspaceProject({ id }))}
+      />}
       <LeaveWorkspace.Provider value={leaveWorkspace}>
         <EditorModeSwitchContext.Provider value={modeSwitch}>{workspace}</EditorModeSwitchContext.Provider>
       </LeaveWorkspace.Provider>

@@ -196,7 +196,7 @@ export function hasCanvasDraft(projectId: string) {
   }
 }
 
-export function readCanvasDraft(server: CanvasDocument) {
+export function readCanvasDraft(server: CanvasDocument, clearRedundant = true) {
   try {
     const key = canvasDraftKey(server.id);
     const raw = sessionStorage.getItem(key);
@@ -227,10 +227,22 @@ export function readCanvasDraft(server: CanvasDocument) {
     const result = recoverDraft(reconstruct("before"), local, remote);
     result.remote = server;
     if (!result.conflicts.length && sameCanvasContent(result.merged, server)) {
-      clearCanvasDraft(server.id);
+      if (clearRedundant) clearCanvasDraft(server.id);
       return;
     }
-    return { ...result, stale: draft.stale === true || staleDrafts.has(key) || staleOnReload(key) };
+    const stale = () => draft.stale === true || staleDrafts.has(key) || staleOnReload(key);
+    const wasStale = stale();
+    return {
+      ...result,
+      stale: wasStale,
+      backupMatches() {
+        try {
+          return sessionStorage.getItem(key) === raw && stale() === wasStale;
+        } catch {
+          return false;
+        }
+      },
+    };
   } catch {
     return;
   }

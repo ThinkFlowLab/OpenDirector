@@ -25,7 +25,7 @@ try {
   const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
   const prefix = `Listed ${id}`;
   const listedProjects = Array.from({ length: 25 }, (_, index) => ({
-    id: crypto.randomUUID(), name: `${prefix} ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
+    id: crypto.randomUUID(), name: `${prefix} Item-${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
   const laterProjects = Array.from({ length: 20 }, (_, index) => ({
     id: crypto.randomUUID(), name: `ZZ Existing ${id} ${String(index + 1).padStart(2, "0")}`, path: "/fixture" }));
   const duplicateProjects = Array.from({ length: 2 }, () => ({
@@ -59,6 +59,12 @@ try {
   await page.locator('.cw-project-list[aria-busy="false"]').waitFor();
   assert.equal(await search.inputValue(), listedProjects[0].name);
   await search.fill("");
+  for (const [width, height] of [[1280, 600], [1440, 900], [420, 760]]) {
+    await page.setViewportSize({ width, height });
+    const box = await page.locator(".cw-project-dropdown").boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height,
+      "The entire menu must remain inside the workspace");
+  }
   const outside = await page.evaluate(() => {
     const menu = document.querySelector(".cw-project-dropdown").getBoundingClientRect();
     return [...document.querySelectorAll(".cw-project-dropdown > :not(.cw-project-actions)")]
@@ -67,7 +73,7 @@ try {
   });
   assert.deepEqual(outside, [], "every menu section stays inside the menu");
   const list = page.locator(".cw-project-list");
-  assert.equal(await list.getByRole("menuitemradio", { name: new RegExp(`^${prefix} \\d{2}$`) }).count(), 25);
+  assert.equal(await list.getByRole("menuitemradio", { name: new RegExp(`^${prefix} Item-\\d{2}$`) }).count(), 25);
   const duplicateRows = list.locator(".cw-project-row").filter({
     has: page.locator(".cw-project-option-name").filter({ hasText: /^Listed 10$/ }),
   });

@@ -266,6 +266,88 @@ try {
     assert.equal(await page.getByTestId("canvas-workspace").getAttribute("data-mode-changed"), null);
     assert.equal(await page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview");
     console.log(`PASS ${locale}: reload, live preview, direct takeover and stale write protection`);
+
+    await page.unrouteAll({ behavior: "wait" });
+    const localTitle = locale === "zh-CN" ? "未保存的标题" : "Unsaved title";
+    const localDraft = locale === "zh-CN" ? "旧窗口的草稿" : "Original window draft";
+    const serverTitle = locale === "zh-CN" ? "新窗口的标题" : "New owner title";
+    const serverDraft = locale === "zh-CN" ? "新窗口的草稿" : "New owner draft";
+    assert.ok(await page.evaluate(async ({ id, localTitle, localDraft }) => {
+      const { workspaceProjection } = await import("/src/backend/workspace.ts");
+      const { writeCanvasDraft } = await import("/src/backend/workspaceDrafts.ts");
+      const { conversation } = await import("/src/backend/chat.ts");
+      const { primeChatDraft, rememberChat } = await import("/src/backend/chatDrafts.ts");
+      const chat = primeChatDraft(id, (await conversation(id)).conversation);
+      rememberChat(id, { ...chat, draft: localDraft, draftContent: null });
+      const baseline = workspaceProjection(id).baseline;
+      const nodes = baseline.nodes.map(node => ({ ...node, data: { ...node.data, title: localTitle } }));
+      return writeCanvasDraft(id, { ...baseline, nodes }, baseline);
+    }, { id, localTitle, localDraft }));
+    const otherUrl = `${base}/projects/${otherId}`;
+    await page.goto(otherUrl);
+    await page.locator(editable).waitFor();
+    await other.reload();
+    await newEditor.waitFor();
+    const owner = await other.evaluate(async ({ id, serverDraft }) => {
+      const { conversation, saveChatDraft } = await import("/src/backend/chat.ts");
+      const { draftOf } = await import("/src/backend/chatDrafts.ts");
+      const chat = (await conversation(id)).conversation;
+      await saveChatDraft(id, { ...draftOf(chat), draft: serverDraft, draftContent: null });
+      return sessionStorage.getItem("opendirector.session.v1");
+    }, { id, serverDraft });
+    const rename = await issue(owner, "canvas.update", { itemId, title: serverTitle }, currentBasis);
+    assert.equal((await rename.json()).status, "applied");
+
+    const tab = target => page.locator(`.od-project-tab-item[data-tab-id="${target}"]`);
+    const open = target => tab(target).locator(".od-project-tab-open").click();
+    const checkServer = async draft => {
+      const project = await call(`/api/creation/projects/${id}`);
+      assert.equal(project.canvasItems.find(item => item.id === itemId).title, serverTitle);
+      assert.equal(await page.evaluate(async id => {
+        const { conversation } = await import("/src/backend/chat.ts");
+        return (await conversation(id)).conversation.draft;
+      }, id), draft);
+    };
+    const checkPreview = async () => {
+      await page.waitForURL(url);
+      await oldPreview.waitFor();
+      const toggle = page.locator(".cw-chat-button");
+      if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+      assert.equal(await page.locator("[data-chat-draft-conflict] textarea").inputValue(), localDraft);
+      await checkServer(serverDraft);
+    };
+    await open(id);
+    await checkPreview();
+    await open(otherId);
+    await page.waitForURL(otherUrl);
+    await open(id);
+    await checkPreview();
+    await page.locator(".cw-home").click();
+    await page.locator(".od-home").waitFor();
+    await open(id);
+    await checkPreview();
+    await tab(id).hover();
+    await tab(id).locator(".od-project-tab-close").click();
+    await tab(id).waitFor({ state: "detached" });
+    await page.waitForURL(otherUrl);
+    await page.locator(".cw-home").click();
+    await page.locator(`.od-home-project[data-project-id="${id}"] .od-library-open`).click();
+    await checkPreview();
+    await page.reload();
+    await checkPreview();
+    await oldPreview.getByRole("button", { name: copy.request }).click();
+    await dialog.locator("label").getByText(localTitle, { exact: true }).waitFor();
+    await dialog.locator("label").getByText(serverTitle, { exact: true }).click();
+    await apply.click();
+    await dialog.waitFor({ state: "hidden" });
+    await checkServer(serverDraft);
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(`/${id}/assistant/draft`) && r.ok() &&
+        r.request().postDataJSON().draft === localDraft),
+      page.locator("[data-chat-draft-restore]").click(),
+    ]);
+    await checkServer(localDraft);
+    console.log(`PASS ${locale}: preview navigation preserves both conflicts until explicit resolution`);
     await context.close();
   }
 } finally {

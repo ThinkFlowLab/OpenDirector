@@ -45,6 +45,7 @@ const { installEditingState } = await import("../../../apps/web/src/backend/edit
 const { workspaceProjection } = await import("../../../apps/web/src/backend/workspace.ts");
 const { checkConflictChoices, setPendingRebase } = await import("../../../apps/web/src/features/canvas/workspace/canvasConflictStore.ts");
 const { prepareWorkspaceHandoff } = await import("../../../apps/web/src/features/canvas/workspace/editHandoff.ts");
+const { saveBeforeNavigation } = await import("../../../apps/web/src/features/canvas/workspace/saveBeforeNavigation.ts");
 const { translate } = await import("../../../apps/web/src/i18n/messages.ts");
 
 const conversation = (projectId: string, extra: Record<string, unknown> = {}) => ({
@@ -788,6 +789,8 @@ function runtimeFor(
 ) {
   return {
     ready: true,
+    t: (key: string) => key,
+    invalidateScheduledAutosave() {},
     switching: false,
     projectRenaming: false,
     interacting: false,
@@ -804,6 +807,163 @@ function runtimeFor(
     ...overrides,
   } as any;
 }
+
+test("navigation waits for the final canvas and draft even when the canvas changes during a draft write", async (t) => {
+  const id = crypto.randomUUID();
+  const first = document(id);
+  const last = { ...first, nodes: [createNode("text")] };
+  const snapshots: CanvasDocument[] = [];
+  const rt = runtimeFor(id, first, {
+    persist: async (snapshot: CanvasDocument) => {
+      snapshots.push(snapshot);
+      return true;
+    },
+  });
+  installEditingState(id, { mode: "edit" });
+  const saved = conversation(id);
+  primeChatDraft(id, saved);
+  rememberChat(id, { ...saved, draft: "before switching" });
+  const request = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.ok(url.endsWith(`/${id}/assistant/draft`));
+    assert.equal(JSON.parse(String(init.body)).draft, "before switching");
+    rt.historyRef.current.present = last;
+    return Response.json({});
+  });
+  await saveBeforeNavigation(rt);
+  assert.deepEqual(snapshots, [first, last]);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(chatDraftDirty(id), false);
+});
+
+for (const timing of ["immediately", "after autosave"]) {
+  test(`undo after losing a draft receipt survives switching ${timing}`, async t => {
+    const id = crypto.randomUUID();
+    installEditingState(id, { mode: "edit" });
+    const original = conversation(id);
+    const writes: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      assert.ok(url.endsWith(`/${id}/assistant/draft`));
+      writes.push(JSON.parse(String(init.body)).draft);
+      if (writes.length === 1) throw new TypeError("response lost after commit");
+      return Response.json({});
+    });
+    primeChatDraft(id, original);
+    rememberChat(id, { ...original, draft: "temporary" });
+    await assert.rejects(flushChatDraft(id, { autoSave: true }));
+    rememberChat(id, original);
+    assert.equal(readChatDraftBackup(id, original.conversationId)?.draft, original.draft);
+    assert.ok(chatDraftDirty(id));
+    if (timing === "after autosave") await flushChatDraft(id, { autoSave: true });
+    await saveBeforeNavigation(runtimeFor(id, document(id)));
+    await flushChatDraft(id, { autoSave: true });
+    assert.deepEqual(writes, ["temporary", original.draft]);
+    assert.equal(chatDraftDirty(id), false);
+    assert.equal(readChatDraftBackup(id, original.conversationId), undefined);
+    assert.equal(primeChatDraft(id, { ...original, draft: writes.at(-1) }).draft, original.draft);
+  });
+}
+
+test("navigation protects unfinished edits, failed saves and lost leases while previews never write", async () => {
+  const id = crypto.randomUUID();
+  installEditingState(id, { mode: "edit" });
+  const rt = runtimeFor(id, document(id), { persist: () => assert.fail("unexpected save") });
+  rt.historyRef.current.transaction = rt.historyRef.current.present;
+  await assert.rejects(saveBeforeNavigation(rt), /switchPendingInput/);
+  rt.historyRef.current.transaction = null;
+  rt.editorSaving.current = true;
+  await assert.rejects(saveBeforeNavigation(rt), /switchPendingInput/);
+  rt.editorSaving.current = false;
+  rt.persist = async () => false;
+  await assert.rejects(saveBeforeNavigation(rt), /switchSaveFailed/);
+  rt.persist = async () => {
+    installEditingState(id, { mode: "preview" });
+    return true;
+  };
+  await assert.rejects(saveBeforeNavigation(rt), /switchSaveFailed/);
+  rt.persist = () => assert.fail("preview must remain read only");
+  await saveBeforeNavigation(rt);
+});
+
+test("preview navigation rechecks the stored draft before leaving local edits or a conflict", async (t) => {
+  const id = crypto.randomUUID();
+  const server = conversation(id);
+  installEditingState(id, { mode: "preview" });
+  const rt = runtimeFor(id, document(id), { persist: () => assert.fail("unexpected write") });
+  const blocked = () => assert.rejects(saveBeforeNavigation(rt, true), /switchSaveFailed/);
+  primeChatDraft(id, server);
+  rememberChat(id, { ...server, draft: "local edit" });
+  const key = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).find(k => k.includes(id))!;
+  const original = storage.getItem(key)!;
+  const record = JSON.parse(original);
+  await saveBeforeNavigation(rt, true);
+  storage.removeItem(key);
+  await blocked();
+  storage.setItem(key, original);
+  const remote = { ...server, draft: "new owner" };
+  assert.equal(primeChatDraft(id, remote).draft, remote.draft);
+  await saveBeforeNavigation(rt, true);
+  const denied = t.mock.method(storage, "getItem", () => { throw new Error("storage blocked"); });
+  await blocked();
+  denied.mock.restore();
+  storage.setItem(key, JSON.stringify({ ...record, generation: crypto.randomUUID() }));
+  await blocked();
+  storage.setItem(key, JSON.stringify({ ...record, draft: { ...record.draft, draft: "replacement" } }));
+  await blocked();
+  storage.setItem(key, original);
+  await saveBeforeNavigation(rt, true);
+  assert.equal(readChatDraftBackup(id, server.conversationId)?.draft, "local edit");
+});
+
+test("only an unchanged preview restored from the same backup can leave a canvas conflict", async (t) => {
+  const id = crypto.randomUUID();
+  const node = createNode("text");
+  const version = (title: string) => ({
+    ...document(id), nodes: [{ ...node, data: { ...node.data, title } }],
+  });
+  const base = version("Original"), server = version("New owner");
+  installEditingState(id, { mode: "preview" });
+  const rt = runtimeFor(id, server, { persist: () => assert.fail("unexpected write") });
+  const blocked = () => assert.rejects(saveBeforeNavigation(rt, true), /switchSaveFailed/);
+  t.after(() => {
+    setPendingRebase(null);
+    clearCanvasDraft(id);
+  });
+  assert.ok(writeCanvasDraft(id, version("Local"), base));
+  const recovered = readCanvasDraft(server)!;
+  assert.equal(recovered.conflicts.length, 1);
+  rt.historyRef.current.present = recovered.merged;
+  setPendingRebase({ projectId: id, rebased: { ...recovered, backupMatches: undefined } });
+  await blocked();
+  setPendingRebase({ projectId: id, rebased: recovered });
+  await saveBeforeNavigation(rt, true);
+  await assert.rejects(saveBeforeNavigation(rt), /switchSaveFailed/);
+  rt.saveQueue.current.busy = true;
+  await blocked();
+  rt.saveQueue.current.busy = false;
+  rt.historyRef.current.present = version("Unbacked");
+  await blocked();
+  rt.historyRef.current.present = recovered.merged;
+  const storage = t.mock.method(sessionStorage, "getItem", () => { throw new Error("storage blocked"); });
+  await blocked();
+  storage.mock.restore();
+  assert.ok(writeCanvasDraft(id, version("Replacement"), base));
+  await blocked();
+  clearCanvasDraft(id);
+  await blocked();
+});
+
+test("losing editing access does not allow leaving with unprotected canvas edits", async () => {
+  const id = crypto.randomUUID();
+  const base = document(id);
+  const edited = { ...base, nodes: [createNode("text")] };
+  workspaceProjection(id).baseline = base;
+  installEditingState(id, { mode: "preview" });
+  const rt = runtimeFor(id, edited, { persist: () => assert.fail("unexpected write") });
+  await assert.rejects(saveBeforeNavigation(rt, true), /switchSaveFailed/);
+  assert.ok(writeCanvasDraft(id, edited, base));
+  await saveBeforeNavigation(rt, true);
+  clearCanvasDraft(id);
+});
 
 test("finishing one pending input cannot release another save or the assistant", async () => {
   const { watchPendingInput, hasPendingInput } = await import("../../../apps/web/src/backend/editSession.ts");

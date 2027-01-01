@@ -16,6 +16,7 @@ export function projectPage<T extends { project: WorkspaceProject }>(items: T[],
 
 interface Props {
   project: WorkspaceProject;
+  openIds: ReadonlySet<string>;
   openingId?: string;
   last: boolean;
   disabled: boolean;
@@ -26,15 +27,17 @@ interface Props {
   label?: string;
 }
 
-export function ProjectCard({ project, openingId, last, disabled, canRename, onOpen, onRename, canvas, label }: Props) {
+export function ProjectCard({ project, openIds, openingId, last, disabled, canRename, onOpen, onRename, canvas, label }: Props) {
   const t = useT();
   const title = projectDisplayName(t, project.name, project.defaultNameIndex);
   const opening = openingId === project.id;
-  const status = opening ? t("home.projectOpening") : last ? t("home.last") : undefined;
+  const open = openIds.has(project.id);
+  const status = opening ? t("home.projectOpening") : last ? t("home.last") :
+    open ? t("home.tabOpen") : undefined;
   const fullTitle = withProjectLabel(title, label);
   const rename = t("home.rename", { name: fullTitle });
   return (
-    <div className="od-home-project od-library-item" data-project-id={project.id} data-last={last}>
+    <div className="od-home-project od-library-item" data-project-id={project.id} data-last={last} data-open={open}>
       <button type="button" className="od-library-open" title={fullTitle} disabled={disabled}
         aria-busy={opening || undefined} aria-description={last && !opening ? undefined : status}
         onClick={() => onOpen(project.id)}>
