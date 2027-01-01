@@ -81,7 +81,7 @@ PROVIDER_RUN_KEYS = {
 }
 PROVIDER_TURN_KEYS = {
     'turn', 'turnId', 'completed', 'markerPresent', 'auditLineExact', 'wordCount',
-    'replyChars', 'status', 'usage',
+    'replyChars', 'replyText', 'status', 'usage',
 }
 PROVIDER_COMPACTION_KEYS = {
     'localCompactionCount', 'harnessCompactionCount', 'totalCompactionCount',
@@ -652,6 +652,7 @@ def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
                         'auditLineExact': _audit_line_present(text, index + 1),
                         'wordCount': _word_count(text),
                         'replyChars': len(text),
+                        'replyText': text,
                         'status': status,
                         'usage': _turn_usage(_project_directory(root, project_id), turn_id),
                     })
@@ -1488,12 +1489,14 @@ def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
         audit_exact = turn.get('auditLineExact')
         word_count = turn.get('wordCount')
         reply_chars = turn.get('replyChars')
+        reply_text = turn.get('replyText')
         if not isinstance(turn.get('turnId'), str) or not turn['turnId'].strip():
             errors.append(f'{label}:turnId')
         if not isinstance(completed, bool) or not isinstance(marker_present, bool) \
                 or not isinstance(audit_exact, bool) \
                 or not isinstance(status, str) \
-                or not _is_int(word_count) or not _is_int(reply_chars):
+                or not _is_int(word_count) or not _is_int(reply_chars) \
+                or not isinstance(reply_text, str):
             errors.append(f'{label}:types')
             continue
         if word_count < 0 or reply_chars < 0 or word_count > reply_chars:
@@ -1504,15 +1507,28 @@ def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
             errors.append(f'{label}:contradiction:markerPresent')
         if audit_exact is True and (not marker_present or reply_chars < len(audit)):
             errors.append(f'{label}:contradiction:auditLineExact')
-        if completed is True and status != 'complete':
+        computed_completed = status == 'complete' and bool(reply_text.strip())
+        computed_marker = marker in reply_text
+        computed_audit = _audit_line_present(reply_text, step)
+        computed_words = _word_count(reply_text)
+        computed_chars = len(reply_text)
+        for key, expected in (
+            ('completed', computed_completed),
+            ('markerPresent', computed_marker),
+            ('auditLineExact', computed_audit),
+            ('wordCount', computed_words),
+            ('replyChars', computed_chars),
+        ):
+            if not _same_json(turn.get(key), expected):
+                errors.append(f'{label}:evidence_mismatch:{key}')
+        if not computed_completed or not (completed and status == 'complete' and reply_chars > 0):
             checks['allRepliesComplete'] = False
-        if not (completed and status == 'complete' and reply_chars > 0):
-            checks['allRepliesComplete'] = False
-        if not marker_present:
+        if not computed_marker or not marker_present:
             checks['allMarkersPresent'] = False
-        if not audit_exact:
+        if not computed_audit or not audit_exact:
             checks['auditLinesExact'] = False
-        if not (word_count >= MIN_REPLY_WORDS and word_count <= reply_chars):
+        if not (computed_words >= MIN_REPLY_WORDS and computed_words <= computed_chars) \
+                or not (word_count >= MIN_REPLY_WORDS and word_count <= reply_chars):
             checks['wordCountsSufficient'] = False
         usage = turn.get('usage')
         if not isinstance(usage, dict) or _usage_missing(usage):
@@ -1589,6 +1605,15 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
             or not _finite_number(run.get('completionRate')) \
             or not _same_json(run.get('completionRate'), computed_rate):
         errors.append(f'{label}:completion_mismatch')
+    run_variables = run.get('variables')
+    pricing = run_variables.get('pricing') if isinstance(run_variables, dict) else None
+    expected_cost = None
+    if isinstance(pricing, dict) and all(
+            _finite_number(pricing.get(key), minimum=0)
+            for key in ('inputPerMillion', 'outputPerMillion')):
+        expected_cost = _cost(turns, pricing)
+    if expected_cost is None or not _same_json(run.get('costUsd'), expected_cost):
+        errors.append(f'{label}:cost_mismatch')
     quality = run.get('quality')
     checks = quality.get('checks') if isinstance(quality, dict) else None
     if not isinstance(quality, dict) or set(quality) != {'checks', 'allPassed'} \

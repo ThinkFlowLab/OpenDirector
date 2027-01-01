@@ -158,8 +158,13 @@ Fake Pi harness receipt:
   replies, missing baseline runs, baseline compaction, variable drift and quality failures are
   rejected. Unknown context windows and missing output reserves fail closed in preflight
   (`context_window_unknown`, `output_reserve_unknown`). Validation recomputes objective
-  per-turn evidence, usage totals and compaction counts from recorded turns/events; contradictory
-  self-reported flags and alternate raw-trace payload keys (for example `raw_trace`) are rejected.
+  per-turn evidence (completion, marker, exact audit line, word/character counts and quality
+  checks) from each turn's recorded `replyText`, recomputes usage totals and compaction counts
+  from recorded turns/events, and recomputes each run's cost from verified per-turn usage and
+  frozen pricing; contradictory self-reported flags, tampered or all-zero costs, and alternate
+  raw-trace payload keys (for example `raw_trace`) are rejected. Provider receipts include the
+  synthetic calibration reply text for this independent recomputation and remain local evidence
+  rather than committed raw-trace artifacts.
 - Default mode is `off` and unknown modes fail closed to `off`; off emits no local compaction
   events while still reading and updating prior summaries in the legacy #581 format. In off mode
   an existing summary keeps its prior unfinished-job snapshot line and ignores newly running

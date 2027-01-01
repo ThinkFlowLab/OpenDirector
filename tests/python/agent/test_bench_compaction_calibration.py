@@ -55,20 +55,21 @@ def _run(script, variables, index):
         'totalTokens': 300,
     }
     baseline = variables['compaction']['mode'] == 'off'
-    turns = [
-        {
+    turns = []
+    for turn in range(1, len(script.TASK_PROMPTS) + 1):
+        reply = ' '.join(['detail'] * 900) + '\n' + script._audit_line(turn)
+        turns.append({
             'turn': turn,
             'turnId': f'00000000-0000-0000-0000-{index:012d}',
             'completed': True,
-            'markerPresent': True,
-            'auditLineExact': True,
-            'wordCount': 1200,
-            'replyChars': 10000,
+            'markerPresent': f'[CALIBRATION-{turn}-DONE]' in reply,
+            'auditLineExact': script._audit_line_present(reply, turn),
+            'wordCount': script._word_count(reply),
+            'replyChars': len(reply),
+            'replyText': reply,
             'status': 'complete',
             'usage': dict(usage),
-        }
-        for turn in range(1, len(script.TASK_PROMPTS) + 1)
-    ]
+        })
     required = (script.BASELINE_QUALITY_CHECKS if baseline
                 else script.COMPACTED_QUALITY_CHECKS)
     count = 0 if baseline else 1
@@ -96,7 +97,7 @@ def _run(script, variables, index):
             'sessionRebuildCount': count,
             'events': events,
         },
-        'costUsd': 0.0005,
+        'costUsd': script._cost(turns, variables['pricing']),
         'rawTraceHash': 'sha256:' + 'a' * 64,
         'variables': variables,
     }
@@ -317,7 +318,8 @@ def test_provider_benchmark_runs_three_independent_valid_runs(script, monkeypatc
     assert receipt['validation'] == {'valid': True, 'errors': []}
     assert receipt['variables']['taskDigest'] == script.TASK_DIGEST
     assert receipt['variables']['approvalId'] == 'approved-run'
-    assert receipt['cost']['totalUsd'] == pytest.approx(0.003)
+    assert receipt['runs'][0]['costUsd'] == pytest.approx(0.006)
+    assert receipt['cost']['totalUsd'] == pytest.approx(0.036)
     assert 'rawTrace' not in receipt['runs'][0]
 
 
@@ -372,6 +374,49 @@ def test_validation_rejects_provider_task_variables_quality_and_cost_tampering(s
     receipt = _receipt(script, variables=bad_variables,
                        runs=[_run(script, bad_variables, index) for index in range(3)])
     assert 'variables_mismatch:runtime' in script.validate_receipt(receipt)
+
+
+def test_validation_recomputes_provider_costs_from_usage_and_frozen_pricing(script):
+    receipt = _receipt(script, variables=_variables(script))
+    assert script.validate_receipt(receipt) == []
+    zeroed = json.loads(json.dumps(receipt))
+    for run in [*zeroed['runs'], *zeroed['baselineRuns']]:
+        run['costUsd'] = 0.0
+    for entry in [*zeroed['cost']['runs'], *zeroed['cost']['baselineRuns']]:
+        entry['costUsd'] = 0.0
+    zeroed['cost']['totalUsd'] = 0.0
+    errors = script.validate_receipt(zeroed)
+    assert 'run:1:cost_mismatch' in errors
+    assert 'baseline:run:1:cost_mismatch' in errors
+
+
+def test_validation_recomputes_quality_from_stored_reply_text(script):
+    receipt = _receipt(script, variables=_variables(script))
+    assert script.validate_receipt(receipt) == []
+    changed = json.loads(json.dumps(receipt))
+    turn = changed['runs'][0]['turns'][0]
+    turn['replyText'] = '[CALIBRATION-1-DONE]'
+    errors = script.validate_receipt(changed)
+    assert 'run:1:turn_evidence_turn:1:evidence_mismatch:auditLineExact' in errors
+    assert 'run:1:turn_evidence_turn:1:evidence_mismatch:wordCount' in errors
+    assert 'run:1:turn_evidence_turn:1:evidence_mismatch:replyChars' in errors
+    assert 'run:1:quality_failed' in errors
+
+    forged = json.loads(json.dumps(receipt))
+    turn = forged['runs'][0]['turns'][0]
+    text = '[CALIBRATION-1-DONE]'
+    turn['replyText'] = text
+    turn['wordCount'] = script._word_count(text)
+    turn['replyChars'] = len(text)
+    turn['auditLineExact'] = False
+    turn['markerPresent'] = True
+    errors = script.validate_receipt(forged)
+    assert not any(':evidence_mismatch:' in error for error in errors)
+    assert 'run:1:quality_failed' in errors
+
+    missing = json.loads(json.dumps(receipt))
+    missing['runs'][0]['turns'][0].pop('replyText')
+    assert 'run:1:turn_evidence_turn:1:types' in script.validate_receipt(missing)
 
 
 def test_provider_benchmark_rejects_non_default_runtime_before_running(script, monkeypatch):
