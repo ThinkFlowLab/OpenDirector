@@ -326,6 +326,15 @@
       "note": "Mode layout, drafts, references, viewport and active turn/job preservation in both languages; needs --assistant-fixture services."
     },
     {
+      "file": "canvas/desktop_session_switch.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "extended",
+        "production"
+      ],
+      "note": "Desktop mode reload releases the browser session before switching and holds the old page's keepalive release, preventing 409 session_expired."
+    },
+    {
       "file": "docs/bilingual_defaults.mjs",
       "fixture": true,
       "previewSafe": true,
