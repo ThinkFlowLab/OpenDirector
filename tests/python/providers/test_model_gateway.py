@@ -38,6 +38,18 @@ COMPACTION_SYSTEM_PROMPT = (
 )
 
 
+@pytest.fixture(autouse=True)
+def clear_reasoning_effort_rejections():
+    from opendirector.integrations import chat_completions
+
+    reset = getattr(chat_completions, 'reset_reasoning_effort_rejections', None)
+    if reset:
+        reset()
+    yield
+    if reset:
+        reset()
+
+
 class Stream(httpx.AsyncByteStream):
     def __init__(self, chunks, failure=None, gate=None):
         self.chunks, self.failure, self.gate = chunks, failure, gate
@@ -56,11 +68,12 @@ class Stream(httpx.AsyncByteStream):
 
 
 @asynccontextmanager
-async def gateway_server(tmp_path, handler, *, broken_cleanup=False, traced=True):
+async def gateway_server(tmp_path, handler, *, broken_cleanup=False, traced=True,
+                         thinking='auto', config=None):
     trace = tmp_path / 'model.jsonl' if traced else None
     gateway = ModelGateway(
-        {'modelId': 'fixture', 'url': 'http://provider.invalid', 'authMode': 'none'},
-        'auto', 'local-token', 'project', 'turn', httpx.MockTransport(handler), trace_path=trace,
+        config or {'modelId': 'fixture', 'url': 'http://provider.invalid', 'authMode': 'none'},
+        thinking, 'local-token', 'project', 'turn', httpx.MockTransport(handler), trace_path=trace,
     )
     def connect(reader, writer):
         if broken_cleanup:
@@ -676,6 +689,714 @@ def check_split_sse_chunks_and_cache_read_write_token_dialects(tmp_path):
         assert summary['cacheHitRate'] == 0.75
     asyncio.run(run())
 
+REASONING_EFFORT_REJECTION = {
+    'error': {
+        'message': "litellm.UnsupportedParamsError: dashscope does not support parameters: ['reasoning_effort']",
+    }
+}
+SSE_OK = b'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+
+
+def test_gateway_retries_once_without_reasoning_effort_and_remembers_rejection(tmp_path):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                for _ in range(2):
+                    async with request(client, url) as response:
+                        assert response.status_code == 200
+                        assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 3
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+
+
+def test_gateway_unrelated_400_forwards_body_without_changing_later_requests(tmp_path):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(400, json={'error': {'message': 'Unsupported model'}})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 400
+                    assert await response.aread() == b'{"error":{"message":"Unsupported model"}}'
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert seen[1]['reasoning_effort'] == 'low'
+
+
+@pytest.mark.parametrize(('config', 'thinking'), [
+    ({'modelId': 'deepseek-reasoner', 'url': 'https://api.deepseek.com/v1', 'authMode': 'none'}, 'low'),
+    ({'modelId': 'glm-5.3', 'url': 'https://open.bigmodel.cn/api/paas/v4', 'authMode': 'none'}, 'low'),
+    ({'modelId': 'qwen-plus', 'url': 'https://api.atlascloud.ai/v1', 'authMode': 'none'}, 'high'),
+])
+def test_gateway_dedicated_hosts_keep_existing_no_retry_behavior(tmp_path, config, thinking):
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking=thinking, config=config) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 400
+                    assert json.loads(await response.aread()) == REASONING_EFFORT_REJECTION
+
+    asyncio.run(run())
+    assert len(seen) == 1
+    assert seen[0]['reasoning_effort']
+
+
+def test_gateway_detects_plain_text_explicit_rejection(tmp_path):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, content=b'Unknown parameter: reasoning_effort',
+                                  headers={'content-type': 'text/plain'})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert 'reasoning_effort' in seen[0]
+    assert 'reasoning_effort' not in seen[1]
+
+
+@pytest.mark.parametrize('status', [401, 429, 500, 503])
+def test_gateway_non_400_failures_do_not_retry_or_drop_reasoning_effort(tmp_path, status):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(status, json={'error': {'message': 'unrelated failure'}})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == status
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert seen[1]['reasoning_effort'] == 'low'
+
+
+def test_gateway_final_explicit_rejection_returns_stable_code_to_loopback(tmp_path):
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='high') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 400
+                    body = json.loads(await response.aread())
+                    assert body['error']['code'] == 'chat_reasoning_effort_rejected'
+                    assert 'reasoning_effort' in body['error']['message'].lower()
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'high'
+    assert 'reasoning_effort' not in seen[1]
+
+
+def test_chat_completions_retries_once_and_keeps_reasoning_effort_omitted():
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        for _ in range(2):
+            events = [event async for event in provider.stream(
+                config, {'model': 'fixture', 'messages': [{'role': 'user', 'content': 'hi'}],
+                         'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'low'})]
+            assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 3
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+
+
+def test_chat_completions_unrelated_400_does_not_change_later_payload():
+    from opendirector.domain.generation import GenerationError
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(400, json={'error': {'message': 'Invalid model'}})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        payload = {'model': 'fixture', 'messages': [{'role': 'user', 'content': 'hi'}],
+                   'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'medium'}
+        with pytest.raises(GenerationError):
+            async for _ in provider.stream(config, payload):
+                pass
+        events = [event async for event in provider.stream(config, payload)]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'medium'
+    assert seen[1]['reasoning_effort'] == 'medium'
+
+
+def test_chat_completions_final_explicit_rejection_uses_reasoning_error_code():
+    from opendirector.domain.generation import GenerationError
+    from opendirector.integrations.chat_completions import ChatCompletions
+    from opendirector_api.localization import localized_error_for_language
+
+    config = {'modelId': 'fixture', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        with pytest.raises(GenerationError) as caught:
+            async for _ in provider.stream(
+                config, {'model': 'fixture', 'messages': [{'role': 'user', 'content': 'hi'}],
+                         'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'high'}):
+                pass
+        details = caught.value.details
+        assert details.providerCode == 'chat_reasoning_effort_rejected'
+        assert 'reasoning_effort' in details.message and '推理强度' in details.message
+        assert caught.value.code == 'chat_reasoning_effort_rejected'
+        english = localized_error_for_language(
+            'en-US', chinese=details.message, status=caught.value.status, code=caught.value.code)
+        assert 'reasoning effort' in english and 'unavailable' not in english.lower()
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'high'
+    assert 'reasoning_effort' not in seen[1]
+
+def test_reasoning_effort_rejection_detection_requires_the_rejected_field():
+    from opendirector.integrations.chat_completions import reasoning_effort_rejected
+
+    assert reasoning_effort_rejected(400, json.dumps({
+        'error': {'message': 'Unsupported parameter', 'param': 'reasoning_effort',
+                  'type': 'invalid_request_error'},
+    }).encode())
+    assert reasoning_effort_rejected(
+        400, b"litellm.UnsupportedParamsError: dashscope does not support parameters: ['reasoning_effort']")
+    assert not reasoning_effort_rejected(400, json.dumps({
+        'error': {'message': 'Invalid value for temperature; reasoning_effort was also present.',
+                  'param': 'temperature', 'type': 'invalid_request_error'},
+        'request': {'reasoning_effort': 'high'},
+    }).encode())
+    assert not reasoning_effort_rejected(400, b'Invalid API key; request body: {"reasoning_effort":"high"}')
+    assert not reasoning_effort_rejected(400, b'Invalid API key: {"reasoning_effort":"high"}')
+
+
+def test_gateway_rejection_memory_persists_across_instances(tmp_path):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+        assert len(seen) == 2
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+        assert len(seen) == 3
+
+    asyncio.run(run())
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+
+
+def test_gateway_unrelated_400_echoing_reasoning_effort_does_not_retry(tmp_path):
+    seen = []
+    unrelated = b'Invalid API key; request body: {"reasoning_effort":"high"}'
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(400, content=unrelated, headers={'content-type': 'text/plain'})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='high') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 400
+                    assert await response.aread() == unrelated
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'high'
+    assert seen[1]['reasoning_effort'] == 'high'
+
+
+def test_chat_completions_unrelated_400_with_reasoning_effort_in_echo_does_not_retry():
+    from opendirector.domain.generation import GenerationError
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture-echo', 'url': 'https://echo-gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+    unrelated = {
+        'error': {
+            'message': 'Invalid value for temperature. The request also included reasoning_effort.',
+            'type': 'invalid_request_error',
+            'param': 'temperature',
+        },
+        'request': {'reasoning_effort': 'medium'},
+    }
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(400, json=unrelated)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        payload = {'model': 'fixture-echo', 'messages': [{'role': 'user', 'content': 'hi'}],
+                   'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'medium'}
+        with pytest.raises(GenerationError):
+            async for _ in provider.stream(config, payload):
+                pass
+        events = [event async for event in provider.stream(config, payload)]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'medium'
+    assert seen[1]['reasoning_effort'] == 'medium'
+
+
+REASONING_EFFORT_FALSE_NEGATIVE_CASES = [
+    pytest.param(
+        b'{"error":{"message":"reasoning_effort: Extra inputs are not permitted"}}',
+        'application/json', id='colon-extra-inputs'),
+    pytest.param(
+        b"reasoning_effort='low' is not supported",
+        'text/plain', id='quoted-value-not-supported'),
+    pytest.param(
+        b'{"error":{"message":"invalid value for reasoning_effort: \'low\'"}}',
+        'application/json', id='invalid-value'),
+    pytest.param(
+        b'Unsupported parameter:\nreasoning_effort',
+        'text/plain', id='newline-unsupported-parameter'),
+    pytest.param(
+        json.dumps({'error': {'message': "Invalid value 'low' for reasoning_effort"}}).encode(),
+        'application/json', id='invalid-value-before-for-field'),
+    pytest.param(
+        json.dumps({'error': {'message': "Unsupported value 'low' for reasoning_effort"}}).encode(),
+        'application/json', id='unsupported-value-before-for-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'reasoning_effort has invalid value'}}).encode(),
+        'application/json', id='field-has-invalid-value'),
+    pytest.param(
+        b'reasoning_effort value is invalid',
+        'text/plain', id='field-value-is-invalid'),
+    pytest.param(
+        json.dumps({'error': {'message': 'reasoning_effort is not accepted'}}).encode(),
+        'application/json', id='field-not-accepted'),
+    pytest.param(
+        json.dumps({'error': {'message': 'The reasoning_effort parameter is not supported'}}).encode(),
+        'application/json', id='definite-parameter-not-supported'),
+    pytest.param(
+        json.dumps({'error': {'message': 'The reasoning_effort parameter is invalid'}}).encode(),
+        'application/json', id='definite-parameter-invalid'),
+    pytest.param(
+        b'reasoning_effort parameter is not supported',
+        'text/plain', id='parameter-not-supported'),
+    pytest.param(
+        json.dumps({'error': {'message': 'The model does not support the reasoning_effort parameter'}}).encode(),
+        'application/json', id='model-does-not-support-parameter'),
+    pytest.param(
+        json.dumps({'error': {'message': "does not support parameters: ['temperature', 'reasoning_effort']"}}).encode(),
+        'application/json', id='field-list-later-entry'),
+    pytest.param(
+        json.dumps({'error': {'message': "Parameter 'reasoning_effort' is not supported"}}).encode(),
+        'application/json', id='single-quoted-parameter-not-supported'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Parameter "reasoning_effort" is not supported'}}).encode(),
+        'application/json', id='double-quoted-parameter-not-supported'),
+    pytest.param(
+        json.dumps({'error': {'message': 'The "reasoning_effort" parameter is not supported'}}).encode(),
+        'application/json', id='quoted-field-parameter-not-supported'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Field `reasoning_effort` is not allowed'}}).encode(),
+        'application/json', id='backtick-field-not-allowed'),
+    pytest.param(
+        json.dumps({'error': {'message': "Extra input 'reasoning_effort' not permitted"}}).encode(),
+        'application/json', id='quoted-extra-input-not-permitted'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unrecognized request argument supplied: reasoning_effort'}}).encode(),
+        'application/json', id='unrecognized-request-argument-supplied'),
+    pytest.param(
+        b"Passing 'reasoning_effort' is not supported",
+        'text/plain', id='passing-quoted-field-not-supported'),
+    pytest.param(
+        json.dumps({'error': {'message': "The value 'low' is not supported for reasoning_effort"}}).encode(),
+        'application/json', id='value-not-supported-for-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unsupported parameter(s): reasoning_effort'}}).encode(),
+        'application/json', id='plural-marker-unsupported-parameter'),
+    pytest.param(
+        json.dumps({'error': {'message': "Unsupported parameter(s): 'reasoning_effort'"}}).encode(),
+        'application/json', id='plural-marker-single-quoted-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unsupported parameter(s): "reasoning_effort"'}}).encode(),
+        'application/json', id='plural-marker-double-quoted-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unsupported parameter (reasoning_effort)'}}).encode(),
+        'application/json', id='unsupported-parameter-parenthesized-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid parameter (reasoning_effort)'}}).encode(),
+        'application/json', id='invalid-parameter-parenthesized-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unsupported parameters: temperature, reasoning_effort'}}).encode(),
+        'application/json', id='unsupported-parameter-comma-list'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid parameters: temperature, reasoning_effort'}}).encode(),
+        'application/json', id='invalid-parameter-comma-list'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unsupported parameters: temperature and reasoning_effort'}}).encode(),
+        'application/json', id='unsupported-parameter-and-list'),
+    pytest.param(
+        b'No such parameter reasoning_effort',
+        'text/plain', id='no-such-parameter'),
+]
+
+REASONING_EFFORT_FALSE_POSITIVE_CASES = [
+    pytest.param(
+        b'{"error":{"message":"Invalid value for temperature, reasoning_effort was also provided"}}',
+        'application/json', id='comma-other-field'),
+    pytest.param(
+        b'{"error":{"message":"Invalid value for parameter temperature: must be <= 2 (reasoning_effort was supplied by the client)."}}',
+        'application/json', id='parenthetical-other-field'),
+    pytest.param(
+        b'{"error":{"message":"Invalid value for parameter temperature: reasoning_effort was also supplied"}}',
+        'application/json', id='colon-other-field'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid API key', 'request': {'reasoning_effort': 'low'}}}).encode(),
+        'application/json', id='structured-request-echo'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid API key: {"reasoning_effort":"low"}'}}).encode(),
+        'application/json', id='message-embedded-json-echo'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid value for temperature; reasoning_effort not validated'}}).encode(),
+        'application/json', id='other-field-validated-not-rejected'),
+    pytest.param(
+        b'Invalid API key: "reasoning_effort":"low"',
+        'text/plain', id='plain-quoted-json-echo'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid parameter (reasoning_effort was supplied by the client)'}}).encode(),
+        'application/json', id='parenthesized-other-field-description'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Invalid parameters: temperature (reasoning_effort was supplied by the client)'}}).encode(),
+        'application/json', id='parameter-list-other-field-description'),
+    pytest.param(
+        json.dumps({'error': {'message': 'Unsupported parameters: temperature (reasoning_effort was supplied)'}}).encode(),
+        'application/json', id='unsupported-parameter-other-field-description'),
+]
+
+
+@pytest.mark.parametrize(('body', 'content_type'), REASONING_EFFORT_FALSE_NEGATIVE_CASES)
+def test_reasoning_effort_rejection_detection_accepts_local_field_messages(body, content_type):
+    from opendirector.integrations.chat_completions import reasoning_effort_rejected
+
+    assert reasoning_effort_rejected(400, body)
+
+
+@pytest.mark.parametrize(('body', 'content_type'), REASONING_EFFORT_FALSE_POSITIVE_CASES)
+def test_reasoning_effort_rejection_detection_ignores_other_field_messages(body, content_type):
+    from opendirector.integrations.chat_completions import reasoning_effort_rejected
+
+    assert not reasoning_effort_rejected(400, body)
+
+
+@pytest.mark.parametrize(('body', 'content_type'), REASONING_EFFORT_FALSE_NEGATIVE_CASES)
+def test_chat_completions_retries_local_reasoning_effort_field_rejection(body, content_type):
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture-local-rejection', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, content=body, headers={'content-type': content_type})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        payload = {'model': 'fixture-local-rejection', 'messages': [{'role': 'user', 'content': 'hi'}],
+                   'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'low'}
+        for _ in range(2):
+            events = [event async for event in provider.stream(config, payload)]
+            assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 3
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+
+
+@pytest.mark.parametrize(('body', 'content_type'), REASONING_EFFORT_FALSE_POSITIVE_CASES)
+def test_chat_completions_other_field_rejection_does_not_retry_or_drop_reasoning_effort(body, content_type):
+    from opendirector.domain.generation import GenerationError
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture-other-field', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(400, content=body, headers={'content-type': content_type})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        payload = {'model': 'fixture-other-field', 'messages': [{'role': 'user', 'content': 'hi'}],
+                   'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'medium'}
+        with pytest.raises(GenerationError):
+            async for _ in provider.stream(config, payload):
+                pass
+        events = [event async for event in provider.stream(config, payload)]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'medium'
+    assert seen[1]['reasoning_effort'] == 'medium'
+
+
+@pytest.mark.parametrize(('body', 'content_type'), REASONING_EFFORT_FALSE_NEGATIVE_CASES)
+def test_gateway_retries_local_reasoning_effort_field_rejection(tmp_path, body, content_type):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, content=body, headers={'content-type': content_type})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+
+
+@pytest.mark.parametrize(('body', 'content_type'), REASONING_EFFORT_FALSE_POSITIVE_CASES)
+def test_gateway_other_field_rejection_does_not_retry_or_drop_reasoning_effort(tmp_path, body, content_type):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            return httpx.Response(400, content=body, headers={'content-type': content_type})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='medium') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 400
+                    assert await response.aread() == body
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'medium'
+    assert seen[1]['reasoning_effort'] == 'medium'
+
+
+def test_gateway_timeout_does_not_retry_or_drop_reasoning_effort(tmp_path):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if len(seen) == 1:
+            raise httpx.ReadTimeout('upstream timeout')
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 502
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert seen[1]['reasoning_effort'] == 'low'
+
+
+def test_reasoning_effort_state_key_normalizes_only_scheme_and_host():
+    from opendirector.integrations.chat_completions import reasoning_effort_state_key
+
+    assert reasoning_effort_state_key({
+        'url': 'HTTPS://Gateway.Example.COM:8443/V1/Models/',
+        'modelId': 'Provider/Model-A',
+    }) == ('https://gateway.example.com:8443/V1/Models', 'Provider/Model-A')
+    assert reasoning_effort_state_key({
+        'url': 'https://User:Pass@Gateway.Example.COM:8443/V1',
+        'modelId': 'Provider/Model-A',
+    }) == ('https://User:Pass@gateway.example.com:8443/V1', 'Provider/Model-A')
+    assert reasoning_effort_state_key({
+        'url': 'https://gateway.example.com/V1', 'modelId': 'Provider/Model-A',
+    }) != reasoning_effort_state_key({
+        'url': 'https://gateway.example.com/v1', 'modelId': 'Provider/Model-A',
+    })
+    assert reasoning_effort_state_key({
+        'url': 'https://gateway.example.com/V1', 'modelId': 'Provider/Model-A',
+    }) != reasoning_effort_state_key({
+        'url': 'https://gateway.example.com/V1', 'modelId': 'provider/model-a',
+    })
+    assert reasoning_effort_state_key({
+        'url': 'HTTPS://Gateway.Example.COM/V1/', 'modelId': 'Provider/Model-A',
+    }) == reasoning_effort_state_key({
+        'url': 'https://gateway.example.com/V1', 'modelId': 'Provider/Model-A',
+    })
+
+
+def test_chat_completions_rejection_memory_isolated_by_url_path_and_model_case():
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    payload = {'model': 'fixture', 'messages': [{'role': 'user', 'content': 'hi'}],
+               'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'low'}
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        for config in (
+            {'modelId': 'Provider/Model-A', 'url': 'https://gateway.example.com/V1', 'apiKey': 'secret'},
+            {'modelId': 'Provider/Model-A', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'},
+            {'modelId': 'provider/model-a', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'},
+        ):
+            before = len(seen)
+            events = [event async for event in provider.stream(config, payload)]
+            assert events == [{'type': 'delta', 'text': 'OK'}]
+            assert len(seen) == before + 2
+            assert seen[before]['reasoning_effort'] == 'low'
+            assert 'reasoning_effort' not in seen[before + 1]
+
+        before = len(seen)
+        events = [event async for event in provider.stream(
+            {'modelId': 'Provider/Model-A', 'url': 'HTTPS://Gateway.Example.COM/V1/', 'apiKey': 'secret'},
+            payload,
+        )]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+        assert len(seen) == before + 1
+        assert 'reasoning_effort' not in seen[before]
+
+    asyncio.run(run())
+
+
+
 @pytest.mark.cpu
 def test_compaction_summary_requests_disable_turn_reasoning(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
@@ -1268,6 +1989,276 @@ def check_queued_moss_stops_if_adapter_changed(project, variant, replacement):
     asyncio.run(manager.recover(value['id'], task['id']))
     assert not manager.jobs
     assert store.snapshot(value['id']).jobs[-1].status == 'interrupted'
+
+
+
+
+def test_reasoning_effort_rejection_classifier_distinguishes_blanket_and_value():
+    from opendirector.integrations.chat_completions import classify_reasoning_effort_rejection
+
+    assert classify_reasoning_effort_rejection(
+        400, b"reasoning_effort='low' is not supported") == (True, 'low')
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': "invalid value for reasoning_effort: 'low'"}}).encode()
+    ) == (True, 'low')
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': "Invalid value 'low' for reasoning_effort"}}).encode()
+    ) == (True, 'low')
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': "The value 'low' is not supported for reasoning_effort"}}).encode()
+    ) == (True, 'low')
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': "Invalid value'low'for reasoning_effort"}}).encode()
+    ) == (True, 'low')
+    assert classify_reasoning_effort_rejection(
+        400,
+        json.dumps({'error': {'message': 'Invalid value', 'param': 'reasoning_effort', 'value': 'low'}}).encode(),
+    ) == (True, 'low')
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': 'Unsupported parameter', 'param': 'reasoning_effort'}}).encode()
+    ) == (True, None)
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': 'reasoning_effort: Extra inputs are not permitted'}}).encode()
+    ) == (True, None)
+    assert classify_reasoning_effort_rejection(
+        400, b'Unsupported parameter:\nreasoning_effort') == (True, None)
+    assert classify_reasoning_effort_rejection(
+        400,
+        json.dumps({'error': {'message': "does not support parameters: ['temperature', 'reasoning_effort']"}}).encode(),
+    ) == (True, None)
+    assert classify_reasoning_effort_rejection(
+        400, json.dumps({'error': {'message': 'Invalid value for temperature; reasoning_effort not validated'}}).encode()
+    ) == (False, None)
+    assert classify_reasoning_effort_rejection(
+        500, b"reasoning_effort='low' is not supported") == (False, None)
+
+
+def test_reasoning_effort_rejection_classifier_reports_scope():
+    from opendirector.integrations.chat_completions import classify_reasoning_effort_rejection_scope
+
+    assert classify_reasoning_effort_rejection_scope(
+        400,
+        json.dumps({'error': {'param': 'reasoning_effort', 'message': 'Invalid value'}}).encode(),
+    ) == (True, None, 'ambiguous')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'message': 'reasoning_effort has invalid value'}}).encode()
+    ) == (True, None, 'ambiguous')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'message': 'reasoning_effort value is invalid'}}).encode()
+    ) == (True, None, 'ambiguous')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'param': 'reasoning_effort', 'message': 'Invalid'}}).encode()
+    ) == (True, None, 'ambiguous')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'param': 'reasoning_effort', 'message': 'Unsupported parameter'}}).encode()
+    ) == (True, None, 'blanket')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'message': 'reasoning_effort: Extra inputs are not permitted'}}).encode()
+    ) == (True, None, 'blanket')
+    assert classify_reasoning_effort_rejection_scope(
+        400,
+        json.dumps({'error': {'message': "does not support parameters: ['temperature', 'reasoning_effort']"}}).encode(),
+    ) == (True, None, 'blanket')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'message': 'The reasoning_effort parameter is not supported'}}).encode()
+    ) == (True, None, 'blanket')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'message': "Invalid value 'low' for reasoning_effort"}}).encode()
+    ) == (True, 'low', 'value_specific')
+    assert classify_reasoning_effort_rejection_scope(
+        400, json.dumps({'error': {'param': 'reasoning_effort', 'message': 'Invalid value', 'value': 'low'}}).encode()
+    ) == (True, 'low', 'value_specific')
+    assert classify_reasoning_effort_rejection_scope(
+        500, json.dumps({'error': {'param': 'reasoning_effort', 'message': 'Invalid value'}}).encode()
+    ) == (False, None, None)
+
+
+def test_chat_completions_value_rejection_does_not_drop_later_different_effort():
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture-value-rejection', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    rejection = {'error': {'message': "Invalid value 'low' for reasoning_effort"}}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if payload.get('reasoning_effort') == 'low':
+            return httpx.Response(400, json=rejection)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    payload = {'model': 'fixture-value-rejection', 'messages': [{'role': 'user', 'content': 'hi'}],
+               'stream': True, 'max_tokens': 1024}
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        events = [event async for event in provider.stream(config, {**payload, 'reasoning_effort': 'low'})]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+        events = [event async for event in provider.stream(config, {**payload, 'reasoning_effort': 'low'})]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+        events = [event async for event in provider.stream(config, {**payload, 'reasoning_effort': 'high'})]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 4
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+    assert seen[3]['reasoning_effort'] == 'high'
+
+
+def test_chat_completions_ambiguous_value_rejection_does_not_drop_later_different_effort():
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture-ambiguous-rejection', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    rejection = {'error': {'param': 'reasoning_effort', 'message': 'Invalid value'}}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if payload.get('reasoning_effort') == 'low':
+            return httpx.Response(400, json=rejection)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    payload = {'model': 'fixture-ambiguous-rejection', 'messages': [{'role': 'user', 'content': 'hi'}],
+               'stream': True, 'max_tokens': 1024}
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        for effort in ('low', 'low', 'high'):
+            events = [event async for event in provider.stream(config, {**payload, 'reasoning_effort': effort})]
+            assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 4
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+    assert seen[3]['reasoning_effort'] == 'high'
+
+
+def test_chat_completions_blanket_rejection_omits_later_different_effort():
+    from opendirector.integrations.chat_completions import ChatCompletions
+
+    config = {'modelId': 'fixture-blanket-rejection', 'url': 'https://gateway.example.com/v1', 'apiKey': 'secret'}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    payload = {'model': 'fixture-blanket-rejection', 'messages': [{'role': 'user', 'content': 'hi'}],
+               'stream': True, 'max_tokens': 1024}
+
+    async def run():
+        provider = ChatCompletions(httpx.MockTransport(handler))
+        events = [event async for event in provider.stream(config, {**payload, 'reasoning_effort': 'low'})]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+        events = [event async for event in provider.stream(config, {**payload, 'reasoning_effort': 'high'})]
+        assert events == [{'type': 'delta', 'text': 'OK'}]
+
+    asyncio.run(run())
+    assert len(seen) == 3
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+
+
+def test_gateway_value_rejection_does_not_drop_later_different_effort(tmp_path):
+    rejection = {'error': {'message': "Invalid value 'low' for reasoning_effort"}}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if payload.get('reasoning_effort') == 'low':
+            return httpx.Response(400, json=rejection)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                for _ in range(2):
+                    async with request(client, url) as response:
+                        assert response.status_code == 200
+                        assert await response.aread() == SSE_OK
+        async with gateway_server(tmp_path, handler, thinking='high') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 4
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+    assert seen[3]['reasoning_effort'] == 'high'
+
+
+def test_gateway_ambiguous_value_rejection_does_not_drop_later_different_effort(tmp_path):
+    rejection = {'error': {'param': 'reasoning_effort', 'message': 'Invalid value'}}
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if payload.get('reasoning_effort') == 'low':
+            return httpx.Response(400, json=rejection)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                for _ in range(2):
+                    async with request(client, url) as response:
+                        assert response.status_code == 200
+                        assert await response.aread() == SSE_OK
+        async with gateway_server(tmp_path, handler, thinking='high') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 4
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
+    assert seen[3]['reasoning_effort'] == 'high'
+
+
+def test_gateway_blanket_rejection_omits_later_different_effort(tmp_path):
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if 'reasoning_effort' in payload:
+            return httpx.Response(400, json=REASONING_EFFORT_REJECTION)
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=SSE_OK)
+
+    async def run():
+        async with gateway_server(tmp_path, handler, thinking='low') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+        async with gateway_server(tmp_path, handler, thinking='high') as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == SSE_OK
+
+    asyncio.run(run())
+    assert len(seen) == 3
+    assert seen[0]['reasoning_effort'] == 'low'
+    assert 'reasoning_effort' not in seen[1]
+    assert 'reasoning_effort' not in seen[2]
 
 
 # Tos transfer
