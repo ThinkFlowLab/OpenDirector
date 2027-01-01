@@ -4,7 +4,7 @@ from typing import Literal
 from opendirector.domain.rule_facts import (AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYTES,
     REFERENCE_CONTENT_PARTS, SEED_AUDIO_MODEL_PREFIX)
 from opendirector.domain.providers.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
-from .providers import bailian, happywan, openrouter
+from .providers import bailian, happywan, openrouter, qwen_token_plan
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
 from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech, minimax_speech_emotions
@@ -113,6 +113,12 @@ def _adapter_rules(config):
         if config['modelId'] == bailian.QWEN35:
             rules.update(profile='bailian-qwen35', allowedKinds=['text', 'image'], maxImages=10,
                          imageBytes=10 * 1024 * 1024, requestBytes=141_000_000)
+        return rules
+    if kind == 'image' and config.get('protocol') == 'qwen_token_plan_image':
+        qwen_token_plan.validate_connection(kind, config)
+        rules.update(profile='qwen-token-plan-image', allowedKinds=['text', 'image'],
+                     maxImages=qwen_token_plan.max_images(model),
+                     maxPromptCharacters=qwen_token_plan.max_prompt_characters(model))
         return rules
     if is_bigmodel_image(config):
         rules.update(profile='bigmodel-glm-image', allowedKinds=['text'], maxImages=0)

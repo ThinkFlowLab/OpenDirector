@@ -62,3 +62,23 @@ def project_content(content, *, speech=False, reference_labels=None):
     if len(prompt) > PROMPT_MAX_LENGTH:
         raise ValueError(f'正文最多 {PROMPT_MAX_LENGTH} 字')
     return prompt, list(references)
+
+
+def format_text_reference_context(index: int, name: str, body: str, *, mentioned: bool = False) -> str:
+    return f'\n\n参考{index}：{name}\n{body}' if mentioned else f'\n\n{body}'
+
+
+def expand_prompt_text(prompt: str, *, prompt_content=None, reference_labels=None, text_contexts=()) -> str:
+    """Expand inline prompt references and connected text-reference bodies."""
+    if prompt_content is not None:
+        if reference_labels is not None and all(hasattr(part, 'type') for part in prompt_content):
+            base = ''.join(
+                part.text if part.type == 'text' else reference_labels.get(str(part.referenceId), '')
+                for part in prompt_content
+            )
+        else:
+            base = project_content(prompt_content, reference_labels=reference_labels)[0]
+    else:
+        base = prompt
+    expanded = base + ''.join(text_contexts)
+    return expanded.lstrip() if not base.strip() else expanded

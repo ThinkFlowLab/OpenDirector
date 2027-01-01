@@ -562,7 +562,7 @@ class CreationGeneration(GenerationRuntime):
             profile = input_rules(config)['profile']
             return dict(kind=kind, size=parameters['size'],
                 quality=parameters.get('quality', 'auto'), qwenImage=parameters.get('qwenImage'),
-                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image', 'bailian-qwen35'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image'} else None,
+                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image', 'bailian-qwen35'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image', 'qwen-token-plan-image'} else None,
                 outputFormat='png', watermark=parameters.get('watermark_enabled', parameters.get('watermark')),
                 numInferenceSteps=parameters.get('num_inference_steps'), guidanceScale=parameters.get('guidance_scale'))
         if kind == 'audio' and parameters.get('creation_type') == 'music':

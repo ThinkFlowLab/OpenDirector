@@ -28,7 +28,7 @@ from opendirector.domain.providers.capabilities import (BodyCapture, BodyRequest
                                           SegmentRequest, SpeechRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest)
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.media.image_inputs import image_input_policy, validate_image_request
-from opendirector.domain.providers import bailian
+from opendirector.domain.providers import bailian, qwen_token_plan
 from opendirector.domain.providers.bigmodel_image import validate_bigmodel_image
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
 from opendirector.domain.providers.minimax_speech import validate_minimax_speech_input
@@ -198,7 +198,6 @@ class _BailianAdapter(ModelAdapter):
 
 class BailianImages(_BailianAdapter):
     capabilities = frozenset({'image.generate'})
-
     image_policy = None
 
     async def image(self, config, request: ImageRequest, *, result_ready=None, images=(), options=None,
@@ -227,6 +226,9 @@ class BailianImages(_BailianAdapter):
         content = [{'image': uri} for uri in images] + [{'text': request.prompt}]
         payload = {'model': config['modelId'], 'input': {'messages': [{'role': 'user', 'content': content}]},
                    'parameters': parameters}
+        return await self._submit_image(config, payload, result_ready=result_ready, require_alpha=settings.mode == 'rgba')
+
+    async def _submit_image(self, config, payload, *, result_ready=None, require_alpha=False) -> MediaResult:
         output = await self._submit(config, payload)
         try:
             choices = output['choices']
@@ -243,7 +245,7 @@ class BailianImages(_BailianAdapter):
                 if header not in {'data:image/png;base64', 'data:image/jpeg;base64', 'data:image/webp;base64'}:
                     raise protocol_failure('submit')
                 data = await blocking(base64.b64decode, encoded, validate=True)
-                png = await blocking(BigModelImages._png, data, stage='submit', require_alpha=settings.mode == 'rgba')
+                png = await blocking(BigModelImages._png, data, stage='submit', require_alpha=require_alpha)
                 return MediaResult(png, 'png')
             url = _result_url(urls[0], 'submit')
         except (KeyError, TypeError, IndexError, ValueError, AttributeError):
@@ -264,6 +266,29 @@ class Qwen35Images(BailianImages):
 
     def image_parameters(self, width, height, *, seed=None, **options):
         return bailian.image_parameters(width, height, {'seed': seed})
+
+
+class QwenTokenPlanImages(BailianImages):
+    capabilities = frozenset({'image.generate', 'image.edit'})
+
+    def _native_url(self, config):
+        return endpoint(qwen_token_plan.native_api_base(config['url']), '/services/aigc/multimodal-generation/generation')
+
+    async def image(self, config, request: ImageRequest, *, result_ready=None) -> MediaResult:
+        images = [*([request.image] if request.image is not None else []), *request.references]
+        qwen_token_plan.validate_image_input(
+            request.prompt,
+            image_count=len(images),
+            model_id=config.get('modelId'),
+        )
+        content = [{'image': data_uri(data, image_type(data) or 'image/png')} for data in images]
+        content.append({'text': request.prompt})
+        payload = {
+            'model': config['modelId'],
+            'input': {'messages': [{'role': 'user', 'content': content}]},
+            'parameters': {'size': f'{request.width}*{request.height}'},
+        }
+        return await self._submit_image(config, payload, result_ready=result_ready)
 
 
 class BailianSpeech(_BailianAdapter):
@@ -1347,6 +1372,8 @@ def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, l
         adapter = Qwen35Images(transport, poll_interval)
         adapter.image_policy = policy
         return adapter
+    if profile == 'qwen-token-plan-image':
+        return QwenTokenPlanImages(transport, poll_interval)
     if profile == 'bailian-speech':
         return BailianSpeech(transport, poll_interval)
     if profile == 'minimax-h3-image':

@@ -19,6 +19,7 @@ const protocolLabels: Record<string, MessageKey> = {
   minimax_video_v2: "models.protocolOption.minimaxVideo",
   happywan_video: "models.protocolOption.happywanVideo",
   bailian_image: "models.protocolOption.bailianImage",
+  qwen_token_plan_image: "models.protocolOption.qwenTokenPlanImage",
   bailian_audio: "models.protocolOption.bailianAudio",
   runninghub: "models.protocolOption.runninghub",
   kling_video: "models.protocolOption.klingVideo",

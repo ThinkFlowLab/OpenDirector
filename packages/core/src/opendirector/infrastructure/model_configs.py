@@ -12,7 +12,7 @@ from filelock import FileLock
 
 from opendirector.workspace_directories import WorkspaceDirectories, ensure_private
 from opendirector.domain.projects import ProjectError, identifier
-from opendirector.domain.providers import bailian
+from opendirector.domain.providers import bailian, qwen_token_plan
 from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
 from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
 from opendirector.domain.input_rules import input_rules, model_input_rules, normalize_video_inputs
@@ -394,6 +394,8 @@ class ModelConfigs:
             validate_happywan_connection({**fields, **connection})
         if connection['protocol'] in {'bailian_image', 'bailian_audio'}:
             bailian.validate_connection(kind, {**fields, **connection})
+        if connection['protocol'] == 'qwen_token_plan_image':
+            qwen_token_plan.validate_connection(kind, {**fields, **connection})
         with self.lock:
             models = self._read()
             existing = next((item for item in models if item["id"] == config_id), None)
@@ -536,6 +538,9 @@ class ModelConfigs:
         if connection['protocol'] in {'bailian_image', 'bailian_audio'}:
             for field in fields:
                 bailian.validate_connection(kind, {**field, **connection})
+        if connection['protocol'] == 'qwen_token_plan_image':
+            for field in fields:
+                qwen_token_plan.validate_connection(kind, {**field, **connection})
         if len({item['modelId'] for item in fields}) != len(fields):
             raise ProjectError('模型列表不能重复。')
         existing = next((item for item in models if item['id'] == config_id), None)

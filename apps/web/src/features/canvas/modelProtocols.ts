@@ -13,6 +13,7 @@ export const PROTOCOL_OPTIONS: Record<ConnectionKind, readonly ProtocolOption[]>
     ["openrouter", "models.protocolOption.openrouterImage"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["bailian_image", "models.protocolOption.bailianImage"],
+    ["qwen_token_plan_image", "models.protocolOption.qwenTokenPlanImage"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
     ["comfyui", "models.protocolOption.comfyuiImage"],
   ],

@@ -2,6 +2,7 @@ import type { ModelConfigInput } from "../../backend/models.ts";
 import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
 import { getActiveLocale, tNow } from "../../i18n/messages.ts";
 import type { MessageKey } from "../../i18n/types";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import { BAILIAN_CANONICAL_PATTERN, BAILIAN_DEFAULT_URL, BAILIAN_WORKSPACE_PATTERN, bailianUrlRegion, type BailianRegion } from "../canvas/bailianWorkspace.ts";
 
 /** Preset labels are product copy; ids, protocols and URLs stay stable. */
@@ -13,6 +14,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax 官方视频": "MiniMax official video",
   "智谱 BigModel": "Zhipu BigModel",
   "阿里云百炼（北京）": "Alibaba Cloud Model Studio (Beijing)",
+  "通义千问 Token Plan": "Qwen Token Plan",
   "月之暗面 Kimi 开放平台": "Moonshot Kimi Open Platform",
   "月之暗面 Kimi Code 订阅": "Moonshot Kimi Code subscription",
   "可灵官方视频": "Kling official video",
@@ -275,6 +277,24 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       image: ["qwen-image-3.5", "qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"],
       video: ["happywan", "happywan-prime"],
       audio: ["qwen3-tts-flash"],
+    },
+  },
+  {
+    id: "qwen-token-plan",
+    logoOrganization: "Qwen",
+    name: "通义千问 Token Plan",
+    kinds: ["agent", "image"],
+    url: `https://${RULE_FACTS.qwenTokenPlanHost}/compatible-mode/v1`,
+    urlPattern: new RegExp(RULE_FACTS.qwenTokenPlanPattern, "i"),
+    protocol: "openai",
+    protocolsByKind: {
+      agent: "openai",
+      image: "qwen_token_plan_image",
+    },
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: {
+      image: [...RULE_FACTS.qwenTokenPlanImageModels],
     },
   },
   {

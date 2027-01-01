@@ -118,6 +118,7 @@ export interface ModelConfig {
     | "happywan_video"
     | "bailian_image"
     | "bailian_audio"
+    | "qwen_token_plan_image"
     | "kling_video"
     | "runninghub"
     | "bigmodel_video"
