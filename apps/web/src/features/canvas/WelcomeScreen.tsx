@@ -9,6 +9,7 @@ import { draftOf } from "../../backend/chatDrafts";
 import type { BackendModels } from "../../backend/models";
 import { modelLabel as generationModelLabel, type ModelConfig } from "../../backend/rules";
 import { useI18n } from "../../i18n/I18nProvider";
+import { communityLocaleLabel, supportedLocales } from "../../i18n/community";
 import type { MessageKey } from "../../i18n/types";
 import staticLogo from "../../assets/open_director_logo.png";
 import welcomeCanvasZh from "../../assets/welcome/canvas-zh-CN.webp";
@@ -566,8 +567,15 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
           <div className="cw-welcome-language">
             <label htmlFor="welcome-language">{t("modelSetup.language")}</label>
             <select id="welcome-language" value={locale} onChange={(event) => setLocale(event.target.value as typeof locale)}>
-              <option value="zh-CN">{t("common.chinese")}</option>
-              <option value="en-US">{t("common.english")}</option>
+              {supportedLocales().map((code) => (
+                <option key={code} value={code}>
+                  {code === "zh-CN"
+                    ? t("common.chinese")
+                    : code === "en-US"
+                      ? t("common.english")
+                      : communityLocaleLabel(code) ?? code}
+                </option>
+              ))}
             </select>
           </div>
         </header>

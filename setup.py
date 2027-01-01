@@ -56,7 +56,7 @@ if __name__ == '__main__':
                      'opendirector_api': 'apps/api/src/opendirector_api'},
         package_data={'opendirector': ['_bundled/**/*', 'agent/pi_compaction.js', 'application/motion/motion_runtime/*', 'domain/local-model-recipes.json', 'domain/download-sources.toml', 'domain/local-omni-runtime/*.toml', 'domain/local-omni-runtime/*.lock', 'domain/local-omni-runtime/*.yaml',
                                       'domain/local-cuda-runtime/pyproject.toml', 'domain/local-cuda-runtime/uv.lock',
-                                      'domain/local-cuda-runtime/runtime.json'], 'opendirector_api': ['example-canvases.json']},
+                                      'domain/local-cuda-runtime/runtime.json'], 'opendirector_api': ['example-canvases.json', 'community_locales/*.json']},
         include_package_data=True,
         distclass=BundledDistribution,
         cmdclass={'bdist_wheel': PlatformWheel, 'build_py': DesktopBuild if desktop_wheel else build_py},

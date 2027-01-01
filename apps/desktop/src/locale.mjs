@@ -1,3 +1,10 @@
+import {
+  directionForLocale,
+  isSupportedLocale,
+  listCommunityLocales,
+  localizedCatalog,
+} from './community-locale.mjs';
+
 export const messages = {
   'en-US': {
     app: 'OpenDirector', startup: 'OpenDirector could not start', retry: 'Retry', quit: 'Quit', cancel: 'Cancel',
@@ -58,4 +65,52 @@ export const messages = {
     failed: '操作失败', close: '关闭', save: '保存文件',
   },
 };
-export const localeFor = value => value?.startsWith('zh') ? 'zh-CN' : 'en-US';
+
+export const DESKTOP_CRITICAL_KEYS = new Set([
+  'running',
+  'interrupted',
+  'unfinishedImports',
+  'sendMedia',
+  'sendAndSubmit',
+  'commandOperationFailed',
+  'commandRecovery',
+  'commandOccupied',
+  'commandChanged',
+]);
+
+export function localeMessages(locale) {
+  return localizedCatalog(messages, locale, DESKTOP_CRITICAL_KEYS);
+}
+
+function compareLocaleCodes(left, right) {
+  const leftKey = String(left).toLowerCase();
+  const rightKey = String(right).toLowerCase();
+  if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function sortedCommunityLocaleCodes() {
+  return listCommunityLocales()
+    .map(definition => String(definition.locale))
+    .sort(compareLocaleCodes);
+}
+
+export function localeFor(value) {
+  const raw = String(value ?? '').split(',', 1)[0].split(';', 1)[0].trim();
+  if (!raw) return 'en-US';
+  const lower = raw.toLowerCase().replaceAll('_', '-');
+  const communityLocales = sortedCommunityLocaleCodes();
+  const exact = ['zh-CN', 'en-US', ...communityLocales]
+    .find(code => String(code).toLowerCase() === lower);
+  if (exact) return exact;
+  const primary = lower.split(/[-_]/)[0];
+  if (primary === 'zh') return 'zh-CN';
+  if (primary === 'en') return 'en-US';
+  for (const code of communityLocales) {
+    if (code.toLowerCase().split('-')[0] === primary) return code;
+  }
+  return 'en-US';
+}
+
+export { directionForLocale, isSupportedLocale };

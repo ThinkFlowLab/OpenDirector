@@ -51,12 +51,12 @@ const EN_GROUPS: Record<string, string> = {
 };
 
 function providerName(value: string): string {
-  return getActiveLocale() === "en-US" ? (EN_NAMES[value] ?? value) : value;
+  return getActiveLocale() !== "zh-CN" ? (EN_NAMES[value] ?? value) : value;
 }
 
 function bailianProviderName(region: BailianRegion): string {
   const regionLabel = tNow(`models.service.bailianRegion.${region}` as MessageKey);
-  return getActiveLocale() === "en-US"
+  return getActiveLocale() !== "zh-CN"
     ? `Alibaba Cloud Model Studio (${regionLabel})`
     : `阿里云百炼（${regionLabel}）`;
 }
@@ -66,14 +66,14 @@ export function providerNameForBailian(input: string): string {
 }
 
 function optionLabel(value: string): string {
-  return getActiveLocale() === "en-US"
+  return getActiveLocale() !== "zh-CN"
     ? (EN_OPTION_LABELS[value] ?? value)
     : value;
 }
 
 function groupLabel(value: string | undefined): string | undefined {
   if (!value) return value;
-  return getActiveLocale() === "en-US" ? (EN_GROUPS[value] ?? value) : value;
+  return getActiveLocale() !== "zh-CN" ? (EN_GROUPS[value] ?? value) : value;
 }
 
 export interface ProviderPreset {
@@ -549,7 +549,7 @@ export function providerOptions(
 
 export function providerLabel(model: ModelConfig) {
   if (model.protocol === "comfyui") {
-    return getActiveLocale() === "en-US" ? "Local model" : "本地模型";
+    return getActiveLocale() !== "zh-CN" ? "Local model" : "本地模型";
   }
   const presetId = providerPresetFor(model);
   if (presetId === "bailian-beijing") {
@@ -557,7 +557,7 @@ export function providerLabel(model: ModelConfig) {
   }
   return (
     providerOptions(model.kind).find((item) => item.id === presetId)?.name ??
-    (getActiveLocale() === "en-US" ? "Custom service" : "未预设服务")
+    (getActiveLocale() !== "zh-CN" ? "Custom service" : "未预设服务")
   );
 }
 

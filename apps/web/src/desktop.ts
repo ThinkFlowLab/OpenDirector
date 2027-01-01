@@ -1,4 +1,5 @@
 /** Desktop lifecycle signals; business commands stay on the shared API. */
+import type { Locale } from "./i18n/types";
 export type MediaSelection = {
   project: string; session: string; multiple: boolean; expectedKind?: "image" | "video" | "audio";
   selectionId?: string;
@@ -521,7 +522,7 @@ export interface DesktopBridge {
     import("./features/library/canvasArchive.ts").StagedCanvas | { errorCode: string; message?: string } | undefined>;
   videoPlayback?(project: string, asset: string, revision: number): Promise<string | undefined>;
   registerSession(id: string): void;
-  setLocale(locale: "zh-CN" | "en-US"): void;
+  setLocale(locale: Locale): void;
   showMore?(): void;
   updates?: DesktopUpdates;
   setExporting(active: boolean): void;

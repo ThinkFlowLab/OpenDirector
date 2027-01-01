@@ -1,9 +1,13 @@
 /** Host-only adapters for the isolated browser fixtures. No user PIDs/profiles. */
 import { spawn, execFileSync } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  executable as resolveExecutable,
+  pythonExecutable as resolvePythonExecutable,
+  sourcePythonPath as resolveSourcePythonPath,
+} from "../../scripts/lib/python-host.mjs";
 
 const nativeHelper = fileURLToPath(
   new URL("./windows_host.py", import.meta.url),
@@ -12,51 +16,11 @@ const owned = new WeakMap();
 const checkedPython = new Set();
 
 export function executable(name, env = process.env) {
-  if (name === "node") return process.execPath;
-  const path =
-    Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ??
-    "";
-  const candidates =
-    isAbsolute(name) || name.includes("/") || name.includes("\\")
-      ? [resolve(name)]
-      : path
-          .split(delimiter)
-          .flatMap((directory) =>
-            (process.platform === "win32"
-              ? [name, `${name}.exe`, `${name}.com`]
-              : [name]
-            ).map((value) => join(directory, value)),
-          );
-  for (const candidate of candidates) {
-    try {
-      accessSync(
-        candidate,
-        process.platform === "win32" ? constants.F_OK : constants.X_OK,
-      );
-      // Preserve a venv's Python symlink spelling; resolving it selects the
-      // base interpreter and defeats installed-wheel isolation on POSIX.
-      return resolve(candidate);
-    } catch {}
-  }
-  throw new Error(`Browser host executable unavailable: ${name}`);
+  return resolveExecutable(name, env);
 }
 
 export function pythonExecutable(env = process.env) {
-  let python;
-  if (env.PYTHON !== undefined) {
-    // An explicit interpreter is a requirement, never silently substituted.
-    python = executable(env.PYTHON, env);
-  } else {
-    const candidates = [
-      process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python",
-      "python3",
-      "python",
-    ];
-    for (const candidate of candidates) {
-      try { python = executable(candidate, env); break; } catch {}
-    }
-    if (!python) throw new Error("Browser host Python unavailable; set PYTHON or install Python on PATH");
-  }
+  const python = resolvePythonExecutable(env);
   if (process.platform === "win32" && !checkedPython.has(python)) {
     // Packaged Python activation can start descendants outside a caller's job.
     // Reject it before launching the test application; never report that job
@@ -79,9 +43,7 @@ export function pythonExecutable(env = process.env) {
 }
 
 export function sourcePythonPath(...extra) {
-  return ["packages/core/src", "apps/api/src", ...extra]
-    .map((part) => resolve(part))
-    .join(delimiter);
+  return resolveSourcePythonPath(process.cwd(), { extra });
 }
 
 export function installedServerEnv(python, root, inherited = process.env) {

@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { fileURLToPath } from 'node:url';
-import { migrationMessages } from './migration-locale.mjs';
+import { migrationMessagesFor } from './migration-locale.mjs';
+import { directionForLocale } from './locale.mjs';
 
 export function migrationWizard({ parent, host, getLocale, preferredProject, deferred, setDeferred, onPublished, onClose, log }) {
   let wizard;
@@ -12,8 +13,9 @@ export function migrationWizard({ parent, host, getLocale, preferredProject, def
 
   const localize = () => {
     const locale = getLocale();
-    wizard?.setTitle(migrationMessages[locale].title);
-    send('migration:locale', { locale, messages: migrationMessages[locale] });
+    const copy = migrationMessagesFor(locale);
+    wizard?.setTitle(copy.title);
+    send('migration:locale', { locale, direction: directionForLocale(locale), messages: copy });
   };
 
   const request = async (action, value) => {
@@ -59,7 +61,7 @@ export function migrationWizard({ parent, host, getLocale, preferredProject, def
 
       wizard = new BrowserWindow({
         parent, modal: true, width: 640, height: 560, minWidth: 450, minHeight: 360, show: false,
-        autoHideMenuBar: true, backgroundColor: '#1a1d24', title: migrationMessages[getLocale()].title,
+        autoHideMenuBar: true, backgroundColor: '#1a1d24', title: migrationMessagesFor(getLocale()).title,
         webPreferences: {
           preload: fileURLToPath(new URL('./migration-preload.cjs', import.meta.url)),
           nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
@@ -82,7 +84,7 @@ export function migrationWizard({ parent, host, getLocale, preferredProject, def
       wizard?.destroy();
       log.write('Legacy migration wizard could not open\n');
       if (!automatic && !parent.isDestroyed()) {
-        const copy = migrationMessages[getLocale()];
+        const copy = migrationMessagesFor(getLocale());
         await dialog.showMessageBox(parent, { type: 'error', message: copy.reasons.unexpected, buttons: [copy.close] });
       }
     } finally {

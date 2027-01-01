@@ -25,7 +25,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 #counts dd { font-variant-numeric: tabular-nums; }
 progress { display: block; width: 100%; margin: 8px 0; accent-color: var(--accent); }
 #current { color: var(--muted); }
-#details { margin: 12px 0; padding-left: 22px; overflow-wrap: anywhere; }
+#details { margin: 12px 0; padding-inline-start: 22px; overflow-wrap: anywhere; }
 li + li { margin-top: 5px; }
 .conflict, #error { color: var(--problem); }
 footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; padding: 14px 30px; border-top: 1px solid var(--line); }
