@@ -135,10 +135,15 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken', 'contextWindowTokens', 'outputReserveTokens'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
+                for key, minimum in (('contextWindowTokens', 1), ('outputReserveTokens', 0)):
+                    if key in item and (isinstance(item[key], bool)
+                                        or not isinstance(item[key], int)
+                                        or item[key] < minimum):
+                        raise ValueError()
                 identifier(item["id"])
                 if 'storage' in item:
                     storage_settings(item['storage'])
@@ -173,6 +178,8 @@ class ModelConfigs:
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
+                **({key: item[key] for key in ('contextWindowTokens', 'outputReserveTokens')
+                    if key in item}),
                 'storageReady': storage_ready(storage),
                 'inputRules': input_rules(item)}
 
@@ -383,9 +390,12 @@ class ModelConfigs:
                                   auth_mode=config['authMode'], proxy_mode=config['proxyMode'],
                                   capability_auto_check=source.get('capabilityAutoCheck') if source else None)[0]
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False) -> dict:
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, context_window_tokens=None, output_reserve_tokens=None, _create=False) -> dict:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
+        for value, minimum in ((context_window_tokens, 1), (output_reserve_tokens, 0)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < minimum):
+                raise ProjectError('模型上下文窗口配置无效。', 422, code='model_context_window_invalid')
         if kind not in MODEL_KINDS:
             raise ProjectError("无效的模型类别。")
         fields = model_fields(url, model_id, api_key)
@@ -424,6 +434,12 @@ class ModelConfigs:
                 if not isinstance(local, (list, tuple)) or not all(isinstance(value, str) for value in local):
                     raise ProjectError('本地模型能力配置无效。', 409, code='local_h3_capabilities')
                 item['localCapabilities'] = list(dict.fromkeys(local))
+            window = context_window_tokens if context_window_tokens is not None else (existing or {}).get('contextWindowTokens')
+            if window is not None:
+                item['contextWindowTokens'] = window
+            reserve = output_reserve_tokens if output_reserve_tokens is not None else (existing or {}).get('outputReserveTokens')
+            if reserve is not None:
+                item['outputReserveTokens'] = reserve
             _validate_model(item)
             if existing:
                 models[models.index(existing)] = item
@@ -514,9 +530,13 @@ class ModelConfigs:
                     auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None,
                     input_modalities=None, model_options=None, capabilities_supplied=False,
                     capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None,
+                    context_window_tokens=None, output_reserve_tokens=None,
                     append_only=False) -> tuple[list[dict], list[dict]]:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
+        for value, minimum in ((context_window_tokens, 1), (output_reserve_tokens, 0)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < minimum):
+                raise ProjectError('模型上下文窗口配置无效。', 422, code='model_context_window_invalid')
         if kind not in MODEL_KINDS or not 1 <= len(model_ids) <= 200:
             raise ProjectError('请选择 1—200 个模型。')
         if len(model_ids) > 1 and isinstance(video_capabilities, dict) and video_capabilities.get('timelineGuides'):
@@ -584,6 +604,12 @@ class ModelConfigs:
                 item['capabilityAutoCheck'] = auto_check
             if storage_values is not None:
                 item['storage'] = dict(storage_values)
+            window = context_window_tokens if context_window_tokens is not None else (old or existing or {}).get('contextWindowTokens')
+            if window is not None:
+                item['contextWindowTokens'] = window
+            reserve = output_reserve_tokens if output_reserve_tokens is not None else (old or existing or {}).get('outputReserveTokens')
+            if reserve is not None:
+                item['outputReserveTokens'] = reserve
             options = model_options.get(field['modelId'], {})
             item['videoAdapter'] = options.get('videoAdapter') or video_adapter or (old or {}).get('videoAdapter', 'auto')
             modalities = options.get('inputModalities', input_modalities if input_modalities is not None else (old or {}).get('inputModalities'))
@@ -615,6 +641,7 @@ class ModelConfigs:
                   auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None,
                   input_modalities=None, model_options=None, capabilities_supplied=False,
                   capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None,
+                  context_window_tokens=None, output_reserve_tokens=None,
                   append_only=False) -> list[dict]:
         with self.lock:
             models = self._read()
@@ -625,7 +652,9 @@ class ModelConfigs:
                 video_capabilities=video_capabilities, input_modalities=input_modalities,
                 model_options=model_options, capabilities_supplied=capabilities_supplied,
                 capability_auto_check=capability_auto_check, provider_id=provider_id,
-                storage=storage, next_labs_token=next_labs_token, append_only=append_only)
+                storage=storage, next_labs_token=next_labs_token,
+                context_window_tokens=context_window_tokens,
+                output_reserve_tokens=output_reserve_tokens, append_only=append_only)
             if updated is not models:
                 self._write(updated)
             return saved

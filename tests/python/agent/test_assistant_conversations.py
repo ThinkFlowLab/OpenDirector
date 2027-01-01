@@ -3204,6 +3204,124 @@ def check_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(
     assert auto_events and auto_events[-1]['injected'] is True
 
 
+def test_local_compaction_summary_does_not_resurrect_deleted_memory(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
+    root = _memory_project(client, f'Memory Compaction Delete {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    record = _seed_preference(directory, pid, text='DELETED SECRET PREFERENCE')
+    cid = client.get(path).json()['conversationId']
+    first = _memory_turn(client, path, cid, 'first turn ' + 'a' * 600)
+    assert frames(first)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert 'DELETED SECRET PREFERENCE' in contexts[-1][-1]['content']
+    assert '<memory' in contexts[-1][-1]['content']
+    deleted = client.delete(root + f'/memory/{record.id}')
+    assert deleted.status_code == 200, deleted.text
+    for index in range(4):
+        response = _memory_turn(
+            client, path, cid, f'compaction turn {index} ' + 'x' * 600)
+        assert frames(response)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    latest = contexts[-1]
+    rendered = '\n'.join(item.get('content') or '' for item in latest)
+    assert '<memory' not in rendered
+    assert 'DELETED SECRET PREFERENCE' not in rendered
+    saved = client.get(path).json()
+    assert any(message.get('summaryRef') for message in saved['messages'])
+    assert 'DELETED SECRET PREFERENCE' not in json.dumps(saved, ensure_ascii=False)
+    streams = directory / 'agent-runs' / 'conversations' / 'streams'
+    assert any(streams.rglob('*.jsonl'))
+    for stream in streams.rglob('*.jsonl'):
+        assert 'DELETED SECRET PREFERENCE' not in stream.read_text(encoding='utf-8')
+
+
+def test_local_compaction_summary_write_failure_after_asset_delete_keeps_tombstone_rebuild(
+        assistant, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    pid = base.rsplit('/', 1)[-1]
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'off')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (8, 8), 'teal').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'deleted-before-summary.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': pid,
+        'payload': {'uploadHandle': handle, 'name': 'deleted-before-summary.png',
+                    'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset, = client.get(base).json()['assets']
+    cid = client.get(path).json()['conversationId']
+    sessions = []
+
+    async def stream(self, run):
+        sessions.append({
+            'rebuild': run.rebuild_native_context,
+            'messages': [dict(item) for item in run.messages],
+        })
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+
+    def turn(text, **extra):
+        turn_id = str(uuid4())
+        response = client.post(path + '/turns', json={
+            'id': turn_id, 'runtime': 'default', 'conversationId': cid,
+            'text': text, **extra})
+        assert response.status_code == 200, response.text
+        assert frames(response)[-1]['error'] is None
+        return turn_id
+
+    for index in range(3):
+        turn(f'filler request {index} ' + 'f' * 600)
+    turn('asset request ' + 'a' * 600, assets=[asset['id']])
+    preview = client.post(base + '/asset-delete-preview', json={'assetIds': [asset['id']]})
+    assert preview.status_code == 200, preview.text
+    impact = preview.json()
+    deleted = client.post(base + '/commands', json={
+        'type': 'asset.delete', 'commandId': str(uuid4()), 'projectId': pid,
+        'payload': {'assetIds': [asset['id']], 'clearHistory': impact['clearsAllUndoRedo']},
+        'expectedVersions': [{'objectType': 'asset', 'id': asset['id'], 'revision': asset['revision']}],
+        'expectedPreview': impact['fingerprint'],
+    })
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['status'] == 'applied'
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '150')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '250')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '10000')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
+    monkeypatch.setattr(
+        agent.Conversations, 'append_summary',
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError('disk full during summary write')))
+    final_turn = turn('after delete request ' + 'z' * 600)
+    assert sessions[-1]['rebuild'] is True
+    prompt = '\n'.join(item.get('content') or '' for item in sessions[-1]['messages'])
+    assert 'tombstone' in prompt and 'asset_missing' in prompt and asset['id'] in prompt
+    timing = json.loads(
+        next(tmp_path.glob(f'**/agent-runs/timing/{final_turn}.json')).read_text(encoding='utf-8'))
+    budget = timing['summary']['contextBudget']
+    assert budget['summaryRef'] is None
+    assert 'tombstones' in budget['rebuildReasons']
+    assert 'session_rebuild' not in budget['rebuildReasons']
+    report = timing['summary']['compaction']
+    assert report['localCompactionCount'] == 0
+    assert report['sessionRebuildCount'] == 0
+    assert any(event.get('phase') == 'failed' for event in report['events'])
+    assert budget['compaction']['triggered'] is False
+
+
 def test_memory_prepare_timeout_dispatches_without_memory(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     with pytest.MonkeyPatch.context() as monkeypatch:

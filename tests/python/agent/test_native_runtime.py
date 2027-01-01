@@ -420,6 +420,14 @@ def test_native_selection_surface_tracks_skill_tool_and_runtime_changes(tmp_path
     baseline = surface()
     assert baseline == surface()
     assert baseline['surface'].startswith('sha256:')
+    assert surface(config={'model': 'a'})['surface'] != baseline['surface']
+    assert (surface(config={'model': 'a'})['surface']
+            == surface(config={'model': 'a'})['surface'])
+    assert surface(config={'model': 'b'})['surface'] != surface(config={'model': 'a'})['surface']
+    context = RunContext(**common)
+    assert context.native_selection({'model': 'runtime-a', 'thinking': 'auto'}) != \
+        context.native_selection({'model': 'runtime-b', 'thinking': 'auto'})
+    assert surface(model_selections={'image': 'cfg-a'})['surface'] != baseline['surface']
     alpha.write_text('alpha v2', encoding='utf-8')
     assert surface()['surface'] != baseline['surface']
     assert surface(selected_skills=['beta'])['surface'] != surface()['surface']

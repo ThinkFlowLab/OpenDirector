@@ -1984,3 +1984,76 @@ def test_save_response_does_not_restore_stale_harness_verification(api, monkeypa
     save_result = client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).raise_for_status().json()
     assert save_result['connections'][0]['verified'] == []
     assert save_result['models'] == []
+
+def test_context_window_and_output_reserve_fields_round_trip(api):
+    client, store = api
+    created = client.post('/api/model-configs', json=payload(
+        'agent', contextWindowTokens=200000, outputReserveTokens=4000))
+    assert created.status_code == 200, created.text
+    saved = created.json()
+    assert saved['contextWindowTokens'] == 200000
+    assert saved['outputReserveTokens'] == 4000
+    listed = client.get('/api/model-configs').json()[0]
+    assert {key: value for key, value in listed.items() if key != 'availability'} == saved
+    private = ModelConfigs(store.repository).resolve(saved['id'], 'agent')
+    assert private['contextWindowTokens'] == 200000
+    assert private['outputReserveTokens'] == 4000
+    path = f"/api/model-configs/{saved['id']}"
+    retained = client.patch(path, json=payload('agent', modelId='edited-model', apiKey=''))
+    assert retained.status_code == 200, retained.text
+    assert retained.json()['contextWindowTokens'] == 200000
+    assert retained.json()['outputReserveTokens'] == 4000
+    changed = client.patch(path, json=payload(
+        'agent', apiKey='', contextWindowTokens=64000, outputReserveTokens=1000))
+    assert changed.status_code == 200, changed.text
+    assert changed.json()['contextWindowTokens'] == 64000
+    assert changed.json()['outputReserveTokens'] == 1000
+    before = (store.state_dir / 'models.json').read_bytes()
+    for changes in ({'contextWindowTokens': 0}, {'contextWindowTokens': -1},
+                    {'outputReserveTokens': -1}, {'contextWindowTokens': True}):
+        response = client.patch(path, json=payload('agent', apiKey='', **changes))
+        assert response.status_code in {400, 422}
+        assert (store.state_dir / 'models.json').read_bytes() == before
+    with pytest.raises(ProjectError, match='模型上下文窗口配置无效') as failure:
+        ModelConfigs(store.repository).save(
+            'agent', 'https://models.example/v1', 'invalid-window', 'secret',
+            context_window_tokens=0)
+    assert failure.value.code == 'model_context_window_invalid'
+
+
+def test_batch_context_window_and_output_reserve_fields_round_trip(api):
+    client, store = api
+    created = client.post('/api/model-configs/batch', json=payload(
+        'agent', modelIds=['one', 'two'], contextWindowTokens=200000, outputReserveTokens=4000))
+    assert created.status_code == 200, created.text
+    saved = created.json()
+    assert len(saved) == 2
+    assert {(item['contextWindowTokens'], item['outputReserveTokens']) for item in saved} == {(200000, 4000)}
+    configs = ModelConfigs(store.repository)
+    for item in saved:
+        private = configs.resolve(item['id'], 'agent')
+        assert private['contextWindowTokens'] == 200000
+        assert private['outputReserveTokens'] == 4000
+    listed = client.get('/api/model-configs').json()
+    assert {(item['contextWindowTokens'], item['outputReserveTokens']) for item in listed} == {(200000, 4000)}
+    retained = client.post('/api/model-configs/batch', json=payload(
+        'agent', configId=saved[0]['id'], modelIds=['one', 'two'], apiKey=''))
+    assert retained.status_code == 200, retained.text
+    assert {(item['contextWindowTokens'], item['outputReserveTokens']) for item in retained.json()} == {(200000, 4000)}
+    changed = client.post('/api/model-configs/batch', json=payload(
+        'agent', configId=saved[0]['id'], modelIds=['one', 'two'], apiKey='',
+        contextWindowTokens=128000, outputReserveTokens=2000))
+    assert changed.status_code == 200, changed.text
+    assert {(item['contextWindowTokens'], item['outputReserveTokens']) for item in changed.json()} == {(128000, 2000)}
+    before = (store.state_dir / 'models.json').read_bytes()
+    for changes in ({'contextWindowTokens': 0}, {'contextWindowTokens': -1},
+                    {'outputReserveTokens': -1}, {'contextWindowTokens': True}):
+        response = client.post('/api/model-configs/batch', json=payload(
+            'agent', configId=saved[0]['id'], modelIds=['one', 'two'], apiKey='', **changes))
+        assert response.status_code in {400, 422}
+        assert (store.state_dir / 'models.json').read_bytes() == before
+    with pytest.raises(ProjectError, match='模型上下文窗口配置无效') as failure:
+        configs.save_many(
+            'agent', 'https://models.example/v1', ['invalid-window'], 'secret',
+            context_window_tokens=0)
+    assert failure.value.code == 'model_context_window_invalid'

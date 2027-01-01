@@ -288,6 +288,10 @@ class ModelConfigPublic(ModelConnection):
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None,
         description='Service preference; omitted defaults to automatic for self-hosted connections.')
     storageReady: bool = Field(default=True, description='Whether object-storage credentials are complete for this connection.')
+    contextWindowTokens: int | None = Field(default=None, ge=1, le=100_000_000, exclude_if=lambda value: value is None,
+        description='Declared model context window in tokens.')
+    outputReserveTokens: int | None = Field(default=None, ge=0, le=100_000_000, exclude_if=lambda value: value is None,
+        description='Tokens reserved for model output inside the context window.')
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Ephemeral observation, never persisted in project snapshots.')
 

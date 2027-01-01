@@ -185,18 +185,11 @@ class ModelGateway:
         self.completed_requests = 0
         self.usage_reported_requests = 0
         self._cache_reported = False
-        self._totals = {
-            "promptTokens": 0,
-            "completionTokens": 0,
-            "totalTokens": 0,
-            "cachedPromptTokens": 0,
-            "cacheWritePromptTokens": 0,
-            "reasoningTokens": 0,
-        }
+        self._totals: dict[str, int] = {}
 
     def usage_summary(self) -> dict[str, int | float | None]:
-        prompt = self._totals["promptTokens"]
-        cached = self._totals["cachedPromptTokens"]
+        prompt = self._totals.get("promptTokens", 0)
+        cached = self._totals.get("cachedPromptTokens", 0)
         hit_rate = round(min(cached, prompt) / prompt, 4) if self._cache_reported and prompt > 0 else None
         return {
             "requestCount": self.request_count,
@@ -222,8 +215,8 @@ class ModelGateway:
         self.usage_reported_requests += 1
         if "cachedPromptTokens" in usage:
             self._cache_reported = True
-        for key in self._totals:
-            self._totals[key] += usage.get(key, 0)
+        for key, value in usage.items():
+            self._totals[key] = self._totals.get(key, 0) + value
 
     def _traced_payload(self, payload: object) -> object:
         try:

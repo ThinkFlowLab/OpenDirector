@@ -640,6 +640,8 @@ def check_malformed_or_oversized_json_usage_never_breaks_forwarding(tmp_path):
             assert summary['completedRequests'] == 1
             assert summary['usageReportedRequests'] == 0
             assert summary['cacheHitRate'] is None
+            assert 'promptTokens' not in summary
+            assert 'cacheMissPromptTokens' not in summary
     asyncio.run(run())
 
 

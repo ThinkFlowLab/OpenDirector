@@ -12129,6 +12129,36 @@
             "title": "Storageready",
             "type": "boolean"
           },
+          "contextWindowTokens": {
+            "anyOf": [
+              {
+                "maximum": 100000000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared model context window in tokens.",
+            "title": "Contextwindowtokens"
+          },
+          "outputReserveTokens": {
+            "anyOf": [
+              {
+                "maximum": 100000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Tokens reserved for model output inside the context window.",
+            "title": "Outputreservetokens"
+          },
           "availability": {
             "anyOf": [
               {
@@ -37623,6 +37653,36 @@
             "description": "Whether object-storage credentials are complete for this connection.",
             "title": "Storageready",
             "type": "boolean"
+          },
+          "contextWindowTokens": {
+            "anyOf": [
+              {
+                "maximum": 100000000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared model context window in tokens.",
+            "title": "Contextwindowtokens"
+          },
+          "outputReserveTokens": {
+            "anyOf": [
+              {
+                "maximum": 100000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Tokens reserved for model output inside the context window.",
+            "title": "Outputreservetokens"
           },
           "availability": {
             "anyOf": [
