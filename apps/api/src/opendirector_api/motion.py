@@ -49,6 +49,7 @@ _CHINESE_MOTION_ERROR_BY_CODE: dict[str, str] = {
     "motion_media_missing": "动效引用的媒体资产缺失或无法读取，请重新连接素材节点后重试。",
     "motion_chrome_not_found": "本机未找到 Chrome / Chromium 浏览器，无法渲染 Web 动效。请安装 Chrome 或设置 OPENDIRECTOR_CHROME_BIN。",
     "motion_ffmpeg_not_found": "本机未找到 FFmpeg，无法导出 MP4。请安装 ffmpeg 并确保其在 PATH 中。",
+    "motion_script_runtime_error": "动效脚本运行时出错，无法完成导出。请检查并修复脚本后重试。",
     "motion_render_not_found": "未找到对应的动效导出任务。",
     "motion_render_not_ready": "动效导出任务尚未完成。",
     "motion_render_missing": "动效导出视频文件不存在。",
@@ -237,6 +238,7 @@ class MotionWebRenderRequest(BaseModel):
     mediaBindings: list[MotionWebRenderMediaInput] = Field(default_factory=list, max_length=24)
     audioVolume: float = Field(default=1.0, ge=0.0, le=2.0)
     videoAudioVolume: float = Field(default=1.0, ge=0.0, le=2.0)
+    allowSoftwareWebgl: bool = Field(default=False)
 
 
 class MotionStageUploadRequest(BaseModel):
@@ -281,6 +283,7 @@ class MotionInspectFramesRequest(BaseModel):
     seamAt: float | None = Field(default=None, ge=0.0, le=300.0)
     mobilePreview: bool = Field(default=False)
     mediaBindings: list[MotionWebRenderMediaInput] = Field(default_factory=list, max_length=24)
+    allowSoftwareWebgl: bool = Field(default=False)
 
 
 def motion_routes(
@@ -460,6 +463,7 @@ def motion_routes(
                 project_id=body.projectId,
                 assets_service=assets_svc,
                 cancel_event=cancel_ev,
+                allow_software_webgl=body.allowSoftwareWebgl,
             )
             if isinstance(result, dict) and result.get("ok") is False:
                 out = dict(result)
@@ -565,6 +569,7 @@ def motion_routes(
                 extra_headers=extra_headers,
                 project_id=body.projectId,
                 assets_service=assets_svc,
+                allow_software_webgl=body.allowSoftwareWebgl,
             )
         )
 

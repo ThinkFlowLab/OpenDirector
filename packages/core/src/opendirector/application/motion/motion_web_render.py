@@ -29,7 +29,7 @@ from typing import Any, Iterator
 from uuid import UUID, uuid4
 
 from opendirector.domain.projects import ProjectError
-from opendirector.installation import SOURCE_ROOT, web_root
+from opendirector.installation import SOURCE_ROOT, default_timeline_font, web_root
 from opendirector.ports.gateway import gateway
 from opendirector.ports.motion_frames import (
     CHROME_RENDER_SEMAPHORE,
@@ -58,6 +58,7 @@ _MOTION_RENDER_ERROR_MESSAGES: dict[str, str] = {
     "motion_media_missing": "动效引用的媒体资产缺失或无法读取，请重新连接素材节点后重试。",
     "motion_chrome_not_found": "本机未找到 Chrome / Chromium 浏览器，无法渲染 Web 动效。请安装 Chrome 或设置 OPENDIRECTOR_CHROME_BIN。",
     "motion_ffmpeg_not_found": "本机未找到 FFmpeg，无法导出 MP4。请安装 ffmpeg 并确保其在 PATH 中。",
+    "motion_script_runtime_error": "动效脚本运行时出错，无法完成导出。请检查并修复脚本后重试。",
     "motion_render_failed": "Web 动效导出失败。",
     "motion_render_cancelled": "已取消 Web 动效导出。",
     "motion_frame_format": "动效帧尺寸或 PNG 格式不符合要求。",
@@ -162,7 +163,14 @@ def _default_allowed_file_roots(extra_dirs: list[Path] | None = None) -> tuple[P
     candidates: list[Path] = []
     if SOURCE_ROOT is not None:
         candidates.append(SOURCE_ROOT / "public")
+        candidates.append(SOURCE_ROOT / "apps" / "web" / "public")
     candidates.append(web_root())
+    try:
+        bundled_font = default_timeline_font()
+        if bundled_font.is_file():
+            candidates.append(bundled_font.parent)
+    except Exception:
+        pass
     if _COLD_THREE_DIR is not None:
         candidates.append(_COLD_THREE_DIR)
     if extra_dirs:
@@ -746,6 +754,11 @@ def resolve_bundled_static_file(rel_path: str) -> Path | None:
     if SOURCE_ROOT is not None:
         roots.append(SOURCE_ROOT / "dist")
         roots.append(SOURCE_ROOT / "public")
+        roots.append(SOURCE_ROOT / "apps" / "web" / "public")
+    try:
+        roots.append(default_timeline_font().parent)
+    except Exception:
+        pass
     for root in roots:
         try:
             root_resolved = root.resolve()
@@ -776,8 +789,27 @@ def _resolve_bundled_static_url(base_url: str | None, rel_path: str) -> str:
     return f"/{clean}"
 
 
+def _resolve_bundled_font_url(base_url: str | None, filename: str) -> str:
+    url = _resolve_bundled_static_url(base_url, f"fonts/{filename}")
+    if url.startswith("file://"):
+        return url
+    if base_url and _canonical_loopback_origin(base_url):
+        return url
+    try:
+        bundled = default_timeline_font()
+        if bundled.is_file() and bundled.name == filename:
+            return bundled.resolve().as_uri()
+    except Exception:
+        pass
+    return url
+
+
 def _resolve_bundled_pixel_font_url(base_url: str | None) -> str:
-    return _resolve_bundled_static_url(base_url, "fonts/fusion-pixel-12px-proportional-zh_hans.woff2")
+    return _resolve_bundled_font_url(base_url, "fusion-pixel-12px-proportional-zh_hans.woff2")
+
+
+def _resolve_bundled_noto_font_url(base_url: str | None) -> str:
+    return _resolve_bundled_font_url(base_url, "NotoSansCJKsc-Regular.otf")
 
 
 _RUNTIME_ASSET_CACHE: dict[str, str] = {}
@@ -975,6 +1007,7 @@ def build_web_motion_render_html(
     safe_html = _strip_outer_stage_wrapper(_strip_script_elements(raw_html))
     safe_css = _escape_style_close(raw_css)
     pixel_font_url = _resolve_bundled_pixel_font_url(base_url)
+    noto_font_url = _resolve_bundled_noto_font_url(base_url)
     needs_three = bool(re.search(r"\bTHREE\b", raw_script))
     three_url = _resolve_bundled_static_url(base_url, "assets/motion-templates/three.min.js")
     three_tag = f'<script src="{three_url}"></script>\n' if needs_three else ""
@@ -1003,6 +1036,7 @@ def build_web_motion_render_html(
     base_css = _escape_style_close(
         _load_motion_runtime_asset("motion-runtime-base.css")
         .replace("__PIXEL_FONT_URL__", pixel_font_url)
+        .replace("__NOTO_FONT_URL__", noto_font_url)
         .replace("__BASE_WIDTH__", str(base_w))
         .replace("__BASE_HEIGHT__", str(base_h))
     )
@@ -1179,6 +1213,68 @@ class _LoopbackWebSocket:
             pass
 
 
+def _software_webgl_allowed(allow_software_webgl: bool) -> bool:
+    return bool(allow_software_webgl) and os.environ.get("OPENDIRECTOR_MOTION_ALLOW_SOFTWARE_WEBGL") == "1"
+
+
+def _chrome_platform_args(
+    *,
+    platform_name: str | None = None,
+    no_sandbox: bool | None = None,
+    allow_software_webgl: bool = False,
+) -> list[str]:
+    plat = sys.platform if platform_name is None else str(platform_name)
+    sandbox_override = (
+        os.environ.get("OPENDIRECTOR_CHROME_NO_SANDBOX") == "1"
+        if no_sandbox is None
+        else bool(no_sandbox)
+    )
+    if plat.startswith("linux") or sandbox_override:
+        args = [
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+        ]
+        if allow_software_webgl:
+            args.append("--enable-unsafe-swiftshader")
+        return args
+    return []
+
+
+def _motion_runtime_errors(chrome: _ChromePipeSession) -> list[str]:
+    result = chrome.send(
+        "Runtime.evaluate",
+        {
+            "expression": (
+                "(window.__OD_MOTION__ && window.__OD_MOTION__.getRuntimeErrors) "
+                "? window.__OD_MOTION__.getRuntimeErrors() : []"
+            ),
+            "returnByValue": True,
+            "timeout": 5000,
+        },
+        chrome.session_id,
+    )
+    value = result.get("result", {}).get("value")
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _raise_motion_runtime_error_if_any(chrome: _ChromePipeSession) -> None:
+    errors = _motion_runtime_errors(chrome)
+    if not errors:
+        return
+    logger.warning(
+        "motion_web_render.script_runtime_error: %s",
+        " | ".join(errors[:3]),
+    )
+    raise ProjectError(
+        _MOTION_RENDER_ERROR_MESSAGES["motion_script_runtime_error"],
+        status=500,
+        code="motion_script_runtime_error",
+    )
+
+
 class _ChromePipeSession:
 
     def __init__(
@@ -1188,11 +1284,13 @@ class _ChromePipeSession:
         height: int,
         *,
         cancel_event: threading.Event | None = None,
+        allow_software_webgl: bool = False,
     ):
         self.chrome_bin = chrome_bin
         self.width = width
         self.height = height
         self.cancel_event = cancel_event
+        self.allow_software_webgl = bool(allow_software_webgl)
         self.user_data_dir = tempfile.mkdtemp(prefix="od-web-motion-chrome-")
         self.proc: subprocess.Popen[bytes] | None = None
         self._ws: _LoopbackWebSocket | None = None
@@ -1257,8 +1355,9 @@ class _ChromePipeSession:
             "--hide-scrollbars",
             "--mute-audio",
         ]
-        if sys.platform.startswith("linux") or os.environ.get("OPENDIRECTOR_CHROME_NO_SANDBOX") == "1":
-            chrome_args.extend(["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+        chrome_args.extend(
+            _chrome_platform_args(allow_software_webgl=_software_webgl_allowed(self.allow_software_webgl))
+        )
         chrome_args.extend(
             [
                 f"--window-size={max(self.width, 800)},{max(self.height, 600)}",
@@ -1683,6 +1782,7 @@ class MotionWebRenderManager:
         extra_headers: dict[str, str] | None = None,
         project_id: str | None = None,
         assets_service: Any | None = None,
+        allow_software_webgl: bool = False,
     ) -> dict[str, Any]:
         _validate_render_web_doc(web)
         chrome_bin = find_chrome_binary()
@@ -1792,7 +1892,13 @@ class MotionWebRenderManager:
                         return
                     sem_acquired = _CHROME_CONCURRENCY_SEMAPHORE.acquire(timeout=0.1)
 
-                chrome = _ChromePipeSession(chrome_bin, safe_w, safe_h, cancel_event=cancel_event)
+                chrome = _ChromePipeSession(
+                    chrome_bin,
+                    safe_w,
+                    safe_h,
+                    cancel_event=cancel_event,
+                    allow_software_webgl=allow_software_webgl,
+                )
                 with self._lock:
                     job["chrome"] = chrome
                 chrome.start()
@@ -1839,6 +1945,7 @@ class MotionWebRenderManager:
                     },
                     chrome.session_id,
                 )
+                _raise_motion_runtime_error_if_any(chrome)
 
                 input_paths: list[Path] = []
                 input_durations: list[float | None] = []
@@ -2038,6 +2145,7 @@ class MotionWebRenderManager:
                             },
                             chrome.session_id,
                         )
+                        _raise_motion_runtime_error_if_any(chrome)
                         shot, supports_fast_png = _capture_png_fast(
                             {"format": "png", "fromSurface": True},
                             supports_fast_png,
@@ -2272,6 +2380,7 @@ class MotionInspectSession:
         self._lock = threading.Lock()
         self._chrome: _ChromePipeSession | None = None
         self._viewport: tuple[int, int] | None = None
+        self._allow_software_webgl: bool | None = None
         self._loaded_input_hash: str | None = None
         self._page_token: str | None = None
         self._tmp_dir: Path | None = None
@@ -2284,6 +2393,7 @@ class MotionInspectSession:
         chrome = self._chrome
         self._chrome = None
         self._viewport = None
+        self._allow_software_webgl = None
         self._loaded_input_hash = None
         page_token = self._page_token
         self._page_token = None
@@ -3198,10 +3308,11 @@ def inspect_web_motion_frames(
     media_bindings: list[dict[str, Any]] | None = None,
     base_url: str | None = None,
     extra_headers: dict[str, str] | None = None,
-    deadline_seconds: float = 15.0,
+    deadline_seconds: float = 30.0,
     project_id: str | None = None,
     assets_service: Any | None = None,
     cancel_event: threading.Event | None = None,
+    allow_software_webgl: bool = False,
 ) -> dict[str, Any]:
     try:
         _validate_render_web_doc(web)
@@ -3776,6 +3887,7 @@ def inspect_web_motion_frames(
                         and chrome.proc.poll() is None
                         and chrome._ws is not None
                         and chrome.session_id is not None
+                        and chrome_session._allow_software_webgl == allow_software_webgl
                     )
                     if alive:
                         chrome.cancel_event = cancel_event
@@ -3796,9 +3908,16 @@ def inspect_web_motion_frames(
                         chrome = None
 
                 if chrome is None:
-                    chrome = _ChromePipeSession(chrome_bin, safe_w, safe_h, cancel_event=cancel_event)
+                    chrome = _ChromePipeSession(
+                        chrome_bin,
+                        safe_w,
+                        safe_h,
+                        cancel_event=cancel_event,
+                        allow_software_webgl=allow_software_webgl,
+                    )
                     chrome_session._chrome = chrome
                     chrome_session._viewport = (safe_w, safe_h)
+                    chrome_session._allow_software_webgl = allow_software_webgl
                     chrome_session._loaded_input_hash = None
                     try:
                         chrome.start()
@@ -3897,7 +4016,13 @@ def inspect_web_motion_frames(
             else None
         )
         oneshot_tmp_dir = Path(tempfile.mkdtemp(prefix="od-web-inspect-"))
-        oneshot_chrome = _ChromePipeSession(chrome_bin, safe_w, safe_h, cancel_event=cancel_event)
+        oneshot_chrome = _ChromePipeSession(
+            chrome_bin,
+            safe_w,
+            safe_h,
+            cancel_event=cancel_event,
+            allow_software_webgl=allow_software_webgl,
+        )
         oneshot_chrome.start()
         ready_ok = _navigate_and_wait(oneshot_chrome, html, page_token=oneshot_page_token, tmp_dir=oneshot_tmp_dir)
         if not ready_ok:
@@ -3958,6 +4083,7 @@ async def render_web_motion_mp4_sync(
     base_url: str | None = None,
     project_id: str | None = None,
     assets_service: Any | None = None,
+    allow_software_webgl: bool = False,
 ) -> bytes:
     started = motion_web_render_manager.start_job(
         web=web,
@@ -3972,6 +4098,7 @@ async def render_web_motion_mp4_sync(
         base_url=base_url,
         project_id=project_id,
         assets_service=assets_service,
+        allow_software_webgl=allow_software_webgl,
     )
     job_id = started["jobId"]
     while True:
