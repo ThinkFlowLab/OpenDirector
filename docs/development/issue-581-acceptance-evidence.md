@@ -52,8 +52,13 @@ tombstones, and system-instruction budget admission including budget-centric gui
 runtime instructions and reserve already reach the budget. API-level queued/cancelled request
 assertions live in [test_assistant_queued_context.py](../../tests/test_assistant_queued_context.py);
 runtime input regressions cover delta resume past four turns, persisted-summary revision after
-reload and real NativeRuntime dispatch in [test_assistant_conversations.py](../../tests/python/agent/test_assistant_conversations.py)
-and [test_native_runtime.py](../../tests/python/agent/test_native_runtime.py).
+reload, native-session history-fingerprint validation including continuation/execution segment
+resume and an A-saved/B-interrupted-unsaved/C full context rebuild that retains B's failure marker,
+tool receipt and asset reference (user turn in
+[test_assistant_conversations.py](../../tests/python/agent/test_assistant_conversations.py);
+continuation/execution segments in
+[test_agent_decisions_api.py](../../tests/python/agent/test_agent_decisions_api.py)), and real
+NativeRuntime dispatch in [test_native_runtime.py](../../tests/python/agent/test_native_runtime.py).
 Storage regressions cover append-only summary checkpoints, transactional projection
 save/replace/remove/reopen, missing-projection lazy load (including a large archive) followed by
 transactional publish on save, rejected-save path leaving no projection behind, locked publication

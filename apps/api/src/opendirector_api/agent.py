@@ -29,7 +29,7 @@ from opendirector.agent.context_selector import DEFAULT_RECENT_TURNS, select_con
 from opendirector.agent.conversations import DRAFT_DEFAULTS, ConversationIndex, conversation_summary, reused_ids, superseded_turn_ids
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.canvas_links import resolve_canvas_link, with_canvas_links
-from opendirector.agent.context import RunContext, RuntimeId
+from opendirector.agent.context import RunContext, RuntimeId, session_fingerprints
 from opendirector.agent.decisions import (
     DecisionAnswerSubmit,
     DecisionInvalidated,
@@ -1932,6 +1932,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         raise
             context_fingerprint = selection.context_fingerprint
             summary_ref = selection.summary_ref
+            session_fingerprint, resume_fingerprint = session_fingerprints(
+                history, chain.conversation_id, segment=segment_meta is not None)
             if selection.summary_changed and selection.summary and chain.conversation_id:
                 try:
                     await asyncio.to_thread(
@@ -1977,6 +1979,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 config_fingerprint=config_fingerprint_value,
                 memory_fingerprint=memory_fingerprint,
                 context_fingerprint=context_fingerprint,
+                session_fingerprint=session_fingerprint,
+                resume_fingerprint=resume_fingerprint,
                 context_summary=selection.summary_message,
                 context_state=selection.state_message,
                 image_capability=image_capability,

@@ -108,6 +108,107 @@ def submit_answer(client, root, decision, question_id, source, **fields):
     return response.json()
 
 
+def test_native_session_resumes_continuation_segment(configured_agent, monkeypatch):
+    calls = []
+
+    async def stream(runtimes, run):
+        gateway = ToolGateway(runtimes.business, run)
+        try:
+            saved = run.native_session({})
+            calls.append({'resumed': saved['sessionId'] if saved else None,
+                          'mode': saved.get('resumeMode') if saved else None})
+            if run.task_stage == 'planning':
+                yield await ask_event(gateway, 'ask-continuation')
+            elif run.task_stage == 'resuming':
+                planned = await gateway.call('plan', 'update_plan', {
+                    'summary': 'Inspect', 'steps': [{'content': 'Inspect', 'kind': 'inspection'}],
+                })
+                assert planned.error is None, planned.error
+                yield {'type': 'task', 'task': planned.value['task']}
+            elif run.task_stage == 'executing':
+                step = run.current_plan['steps'][0]
+                checked = await gateway.call(f"cli:{step['operationId']}", 'complete_step', {
+                    'stepId': step['id'], 'summary': 'Inspected',
+                })
+                assert checked.error is None, checked.error
+            run.save_native_session('native-session', {})
+            yield {'type': 'delta', 'text': 'Done'}
+        finally:
+            await gateway.close()
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        _, root = open_project(client, 'Continuation native session')
+        conv = ask_turn(client, root, 'Plan the storyboard')
+        answer = submit_answer(client, root, conv['decisions'][0], 'duration', 'options', selectedOptionIds=['8s'])
+        continued = frames(client.post(root + f"/assistant/continuations/{answer['continuationId']}"))[-1]
+        assert continued['error'] is None
+        task = next(item for item in continued['conversation']['tasks'] if item['taskId'] == conv['tasks'][0]['taskId'])
+        completed = frames(client.post(root + f"/assistant/tasks/{task['taskId']}/confirm-plan",
+                                       json={'planRevision': task['planRevision']}))[-1]
+        assert completed['error'] is None
+    assert calls[0]['resumed'] is None
+    assert calls[1]['resumed'] == 'native-session'
+    assert calls[2]['resumed'] == 'native-session'
+
+
+def test_native_session_rebuilds_after_failed_segment(configured_agent, monkeypatch):
+    calls = []
+
+    async def stream(runtimes, run):
+        gateway = ToolGateway(runtimes.business, run)
+        try:
+            saved = run.native_session({})
+            calls.append({
+                'resumed': saved['sessionId'] if saved else None,
+                'mode': saved.get('resumeMode') if saved else None,
+                'messages': [dict(item) for item in run.messages],
+            })
+            if run.task_stage == 'planning':
+                yield await ask_event(gateway, 'ask-failed-segment')
+                run.save_native_session('native-session', {})
+                yield {'type': 'delta', 'text': 'Done'}
+            elif run.task_stage == 'resuming':
+                yield {'type': 'delta', 'text': 'SEGMENT-FAIL-MARKER'}
+                yield {'type': 'tool', 'id': 'segment-tool', 'name': 'read_project',
+                       'status': 'failed', 'error': 'SEGMENT-TOOL-BOOM', 'errorCode': 'read_failed'}
+                raise RuntimeError('segment stream failed')
+            else:
+                run.save_native_session('native-session', {})
+                yield {'type': 'delta', 'text': 'Done'}
+        finally:
+            await gateway.close()
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Failed segment native session')
+        written = client.post(root + '/commands', json={
+            'type': 'asset.writeText', 'projectId': pid, 'commandId': str(uuid4()),
+            'payload': {'name': 'segment-ref.txt', 'text': 'segment reference'},
+        })
+        assert written.status_code == 200 and written.json()['status'] == 'applied', written.text
+        asset_id = written.json()['changed'][0]['id']
+        conv = ask_turn(client, root, 'Plan with reference', assets=[asset_id])
+        answer = submit_answer(client, root, conv['decisions'][0], 'duration', 'options', selectedOptionIds=['8s'])
+        failed = client.post(root + f"/assistant/continuations/{answer['continuationId']}")
+        assert failed.status_code == 200, failed.text
+        assert frames(failed)[-1]['error'] is not None
+        after = frames(client.post(root + '/assistant/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': 'after failed segment'}))[-1]
+        assert after['error'] is None
+    assert calls[0]['resumed'] is None
+    assert calls[1]['resumed'] == 'native-session'
+    assert calls[2]['resumed'] is None
+    assert calls[2]['mode'] is None
+    payload = '\n'.join(item['content'] for item in calls[2]['messages'])
+    assert 'SEGMENT-FAIL-MARKER' in payload
+    assert '[status: interrupted]' in payload
+    assert '"status": "failed"' in payload
+    assert '"errorCode": "read_failed"' in payload
+    assert '"error": "SEGMENT-TOOL-BOOM"' in payload
+    assert asset_id in payload
+
+
 @pytest.mark.parametrize('followup_has_reference', [False, True])
 def test_task_segments_preserve_turn_references(configured_agent, monkeypatch, followup_has_reference):
     runs = []

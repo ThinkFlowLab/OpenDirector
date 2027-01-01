@@ -29,6 +29,62 @@ def text_digest(value: str | None) -> str | None:
     return 'sha256:' + sha256(value.encode('utf-8')).hexdigest()
 
 
+def _session_fingerprints(history: list[dict], resume_end: int,
+                          conversation_id: UUID | None) -> tuple[dict, dict]:
+    digest = sha256()
+    resume_hash = None
+    resume_count = 0
+    resume_user = None
+    total_count = 0
+    total_user = None
+    for index, message in enumerate(history):
+        if index == resume_end:
+            resume_hash = 'sha256:' + digest.hexdigest()
+            resume_count, resume_user = total_count, total_user
+        if (isinstance(message, dict) and message.get('role') == 'user'
+                and message.get('status') not in {'queued', 'cancelled', 'streaming'}):
+            total_count += 1
+            total_user = message
+        encoded = json.dumps(message, ensure_ascii=False, sort_keys=True,
+                             separators=(',', ':'), default=str).encode('utf-8')
+        digest.update(len(encoded).to_bytes(8, 'big'))
+        digest.update(encoded)
+    if resume_end == len(history):
+        resume_hash = 'sha256:' + digest.hexdigest()
+        resume_count, resume_user = total_count, total_user
+    identity = str(conversation_id) if conversation_id is not None else None
+    current = {
+        'conversationId': identity,
+        'lastUserMessageId': (str(total_user.get('id'))
+                              if total_user and total_user.get('id') is not None else None),
+        'turnCount': total_count,
+        'messageCount': len(history),
+        'historyHash': 'sha256:' + digest.hexdigest(),
+    }
+    resume = {
+        'conversationId': identity,
+        'lastUserMessageId': (str(resume_user.get('id'))
+                              if resume_user and resume_user.get('id') is not None else None),
+        'turnCount': resume_count,
+        'messageCount': resume_end,
+        'historyHash': resume_hash,
+    }
+    return current, resume
+
+
+def session_fingerprints(history: list[dict], conversation_id: UUID | None, *,
+                         segment: bool = False) -> tuple[dict | None, dict | None]:
+    if not history:
+        return None, None
+    resume_end = len(history) if segment else len(history) - 1
+    if resume_end > 0:
+        previous = history[resume_end - 1]
+        if (isinstance(previous, dict) and previous.get('role') == 'assistant'
+                and previous.get('status') == 'complete'):
+            resume_end -= 1
+    return _session_fingerprints(history, resume_end, conversation_id)
+
+
 @lru_cache(maxsize=1)
 def _tool_surface_digest() -> str:
     from opendirector.agent.tools import tools
@@ -60,6 +116,8 @@ class RunContext:
     config_fingerprint: str | None = None
     memory_fingerprint: str | None = None
     context_fingerprint: str | None = None
+    session_fingerprint: dict | None = None
+    resume_fingerprint: dict | None = None
     image_capability: StructuredImageCapability | None = None
     image_attachments: tuple[ImageAttachment, ...] = ()
     observation_audit: list[dict] = field(default_factory=list)
@@ -138,16 +196,19 @@ class RunContext:
             or not isinstance(saved.get('contextFingerprint'), str)
         ):
             return None
+        validated = False
+        if saved.get('fingerprint') is not None:
+            if self.resume_fingerprint is None or saved['fingerprint'] != self.resume_fingerprint:
+                return None
+            validated = True
         if (
             saved.get('messages') == len(self.messages) - 1
             and saved['contextFingerprint'] == context_digest(self.messages[:saved['messages'] - 1])
         ):
             return {**saved, 'resumeMode': 'append'}
-        if 'summaryDigest' not in saved or 'stateDigest' not in saved:
+        if not validated:
             return None
-        dynamic = (saved.get('summaryDigest'), saved.get('stateDigest'),
-                   text_digest(self.context_summary), text_digest(self.context_state))
-        if not any(value is not None for value in dynamic):
+        if 'summaryDigest' not in saved or 'stateDigest' not in saved:
             return None
         return {**saved, 'resumeMode': 'delta'}
 
@@ -217,4 +278,6 @@ class RunContext:
                 'summaryDigest': text_digest(self.context_summary),
                 'stateDigest': text_digest(self.context_state),
                 'workTurnId': str(work_turn_id) if work_turn_id else None,
+                **({'fingerprint': self.session_fingerprint}
+                   if self.session_fingerprint is not None else {}),
                 **({'directory': str(engine_directory)} if engine_directory is not None else {})})
