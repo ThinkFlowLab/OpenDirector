@@ -428,7 +428,10 @@ def check_native_selection_serializes_actual_roles_and_preserves_unselected_pixe
     if tool == 'multi-size':
         value['parameters'] = {'outputWidth': 128, 'outputHeight': 64}
     if tool == 'product-replacement':
-        value['sourceAssetIds'].append(upload(store, pid, session, 'product.png', png((32, 32), 'green')))
+        product = Image.new('RGBA', (32, 32), 'green')
+        product.paste((255, 0, 0, 128), (0, 0, 12, 32))
+        product.paste((255, 0, 0, 0), (20, 0, 32, 32))
+        value['sourceAssetIds'].append(upload(store, pid, session, 'product.png', media.png(product)))
         value['boxes'] = [{'x': 16, 'y': 16, 'width': 32, 'height': 32}]
     calls = []
     selected_policy = native_policy(config)
@@ -472,7 +475,10 @@ def check_native_selection_serializes_actual_roles_and_preserves_unselected_pixe
         assert selection.getpixel((0, 0)) == 0 and selection.getpixel((32, 32)) == 255
         assert output_image(store, pid, task).getpixel((0, 0)) == (0, 0, 255)
     if tool == 'product-replacement':
-        assert primary.getpixel((32, 32)) == (0, 128, 0)  # Two sources composed into one transmitted image.
+        red_over_blue = primary.getpixel((22, 32))
+        assert red_over_blue == (128, 0, 127)
+        assert primary.getpixel((32, 32)) == (0, 128, 0)
+        assert primary.getpixel((42, 32)) == (0, 0, 255)
 
 
 def test_unsuitable_native_selection_chooses_existing_flow_once(tmp_path_factory):
