@@ -220,9 +220,12 @@ def download(client: httpx.Client | DownloadClient, url: str, destination: Path,
     part = destination.with_name(destination.name + '.part')
     try:
         final_url = url if url.startswith(ORIGINS['huggingface'] + '/') else _range_target(client, url, size)
-    except httpx.HTTPError:
+    except ComfyUIError:
         _check_cancelled(cancel, destination)
         raise
+    except httpx.HTTPError as error:
+        _check_cancelled(cancel, destination)
+        raise ComfyUIError('local_h3_download', path=destination.name) from error
     _check_cancelled(cancel, destination)
     done = _load_meta(part, size, sha256)
     if not part.is_file() or part.stat().st_size != size:

@@ -1,5 +1,8 @@
 import asyncio
 import hashlib
+import json
+import logging
+from pathlib import Path
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -9,15 +12,17 @@ import httpx
 import pytest
 
 from opendirector import installation, local_download_sources, local_hardware
-from opendirector.application.providers.local_engines import H3LiteEngine, LocalAction, LocalEngines, MossEngine, QwenImageEngine
+from opendirector.application.providers.local_engines import H3ImageEngine, H3LiteEngine, LocalAction, LocalEngines, MossEngine, QwenImageEngine
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_catalog import model_library
+from opendirector.domain.providers.local_models import ERRORS, local_error
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.local_comfyui import catalog
 from opendirector.local_comfyui.models import moss, qwen_image
 from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.installer import ComfyUIInstaller
 from opendirector.local_comfyui.models.h3_lite import H3LiteManager
-from opendirector.local_comfyui.image_runtime import MossManager, QwenImageManager
+from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.local_comfyui.models.moss import MossInstaller
 from opendirector.local_comfyui.supervisor import Running
 
@@ -432,6 +437,8 @@ def test_moss_install_failure_keeps_child_output(tmp_path, monkeypatch):
     assert logs['options'][0]['error'] == 'local_model_runtime'
     assert logs['parts'][0]['rows'] == [
         ['error', 'ERROR: missing wheel'], ['error', 'ERROR [local_h3_python]']]
+    runtime = (engine.manager.layout.logs / 'runtime.log').read_text(encoding='utf-8')
+    assert runtime.count('ERROR [local_h3_python]') == 1
 
 
 def test_cancel_comfy_download_resumes_only_completed_ranges(tmp_path):
@@ -687,6 +694,1036 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
     assert not (installer.layout.models / bad.path).exists()
 
 
+def test_moss_weight_target_http_failure_maps_to_download(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    item = catalog.Artifact('diffusion_models/target-http-failure.safetensors', 4,
+                            hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(moss, 'hub_offline', lambda: True)
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    monkeypatch.setattr(installer, '_version', lambda: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(installer, 'env_ready', lambda: True)
+    installer.layout.source.mkdir(parents=True, exist_ok=True)
+    (installer.layout.source / 'main.py').touch()
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+
+    async def probe(*args, **kwargs):
+        return 0.1
+
+    monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
+    attempts = []
+
+    def handler(request):
+        attempts.append((request.url.host, request.headers.get('range')))
+        raise httpx.ConnectError('cannot resolve download target', request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        installer._client = client
+        engine.install(False)
+    assert attempts
+    assert engine.failure == 'local_model_download'
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == 'local_model_download'
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_download')
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert any(row == ['error', 'ERROR [local_h3_download]']
+               for part in logs['parts'] for row in part['rows'])
+
+
+def test_moss_installer_classifies_raw_http_transfer_failure_as_download(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import modelscope
+
+    installer = MossInstaller(tmp_path / 'moss')
+    item = catalog.Artifact('model.bin', 4, hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    monkeypatch.setattr(installer, 'artifact_route', lambda artifact: None)
+    monkeypatch.setattr(installer, 'artifact_url', lambda artifact: 'https://modelscope.cn/model.bin')
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+
+    def fail_download(*args, **kwargs):
+        raise httpx.ConnectError('connect failed')
+
+    monkeypatch.setattr(modelscope, 'download', fail_download)
+    with pytest.raises(ComfyUIError) as error:
+        installer.ensure_models(capabilities=['accelerated'])
+    assert error.value.code == 'local_h3_download'
+    assert error.value.params['path'] == item.path
+
+
+@pytest.mark.parametrize(('failure', 'expected'), [
+    ('integrity', 'local_model_integrity'),
+    ('disk', 'local_model_disk'),
+])
+def test_moss_accelerated_weight_failures_keep_their_cause(tmp_path, monkeypatch, failure, expected):
+    engine = engine_for(tmp_path)
+    manager = engine.manager
+    installer = manager.installer
+    content = b'good'
+    item = catalog.Artifact('loras/accelerated.safetensors', len(content),
+                            hashlib.sha256(content).hexdigest())
+    monkeypatch.setattr(moss, 'LORA', item)
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    monkeypatch.setattr(installer, 'check_device', lambda: gpu(24576))
+
+    def status(**kwargs):
+        return SimpleNamespace(installed=True, as_dict=lambda: {
+            'installed': True, 'capabilities': {}, 'env_ready': True, 'weights_bytes': 1,
+            'running': False, 'missing': [], 'root': str(installer.layout.root), 'platform_ok': True,
+            'source_version': catalog.COMFYUI_VERSION, 'weights_ready': True, 'port': None, 'pid': None,
+        })
+
+    monkeypatch.setattr(installer, 'status', status)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'start',
+                        lambda **kwargs: pytest.fail('started after accelerated weight failure'))
+    if failure == 'integrity':
+        async def probe(*args, **kwargs):
+            return 0.1
+        monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
+        monkeypatch.setattr(moss, 'hub_offline', lambda: True)
+        monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+
+        def handler(request):
+            if request.headers['range'] == 'bytes=0-0':
+                return httpx.Response(206, headers={'content-range': f'bytes 0-0/{len(content)}'},
+                                      content=content[:1])
+            return httpx.Response(206, content=b'bad!')
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+    else:
+        monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 0)
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda request: pytest.fail('contacted a download source before the disk check')))
+    with client:
+        installer._client = client
+        with pytest.raises(ProjectError) as caught:
+            asyncio.run(engine.execute(
+                engine.recipes()[0],
+                LocalAction(action='start', deployment_id=moss.RECIPE_ID, accelerated=True)))
+    assert caught.value.code == expected
+    assert engine.failure == expected
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == expected
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    assert not (installer.layout.models / item.path).exists()
+
+
+PHASE_FAILURES = [
+    ('local_h3_space', 'local_model_disk'),
+    ('local_h3_python', 'local_model_runtime'),
+    ('local_model_python', 'local_model_runtime'),
+    ('local_h3_source', 'local_model_runtime'),
+    ('local_h3_download', 'local_model_download'),
+    ('local_h3_integrity', 'local_model_integrity'),
+]
+
+
+def h3_engine_for(tmp_path):
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    return H3LiteEngine(H3LiteManager(tmp_path / 'h3'), host)
+
+
+def local_h3_failure(code):
+    params = {
+        'local_h3_space': {'needed': '12'},
+        'local_h3_python': {'detail': 'exit 1'},
+        'local_model_python': {'detail': 'exit 1'},
+        'local_h3_source': {'detail': 'archive'},
+        'local_h3_download': {'path': 'weights.bin'},
+        'local_h3_integrity': {'path': 'weights.bin'},
+    }[code]
+    return ComfyUIError(code, **params)
+
+
+def assert_start_failure_logs(engine, recipe, raw):
+    logs = asyncio.run(LocalEngines(engine).logs(recipe, '', (), ''))
+    assert [part['phase'] for part in logs['parts']] == ['start']
+    assert logs['parts'][0]['file'] == 'comfyui.log'
+    assert ['error', f'ERROR [{raw}]'] in logs['parts'][0]['rows']
+    runtime = (engine.manager.layout.logs / 'runtime.log').read_text(encoding='utf-8')
+    assert runtime.count(f'ERROR [{raw}]') == 1
+
+
+def assert_failure_logs(engine, recipe, expected, raw):
+    logs = asyncio.run(LocalEngines(engine).logs(recipe, '', (), ''))
+    assert logs['options'][0]['error'] == expected
+    assert any(row == ['error', f'ERROR [{raw}]']
+               for part in logs['parts'] for row in part['rows'])
+    runtime = (engine.manager.layout.logs / 'runtime.log').read_text(encoding='utf-8')
+    assert f'ERROR [{raw}]' in runtime
+
+
+@pytest.mark.parametrize(('raw', 'expected'), PHASE_FAILURES)
+def test_h3_install_failures_map_persist_and_survive_reopen(tmp_path, monkeypatch, raw, expected):
+    engine = h3_engine_for(tmp_path)
+
+    def fail(self, **kwargs):
+        raise local_h3_failure(raw)
+
+    monkeypatch.setattr(ComfyUIInstaller, 'install', fail)
+    engine.begin_install(True, [])
+    engine.worker.join(5)
+    assert not engine.installing
+    assert engine.failure == expected
+    state = json.loads(engine.manager.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == expected
+    assert_failure_logs(engine, 'comfyui-h3-lite', expected, raw)
+    record = asyncio.run(engine.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    inventory = asyncio.run(LocalEngines(engine).inventory())
+    listed = next(item for item in inventory['deployments'] if item['recipeId'] == 'comfyui-h3-lite')
+    assert (listed['state'], listed['errorCode']) == ('failed', expected)
+
+    reopened = h3_engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    assert_failure_logs(reopened, 'comfyui-h3-lite', expected, raw)
+
+
+@pytest.mark.parametrize(('error', 'raw'), [
+    (OSError('cannot save model config'), 'OSError'),
+    (ProjectError('本地 H3 运行时尚未安装。', 409, code='local_h3_not_installed'),
+     'local_h3_not_installed'),
+])
+def test_h3_register_failure_marks_register_stage_and_persists(tmp_path, monkeypatch, error, raw):
+    engine = h3_engine_for(tmp_path)
+    monkeypatch.setattr(ComfyUIInstaller, 'install', lambda self, **kwargs: None)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(engine, 'register_connection', fail)
+    engine.begin_install(True, [])
+    engine.worker.join(5)
+    assert engine.failure == 'local_model_register'
+    logs = asyncio.run(LocalEngines(engine).logs('comfyui-h3-lite', '', (), ''))
+    assert [part['phase'] for part in logs['parts']] == ['environment', 'register']
+    assert ['error', f'ERROR [{raw}]'] in logs['parts'][1]['rows']
+    assert logs['options'][0]['error'] == 'local_model_register'
+    assert_failure_logs(engine, 'comfyui-h3-lite', 'local_model_register', raw)
+    record = asyncio.run(engine.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+
+    reopened = h3_engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+
+
+@pytest.mark.parametrize(('raw', 'expected'), PHASE_FAILURES)
+def test_moss_install_failures_map_persist_and_survive_reopen(tmp_path, monkeypatch, raw, expected):
+    engine = engine_for(tmp_path)
+
+    def fail(self, **kwargs):
+        raise local_h3_failure(raw)
+
+    monkeypatch.setattr(ComfyUIInstaller, 'install', fail)
+    engine.install(False)
+    assert engine.failure == expected
+    state = json.loads(engine.manager.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == expected
+    assert_failure_logs(engine, moss.RECIPE_ID, expected, raw)
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    inventory = asyncio.run(LocalEngines(engine).inventory())
+    listed = next(item for item in inventory['deployments'] if item['recipeId'] == moss.RECIPE_ID)
+    assert (listed['state'], listed['errorCode']) == ('failed', expected)
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    assert_failure_logs(reopened, moss.RECIPE_ID, expected, raw)
+
+
+def image_engine_for(tmp_path):
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    return H3ImageEngine(H3ImageManager(tmp_path / 'image'), host)
+
+
+@pytest.mark.parametrize(('raw', 'expected'), PHASE_FAILURES)
+def test_h3_image_install_failures_map_persist_and_survive_reopen(tmp_path, monkeypatch, raw, expected):
+    engine = image_engine_for(tmp_path)
+    recipe = engine.recipes()[0].id
+
+    def fail(self, **kwargs):
+        raise local_h3_failure(raw)
+
+    monkeypatch.setattr(ComfyUIInstaller, 'install', fail)
+    engine.install(False)
+    assert engine.failure == expected
+    state = json.loads(engine.manager.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == expected
+    assert_failure_logs(engine, recipe, expected, raw)
+    record = asyncio.run(engine.deployment(recipe))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+
+    reopened = image_engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(recipe))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    assert_failure_logs(reopened, recipe, expected, raw)
+
+
+@pytest.mark.parametrize(('error', 'raw'), [
+    (OSError('cannot save model config'), 'OSError'),
+    (ProjectError('本地模型尚未运行。', 409, code='local_model_stopped'), 'local_model_stopped'),
+])
+def test_moss_register_failure_marks_register_stage_and_persists(tmp_path, monkeypatch, error, raw):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(ComfyUIInstaller, 'install', lambda self, **kwargs: None)
+    monkeypatch.setattr(MossManager, 'start', lambda self, accelerated=None: Running(1, 18288, 0))
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(engine, 'register_connection', fail)
+    engine.install(False)
+    assert engine.failure == 'local_model_register'
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert [part['phase'] for part in logs['parts']] == ['environment', 'start', 'service', 'register']
+    assert ['error', f'ERROR [{raw}]'] in logs['parts'][-1]['rows']
+    assert logs['options'][0]['error'] == 'local_model_register'
+    assert_failure_logs(engine, moss.RECIPE_ID, 'local_model_register', raw)
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+
+
+@pytest.mark.parametrize('kind', ['h3', 'moss'])
+def test_unknown_install_failure_falls_back_to_runtime(tmp_path, monkeypatch, kind):
+    engine = h3_engine_for(tmp_path) if kind == 'h3' else engine_for(tmp_path)
+    recipe = 'comfyui-h3-lite' if kind == 'h3' else moss.RECIPE_ID
+
+    def fail(self, **kwargs):
+        raise RuntimeError('unexpected installer failure')
+
+    monkeypatch.setattr(ComfyUIInstaller, 'install', fail)
+    if kind == 'h3':
+        engine.begin_install(True, [])
+        engine.worker.join(5)
+    else:
+        engine.install(False)
+    assert engine.failure == 'local_model_runtime'
+    assert_failure_logs(engine, recipe, 'local_model_runtime', 'RuntimeError')
+
+
+def test_h3_new_deployment_clears_failure_at_start_and_after_success(tmp_path, monkeypatch):
+    engine = h3_engine_for(tmp_path)
+    engine.manager.layout.ensure()
+    engine.manager.layout.state.write_text(json.dumps({'enabledCapabilities': ['t2v'], 'memoryProfile': 'bf16'}),
+                                          encoding='utf-8')
+    monkeypatch.setattr(ComfyUIInstaller, 'install', lambda self, **kwargs: (_ for _ in ()).throw(
+        local_h3_failure('local_h3_space')))
+    engine.begin_install(True, [])
+    engine.worker.join(5)
+    assert engine._stored_failure() == 'local_model_disk'
+    state = json.loads(engine.manager.layout.state.read_text(encoding='utf-8'))
+    assert state['enabledCapabilities'] == ['t2v'] and state['memoryProfile'] == 'bf16'
+    started, release = threading.Event(), threading.Event()
+
+    def install(self, **kwargs):
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(ComfyUIInstaller, 'install', install)
+    monkeypatch.setattr(engine, 'register_connection', lambda *args: {})
+    engine.begin_install(True, [])
+    assert started.wait(1)
+    assert engine.failure is None and engine._stored_failure() is None
+    engine._set_failure('local_model_disk')
+    release.set()
+    engine.worker.join(5)
+    assert engine.failure is None and engine._stored_failure() is None
+
+
+def test_moss_new_deployment_clears_failure_at_start_and_after_success(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(ComfyUIInstaller, 'install', lambda self, **kwargs: (_ for _ in ()).throw(
+        local_h3_failure('local_h3_space')))
+    engine.install(False)
+    assert engine._stored_failure() == 'local_model_disk'
+    started, release = threading.Event(), threading.Event()
+
+    def install(self, **kwargs):
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(ComfyUIInstaller, 'install', install)
+    monkeypatch.setattr(engine.manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(engine.manager.installer, 'select_profile', lambda: None)
+    monkeypatch.setattr(MossManager, 'start', lambda self, accelerated=None: Running(1, 18288, 0))
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+    monkeypatch.setattr(engine, 'register_connection', lambda *args: {})
+    asyncio.run(engine.execute(engine.recipes()[0], LocalAction(action='deploy')))
+    assert started.wait(1)
+    assert engine.failure is None and engine._stored_failure() is None
+    engine._set_failure('local_model_disk')
+    release.set()
+    engine.worker.join(5)
+    assert engine.failure is None and engine._stored_failure() is None
+
+
+def test_local_model_failure_copy_is_specific_and_does_not_suggest_resume():
+    for code in ('local_model_integrity', 'local_model_register'):
+        chinese, english = ERRORS[code]
+        assert chinese and english
+    zh_integrity, en_integrity = ERRORS['local_model_integrity']
+    assert '续传' not in zh_integrity and '继续已有下载' not in zh_integrity
+    assert 'resume' not in en_integrity.lower()
+    assert '校验失败' in zh_integrity and 'verification' in en_integrity.lower()
+    zh_register, en_register = ERRORS['local_model_register']
+    assert '配置' in zh_register and 'configuration' in en_register.lower()
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_h3_start_register_failure_persists_and_success_clears(tmp_path, monkeypatch, action):
+    engine = h3_engine_for(tmp_path)
+    stops = []
+    monkeypatch.setattr(engine.manager, 'start', lambda: Running(1, 18188, 0))
+    monkeypatch.setattr(engine.manager, 'stop', lambda: stops.append(True) or True)
+
+    def fail(*args, **kwargs):
+        raise OSError('cannot save model config')
+
+    monkeypatch.setattr(engine, 'register_connection', fail)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_register'
+    assert stops
+    assert engine.failure == 'local_model_register'
+    logs = asyncio.run(LocalEngines(engine).logs('comfyui-h3-lite', '', (), ''))
+    assert [part['phase'] for part in logs['parts']][-1] == 'register'
+    assert ['error', 'ERROR [OSError]'] in logs['parts'][-1]['rows']
+    assert logs['options'][0]['error'] == 'local_model_register'
+    record = asyncio.run(engine.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+
+    reopened = h3_engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+    assert reopened._stored_failure() == 'local_model_register'
+    monkeypatch.setattr(reopened.manager, 'start', lambda: Running(1, 18188, 0))
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0], LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_moss_start_register_failure_persists_and_success_clears(tmp_path, monkeypatch, action):
+    engine = engine_for(tmp_path)
+    stops = []
+    monkeypatch.setattr(MossManager, 'start', lambda self, accelerated=None: Running(1, 18288, 0))
+    monkeypatch.setattr(MossManager, 'stop', lambda self: stops.append(True) or False)
+
+    def fail(*args, **kwargs):
+        raise OSError('cannot save model config')
+
+    monkeypatch.setattr(engine, 'register_connection', fail)
+    command = LocalAction(action=action, deployment_id=moss.RECIPE_ID)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], command))
+    assert caught.value.code == 'local_model_register'
+    assert stops
+    assert engine.failure == 'local_model_register'
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert [part['phase'] for part in logs['parts']][-1] == 'register'
+    assert ['error', 'ERROR [OSError]'] in logs['parts'][-1]['rows']
+    assert logs['options'][0]['error'] == 'local_model_register'
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_register')
+    assert reopened._stored_failure() == 'local_model_register'
+    monkeypatch.setattr(MossManager, 'start', lambda self, accelerated=None: Running(1, 18288, 0))
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0],
+                                LocalAction(action=action, deployment_id=moss.RECIPE_ID)))
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+def test_h3_busy_after_start_is_not_misclassified_as_register_failure(tmp_path, monkeypatch):
+    engine = h3_engine_for(tmp_path)
+    checks = []
+
+    def check_idle():
+        checks.append(True)
+        if len(checks) >= 2:
+            raise local_error('local_model_busy')
+
+    monkeypatch.setattr(engine, 'check_idle', check_idle)
+    monkeypatch.setattr(engine.manager, 'start', lambda: Running(1, 18188, 0))
+    monkeypatch.setattr(engine.manager, 'stop', lambda: True)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], LocalAction(action='start', deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_busy'
+    assert len(checks) == 2
+    assert engine.failure is None and engine._stored_failure() is None
+    logs = asyncio.run(LocalEngines(engine).logs('comfyui-h3-lite', '', (), ''))
+    assert 'register' not in [part['phase'] for part in logs['parts']]
+    assert logs['options'][0]['error'] == 'local_model_busy'
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_h3_start_failure_persists_and_success_clears(tmp_path, monkeypatch, action):
+    engine = h3_engine_for(tmp_path)
+    monkeypatch.setattr(engine.manager, 'stop', lambda: True)
+
+    def fail_start():
+        raise ComfyUIError('local_h3_start', detail='launch failed')
+
+    monkeypatch.setattr(engine.manager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_start'
+    assert engine.failure == 'local_model_start'
+    logs = asyncio.run(LocalEngines(engine).logs('comfyui-h3-lite', '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_start'
+    assert_start_failure_logs(engine, 'comfyui-h3-lite', 'local_h3_start')
+    record = asyncio.run(engine.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_start')
+
+    reopened = h3_engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment('comfyui-h3-lite'))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_start')
+    assert reopened._stored_failure() == 'local_model_start'
+    assert_start_failure_logs(reopened, 'comfyui-h3-lite', 'local_h3_start')
+    monkeypatch.setattr(reopened.manager, 'start', lambda: Running(1, 18188, 0))
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0], LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_moss_start_failure_persists_and_success_clears(tmp_path, monkeypatch, action):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise ComfyUIError('local_h3_start', detail='launch failed')
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    command = LocalAction(action=action, deployment_id=moss.RECIPE_ID)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], command))
+    assert caught.value.code == 'local_model_start'
+    assert engine.failure == 'local_model_start'
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_start'
+    assert_start_failure_logs(engine, moss.RECIPE_ID, 'local_h3_start')
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_start')
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_start')
+    assert reopened._stored_failure() == 'local_model_start'
+    assert_start_failure_logs(reopened, moss.RECIPE_ID, 'local_h3_start')
+    monkeypatch.setattr(MossManager, 'start', lambda self, accelerated=None: Running(1, 18288, 0))
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0],
+                                LocalAction(action=action, deployment_id=moss.RECIPE_ID)))
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+@pytest.mark.parametrize('error', [
+    ComfyUIError('local_model_busy'),
+    ProjectError('此本地模型正在执行任务，请等待任务完成后再停止。', 409, code='local_model_busy'),
+], ids=['local-h3-busy', 'project-busy'])
+def test_h3_start_busy_does_not_persist_failure(tmp_path, monkeypatch, error):
+    engine = h3_engine_for(tmp_path)
+    monkeypatch.setattr(engine.manager, 'stop', lambda: True)
+
+    def fail_start():
+        raise error
+
+    monkeypatch.setattr(engine.manager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], LocalAction(action='start', deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_busy'
+    assert engine.failure is None and engine._stored_failure() is None
+    logs = asyncio.run(LocalEngines(engine).logs('comfyui-h3-lite', '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_busy'
+
+
+def test_h3_stop_clears_persisted_failure_and_busy_stop_preserves_it(tmp_path, monkeypatch):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened, 'check_idle', lambda: (_ for _ in ()).throw(local_error('local_model_busy')))
+    command = LocalAction(action='stop', deployment_id='comfyui-h3-lite')
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(reopened.execute(reopened.recipes()[0], command))
+    assert caught.value.code == 'local_model_busy'
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+    state = json.loads(reopened.manager.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == 'local_model_disk'
+
+    monkeypatch.setattr(reopened, 'check_idle', lambda: None)
+    asyncio.run(reopened.execute(reopened.recipes()[0], command))
+    assert reopened.failure is None and reopened._stored_failure() is None
+    state = json.loads(reopened.manager.layout.state.read_text(encoding='utf-8'))
+    assert 'failureCode' not in state
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_h3_start_restart_clears_prior_persisted_failure_before_attempt(tmp_path, monkeypatch, action):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+    observed = []
+
+    def start():
+        observed.append((reopened.failure, reopened._stored_failure()))
+        return Running(1, 18188, 0)
+
+    monkeypatch.setattr(reopened.manager, 'start', start)
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0],
+                                 LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert observed == [(None, None)]
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_h3_start_failure_replaces_prior_persisted_failure(tmp_path, monkeypatch, action):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    observed = []
+
+    def fail_start():
+        observed.append((reopened.failure, reopened._stored_failure()))
+        raise ComfyUIError('local_h3_start', detail='launch failed')
+
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened.manager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(reopened.execute(reopened.recipes()[0],
+                                     LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_start'
+    assert observed == [(None, None)]
+    assert reopened.failure == 'local_model_start'
+    assert reopened._stored_failure() == 'local_model_start'
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+@pytest.mark.parametrize('error', [
+    ComfyUIError('local_model_busy'),
+    ProjectError('此本地模型正在执行任务，请等待任务完成后再停止。', 409, code='local_model_busy'),
+], ids=['local-h3-busy', 'project-busy'])
+def test_h3_start_busy_after_prior_failure_clears_stale_error(tmp_path, monkeypatch, action, error):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+
+    def fail_start():
+        raise error
+
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened.manager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(reopened.execute(reopened.recipes()[0],
+                                     LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_busy'
+    assert reopened.failure is None and reopened._stored_failure() is None
+    state = json.loads(reopened.manager.layout.state.read_text(encoding='utf-8'))
+    assert state.get('failureCode') is None
+    logs = asyncio.run(LocalEngines(reopened).logs('comfyui-h3-lite', '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_busy'
+
+
+@pytest.mark.parametrize('error', [
+    ComfyUIError('local_model_busy'),
+    ProjectError('此本地模型正在执行任务，请等待任务完成后再停止。', 409, code='local_model_busy'),
+], ids=['local-h3-busy', 'project-busy'])
+def test_moss_start_busy_does_not_persist_failure(tmp_path, monkeypatch, error):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise error
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0],
+                                   LocalAction(action='start', deployment_id=moss.RECIPE_ID)))
+    assert caught.value.code == 'local_model_busy'
+    assert engine.failure is None and engine._stored_failure() is None
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_busy'
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+@pytest.mark.parametrize('code', ['local_model_download', 'local_moss_cuda'])
+def test_moss_start_preserves_actionable_failure(tmp_path, monkeypatch, action, code):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise local_error(code)
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    command = LocalAction(action=action, deployment_id=moss.RECIPE_ID)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], command))
+    assert caught.value.code == code
+    assert engine.failure == code
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == code
+    assert_start_failure_logs(engine, moss.RECIPE_ID, code)
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', code)
+    inventory = asyncio.run(LocalEngines(engine).inventory())
+    listed = next(item for item in inventory['deployments'] if item['recipeId'] == moss.RECIPE_ID)
+    assert listed['errorCode'] == code
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', code)
+    assert reopened._stored_failure() == code
+    assert_start_failure_logs(reopened, moss.RECIPE_ID, code)
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_moss_start_state_failure_persists_and_success_clears(tmp_path, monkeypatch, action):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise local_error('local_model_state')
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    command = LocalAction(action=action, deployment_id=moss.RECIPE_ID)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(engine.execute(engine.recipes()[0], command))
+    assert caught.value.code == 'local_model_state'
+    assert engine.failure == 'local_model_state'
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_state'
+    assert_start_failure_logs(engine, moss.RECIPE_ID, 'local_model_state')
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_state')
+    inventory = asyncio.run(LocalEngines(engine).inventory())
+    listed = next(item for item in inventory['deployments'] if item['recipeId'] == moss.RECIPE_ID)
+    assert listed['errorCode'] == 'local_model_state'
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_state')
+    assert reopened._stored_failure() == 'local_model_state'
+    assert_start_failure_logs(reopened, moss.RECIPE_ID, 'local_model_state')
+    monkeypatch.setattr(MossManager, 'start', lambda self, accelerated=None: Running(1, 18288, 0))
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0],
+                                LocalAction(action=action, deployment_id=moss.RECIPE_ID)))
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+def test_moss_start_state_failure_keeps_logs_when_failure_state_cannot_persist(tmp_path, monkeypatch, caplog):
+    engine = engine_for(tmp_path)
+    engine.manager.layout.ensure()
+    engine.manager.layout.state.mkdir()
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise local_error('local_model_state')
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    with caplog.at_level(logging.WARNING, logger='opendirector.application.providers.local_engines'):
+        with pytest.raises(ProjectError) as caught:
+            asyncio.run(engine.execute(engine.recipes()[0],
+                                       LocalAction(action='start', deployment_id=moss.RECIPE_ID)))
+    assert caught.value.code == 'local_model_state'
+    assert engine.failure == 'local_model_state'
+    assert 'Unable to update local model failure state' in caplog.text
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_state'
+    assert_start_failure_logs(engine, moss.RECIPE_ID, 'local_model_state')
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_state')
+
+    reopened = engine_for(tmp_path)
+    assert reopened.failure is None and reopened._stored_failure() is None
+    assert asyncio.run(reopened.deployment(moss.RECIPE_ID)) is None
+    logs = asyncio.run(LocalEngines(reopened).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_state'
+    assert_start_failure_logs(reopened, moss.RECIPE_ID, 'local_model_state')
+
+
+@pytest.mark.parametrize('payload', [
+    b'{not json',
+    b'["enabledCapabilities"]',
+    b'"local-models"',
+    b'\xff\xfe\x00',
+])
+def test_moss_failure_state_write_preserves_unreadable_metadata(tmp_path, monkeypatch, caplog, payload):
+    engine = engine_for(tmp_path)
+    layout = engine.manager.layout
+    layout.ensure()
+    layout.state.write_bytes(payload)
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise local_error('local_model_state')
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    with caplog.at_level(logging.WARNING, logger='opendirector.application.providers.local_engines'):
+        with pytest.raises(ProjectError) as caught:
+            asyncio.run(engine.execute(engine.recipes()[0],
+                                       LocalAction(action='start', deployment_id=moss.RECIPE_ID)))
+    assert caught.value.code == 'local_model_state'
+    assert engine.failure == 'local_model_state'
+    assert layout.state.read_bytes() == payload
+    assert 'Unable to update local model failure state; original file kept' in caplog.text
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_state'
+    assert_start_failure_logs(engine, moss.RECIPE_ID, 'local_model_state')
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_state')
+
+    reopened = engine_for(tmp_path)
+    assert reopened.failure is None and reopened._stored_failure() is None
+    assert asyncio.run(reopened.deployment(moss.RECIPE_ID)) is None
+    assert layout.state.read_bytes() == payload
+
+    with caplog.at_level(logging.WARNING, logger='opendirector.application.providers.local_engines'):
+        engine._clear_failure()
+    assert engine.failure is None
+    assert layout.state.read_bytes() == payload
+    assert 'Unable to update local model failure state; original file kept' in caplog.text
+
+
+@pytest.mark.parametrize('payload', [
+    b'{"enabledCapabilities": "t2v"}',
+    b'{"enabledCapabilities": ["t2v", 1]}',
+])
+@pytest.mark.parametrize('action', ['start', 'deploy'])
+def test_moss_failure_preserves_invalid_capability_state(tmp_path, monkeypatch, caplog, action, payload):
+    engine = engine_for(tmp_path)
+    layout = engine.manager.layout
+    layout.ensure()
+    layout.state.write_bytes(payload)
+    recipe = engine.recipes()[0]
+    if action == 'start':
+        monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+        def fail_start(self, accelerated=None):
+            raise local_error('local_model_state')
+
+        monkeypatch.setattr(MossManager, 'start', fail_start)
+        expected = 'local_model_state'
+    else:
+        monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+
+        def fail_install(self, **kwargs):
+            raise local_h3_failure('local_h3_download')
+
+        monkeypatch.setattr(ComfyUIInstaller, 'install', fail_install)
+        expected = 'local_model_download'
+    with caplog.at_level(logging.WARNING, logger='opendirector.application.providers.local_engines'):
+        if action == 'start':
+            with pytest.raises(ProjectError) as caught:
+                asyncio.run(engine.execute(recipe,
+                                           LocalAction(action='start', deployment_id=moss.RECIPE_ID)))
+            assert caught.value.code == 'local_model_state'
+        else:
+            asyncio.run(engine.execute(recipe, LocalAction(action='deploy')))
+            engine.worker.join(5)
+    assert engine.failure == expected
+    assert layout.state.read_bytes() == payload
+    assert 'Unable to update local model failure state; original file kept (invalid enabledCapabilities)' in caplog.text
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == expected
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', expected)
+    reopened = engine_for(tmp_path)
+    assert reopened.failure is None and reopened._stored_failure() is None
+    assert layout.state.read_bytes() == payload
+
+
+def test_moss_failure_state_write_skips_after_transient_read_failure(tmp_path, monkeypatch, caplog):
+    engine = engine_for(tmp_path)
+    layout = engine.manager.layout
+    layout.ensure()
+    payload = json.dumps({'enabledCapabilities': ['t2v'], 'memoryProfile': 'bf16'},
+                         ensure_ascii=False).encode()
+    layout.state.write_bytes(payload)
+    recipe = engine.recipes()[0]
+    monkeypatch.setattr(MossManager, 'stop', lambda self: False)
+
+    def fail_start(self, accelerated=None):
+        raise local_error('local_model_state')
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    original_read_text = Path.read_text
+    state_reads = {'count': 0}
+
+    def flaky_read_text(self, *args, **kwargs):
+        if self == layout.state:
+            if state_reads['count'] == 1:
+                state_reads['count'] += 1
+                raise OSError('transient read failure')
+            state_reads['count'] += 1
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', flaky_read_text)
+    with caplog.at_level(logging.WARNING, logger='opendirector.application.providers.local_engines'):
+        with pytest.raises(ProjectError) as caught:
+            asyncio.run(engine.execute(recipe,
+                                       LocalAction(action='start', deployment_id=moss.RECIPE_ID)))
+    assert caught.value.code == 'local_model_state'
+    assert engine.failure == 'local_model_state'
+    assert layout.state.read_bytes() == payload
+    assert 'Unable to update local model failure state; original file kept (unreadable (OSError))' in caplog.text
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_state'
+    assert_start_failure_logs(engine, moss.RECIPE_ID, 'local_model_state')
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_state')
+
+    reopened = engine_for(tmp_path)
+    assert reopened.failure is None and reopened._stored_failure() is None
+    assert layout.state.read_bytes() == payload
+
+    monkeypatch.setattr(Path, 'read_text', original_read_text)
+    engine._set_failure('local_model_disk')
+    state = json.loads(layout.state.read_text(encoding='utf-8'))
+    assert state == {'enabledCapabilities': ['t2v'], 'memoryProfile': 'bf16',
+                     'failureCode': 'local_model_disk'}
+
+
+def test_moss_failure_state_create_merge_and_clear(tmp_path):
+    engine = engine_for(tmp_path)
+    layout = engine.manager.layout
+    assert not layout.state.exists()
+    engine._write_failure(None)
+    assert not layout.state.exists()
+    engine._set_failure('local_model_disk')
+    assert json.loads(layout.state.read_text(encoding='utf-8')) == {'failureCode': 'local_model_disk'}
+    layout.state.write_text(json.dumps({'enabledCapabilities': ['t2v'], 'memoryProfile': 'bf16'}),
+                            encoding='utf-8')
+    engine._set_failure('local_model_start')
+    assert json.loads(layout.state.read_text(encoding='utf-8')) == {
+        'enabledCapabilities': ['t2v'], 'memoryProfile': 'bf16', 'failureCode': 'local_model_start'}
+    engine._clear_failure()
+    assert json.loads(layout.state.read_text(encoding='utf-8')) == {
+        'enabledCapabilities': ['t2v'], 'memoryProfile': 'bf16'}
+    reopened = engine_for(tmp_path)
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+@pytest.mark.parametrize('payload', [b'{not json', b'["t2i"]', b'"state"', b'\xff\xfe\x00',
+                                      b'{"enabledCapabilities": "t2i"}',
+                                      b'{"enabledCapabilities": ["t2i", 1]}'])
+def test_comfy_state_writers_preserve_invalid_state(tmp_path, monkeypatch, caplog, payload):
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    layout = installer.layout
+    layout.ensure()
+    layout.state.write_bytes(payload)
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    with caplog.at_level(logging.WARNING, logger='opendirector.local_comfyui.installer'):
+        with pytest.raises(ProjectError) as enabled:
+            installer._write_enabled({'t2i'})
+        assert enabled.value.code == 'local_model_state'
+        with pytest.raises(ProjectError) as installed:
+            installer.install(accept_license=True, capabilities=['t2i'])
+        assert installed.value.code == 'local_model_state'
+    assert layout.state.read_bytes() == payload
+    assert 'Unable to update local model installation state; original file kept' in caplog.text
+
+
+def test_comfy_state_write_uses_atomic_replacement(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    layout = installer.layout
+    layout.ensure()
+    payload = json.dumps({'enabledCapabilities': ['t2i'], 'memoryProfile': 'bf16'}).encode()
+    layout.state.write_bytes(payload)
+    monkeypatch.setattr(module.os, 'replace',
+                        lambda *args, **kwargs: (_ for _ in ()).throw(OSError('replace failed')))
+    with pytest.raises(ProjectError) as error:
+        installer._write_enabled({'t2i', 'accelerated'})
+    assert error.value.code == 'local_model_state'
+    assert layout.state.read_bytes() == payload
+    assert not list(layout.root.glob('.state.json.*.tmp'))
+
+
+@pytest.mark.parametrize('payload', [b'{not json', b'["t2i"]', b'\xff\xfe\x00'])
+def test_comfy_start_preserves_invalid_state_and_stops(tmp_path, monkeypatch, caplog, payload):
+    engine = image_engine_for(tmp_path)
+    manager = engine.manager
+    layout = manager.layout
+    layout.ensure()
+    layout.state.write_bytes(payload)
+    stopped = []
+    monkeypatch.setattr(manager.installer, 'check_device', lambda: gpu(24576))
+    monkeypatch.setattr(manager.installer, 'launch_args', lambda gpu: ())
+    monkeypatch.setattr(manager.installer, 'status',
+                        lambda **kwargs: SimpleNamespace(installed=True))
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'start', lambda **kwargs: Running(1, 18388, 0))
+    monkeypatch.setattr(manager.supervisor, 'stop',
+                        lambda *args, **kwargs: stopped.append(True) or True)
+    with caplog.at_level(logging.WARNING, logger='opendirector.local_comfyui.installer'):
+        with pytest.raises(ProjectError) as caught:
+            manager.start(False)
+    assert caught.value.code == 'local_model_state'
+    assert stopped and layout.state.read_bytes() == payload
+    assert 'Unable to update local model installation state; original file kept' in caplog.text
+
+
+def test_moss_install_start_failure_logs_raw_error_and_survives_reopen(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    monkeypatch.setattr(ComfyUIInstaller, 'install', lambda self, **kwargs: None)
+
+    def fail_start(self, accelerated=None):
+        raise ComfyUIError('local_h3_start', detail='launch failed')
+
+    monkeypatch.setattr(MossManager, 'start', fail_start)
+    engine.install(False)
+    assert engine.failure == 'local_model_start'
+    logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_start'
+    assert [part['phase'] for part in logs['parts']] == ['environment', 'start']
+    assert logs['parts'][-1]['file'] == 'comfyui.log'
+    assert ['error', 'ERROR [local_h3_start]'] in logs['parts'][-1]['rows']
+    runtime = (engine.manager.layout.logs / 'runtime.log').read_text(encoding='utf-8')
+    assert runtime.count('ERROR [local_h3_start]') == 1
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_start')
+
+    reopened = engine_for(tmp_path)
+    record = asyncio.run(reopened.deployment(moss.RECIPE_ID))
+    assert (record['state'], record['errorCode']) == ('failed', 'local_model_start')
+    logs = asyncio.run(LocalEngines(reopened).logs(moss.RECIPE_ID, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_start'
+    assert [part['phase'] for part in logs['parts']] == ['environment', 'start']
+    assert ['error', 'ERROR [local_h3_start]'] in logs['parts'][-1]['rows']
 def _small_runtime(monkeypatch, extra_bytes=8 * 1024 * 1024):
     chunk = 1024 * 1024
     portable_payload = b'p' * (3 * chunk)

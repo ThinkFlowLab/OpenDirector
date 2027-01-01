@@ -20,6 +20,7 @@ import {
 } from "../../backend/localH3Space.ts";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types.ts";
+import { localModelErrorKeys } from "../providers/localModelErrors";
 
 const ABILITIES = [
   { id: "t2v", label: "models.localH3.abilityT2v", hint: "models.localH3.abilityDescT2v" },
@@ -81,8 +82,13 @@ export function H3DeploymentDialog({ recipeId, remove, close, reload }: {
     {error || t("models.localH3.loading")}
     <button className="cw-settings-button" onClick={close}>{t("models.localH3.close")}</button>
   </div>;
+  const installError = status.install.error
+    ? localModelErrorKeys[status.install.error]
+      ? t(localModelErrorKeys[status.install.error])
+      : status.install.error
+    : null;
   const props = { t, recipeId, status, busy, setBusy, setError, onClose: close, refresh,
-    onRefreshCatalog: () => void reload(), error: error || status.install.error };
+    onRefreshCatalog: () => void reload(), error: error || installError };
   return remove ? <RemoveLocalModelDialog {...props} /> : <LocalModelDialog {...props} model={model} />;
 }
 

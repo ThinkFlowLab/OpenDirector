@@ -1,5 +1,5 @@
 """Common CUDA checks, installation and start-up for Windows image models."""
-import json
+import errno
 from pathlib import Path
 
 import httpx
@@ -7,9 +7,10 @@ import httpx
 from opendirector import local_hardware
 from opendirector.domain.providers.local_models import local_error
 from opendirector.local_comfyui.client import ComfyUIClient
-from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.errors import ComfyUIError, LOCAL_MODEL_ERROR_CODES
 from opendirector.local_comfyui import catalog, hardware
-from opendirector.local_comfyui.installer import ComfyUIInstaller, _read_json, managed_runtime_root
+from opendirector.local_comfyui.installer import ComfyUIInstaller, _read_json, _state_for_write, managed_runtime_root
+from opendirector.local_comfyui.state_file import write_state_atomic
 from opendirector.local_comfyui.manager import ComfyUIManager
 from opendirector.local_comfyui.supervisor import DEFAULT_START_TIMEOUT, Running, Supervisor
 
@@ -115,16 +116,24 @@ class ComfyImageManager(ComfyUIManager):
         if mode:
             try:
                 self.installer.ensure_models(capabilities=['accelerated'])
-            except (ComfyUIError, OSError, httpx.HTTPError) as error:
+            except ComfyUIError as error:
+                code = LOCAL_MODEL_ERROR_CODES.get(error.code, 'local_model_download')
+                raise local_error(code) from error
+            except OSError as error:
+                quota = getattr(errno, 'EDQUOT', errno.ENOSPC)
+                code = 'local_model_disk' if error.errno in (errno.ENOSPC, quota) else 'local_model_download'
+                raise local_error(code) from error
+            except httpx.HTTPError as error:
                 raise local_error('local_model_download') from error
         running = self.supervisor.start(**launch)
+        state, writable = _state_for_write(self.layout.state)
+        if not writable:
+            self.stop()
+            raise local_error('local_model_state')
         try:
-            state = _read_json(self.layout.state)
             state['accelerated'] = mode
             state['memoryProfile'] = self.memory_profile
-            temporary = self.layout.state.with_suffix('.tmp')
-            temporary.write_text(json.dumps(state), encoding='utf-8')
-            temporary.replace(self.layout.state)
+            write_state_atomic(self.layout.state, state)
         except OSError:
             self.stop()
             raise local_error('local_model_state') from None
