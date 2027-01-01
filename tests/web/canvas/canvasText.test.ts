@@ -782,10 +782,17 @@ test("Secret Text — maskSecrets", () => {
   }
   // long dotted runs are scanned in linear time
   {
-    const start = performance.now();
+    const usage = process.cpuUsage();
     for (const text of ["a.".repeat(50_000), "v1.2.3-rc.4".repeat(3_000), "abc.def-".repeat(125_000)])
       assert.equal(maskSecrets(text), text);
-    assert.ok(performance.now() - start < 1_000);
+    const elapsed = process.cpuUsage(usage);
+    assert.ok((elapsed.user + elapsed.system) / 1_000 < 1_000);
+  }
+  {
+    assert.equal(maskSecrets("sk-abcdef1234567890abcd"), "sk-a…abcd");
+    assert.equal(maskSecrets("sk-abcdef1234567890abc"), "sk-abcdef1234567890abc");
+    assert.equal(maskSecrets("Abcd1234efgh5678ijkl9012"), "Abcd…9012");
+    assert.equal(maskSecrets("Abcd1234efgh5678ijkl901"), "Abcd1234efgh5678ijkl901");
   }
   // a key cut short by the 48-character conversation title is still masked
   {

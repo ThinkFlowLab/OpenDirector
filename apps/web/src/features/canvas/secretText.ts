@@ -15,6 +15,7 @@ function prefixed(token: string): boolean {
 }
 
 function looksLikeSecret(token: string): boolean {
+  if (token.length < 23) return false;
   return prefixed(token) || token.split(/[-_]/).some((part) =>
     part.length >= 24 && /[A-Z]/.test(part) && /[a-z]/.test(part) && /\d/.test(part));
 }
