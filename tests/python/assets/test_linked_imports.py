@@ -627,3 +627,28 @@ def test_selection_id_round_trips_through_linked_import_api(linked, tmp_path):
             headers=token,
         )
         assert invalid.status_code == 422
+
+
+def test_status_does_not_report_completed_before_its_binding_snapshot(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from opendirector.application.library import linked_imports
+    from opendirector.application.library.linked_changes import LinkedRequest
+
+    state = {'status': 'registering'}
+    imports = linked_imports.LinkedImports.__new__(linked_imports.LinkedImports)
+    imports.statuses = lambda *_: [dict(state)]
+
+    def links(_):
+        snapshot = [dict(status='unbound', bindingVersion=None)]
+        state['status'] = 'completed'
+        return snapshot
+
+    async def blocking(function, *args):
+        return function(*args)
+
+    imports.bindings = SimpleNamespace(status=links)
+    monkeypatch.setattr(linked_imports, 'blocking', blocking)
+    result = asyncio.run(imports.request(uuid4(), 'session', LinkedRequest(action='status')))
+    assert result['tasks'][0]['status'] == 'registering'
+    assert result['links'][0]['status'] == 'unbound'
