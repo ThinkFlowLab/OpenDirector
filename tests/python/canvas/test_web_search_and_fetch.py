@@ -62,7 +62,7 @@ def test_provider_url_matchers_and_github_target_validation() -> None:
 
 
 def test_run_web_search_deepseek_native_and_exa_mcp_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("TAVILY_API_KEY", "EXA_API_KEY", "BOCHA_API_KEY", "SERPER_API_KEY", "BRAVE_SEARCH_API_KEY"):
+    for key in ("TAVILY_API_KEY", "EXA_API_KEY", "BOCHA_API_KEY", "SERPER_API_KEY", "BRAVE_SEARCH_API_KEY", "KEENABLE_API_KEY"):
         monkeypatch.delenv(key, raising=False)
 
     ds_calls: list[httpx.Request] = []
@@ -414,7 +414,7 @@ def test_motion_director_does_not_borrow_unrelated_openai_key_and_runs_web_fetch
 def test_exa_api_key_search_and_web_fetch_size_binary_and_slash_ref_bounds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for key in ("TAVILY_API_KEY", "BOCHA_API_KEY", "SERPER_API_KEY", "BRAVE_SEARCH_API_KEY"):
+    for key in ("TAVILY_API_KEY", "BOCHA_API_KEY", "SERPER_API_KEY", "BRAVE_SEARCH_API_KEY", "KEENABLE_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("EXA_API_KEY", "exa-test-key")
 
@@ -637,3 +637,94 @@ def test_github_fast_path_enforces_per_hop_public_target_before_contacting_trans
     assert len(contacted) == 4
     assert all(url.startswith("https://140.82.121.6/") for url, _, _ in contacted)
     assert all(host == "api.github.com" and sni == "api.github.com" for _, host, sni in contacted)
+
+
+def test_keenable_key_is_used_last_in_the_keyed_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    keyed = ("TAVILY_API_KEY", "EXA_API_KEY", "BOCHA_API_KEY", "SERPER_API_KEY", "BRAVE_SEARCH_API_KEY")
+    for key in keyed:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KEENABLE_API_KEY", "kn-test-key")
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        assert str(request.url) == "https://api.keenable.ai/v1/search"
+        assert request.headers["x-api-key"] == "kn-test-key"
+        assert json.loads(request.content.decode("utf-8")) == {"query": "opendirector canvas", "max_results": 3}
+        return httpx.Response(
+            200,
+            json={"results": [{"title": "Canvas", "url": "https://example.org/canvas", "snippet": "Canvas snippet"}]},
+        )
+
+    res = asyncio.run(
+        run_web_search("opendirector canvas", max_results=3, transport=httpx.MockTransport(handler))
+    )
+    assert res["ok"] is True
+    assert res["provider"] == "keenable"
+    assert res["results"] == [
+        {"title": "Canvas", "url": "https://example.org/canvas", "snippet": "Canvas snippet", "source": "keenable"}
+    ]
+    assert hosts == ["api.keenable.ai"]
+
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "brave-test-key")
+    hosts.clear()
+
+    def brave_first(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "api.search.brave.com":
+            return httpx.Response(
+                200,
+                json={"web": {"results": [{"title": "Brave", "url": "https://example.org/brave", "description": "B"}]}},
+            )
+        return handler(request)
+
+    res = asyncio.run(
+        run_web_search("opendirector canvas", max_results=3, transport=httpx.MockTransport(brave_first))
+    )
+    assert res["provider"] == "brave"
+    assert hosts == ["api.search.brave.com"]
+
+
+def test_keenable_http_error_warns_and_falls_through_to_exa_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    keyed = ("TAVILY_API_KEY", "EXA_API_KEY", "BOCHA_API_KEY", "SERPER_API_KEY", "BRAVE_SEARCH_API_KEY")
+    for key in keyed:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KEENABLE_API_KEY", "kn-test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if u == "https://api.keenable.ai/v1/search":
+            return httpx.Response(503, json={"error": "service unavailable"})
+        if u == "https://mcp.exa.ai/mcp":
+            sse_payload = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Title: Fallback Result\n"
+                                "URL: https://example.org/fallback\n"
+                                "Highlights:\n"
+                                "Recovered after Keenable failure.\n"
+                            ),
+                        }
+                    ]
+                },
+            }
+            body_str = f"event: message\ndata: {json.dumps(sse_payload)}\n\n"
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=body_str.encode("utf-8"),
+            )
+        return httpx.Response(404)
+
+    res = asyncio.run(
+        run_web_search("opendirector canvas", transport=httpx.MockTransport(handler))
+    )
+    assert res["ok"] is True
+    assert res["provider"] == "exa_mcp"
+    assert res["warnings"] == ["keenable:http_503"]
+    assert res["results"][0]["url"] == "https://example.org/fallback"
