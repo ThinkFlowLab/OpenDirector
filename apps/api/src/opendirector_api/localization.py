@@ -142,6 +142,7 @@ ENGLISH_BY_CODE = {
     'agent_cli_model': 'Codex cannot use the selected model. Choose another model in the Agent menu in the chat composer.',
     'agent_cli_configuration': 'Codex could not load its configuration. Run codex login status in a terminal and check the local settings it reports.',
     'agent_cli_turn_failed': 'Codex could not finish this turn. Open the trace for this turn to check what happened.',
+    'agent_cli_session_mismatch': 'The Harness returned a different session ID.',
     'agent_cli_cleanup_failed': 'The Agent CLI process tree may still be running. Check system processes before retrying.',
     'agent_cli_exit': 'The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'agent_cli_output_invalid': 'The Agent CLI produced no usable output. Check its sign-in and configuration; this turn\'s trace keeps its output.',
@@ -657,6 +658,17 @@ def localized_error_for_language(
         return specific
     if not wants_english_language(language):
         return chinese
+    if code == 'agent_cli_session_mismatch':
+        match = re.fullmatch(
+            r'Harness 返回了不同的会话 ID。期望：(.+?)，实际：(.+?)。'
+            r'(?: CLI 输出：(.*))?',
+            chinese, re.DOTALL,
+        )
+        if match:
+            expected, actual, detail = match.groups()
+            english = (f'The Harness returned a different session ID. '
+                       f'Expected: {expected}, actual: {actual}.')
+            return english + (f' CLI output: {detail}' if detail else '')
     if code == 'tool_model_missing':
         return missing_tool_model_message(required_capability, english=True)
     if code == 'model_list_http_error':

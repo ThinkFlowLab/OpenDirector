@@ -9,6 +9,7 @@ import sys
 from opendirector.domain.projects import ProjectError
 
 WINDOWS = sys.platform == 'win32'
+TASKKILL_TIMEOUT_SECONDS = 2.0
 
 
 class ProcessCleanupError(ProjectError):
@@ -26,7 +27,8 @@ def _signal_tree(process: asyncio.subprocess.Process, *, force: bool) -> None:
         command = ['taskkill', '/PID', str(process.pid), '/T']
         if force:
             command.append('/F')
-        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=0.25)
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                       timeout=TASKKILL_TIMEOUT_SECONDS)
         return
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
@@ -58,7 +60,7 @@ async def terminate(process: asyncio.subprocess.Process, *, group: bool = False)
                         raise ProcessCleanupError() from failure
                     return
                 continue
-            if WINDOWS and group and process.returncode is None:
+            if WINDOWS and group and process.returncode is None and tree_signalled:
                 with suppress(OSError):
                     process.kill()
                     await asyncio.wait_for(process.wait(), 0.25)

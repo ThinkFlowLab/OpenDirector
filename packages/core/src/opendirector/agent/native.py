@@ -149,7 +149,8 @@ def codex_session_available(session_id: str) -> bool:
 def command(runtime: str, work: Path, socket: str, token: str, model: str | None,
             model_url: str, catalog: list[dict], *, input_modalities: list[str] | None = None,
             bridge_env: dict[str, str] | None = None,
-            native_directory: Path | None = None) -> tuple[list[str], dict[str, str]]:
+            native_directory: Path | None = None,
+            prompt_dir: Path | None = None) -> tuple[list[str], dict[str, str]]:
     binary = executable(runtime)
     if binary is None:
         raise ProjectError(BUNDLED_INSTALL_ERROR if runtime == 'default' else f'{runtime} CLI 未安装，请先安装。', 503)
@@ -188,13 +189,14 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         model_id = configure(Path(socket).parent, env, model=model, model_url=model_url,
                              token=token, input_modalities=input_modalities or ['text'])
         args = pi.command(binary, session_dir=work.parent / 'pi-sessions',
-                          system=runtime_instructions(runtime), model=model_id, bundled=True)
+                          system=runtime_instructions(runtime), model=model_id, bundled=True,
+                          prompt_dir=prompt_dir)
         if catalog:
             args += ['--skill', str(work / '.agents/skills')]
         return [binary, str(pi_entry()), *args[1:]], env
     if runtime == 'pi':
         args = pi.command(binary, session_dir=work.parent.parent / 'pi-sessions' / 'native',
-                          system=runtime_instructions(runtime), model=model)
+                          system=runtime_instructions(runtime), model=model, prompt_dir=prompt_dir)
         return args, env
     if runtime == 'antigravity':
         return antigravity.command(binary, work, model=model), env
@@ -413,7 +415,9 @@ async def _close_process(process, pump, stderr_task, pending, primary=None):
             try:
                 await terminate(process, group=True)
             except ProcessCleanupError:
-                if primary is None or isinstance(primary, (GeneratorExit, asyncio.CancelledError)):
+                if (primary is None
+                        or isinstance(primary, (GeneratorExit, asyncio.CancelledError))
+                        or isinstance(primary, ProjectError) and primary.code == 'agent_cli_session_mismatch'):
                     raise
     finally:
         readers = [task for task in (pump, stderr_task) if task is not None]
@@ -521,6 +525,7 @@ class NativeRuntime:
                     args, env = command(run.runtime, work, endpoint, token,
                         config['modelId'] if config else runtime_model, model_url, catalog, bridge_env=bridge_env,
                         **({'native_directory': native_work} if runtime == 'opencode' else {}),
+                        **({'prompt_dir': Path(temporary)} if runtime == 'pi' else {}),
                         **({'input_modalities': declared_model_input_modalities(run.runtime, config)} if run.runtime == 'default' else {}))
                 if os.name == 'nt':
                     permissions.enter_context(windows_media.turn_launchers(work, env))
@@ -714,7 +719,26 @@ class NativeRuntime:
                                     saw_completion_event = True
                                 if (previous_session and reported_session != previous_session
                                         or session_id and reported_session and reported_session != session_id):
-                                    raise ProjectError('Harness 返回了不同的会话 ID。', 502)
+                                    expected_session = session_id or previous_session
+                                    with suppress(ProcessCleanupError):
+                                        await terminate(process, group=True)
+                                    with suppress(TimeoutError):
+                                        await asyncio.wait_for(asyncio.shield(stderr_task), 1)
+                                    stderr = ''.join(stderr_lines)[-8192:]
+                                    detail = limited(stderr, config, token, 2000)
+                                    await queue.put({'native': {
+                                        'type': 'diagnostic',
+                                        'sessionMismatch': {
+                                            'expected': expected_session,
+                                            'actual': reported_session,
+                                        },
+                                        'stderr': stderr,
+                                    }})
+                                    message = (f'Harness 返回了不同的会话 ID。期望：{expected_session}，'
+                                               f'实际：{reported_session}。')
+                                    if detail:
+                                        message += f' CLI 输出：{detail}'
+                                    raise ProjectError(message, 502, code='agent_cli_session_mismatch')
                                 await queue.put({'native': raw})
                                 if hasattr(gateway, 'attempted_after_waiting') and gateway.attempted_after_waiting.is_set():
                                     terminated_for_waiting = True
