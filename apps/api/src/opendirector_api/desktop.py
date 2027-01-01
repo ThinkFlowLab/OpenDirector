@@ -17,8 +17,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 import uvicorn
 
+from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.server_discovery import remove_server_discovery, write_server_discovery
-from opendirector.installation import initialize_folders, legacy_workspace
+from opendirector.installation import data_root, folders, initialize_folders, legacy_workspace
 from opendirector_api.legacy_migration import DesktopMigration
 from opendirector_api.main import create_app
 from opendirector_api.server import logging_config
@@ -33,6 +35,7 @@ class Initialize(BaseModel):
     version: Literal[1]
     port: int | None = Field(default=None, ge=0, le=65535)
     migrationToken: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$', repr=False)
+    projectsRoot: str | None = Field(default=None, min_length=1, max_length=4096)
     mediaProfile: Path | None = Field(default=None, repr=False)
     mediaToken: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$', repr=False)
 
@@ -148,7 +151,8 @@ def runtime_check() -> dict[str, str]:
     return versions
 
 
-async def serve(preferred_port: int | None = None, migration_token: str | None = None, *, media=None) -> None:
+async def serve(preferred_port: int | None = None, migration_token: str | None = None,
+                projects_root: str | None = None, *, media=None) -> None:
     output = sys.stdout
 
     def emit(event: dict[str, object]) -> None:
@@ -195,11 +199,16 @@ async def serve(preferred_port: int | None = None, migration_token: str | None =
     with redirect_stdout(sys.stderr):
         versions = await asyncio.to_thread(runtime_check)
         initialize_folders()
-        app = create_app(desktop_updates=desktop_updates, desktop_media=media,
-                         confirm_media=confirm_media if media else None, pick_media=pick_media if media else None)
+        app_options = dict(desktop_updates=desktop_updates, desktop_media=media,
+                           confirm_media=confirm_media if media else None, pick_media=pick_media if media else None)
+        if folders().unavailable:
+            app = create_app(**app_options)
+        else:
+            store = LocalProjects(data_root(), Path(projects_root) if projects_root is not None else None)
+            app = create_app(store=store, **app_options)
         store = app.state.project_store
     legacy = legacy_workspace() if store else None
-    migration = DesktopMigration(store.repository, legacy, migration_token) if store else None
+    migration = DesktopMigration(store.repository, legacy, migration_token, projects_root=store.root) if store else None
     if migration:
         app.include_router(migration.routes())
     listener = bind_local_listener(preferred_port)
@@ -226,8 +235,10 @@ async def serve(preferred_port: int | None = None, migration_token: str | None =
             if not self.should_exit:
                 if store:
                     discovery_path = write_server_discovery(store.repository / '.opendirector', url=url, port=port, workspace=store.repository)
-                emit({'type': 'ready', 'version': 1, 'url': url, 'runtime': versions, 'workspace': str(store.repository) if store else None,
-                      'migrationAvailable': legacy is not None})
+                emit({'type': 'ready', 'version': 1, 'url': url, 'runtime': versions,
+                      'workspace': str(store.repository) if store else None,
+                      'migrationAvailable': legacy is not None,
+                      **({'projectsRoot': str(store.root), 'defaultProjectsRoot': str(store.default_root)} if store else {})})
 
     server = DesktopServer(uvicorn.Config(app, log_config=logging_config(), access_log=False,
                                          timeout_graceful_shutdown=15))
@@ -289,13 +300,17 @@ def main() -> None:
     try:
         message = Initialize.model_validate_json(sys.stdin.readline(65537))
         media = (message.mediaProfile, message.mediaToken) if message.mediaProfile else None
-        asyncio.run(serve(message.port, message.migrationToken, media=media))
+        asyncio.run(serve(message.port, message.migrationToken, message.projectsRoot, media=media))
     except ValueError:
         print(json.dumps({'type': 'fatal', 'version': 1, 'message': 'Invalid desktop control message.'}), flush=True)
         raise SystemExit(1) from None
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, ProjectError, subprocess.SubprocessError) as error:
         logging.getLogger(__name__).exception('Desktop Host failed')
-        print(json.dumps({'type': 'fatal', 'version': 1, 'message': str(error)}), flush=True)
+        code = getattr(error, 'code', None)
+        event = {'type': 'fatal', 'version': 1, 'message': str(error)}
+        if isinstance(code, str) and code:
+            event['code'] = code
+        print(json.dumps(event), flush=True)
         raise SystemExit(1) from error
 
 
