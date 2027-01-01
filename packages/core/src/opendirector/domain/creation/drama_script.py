@@ -8,6 +8,7 @@ natural speaking-rate timing helpers.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from itertools import groupby
 import math
 import re
 from typing import Any, Literal
@@ -25,11 +26,14 @@ from .drama_registry import (
     L1Constitution,
     ShotAssetStateRef,
     StoryboardBreakdownEngine,
+    build_l1_constitution,
     clean_and_expand_prose,
     compute_compile_clip_duration_ms,
     ensure_at_prefix,
     format_mm_ss,
+    infer_drama_locale,
     is_collective_ensemble_label,
+    next_patch_shot_id,
     resolve_at_entity_tokens,
     scan_at_entity_keys,
     strip_at_prefix,
@@ -1244,3 +1248,720 @@ def extract_shot_dialogue(shot: Shot) -> str:
             if body:
                 lines.append(body)
     return ' '.join(lines).strip()
+
+
+_MICRO_REACTION = re.compile(
+    r'微反应|微表情|打量|瞥|眨眼|凝视|注视|盯着|盯住|望向|望着|看向|看着|看了?一眼|垂眸|抬眼|垂眼|低头看|扫视|抬眉|皱眉|'
+    r'目光|视线|眼神|眸光|眉梢|眼角|嘴角|唇角|抿唇|握拳|攥拳|攥紧拳|握紧拳|'
+    r'\b(?:glanc\w*|gaz\w*|blink\w*|smirk\w*|squint\w*|flinch\w*|frown\w*|'
+    r'(?:looks?|stares?) (?:at|down|up|toward\w*)|eyes? (?:narrow|widen|shift|flick|dart)\w*|'
+    r'(?:mouth|lips?|brows?|fists?) (?:twitch|curl|lift|tighten|clench)\w*|clench\w* (?:\w+ )?fists?)\b',
+    re.I,
+)
+_PHYSICAL_ACTION = re.compile(
+    r'走[向近进出到过开上下]|迈[步出下上]|起身|站起|转身|奔|冲[向出进]|跑|跃|跳[起过下出]|挥|推开|拉开|拾起|拿起|'
+    r'取下|放下|抱起|掐住|推倒|拽|挥动|夺[取过走]|跌倒|摔|撞|坠|滑落|爆炸|'
+    r'\b(?:walk|step|stride|run|rush|leap|jump|sprint|lunge|stand|rise|push|pull|grab|lift|drop|tumble|fall|'
+    r'strike|throw|opens|closes|explode)\w*\b|\bpicks? up\b',
+    re.I,
+)
+
+
+def is_silent_reaction(shot: Shot) -> bool:
+    """Explicit motion and holds take precedence over inferred gestures."""
+    if shot.beatKind in {'action', 'hold'}:
+        return False
+    if shot.propTransitions or extract_shot_dialogue(shot):
+        return False
+    subject = dominant_subject_key(shot)
+    if (not subject or subject in shot.propKeys
+            or any(strip_at_prefix(p.assetKey) == subject for p in shot.propStateRefs)):
+        return False
+    if shot.beatKind == 'reaction':
+        return True
+    action = shot.actionAndLanding or shot.motionPrompt
+    motion = ' '.join(filter(None, (action, shot.shotProse)))
+    motion = motion or shot.firstFrame or shot.visualPrompt or shot.text
+    return bool(_MICRO_REACTION.search(action or motion) and not _PHYSICAL_ACTION.search(motion))
+
+
+def framing_scale_rank(shot: Shot, *, landing: bool = False) -> int | None:
+    """Read the departing or arriving size of a reframing shot."""
+    framing = shot.shotSizeAndAngle or shot.shotSize or (shot.visualPrompt or shot.text)[:24]
+    size = re.split(r'→|->|转为|变为|切至|\bto\b', framing.casefold())[-1 if landing else 0]
+    size = size.replace('-', ' ')
+    if re.search(r'大特写|extreme close|\becu\b', size):
+        return 6
+    if re.search(r'medium close|\bmcu\b', size):
+        return 4
+    if re.search(r'特写|close ?up|\bcu\b', size):
+        return 5
+    if '近景' in size:
+        return 4
+    if re.search(r'中全景|全身景|medium wide|full shot|\bmls\b', size):
+        return 2
+    if re.search(r'中景|\bmedium\b|\bms\b', size):
+        return 3
+    if re.search(r'远景|全景|\bwide\b|establishing|\be?ws\b', size):
+        return 1
+    return None
+
+
+def dominant_subject_key(shot: Shot) -> str:
+    if shot.dominantSubjectKey:
+        subject = strip_at_prefix(shot.dominantSubjectKey)
+        if subject == strip_at_prefix(shot.sceneKey) or (
+            shot.environmentRef and subject == strip_at_prefix(shot.environmentRef.assetKey)
+        ):
+            return ''
+        return subject
+    if shot.subjectRefs:
+        return strip_at_prefix(shot.subjectRefs[0].assetKey)
+    if shot.dialogueSpec and shot.dialogueSpec.deliveryMode != 'on_screen':
+        return ''
+    if shot.dialogueSpec and shot.dialogueSpec.speakerRef:
+        return strip_at_prefix(shot.dialogueSpec.speakerRef)
+    return strip_at_prefix(shot.speakerKey or (shot.characterKeys[0] if len(shot.characterKeys) == 1 else ''))
+
+
+def is_reaction_lead_in(shot: Shot, following: Shot) -> bool:
+    if not is_silent_reaction(shot):
+        return False
+    subject = dominant_subject_key(shot)
+    if not subject:
+        return False
+    speech = following.dialogueSpec
+    if speech and speech.deliveryMode != 'on_screen':
+        return False
+    if extract_shot_dialogue(following):
+        speaker = strip_at_prefix((speech.speakerRef if speech else None) or following.speakerKey)
+        return speaker == subject
+    actor = strip_at_prefix(following.subjectRefs[0].assetKey) if following.subjectRefs else None
+    return following.beatKind == 'action' and subject in (dominant_subject_key(following), actor)
+
+
+def fit_silent_reaction(shot: Shot, following: Shot | None = None, *, max_clip_ms: int | None = None) -> Shot:
+    if (not following or (max_clip_ms is not None and max_clip_ms <= SINGLE_SHOT_MAX_MS)
+            or not is_reaction_lead_in(shot, following)):
+        return shot
+    duration = min(2000, max(1200, shot.durationMs))
+    if max_clip_ms:
+        available = max_clip_ms - following.durationMs
+        if 1200 <= available < duration:
+            duration = available
+    if shot.beatKind == 'reaction' and shot.durationMs == duration:
+        return shot
+    return shot.model_copy(update={'durationMs': duration, 'beatKind': 'reaction'})
+
+
+def check_storyboard_dialogue_timing(plan: Storyboard) -> list[dict]:
+    """Compute speech-duration overflow warnings across all shots without mutating the storyboard."""
+    warnings: list[dict] = []
+    global_idx = 0
+    for scene_idx, scene in enumerate(plan.scenes, 1):
+        for shot in scene.shots:
+            global_idx += 1
+            dialogue_text = extract_shot_dialogue(shot)
+            if not dialogue_text:
+                continue
+            estimated_ms = estimate_dialogue_duration_ms(dialogue_text)
+            if estimated_ms > shot.durationMs:
+                recommended_ms = max(
+                    shot.durationMs + 500,
+                    int(math.ceil(estimated_ms / 500.0) * 500),
+                )
+                warnings.append(
+                    DialogueTimingWarning(
+                        shotIndex=global_idx,
+                        sceneIndex=scene_idx,
+                        sceneTitle=scene.title,
+                        shotNumber=shot.number,
+                        shotKey=effective_shot_key(shot, global_idx),
+                        speakerKey=shot.speakerKey,
+                        dialogue=dialogue_text,
+                        durationMs=shot.durationMs,
+                        estimatedDurationMs=estimated_ms,
+                        recommendedDurationMs=recommended_ms,
+                        overflowMs=estimated_ms - shot.durationMs,
+                    ).model_dump(mode='json')
+                )
+    return warnings
+
+
+def _dialogue_floor_ms(line: str, *, is_split_beat: bool = False) -> int:
+    """Causal natural speaking floor (`3.5 CJK chars/s` or `2.5 English words/s` + concise beat margin)."""
+    pure = (line or '').strip()
+    if not pure:
+        return 0
+    cjk_chars = len(_CJK_OR_DIGIT_RE.findall(pure))
+    latin_words = len(_LATIN_WORD_RE.findall(pure))
+    if cjk_chars == 0 and latin_words == 0:
+        return 0
+    margin = 0.25 if is_split_beat else 0.5
+    seconds = max(cjk_chars / 4.0 + margin, cjk_chars / CHINESE_CHARS_PER_SECOND) + latin_words / ENGLISH_WORDS_PER_SECOND
+    min_floor = 2000 if is_split_beat else 2500
+    return max(min_floor, int(math.ceil(seconds * 2.0) * 500))
+
+
+def _dialogue_tighten_target_ms(line: str, *, is_split_beat: bool = False) -> int:
+    """Natural crisp target when tightening an over-padded single-beat dialogue shot (`4.5 CJK/s`, `2.8 EN/s`)."""
+    pure = (line or '').strip()
+    if not pure:
+        return 0
+    cjk_chars = len(_CJK_OR_DIGIT_RE.findall(pure))
+    latin_words = len(_LATIN_WORD_RE.findall(pure))
+    if cjk_chars == 0 and latin_words == 0:
+        return 0
+    margin = 0.25 if is_split_beat else 0.35
+    seconds = (cjk_chars / 4.5) + (latin_words / 2.8) + margin
+    min_floor = 2000 if is_split_beat else 2500
+    return max(min_floor, int(math.ceil(seconds * 2.0) * 500))
+
+
+def split_dialogue_into_beat_chunks(
+    line: str,
+    *,
+    max_subshot_ms: int = 7000,
+    min_split_cjk_chars: int = 33,
+    min_split_en_words: int = 21,
+    max_clip_ms: int | None = None,
+    first_budget_ms: int | None = None,
+) -> list[str]:
+    """Prefer whole lines, then punctuation, then word/character boundaries. Slice the original text verbatim."""
+    if not line.strip():
+        return []
+    cjk, en = count_spoken_units(line)
+    limit = min(max_subshot_ms, max_clip_ms or max_subshot_ms)
+    if cjk < min_split_cjk_chars and en < min_split_en_words and _dialogue_floor_ms(line) < 8000:
+        limit = max_clip_ms or limit
+    chunks: list[str] = []
+    remaining_limit = limit
+    limit = min(limit, first_budget_ms or limit)
+    while _dialogue_floor_ms(line, is_split_beat=bool(chunks)) > limit:
+        cut = 0
+        for pattern in (r'(?:[。！？!?，,；;、—…]+|\.+(?=\s|$))\s*', r'\s+|(?<=[\u3400-\u9fff\u3040-\u30ff0-9])'):
+            for match in re.finditer(pattern, line):
+                part = line[:match.end()]
+                duration = _dialogue_floor_ms(part, is_split_beat=bool(chunks))
+                if duration > limit:
+                    break
+                if duration and match.end() < len(line):
+                    cut = match.end()
+            if cut:
+                break
+        if not cut:
+            break
+        chunks.append(line[:cut])
+        line = line[cut:]
+        limit = remaining_limit
+    return [*chunks, line]
+
+
+def _split_visual_beats(shot: Shot, spoken: str, count: int) -> list[str]:
+    """Allocate the authored action once, in order. Never move a transfer away from its recorded landing."""
+    prose = (shot.shotProse or shot.actionAndLanding or shot.motionPrompt or '').strip()
+    if spoken in prose:
+        prose = re.sub(r'(?:[：:]\s*)?["“「]' + re.escape(spoken) + r'["”」]', '', prose).rstrip(' ，,。.')
+    if not prose or shot.propTransitions:
+        return [prose]
+    pauses = [
+        m for m in re.finditer(r'“[^”]*”|「[^」]*」|"[^"]*"|([。！？!?；;，,]|\.(?=\s))', prose)
+        if m.group(1) and m.end() < len(prose)
+    ]
+    boundaries = [m.end() for m in pauses if m.group(1) not in '，,']
+    if len(boundaries) < count - 1:
+        boundaries = [m.end() for m in pauses]
+    offsets = [0, *boundaries, len(prose)]
+    n = min(count, len(offsets) - 1)
+    cuts = [offsets[i * (len(offsets) - 1) // n] for i in range(n + 1)]
+    return [prose[start:end].strip(' ，,；;') for start, end in zip(cuts, cuts[1:])]
+
+
+def _split_monologue_subshot(
+    shot: Shot,
+    pure_spoken: str,
+    *,
+    max_subshot_ms: int,
+    max_clip_ms: int,
+    scene_id: str,
+    used_numbers: set[str],
+    assets_by_key: Mapping[str, DramaAssetSpec],
+    is_en: bool,
+    first_budget_ms: int,
+) -> list[Shot]:
+    chunks = split_dialogue_into_beat_chunks(
+        pure_spoken, max_subshot_ms=max_subshot_ms, max_clip_ms=max_clip_ms, first_budget_ms=first_budget_ms,
+    )
+    if len(chunks) < 2:
+        return [shot]
+
+    dspec = shot.dialogueSpec
+    speaker_key = strip_at_prefix(dspec.speakerRef) if (dspec and dspec.speakerRef) else (shot.speakerKey or '')
+    delivery = dspec.deliveryMode if dspec else 'on_screen'
+    in_frame, _ = resolve_shot_frame_presence(shot, shot.characterKeys, assets_by_key)
+    listener_key = next(
+        (k for k in in_frame if speaker_key and k != speaker_key and delivery == 'on_screen'), None,
+    )
+    prop_key = next(
+        (strip_at_prefix(pk) for pk in shot.propKeys if strip_at_prefix(pk) in assets_by_key), None,
+    )
+    base_shot_key = shot.shotKey or sanitize_shot_key(shot.number, 'shot')
+    visuals = _split_visual_beats(shot, pure_spoken, len(chunks))
+    result: list[Shot] = []
+
+    for idx, chunk in enumerate(chunks):
+        sub_is_cont = idx > 0 or bool(dspec and dspec.isContinuation)
+        chunk_dur_ms = min(max_clip_ms, _dialogue_floor_ms(chunk, is_split_beat=True))
+        if idx == 0:
+            sub_num = shot.number
+            sub_key = shot.shotKey
+        else:
+            sub_num = next_patch_shot_id(tuple(used_numbers), shot.number, scene_id)
+            used_numbers.add(sub_num)
+            sub_key = sanitize_shot_key(f'{base_shot_key}_b{idx + 1}', f'{base_shot_key}_{idx + 1}')
+
+        action = visuals[idx] if idx < len(visuals) else ''
+        cutaway = idx == 1 and not action and (listener_key or prop_key)
+        sub_delivery: DialogueDeliveryMode = 'off_screen' if cutaway and delivery == 'on_screen' else delivery
+        sub_dspec = (
+            dspec.model_copy(
+                update={
+                    'line': chunk,
+                    'deliveryMode': sub_delivery,
+                    'isContinuation': sub_is_cont,
+                }
+            )
+            if dspec is not None
+            else ShotDialogueSpec(
+                speakerRef=ensure_at_prefix(speaker_key) if speaker_key else None,
+                speakerLabel=assets_by_key[speaker_key].name if speaker_key in assets_by_key else None,
+                deliveryMode=sub_delivery,
+                isContinuation=sub_is_cont,
+                line=chunk,
+            )
+        )
+
+        updates: dict[str, Any] = {
+            'number': sub_num,
+            'shotKey': sub_key,
+            'durationMs': chunk_dur_ms,
+            'dialogue': chunk,
+            'dialogueSpec': sub_dspec,
+            'overlayContinueFromPrev': True if (idx > 0 and shot.overlayText) else shot.overlayContinueFromPrev,
+            'clipSceneBlocking': shot.clipSceneBlocking if idx == 0 else None,
+            'clipAudioDirection': shot.clipAudioDirection if idx == 0 else None,
+            'cameraMove': 'Fixed' if is_en else '固定',
+            'cameraMovementKind': 'static',
+            'shotProse': action or None,
+            'motionPrompt': action or None,
+            'actionAndLanding': action or None,
+        }
+        if idx > 0:
+            if cutaway:
+                focus = ensure_at_prefix(cutaway)
+                updates['subjectRefs'] = (ShotAssetStateRef(assetKey=focus),) if listener_key else ()
+                updates['counterpartRefs'] = ()
+            elif delivery == 'on_screen' and speaker_key in assets_by_key:
+                focus = ensure_at_prefix(speaker_key)
+            else:
+                focus = ensure_at_prefix(shot.sceneKey) if shot.sceneKey else ('the setting' if is_en else '场景')
+            preceding = framing_scale_rank(result[-1], landing=True)
+            if not preceding or preceding <= 3:
+                framing = 'Close-up' if is_en else '特写'
+            else:
+                framing = 'Wide shot' if is_en else '全景'
+            opening = f'{framing} of {focus}' if is_en else f'{focus}的{framing}'
+            landing = action or (shot.facingDirection if not cutaway else None)
+            if not landing:
+                landing = f'Focus settles on {focus}' if is_en else f'焦点落在{focus}'
+            updates.update(
+                beatKind=None,
+                dominantSubjectKey=strip_at_prefix(focus) if focus.startswith('@') else None,
+                propTransitions=(),
+                shotSizeAndAngle=framing,
+                shotSize=framing,
+                cameraAngle=None,
+                visualPrompt=opening,
+                firstFrame=opening,
+                motionPrompt=landing,
+                actionAndLanding=landing,
+                shotProse=landing,
+                blockingPosition=None,
+                facingDirection=None,
+                soundAndEdit=None,
+                soundCue=None,
+            )
+        updates['text'] = '\n'.join(filter(None, (updates['shotProse'], chunk)))
+        result.append(shot.model_copy(update=updates))
+    return result
+
+
+def _fit_director_clip_durations(
+    shots: tuple[Shot, ...], max_clip_ms: int, group_budgets: Mapping[str, int],
+) -> tuple[Shot, ...]:
+    """Fit modest overages using only slack above the speech and action floors."""
+    fitted: list[Shot] = []
+    for group_id, group in groupby(shots, key=lambda sh: sh.beatGroupId):
+        members = list(group)
+        floors = [
+            max(min(sh.durationMs, 2000), _dialogue_floor_ms(
+                extract_pure_spoken_text(sh.dialogueSpec, sh.dialogue),
+                is_split_beat=bool(sh.dialogueSpec and (
+                    sh.dialogueSpec.isContinuation or sh.dialogueSpec.deliveryMode != 'on_screen'
+                    or (i + 1 < len(members) and members[i + 1].dialogueSpec
+                        and members[i + 1].dialogueSpec.isContinuation)
+                )),
+            ))
+            for i, sh in enumerate(members)
+        ]
+        durations = [max(sh.durationMs, floor) for sh, floor in zip(members, floors)]
+        total = sum(durations)
+        budget = group_budgets.get(group_id, max_clip_ms) if group_id else max_clip_ms
+        over = total - min(max_clip_ms, max(budget, sum(floors)))
+        slack = total - sum(floors)
+        if (max_clip_ms > SINGLE_SHOT_MAX_MS and group_id and len(members) > 1
+                and 0 < over <= min(slack, max_clip_ms * 0.35)):
+            for i, floor in enumerate(floors):
+                available = durations[i] - floor
+                if not over:
+                    break
+                trim = round(over * available / slack)
+                durations[i] -= trim
+                slack -= available
+                over -= trim
+        fitted.extend(
+            sh.model_copy(update={'durationMs': duration}) if duration != sh.durationMs else sh
+            for sh, duration in zip(members, durations)
+        )
+    excess = sum(infer_camera_movement_kind(s) != 'static' for s in fitted) - len(fitted) // 2
+    if excess > 0 and len(fitted) >= 4:
+        for i, sh in enumerate(fitted):
+            if sh.dialogueSpec and sh.dialogueSpec.deliveryMode == 'voiceover':
+                continue
+            if (sh.beatGroupId and infer_camera_movement_kind(sh) != 'static'
+                    and (is_silent_reaction(sh) or extract_shot_dialogue(sh))
+                    and not _PHYSICAL_ACTION.search(sh.actionAndLanding or sh.shotProse or '')):
+                fixed = '固定' if re.search(r'[\u3400-\u9fff]', sh.cameraMove or '') else 'Fixed'
+                fitted[i] = sh.model_copy(update={'cameraMove': fixed, 'cameraMovementKind': 'static'})
+                excess -= 1
+                if not excess:
+                    break
+    return tuple(fitted)
+
+
+def _bind_reaction_to_turn(shots: list[Shot], turn: Shot, segment_id: str | None) -> Shot:
+    """Move a detached preparation to the head of its turn. Headers belong to a whole group."""
+    prep = shots[-1]
+    if turn.beatGroupId and prep.beatGroupId == turn.beatGroupId:
+        return turn
+    if prep.beatGroupId:
+        for i in range(len(shots) - 2, -1, -1):
+            prior = shots[i]
+            if prior.beatGroupId != prep.beatGroupId or (segment_id and prior.segmentId != segment_id):
+                break
+            if prior.clipSceneBlocking or prior.clipAudioDirection:
+                shots[i] = prior.model_copy(update={'clipSceneBlocking': None, 'clipAudioDirection': None})
+    group = turn.beatGroupId or f'turn-{turn.shotKey or turn.number}'[:80]
+    shots[-1] = prep.model_copy(update={
+        'beatGroupId': group,
+        'clipSceneBlocking': turn.clipSceneBlocking,
+        'clipAudioDirection': turn.clipAudioDirection,
+    })
+    return turn.model_copy(update={'beatGroupId': group, 'clipSceneBlocking': None, 'clipAudioDirection': None})
+
+
+_LEADING_SIZE = re.compile(
+    r'^(?:大?特写|中?近景|中?全景|全身景|中景|大?远景|(?:medium |extreme )?close[- ]?up\b|'
+    r'(?:medium wide|medium|full|wide|establishing) shot\b|(?:mcu|ecu|cu|ms|mls|ews|ws)\b)', re.I,
+)
+
+
+def _reframe_forced_cuts(plan: Storyboard, *, is_en: bool, segment_id: str | None) -> Storyboard:
+    """Adjust conflicting boundaries only. Preserve authored angles inside clips."""
+    from .drama_clip_planner import VideoCapabilityProfile, cross_clip_cut_defect, plan_capability_clips
+
+    min_ms, max_ms = storyboard_clip_bounds_ms(plan)
+    if max_ms <= SINGLE_SHOT_MAX_MS:
+        return plan
+    refs = plan.style.maxReferenceImages if plan.style else None
+    caps = VideoCapabilityProfile(
+        minDurationMs=min_ms, maxDurationMs=max_ms,
+        maxReferenceImages=plan.l1Constitution.maxReferenceImages if refs is None and plan.l1Constitution else refs,
+    )
+    cuts: set[int] = set()
+    total = 0
+    for clip in plan_capability_clips(plan, caps):
+        cuts.add(total)
+        total += len(clip.shots)
+    scenes: list[Scene] = []
+    offset = 0
+    for scene in plan.scenes:
+        shots = list(scene.shots)
+        for i, sh in enumerate(shots):
+            if not i or (segment_id and sh.segmentId != segment_id):
+                continue
+            prev = shots[i - 1]
+            if not static_opening_frame(sh.firstFrame or sh.visualPrompt, sh.shotProse):
+                continue
+            if offset + i not in cuts or cross_clip_cut_defect(prev, sh) != 'l5_cross_clip_jump_cut':
+                continue
+            left = framing_scale_rank(prev, landing=True)
+            if left == 4:
+                size = 'Full shot' if is_en else '中全景'
+            elif left in (2, 3):
+                size = 'Close-up' if is_en else '特写'
+            else:
+                size = 'Medium shot' if is_en else '中景'
+            framing = sh.shotSizeAndAngle or sh.shotSize or ''
+            suffix = _LEADING_SIZE.sub('', framing).strip() if _LEADING_SIZE.match(framing) else ''
+            angle = suffix.lstrip('·・,， ').strip() or sh.cameraAngle
+            fields = {
+                'shotSize': size,
+                'cameraAngle': angle,
+                'shotSizeAndAngle': size + suffix if suffix else (f'{size}·{angle}' if angle else size),
+            }
+            for name in ('visualPrompt', 'firstFrame', 'shotProse', 'actionAndLanding', 'motionPrompt'):
+                value = getattr(sh, name)
+                if value and _LEADING_SIZE.match(value):
+                    fields[name] = _LEADING_SIZE.sub(size, value)
+            shots[i] = sh.model_copy(update=fields)
+        offset += len(shots)
+        scenes.append(scene.model_copy(update={'shots': tuple(shots)}))
+    return plan.model_copy(update={'scenes': tuple(scenes)})
+
+
+def auto_optimize_storyboard_timing(
+    plan: Storyboard,
+    *,
+    max_clip_duration_ms: int | None = None,
+    adapt_target_to_natural_floor: bool = False,
+    max_dialogue_subshot_ms: int = 6500,
+    enforce_limits_only: bool = False,
+    segment_id: str | None = None,
+) -> tuple[Storyboard, dict]:
+    """Keep short lines intact when they fit the model, splitting longer speech at natural boundaries."""
+    from .drama_clip_planner import has_temporal_or_continuity_jump
+
+    style = plan.style or DramaStyleSpec(stylePreset='none')
+    l1 = plan.l1Constitution
+    min_ms, max_ms = storyboard_clip_bounds_ms(plan)
+    eff_max_clip_ms = max(2000, min(60000, max_clip_duration_ms or max_ms))
+    eff_subshot_cap_ms = min(eff_max_clip_ms, max(4500, int(max_dialogue_subshot_ms)))
+    is_en = infer_drama_locale(plan.title, plan.overview) == 'en-US'
+    assets_by_key = {a.key: a for a in plan.assets}
+    used_numbers = {sh.number for sc in plan.scenes for sh in sc.shots}
+
+    lengthened_count = 0
+    split_shot_count = 0
+    created_subshot_count = 0
+    tightened_count = 0
+    saved_slack_ms = 0
+    split_map: dict[tuple[str, str | None, str], list[str]] = {}
+
+    next_scenes_pass1: list[Scene] = []
+    for sc_idx, scene in enumerate(plan.scenes, 1):
+        sc_id = scene.sceneId or f'{plan.episodeId}-{sc_idx}'
+        group_budgets = {
+            key: sum(sh.durationMs for sh in group)
+            for key, group in groupby(scene.shots, key=lambda sh: sh.beatGroupId) if key
+        }
+        new_shots: list[Shot] = []
+        for index, shot in enumerate(scene.shots):
+            if segment_id is not None and shot.segmentId != segment_id:
+                new_shots.append(shot)
+                continue
+            pure_spoken = (
+                shot.dialogueSpec.line
+                if (shot.dialogueSpec is not None and shot.dialogueSpec.line and shot.dialogueSpec.line.strip())
+                else extract_shot_dialogue(shot)
+            )
+            lead_in = bool(
+                eff_max_clip_ms > SINGLE_SHOT_MAX_MS and new_shots
+                and (segment_id is None or new_shots[-1].segmentId == segment_id)
+                and is_reaction_lead_in(new_shots[-1], shot)
+                and not has_temporal_or_continuity_jump(new_shots[-1], shot)
+            )
+            if lead_in:
+                if shot.beatGroupId and shot.beatGroupId != new_shots[-1].beatGroupId:
+                    group_budgets.pop(shot.beatGroupId, None)
+                shot = _bind_reaction_to_turn(new_shots, shot, segment_id)
+            first_budget_ms = eff_max_clip_ms - (new_shots[-1].durationMs if lead_in else 0)
+            if not pure_spoken:
+                following = scene.shots[index + 1] if index + 1 < len(scene.shots) else None
+                if following and (has_temporal_or_continuity_jump(shot, following)
+                                  or (segment_id and following.segmentId != segment_id)):
+                    following = None
+                fitted = fit_silent_reaction(shot, following, max_clip_ms=eff_max_clip_ms)
+                if fitted.durationMs < shot.durationMs:
+                    saved_slack_ms += shot.durationMs - fitted.durationMs
+                    tightened_count += 1
+                elif fitted.durationMs > shot.durationMs:
+                    lengthened_count += 1
+                shot = fitted
+                if (enforce_limits_only or lead_in) and shot.durationMs > first_budget_ms:
+                    shot = shot.model_copy(update={'durationMs': first_budget_ms})
+                new_shots.append(shot)
+                continue
+
+            is_cont_or_os = bool(
+                shot.dialogueSpec is not None
+                and (shot.dialogueSpec.isContinuation or shot.dialogueSpec.deliveryMode != 'on_screen')
+            )
+            cjk_cnt, en_cnt = count_spoken_units(pure_spoken)
+            is_single_breath = cjk_cnt <= 32 and en_cnt <= 20
+            req_ms = _dialogue_floor_ms(pure_spoken, is_split_beat=bool(shot.dialogueSpec and shot.dialogueSpec.isContinuation))
+
+            if lead_in and req_ms <= first_budget_ms < shot.durationMs:
+                saved_slack_ms += shot.durationMs - first_budget_ms
+                tightened_count += 1
+                shot = shot.model_copy(update={'durationMs': first_budget_ms})
+            multi_sentence = bool(re.search(r'[。！？!?；;]\s*[^。！？!?；;\s]|\.\s+\w', pure_spoken))
+            split_for_pacing = (not is_single_breath or (multi_sentence and req_ms >= 8000)) and req_ms > eff_subshot_cap_ms
+            if req_ms > first_budget_ms or split_for_pacing:
+                split_beats = _split_monologue_subshot(
+                    shot,
+                    pure_spoken,
+                    max_subshot_ms=min(eff_max_clip_ms, 7500) if enforce_limits_only and lead_in else eff_subshot_cap_ms,
+                    max_clip_ms=eff_max_clip_ms,
+                    first_budget_ms=first_budget_ms,
+                    scene_id=sc_id,
+                    used_numbers=used_numbers,
+                    assets_by_key=assets_by_key,
+                    is_en=is_en,
+                )
+                if len(split_beats) > 1:
+                    split_shot_count += 1
+                    created_subshot_count += len(split_beats) - 1
+                    split_map[sc_id, shot.segmentId, shot.number] = [b.number for b in split_beats]
+                    new_shots.extend(split_beats)
+                    continue
+
+            if enforce_limits_only:
+                duration = min(shot.durationMs, eff_max_clip_ms)
+                if duration >= (8000 if multi_sentence else 12000) and duration - req_ms >= 500:
+                    duration = req_ms
+                new_shots.append(shot.model_copy(update={'durationMs': duration}) if duration != shot.durationMs else shot)
+                continue
+
+            speech_ms = int(math.ceil(estimate_dialogue_duration_ms(pure_spoken) / 500) * 500)
+            tight_ms = max(speech_ms, _dialogue_tighten_target_ms(pure_spoken, is_split_beat=is_cont_or_os))
+            if shot.durationMs > tight_ms and (
+                (shot.durationMs - tight_ms >= 1500 and shot.durationMs >= 6500)
+                or (shot.durationMs > eff_subshot_cap_ms and shot.durationMs - tight_ms >= 500)
+            ):
+                saved_slack_ms += shot.durationMs - tight_ms
+                tightened_count += 1
+                new_shots.append(shot.model_copy(update={'durationMs': min(eff_max_clip_ms, tight_ms)}))
+                continue
+
+            crisp_min_ms = max(2500, speech_ms)
+            if is_single_breath and shot.durationMs >= crisp_min_ms and shot.durationMs <= eff_max_clip_ms:
+                new_shots.append(shot)
+                continue
+
+            if req_ms <= shot.durationMs and shot.durationMs <= eff_max_clip_ms:
+                new_shots.append(shot)
+                continue
+
+            clamped_ms = min(eff_max_clip_ms, max(shot.durationMs, req_ms))
+            if clamped_ms != shot.durationMs:
+                lengthened_count += 1
+                new_shots.append(shot.model_copy(update={'durationMs': clamped_ms}))
+            else:
+                new_shots.append(shot)
+
+        timed_shots = tuple(new_shots)
+        if enforce_limits_only or group_budgets:
+            timed_shots = tuple(
+                sh
+                for affected, group in groupby(new_shots, key=lambda sh: segment_id is None or sh.segmentId == segment_id)
+                for sh in (_fit_director_clip_durations(tuple(group), eff_max_clip_ms, group_budgets) if affected else group)
+            )
+        next_scenes_pass1.append(scene.model_copy(update={'shots': timed_shots}))
+
+    target_sec = (
+        style.targetEpisodeDurationSec
+        if style.targetEpisodeDurationSec is not None
+        else (l1.targetEpisodeDurationSec if l1 is not None else 90)
+    )
+    total_after_pass1_ms = sum(sh.durationMs for sc in next_scenes_pass1 for sh in sc.shots)
+
+    next_scenes_pass2: list[Scene] = []
+    if not enforce_limits_only and target_sec and target_sec > 0 and total_after_pass1_ms > target_sec * 1000:
+        for sc in next_scenes_pass1:
+            sc_shots: list[Shot] = []
+            for sh in sc.shots:
+                pure_sp = (
+                    sh.dialogueSpec.line.strip()
+                    if (sh.dialogueSpec is not None and sh.dialogueSpec.line and sh.dialogueSpec.line.strip())
+                    else extract_shot_dialogue(sh)
+                )
+                floor_ms = _dialogue_floor_ms(pure_sp) if pure_sp else 2500
+                if sh.durationMs - floor_ms >= 1500:
+                    saved_slack_ms += sh.durationMs - floor_ms
+                    tightened_count += 1
+                    sc_shots.append(sh.model_copy(update={'durationMs': floor_ms}))
+                else:
+                    sc_shots.append(sh)
+            next_scenes_pass2.append(sc.model_copy(update={'shots': tuple(sc_shots)}))
+    else:
+        next_scenes_pass2 = next_scenes_pass1
+
+    next_l3_segments = plan.l3Segments
+    if split_map and plan.l3Segments:
+        rebuilt_l3: list[L3Segment] = []
+        for seg in plan.l3Segments:
+            expanded_ids: list[str] = []
+            for sid in seg.shotIds:
+                split = split_map.get((seg.sceneId, seg.id, sid)) or split_map.get((seg.sceneId, None, sid))
+                expanded_ids.extend(split or [sid])
+            rebuilt_l3.append(seg.model_copy(update={'shotIds': tuple(expanded_ids)}))
+        next_l3_segments = tuple(rebuilt_l3)
+
+    final_total_ms = sum(sh.durationMs for sc in next_scenes_pass2 for sh in sc.shots)
+    final_total_sec = round(final_total_ms / 1000.0, 1)
+    adapted_to_natural = False
+    eff_max_clip_sec = eff_max_clip_ms // 1000
+    min_ms = min(min_ms, eff_max_clip_ms)
+    next_style = style.model_copy(update={'maxClipDurationMs': eff_max_clip_ms, 'minClipDurationMs': min_ms})
+    if adapt_target_to_natural_floor and target_sec and target_sec > 0 and final_total_sec > target_sec * 1.2:
+        adapted_to_natural = True
+        next_style = next_style.model_copy(update={'targetEpisodeDurationSec': 0})
+
+    next_l1 = l1
+    if l1 and (adapted_to_natural or eff_max_clip_sec != l1.maxClipDurationSec or min_ms // 1000 != l1.minClipDurationSec
+               or (style.maxReferenceImages is not None and style.maxReferenceImages != l1.maxReferenceImages)):
+        next_l1 = build_l1_constitution(
+            aspect_ratio=l1.aspectRatio,
+            style_preset=style.stylePreset,
+            style_prompt=style.stylePrompt,
+            min_clip_sec=min_ms // 1000,
+            max_clip_sec=eff_max_clip_sec,
+            max_reference_images=style.maxReferenceImages if style.maxReferenceImages is not None else l1.maxReferenceImages,
+            target_episode_duration_sec=0 if adapted_to_natural else l1.targetEpisodeDurationSec,
+            locale=infer_drama_locale(plan.title, plan.overview),
+        ).model_copy(update={'visualMotifPolarity': l1.visualMotifPolarity})
+
+    updated_plan = with_derived_timecodes(
+        plan.model_copy(
+            update={
+                'scenes': tuple(next_scenes_pass2),
+                'style': next_style,
+                'l1Constitution': next_l1,
+                'l3Segments': next_l3_segments,
+            }
+        )
+    )
+    updated_plan = _reframe_forced_cuts(updated_plan, is_en=is_en, segment_id=segment_id)
+    summary = dict(
+        lengthenedCount=lengthened_count,
+        splitShotCount=split_shot_count,
+        createdSubshotCount=created_subshot_count,
+        tightenedCount=tightened_count,
+        savedSlackSec=round(saved_slack_ms / 1000.0, 1),
+        adaptedToNaturalDuration=adapted_to_natural,
+        maxClipDurationMs=eff_max_clip_ms,
+        totalDurationMs=final_total_ms,
+        formattedDuration=format_mm_ss(final_total_ms),
+    )
+    return updated_plan, summary

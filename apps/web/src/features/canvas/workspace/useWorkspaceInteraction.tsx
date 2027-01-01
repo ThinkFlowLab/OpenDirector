@@ -34,7 +34,7 @@ import { SUBTITLE_MIME } from "../../media-tools/audioTask";
 import { subjectDescriptionLayout } from "../../library/subjectLayout.ts";
 import { subjectImportSelection, subjectTargetIdentity } from "../../library/subjectLibraryImport.ts";
 import { type SubjectMediaSlot } from "../../library/subjectMedia.ts";
-import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode } from "../workspaceInteraction.ts";
+import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode, railSafeFitPadding } from "../workspaceInteraction.ts";
 import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";
@@ -325,7 +325,7 @@ export function useWorkspaceInteraction(
     const ids = selection ? selected : doc.nodes.map((n) => n.id);
     void flow.fitView({
       nodes: ids.map((id) => ({ id })),
-      padding: 0.28,
+      padding: railSafeFitPadding(root.current, 0.28),
       maxZoom: 1.5,
       duration: 250,
     });

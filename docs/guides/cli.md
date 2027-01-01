@@ -95,11 +95,20 @@ In Agent Shell start with `first`, then substitute the previous `nextCursor` for
 
 Registered CSV files remain limited to 64 KiB. Each call validates the file and returns up to 100 complete records in at most 64 KiB of JSON. The inclusive range `startRecord` through `endRecord` starts at 1. The header counts toward `totalRecords`. Cite multiline records by `startLine` and `endLine`. Split any oversized record. Chat upload and default reads still check the full result size.
 
-### 逐镜预览 / Preview individual shots
+### 剧本拆镜与逐镜预览 / Draft from script and preview shots
 
-在 Agent Shell 中用下列命令预览。独立终端在 `canvas` 前加 `--project PROJECT_UUID`。用项目素材 ID 替换示例中的 UUID，`locator` 填原文段落、表格坐标或行号。出处由制作者提供，命令只核对素材归属。
+可先从已登记的剧本文档素材或本地文本文件提取结构化短剧分镜草稿，也可直接编写分镜方案 JSON 进行无副作用预览。在 Agent Shell 中直接运行下列命令；独立终端在 `canvas` 前加 `--project PROJECT_UUID`。用项目素材 ID 替换示例中的 UUID，`locator` 填原文段落、表格坐标或行号。
 
-Run the commands below in Agent Shell. In a standalone terminal add `--project PROJECT_UUID` before `canvas`. Replace UUID with a project asset ID. Supply a passage, cell or line range as the locator. The command checks asset membership. Check the cited passages yourself.
+Extract a structured short-drama storyboard draft from a registered script asset or local UTF-8 text file, or preview an authored storyboard JSON directly without modifying the project. Run the commands below in Agent Shell; in a standalone terminal add `--project PROJECT_UUID` before `canvas`. Replace UUID with a project asset ID and supply a passage, cell or line range as the locator.
+
+```bash
+opendirector canvas storyboard-draft --asset-id SCRIPT_ASSET_UUID --parse-mode rule
+opendirector canvas storyboard-draft --file episode1.md --parse-mode auto --aspect-ratio 9:16
+```
+
+`storyboard-draft` 支持 `--parse-mode auto|llm|rule`、`--aspect-ratio 9:16|16:9|1:1|4:3|3:4`、`--style-preset`、`--style-prompt` 与 `--llm-model-config-id`。传入 `--file` 时会先把文本登记为工程素材并返回完整分镜方案、L5 质检清单和回读结果，不会创建画布节点或提交媒体生成作业。
+
+`storyboard-draft` accepts `--parse-mode auto|llm|rule`, `--aspect-ratio 9:16|16:9|1:1|4:3|3:4`, `--style-preset`, `--style-prompt` and `--llm-model-config-id`. Passing `--file` registers the script text as a project asset and returns the storyboard plan, L5 checklist and readback report without creating canvas items or submitting media jobs.
 
 ```json
 {"title":"留灯","overview":"夜景","scenes":[{"title":"修表铺","shots":[{"number":"07","durationMs":8000,"text":"老林捋平红线","sources":[{"assetId":"UUID","locator":"分镜!A12"}]}]}]}
@@ -108,11 +117,13 @@ Run the commands below in Agent Shell. In a standalone terminal add `--project P
 ```bash
 opendirector canvas storyboard-preview --file plan.json
 opendirector canvas storyboard-preview --file plan.json --shot 1
+opendirector canvas storyboard-preview --file plan.json --mode workbench_workflow
+opendirector canvas storyboard-preview --file plan.json --mode progressive_workflow
 ```
 
-方案使用 UTF-8 JSON，最多 512 KiB，可用 `--file -` 从标准输入读取。时长按正整数毫秒填写。来源卡、概览卡、场次组和镜头合计最多 500 个节点。按全片顺序从 1 开始展开，示例第一镜的原镜号为 07。场次坐标相对画布，镜头坐标相对场次。方案或项目事件变化后重新预览。预览不修改项目，放入画布需另行确认。
+`--mode` 支持 `text_only`（默认，仅文本分镜卡）、`workbench_workflow`（角色主体卡与首帧/视频/配音草稿）及 `progressive_workflow`（锚点定妆与打包片段草稿）。默认的无保存 `text_only` 预览与 `storyboard-diff` 直接基于工程快照运行同一套领域投影与出处校验，保持无会话副作用的本地只读路径；带 `--save` 或工作流模式则通过分镜服务统一生成预览并校验 L5 门禁。方案使用 UTF-8 JSON，最多 512 KiB，可用 `--file -` 从标准输入读取。时长按正整数毫秒填写。来源卡、概览卡、场次组和镜头合计最多 500 个节点。按全片顺序从 1 开始展开，示例第一镜的原镜号为 07。场次坐标相对画布，镜头坐标相对场次。方案或项目事件变化后重新预览。预览不修改项目，放入画布需另行确认。
 
-Supply up to 512 KiB of UTF-8 JSON or use `--file -` for stdin. Use positive integer milliseconds. The 500-node batch limit includes two sidebar cards, scenes and shots. Count from 1 across scenes, so the first shot above has label 07. Scene positions are on the canvas and shots are relative to their scene. Preview again after plan edits or project events. Preview leaves the project unchanged. Ask separately before placement.
+`--mode` supports `text_only` (default text cards), `workbench_workflow` (character subjects plus unsubmitted first-frame, video and speech drafts) and `progressive_workflow` (anchors and packed clip drafts). Default unsaved `text_only` previews and `storyboard-diff` run the shared domain projection and source rules directly against the project snapshot so read-only checks stay session-free, while `--save` and workflow modes validate through the storyboard service and L5 gate. Supply up to 512 KiB of UTF-8 JSON or use `--file -` for stdin. Use positive integer milliseconds. The 500-node batch limit includes two sidebar cards, scenes and shots. Count from 1 across scenes, so the first shot above has label 07. Scene positions are on the canvas and shots are relative to their scene. Preview again after plan edits or project events. Preview leaves the project unchanged. Ask separately before placement.
 
 ### 确认后放入画布 / Place a confirmed storyboard
 
@@ -121,13 +132,13 @@ Supply up to 512 KiB of UTF-8 JSON or use `--file -` for stdin. Use positive int
 Save a full preview to a new file in Agent Shell. In a standalone terminal add `--project PROJECT_UUID` after the executable. Review the scenes, shots and durations. Run the second command only after explicit approval to place the entire storyboard. Replace `VERSION` with the preview version and choose a UUID for this operation.
 
 ```bash
-opendirector canvas storyboard-preview --file plan.json --save draft.json
+opendirector canvas storyboard-preview --file plan.json --mode workbench_workflow --save draft.json
 opendirector --operation-id OPERATION_UUID canvas storyboard-place --file draft.json --confirmed-version VERSION
 ```
 
-草稿含全文和坐标，最多 4 MiB，请妥善保管。重试沿用同一草稿、版本和操作 ID。项目或方案变化时重新预览并确认。回执中的 `canvasPlacements` 给出节点 ID、组内和画布坐标。写入到此为止，可在画布上继续编辑，不生成媒体或改动时间线。
+草稿含全文和坐标（工作流模式同时封装对应分镜方案以供缓存失效后复核），最多 4 MiB，请妥善保管。放置时会由服务端复核确认版本、工程事件游标与 L5 阻断项，兼容旧版 `text_only` 草稿文件及预览缓存清理后的恢复放置。重试沿用同一草稿、版本和操作 ID。项目或方案变化时重新预览并确认。回执中的 `canvasPlacements` 给出节点 ID、组内和画布坐标。写入到此为止，可在画布上继续编辑，不生成媒体或改动时间线。
 
-Keep the draft private. It includes text and positions and is limited to 4 MiB. Retry with the same file, version and operation ID. If the project or plan changes, preview again and confirm the new version. Use `canvasPlacements` for item IDs, local and canvas coordinates. Continue editing on the canvas. Placement creates no media jobs and leaves the timeline unchanged.
+Keep the draft private. It includes text and positions (and for workflow modes embeds the plan envelope for cache-free revalidation) and is limited to 4 MiB. Placement revalidates the confirmed version, project event cursor and L5 blocking checks on the server, supporting both legacy `text_only` draft files and recovery after preview-cache eviction. Retry with the same file, version and operation ID. If the project or plan changes, preview again and confirm the new version. Use `canvasPlacements` for item IDs, local and canvas coordinates. Continue editing on the canvas. Placement creates no media jobs and leaves the timeline unchanged.
 
 助手写入成功后，点击回复中的场次或分镜按钮即可在画布上定位。历史回复按当前节点位置定位。已隐藏或删除的节点不会自动恢复。
 
