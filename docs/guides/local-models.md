@@ -189,6 +189,19 @@ settings apply only to MOSS-Transcribe-Diarize.
 
 On Apple Silicon, choose **Settings → Model connections → Local models → Audio → YuE2-3B** and select **Download and start**. OpenDirector uses the shared Metal environment and downloads the pinned model and decoder if missing from the cache. Stopping or removing a deployment keeps the weights.
 
+## Verify local speech recognition in a project
+
+Choose a running ASR deployment in `opendirector model local`, such as `qwen3-asr-0.6b-cuda`. Import a speech recording into the project. Use its asset ID and a new operation UUID. Replace the placeholders below with the actual UUIDs.
+
+```sh
+opendirector --project PROJECT model verify --deployment DEPLOYMENT --asset-id ASSET --operation-id TASK
+opendirector --project PROJECT audio transcription-task TASK
+```
+
+Verification submits an ordinary transcription task with the selected configuration. It waits up to 120 seconds by default. The JSON receipt identifies the task, input fingerprint, model and saved text assets. Check the transcript with `opendirector --project PROJECT asset read --id OUTPUT`. To place it on the canvas, run `opendirector --project PROJECT audio transcription-task TASK --action publish` separately.
+
+`--timeout` limits polling after submission. Use `--timeout 0` to return immediately after submission. If the wait expires, the CLI exits with a nonzero status and prints the last verified `queued` or `running` receipt. The server keeps the task. If the poll loses its connection, the receipt also includes `"pollError": "unavailable"`. Query the same task to check its current state. Repeating the same request with the same UUID reuses its result. Use a fresh UUID for a new inference. A successful receipt confirms technical completion. Review the text before adopting it.
+
 ## Compatibility and diagnostics
 
 The local MOSS and Qwen3-ASR models are experimental.
