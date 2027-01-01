@@ -22,6 +22,7 @@ import {
   comfySetupStage,
   formatTransferBytes,
   localProgressMetrics,
+  localTransferLabels,
 } from "../../backend/localModelProgress.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
@@ -186,6 +187,7 @@ function LocalDeploymentProgress({
   const scope = phase === "downloading_package" ? t("localModels.stage.file")
     : phase === "downloading_weights" && deployment.progress?.step === "weights"
       ? t("localModels.stage.allWeights") : null;
+  const { speedLabel, etaLabel } = localTransferLabels(metrics, download, t);
   return (
     <div
       className="cw-local-operation"
@@ -227,14 +229,8 @@ function LocalDeploymentProgress({
                 ? formatTransferBytes(metrics.completed)
                 : `${formatTransferBytes(metrics.completed)} / ${formatTransferBytes(metrics.total)}`}
           </span>
-          <span>
-            {t("localModels.downloadSpeed", {
-              speed:
-                metrics.speed === null
-                  ? t("localModels.measuringSpeed")
-                  : `${formatTransferBytes(metrics.speed)}/s`,
-            })}
-          </span>
+          <span>{speedLabel}</span>
+          {etaLabel && <span>{etaLabel}</span>}
         </div>
       )}
       {(phase === "downloading_dependency" || (!compact && phase === "downloading_package")) && deployment.progress?.artifact && (

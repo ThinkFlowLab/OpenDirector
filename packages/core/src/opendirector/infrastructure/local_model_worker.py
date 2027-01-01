@@ -1,4 +1,3 @@
-from collections import deque
 from collections.abc import Callable
 import io
 import json
@@ -14,9 +13,12 @@ from typing import TypeVar
 
 import httpx
 
+from opendirector.download_progress import DownloadSampler
+
 
 Metadata = TypeVar('Metadata')
 EMIT_LOCK = threading.Lock()
+HEARTBEAT_SECONDS = 1.0
 
 
 def install_metal_extensions():
@@ -68,45 +70,60 @@ def emit(**value):
 
 
 class DownloadProgress:
-    def __init__(self, sizes, *, clock=time.monotonic):
+    def __init__(self, sizes, *, clock=time.monotonic, wall_clock=time.time):
         self.sizes = sizes
         self.clock = clock
         self.reconstructed = {}
         self.transferred = {}
-        self.samples = deque([(clock(), 0)])
         self.lock = threading.Lock()
         self.phase = 'downloading_weights'
         self.artifact = next(iter(sizes))
+        self.sampler = DownloadSampler(clock=clock, wall_clock=wall_clock)
+        self.sampler.select(self.artifact, self.phase, completed=self._completed(),
+                            total=self._total(), rate_completed=0)
+
+    def _total(self):
+        return sum(total for total, _ in self.sizes.values())
+
+    def _completed(self):
+        return sum(min(total, cached + max(self.reconstructed.get(artifact, 0),
+                                           self.transferred.get(artifact, 0)))
+                   for artifact, (total, cached) in self.sizes.items())
+
+    def _refresh(self):
+        self.sampler.update(self._completed(), self._total(),
+                            rate_completed=sum(self.transferred.values()))
 
     def update(self, artifact, kind, completed):
         with self.lock:
             values = self.transferred if kind == 'transfer' else self.reconstructed
             values[artifact] = max(values.get(artifact, 0), int(completed))
+            self._refresh()
 
     def select(self, artifact, phase):
         with self.lock:
             self.artifact, self.phase = artifact, phase
+            self.sampler.select(artifact, phase, completed=self._completed(), total=self._total(),
+                                rate_completed=sum(self.transferred.values()))
+            if phase == 'finalizing_download':
+                self.sampler.set_status('verifying')
+            else:
+                self.sampler.set_status('transferring')
 
     def finish(self, artifact):
         with self.lock:
             total, cached = self.sizes[artifact]
             self.reconstructed[artifact] = total - cached
+            self._refresh()
 
     def snapshot(self):
         with self.lock:
-            now = self.clock()
-            transferred = sum(self.transferred.values())
-            self.samples.append((now, transferred))
-            while len(self.samples) > 2 and self.samples[1][0] <= now - 5:
-                self.samples.popleft()
-            elapsed = now - self.samples[0][0]
-            rate = max(0, (transferred - self.samples[0][1]) / elapsed) if elapsed >= .1 else None
-            completed = sum(min(total, cached + self.reconstructed.get(artifact, 0))
-                            for artifact, (total, cached) in self.sizes.items())
-            return dict(phase=self.phase, artifact=self.artifact, completedBytes=completed,
-                        totalBytes=sum(total for total, _ in self.sizes.values()),
-                        bytesPerSecond=round(rate, 1) if rate is not None else None,
-                        sampledAt=round(time.time() * 1000))
+            return dict(self.sampler.snapshot())
+
+    def heartbeat(self):
+        with self.lock:
+            self.sampler.heartbeat()
+            return dict(self.sampler.snapshot())
 
     def publish(self):
         emit(**self.snapshot())
@@ -165,8 +182,8 @@ def download(repo, revision, dependencies=()):
     emit(artifact=repo, revision=artifacts[0][1].sha, totalBytes=sum(total for total, _ in sizes.values()))
     stopped = threading.Event()
     def heartbeat():
-        while not stopped.wait(1):
-            tracker.publish()
+        while not stopped.wait(HEARTBEAT_SECONDS):
+            emit(**tracker.heartbeat())
     reporter = threading.Thread(target=heartbeat, daemon=True)
     reporter.start()
     primary_snapshot = None

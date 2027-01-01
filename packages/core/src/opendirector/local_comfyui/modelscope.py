@@ -28,6 +28,7 @@ from opendirector.local_download_sources import ORIGINS
 from opendirector.local_comfyui.errors import ComfyUIError
 
 CHUNK_BYTES = 32 * 1024 ** 2
+PROGRESS_BLOCK_BYTES = 256 * 1024
 WORKERS = 6
 RETRIES = 5
 
@@ -172,34 +173,44 @@ def _range_target(client: httpx.Client | DownloadClient, url: str, size: int) ->
         return str(response.url)
 
 
-def _fetch_range(client: httpx.Client | DownloadClient, url: str, start: int, end: int, part: Path,
-                 received: Callable[[int], None] | None, cancel: threading.Event | None) -> int:
+def _fetch_range(client: httpx.Client | DownloadClient, url: str, start: int, end: int, part: Path, *,
+                 on_progress: Callable[[int], None] | None = None,
+                 on_retry: Callable[[int, float], None] | None = None,
+                 on_start: Callable[[int], None] | None = None,
+                 cancel: threading.Event | None = None) -> int:
     last_error: Exception | None = None
     expected = end - start + 1
+    written = 0
     for attempt in range(RETRIES):
         _check_cancelled(cancel, part)
+        if attempt and on_start:
+            on_start(attempt)
+        request_start = start + written
         try:
-            with client.stream('GET', url, headers={'Range': f'bytes={start}-{end}'}) as response:
+            with client.stream('GET', url, headers={'Range': f'bytes={request_start}-{end}'}) as response:
                 if response.status_code != 206:
                     raise httpx.HTTPStatusError('range not satisfied',
                                                 request=response.request, response=response)
                 _check_cancelled(cancel, part)
-                written = 0
                 with part.open('r+b') as handle:
-                    handle.seek(start)
-                    blocks = client.blocks(response) if isinstance(client, DownloadClient) else response.iter_bytes(256 * 1024)
+                    handle.seek(request_start)
+                    blocks = client.blocks(response) if isinstance(client, DownloadClient) else response.iter_bytes(PROGRESS_BLOCK_BYTES)
                     for block in blocks:
                         _check_cancelled(cancel, part)
                         handle.write(block)
                         written += len(block)
-                        if received and written < expected:
-                            received(written)
+                        if on_progress:
+                            on_progress(written)
                 if written != expected:
                     raise OSError(f'short range body: {written} != {expected}')
                 return written
         except (httpx.HTTPError, OSError) as error:
             last_error = error
-            delay = min(2 ** attempt, 10)
+            if attempt + 1 >= RETRIES:
+                break
+            delay = float(min(2 ** attempt, 10))
+            if on_retry:
+                on_retry(attempt + 1, delay)
             if cancel is None:
                 time.sleep(delay)
             elif cancel.wait(delay):
@@ -210,12 +221,22 @@ def _fetch_range(client: httpx.Client | DownloadClient, url: str, start: int, en
 def download(client: httpx.Client | DownloadClient, url: str, destination: Path, *, size: int, sha256: str,
              workers: int = WORKERS, chunk_bytes: int = CHUNK_BYTES,
              progress: Callable[[int, int], None] | None = None,
-             cancel: threading.Event | None = None) -> str:
+             cancel: threading.Event | None = None,
+             events: Callable[[dict], None] | None = None) -> str:
     """Download one immutable artifact; returns 'reused' or 'downloaded'."""
+    def notify(status: str, **extra) -> None:
+        if events:
+            events({'status': status, **extra})
+
+    existed = destination.is_file()
+    if existed:
+        notify('verifying', completed=size, total=size)
     if verify(destination, size, sha256, cancel=cancel):
         if progress:
             progress(size, size)
         return 'reused'
+    if existed:
+        notify('transferring', completed=0, total=size, resetSampling=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     part = destination.with_name(destination.name + '.part')
     try:
@@ -234,35 +255,90 @@ def download(client: httpx.Client | DownloadClient, url: str, destination: Path,
     pending = [item for item in _chunks(size, chunk_bytes) if item[0] not in done_indexes]
     transferred = sum(item[2] - item[1] + 1 for item in done)
     lock = threading.Lock()
+    partial: dict[int, int] = {}
+    worker_states: dict[int, tuple[str, int | None, float | None, int | None]] = {}
+    last_state: tuple[str, int | None, int | None] = ('transferring', None, None)
+    reported = transferred
+    last_sample = 0.0
 
+    def publish_progress(force: bool = False) -> None:
+        nonlocal reported, last_sample
+        current = min(size, transferred + sum(partial.values()))
+        if current <= reported:
+            return
+        now = time.monotonic()
+        if not force and last_sample and now - last_sample < 0.5:
+            return
+        reported = current
+        last_sample = now
+        if progress:
+            progress(current, size)
+
+    def publish_state() -> None:
+        nonlocal last_state
+        if any(state[0] == 'transferring' for state in worker_states.values()):
+            target = ('transferring', None, None, None)
+        else:
+            waiting = [state for state in worker_states.values()
+                       if state[0] == 'waiting_retry' and state[3] is not None]
+            if not waiting:
+                return
+            target = min(waiting, key=lambda item: (item[3], item[1] or 0))
+        key = (target[0], target[1], target[3])
+        if key == last_state:
+            return
+        last_state = key
+        completed = min(size, transferred + sum(partial.values()))
+        if target[0] == 'transferring':
+            notify('transferring', completed=completed, total=size)
+        else:
+            notify('waiting_retry', completed=completed, total=size,
+                   retryAttempt=target[1], retryDelaySeconds=target[2],
+                   nextRetryAt=target[3])
+
+    notify('transferring', completed=transferred, total=size, resetSampling=True)
     if progress:
         progress(transferred, size)
 
-    inflight: dict[int, int] = {}
-    last_sample = 0.0
+    def chunk_retry(index: int, attempt: int, delay: float) -> None:
+        deadline = round((time.time() + delay) * 1000)
+        with lock:
+            publish_progress(force=True)
+            worker_states[index] = ('waiting_retry', attempt, delay, deadline)
+            publish_state()
+
+    def chunk_start(index: int, attempt: int) -> None:
+        with lock:
+            worker_states[index] = ('transferring', None, None, None)
+            publish_state()
 
     def work(chunk: tuple[int, int, int]) -> None:
         nonlocal transferred
         index, start, end = chunk
-
-        def received(count: int) -> None:
-            nonlocal last_sample
-            with lock:
-                inflight[index] = max(count, inflight.get(index, 0))
-                now = time.monotonic()
-                if progress and now - last_sample >= 0.5:
-                    progress(transferred + sum(inflight.values()), size)
-                    last_sample = now
-
-        written = _fetch_range(client, final_url, start, end, part, received if progress else None, cancel)
         with lock:
+            worker_states[index] = ('transferring', None, None, None)
+            publish_state()
+
+        def chunk_progress(written: int) -> None:
+            with lock:
+                partial[index] = max(0, written)
+                publish_progress()
+                publish_state()
+
+        written = _fetch_range(client, final_url, start, end, part,
+                               on_progress=chunk_progress,
+                               on_retry=lambda attempt, delay: chunk_retry(index, attempt, delay),
+                               on_start=lambda attempt: chunk_start(index, attempt),
+                               cancel=cancel)
+        with lock:
+            partial.pop(index, None)
+            worker_states.pop(index, None)
             done.append([index, start, end])
             done.sort()
             _write_meta(part, size, sha256, done)
-            inflight.pop(index, None)
             transferred += written
-            if progress:
-                progress(min(transferred + sum(inflight.values()), size), size)
+            publish_progress(force=True)
+            publish_state()
 
     limit = max(1, workers)
     with ThreadPoolExecutor(max_workers=limit) as pool:
@@ -293,6 +369,7 @@ def download(client: httpx.Client | DownloadClient, url: str, destination: Path,
             raise failure
     if progress:
         progress(size, size)
+    notify('verifying', completed=size, total=size)
     digest = sha256_file(part, cancel=cancel)
     _check_cancelled(cancel, destination)
     if digest != sha256:

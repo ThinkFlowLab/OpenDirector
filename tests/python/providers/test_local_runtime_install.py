@@ -739,7 +739,7 @@ def test_windows_arm64_explicit_root_routes_to_shared_runtime_preserving_legacy_
     async def probe(*args):
         return 0.1
 
-    def fake_download(client, url, target, *, size, sha256, progress=None, cancel=None):
+    def fake_download(client, url, target, *, size, sha256, progress=None, events=None, cancel=None):
         downloads.append(target.name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(wheel_bytes if target.name.endswith('.whl') else b'stub')
