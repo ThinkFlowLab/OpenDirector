@@ -1,9 +1,6 @@
-/** Switching a loaded page into desktop mode must release its browser session
- * before reload so the old page's keepalive release cannot race open-canvas (#1538).
- */
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
-import { holdSessionDelete, releasePageSession, trackPageHeader } from "../support/desktopSession.mjs";
+import { readSuppressedSessionDeletes, releasePageSession, suppressSessionDelete, trackPageHeader } from "../support/desktopSession.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5180";
 const headers = {
@@ -61,23 +58,27 @@ try {
     if (document.documentElement) markDesktop();
     else window.addEventListener("DOMContentLoaded", markDesktop, { once: true });
   });
-  const session = await releasePageSession({ page, base, pageHeader: readPageHeader() });
-  const keepaliveRelease = await holdSessionDelete(page, base, session);
-  try {
-    await page.reload();
-    await page.locator('.cw-workspace[data-desktop-sidebar="closed"][aria-busy="false"]').waitFor();
-    await keepaliveRelease.waitForHeld();
-    assert.deepEqual(openStatuses.filter(status => status === 409), [], "desktop reload must not hit 409 session_expired");
-    assert.equal(openStatuses.at(-1), 200, "desktop reload opens the canvas");
-    assert.equal(await page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
-  } finally {
-    await keepaliveRelease.release();
-  }
+  const pageHeader = readPageHeader();
+  const session = await releasePageSession({ page, base, pageHeader });
+  const sessionPath = await suppressSessionDelete(page, session);
+  await page.reload();
+  await page.locator('.cw-workspace[data-desktop-sidebar="closed"][aria-busy="false"]').waitFor();
+  const suppressedDeletes = await readSuppressedSessionDeletes(page);
+  assert.equal(suppressedDeletes.length, 1, "old page keepalive session release must be suppressed during reload");
+  assert.deepEqual(suppressedDeletes[0], {
+    method: "DELETE",
+    path: sessionPath,
+    keepalive: true,
+    pageHeader,
+  });
+  assert.deepEqual(openStatuses.filter(status => status === 409), [], "desktop reload must not hit 409 session_expired");
+  assert.equal(openStatuses.at(-1), 200, "desktop reload opens the canvas");
+  assert.equal(await page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
   await page.reload();
   await page.locator('.cw-workspace[data-desktop-sidebar="closed"][aria-busy="false"]').waitFor();
   assert.equal(await page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
   assert.deepEqual(openStatuses, [200, 200]);
-  console.log("PASS desktop session switch: explicit release and held keepalive keep open-canvas edit-ready");
+  console.log("PASS desktop session switch: explicit release and suppressed keepalive keep open-canvas edit-ready");
 } catch (error) {
   console.error(error);
   console.error({ openStatuses });
