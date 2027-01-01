@@ -15,10 +15,13 @@ import {
   isOfflineFallbackError,
   isPreviewExpiredError,
   isUncertainWriteError,
+  MAX_PENDING_PLACE_OPERATIONS,
+  mergePendingPlaceOperations,
   nextPatchShotNumber,
   placeStoryboard,
   previewStoryboard,
   readPendingPlaceOperation,
+  readPendingPlaceOperations,
   rebreakStoryboardSegment,
   sanitizeStoryboardForBackend,
   ScriptFileFormatError,
@@ -352,6 +355,7 @@ test("dramaApi strictly separates business 404s from offline fallback and preser
     );
   }
 
+  const secondOpId = "99999999-8888-4777-8666-555555555555";
   assert.equal(
     writePendingPlaceOperation(projectId, {
       operationId: fixedOpId,
@@ -362,7 +366,79 @@ test("dramaApi strictly separates business 404s from offline fallback and preser
     }),
     true,
   );
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: secondOpId,
+      confirmedVersion: previewVersion,
+      mode: "progressive_workflow",
+      storyboardKey: "key-2",
+      status: "uncertain",
+    }),
+    true,
+  );
+  assert.equal(readPendingPlaceOperations(projectId).length, 2);
+  assert.equal(readPendingPlaceOperation(projectId, "key-1")?.operationId, fixedOpId);
+  assert.equal(readPendingPlaceOperation(projectId, "key-2")?.operationId, secondOpId);
+  clearPendingPlaceOperation(projectId, secondOpId);
+  assert.equal(readPendingPlaceOperations(projectId).length, 1);
   assert.equal(readPendingPlaceOperation(projectId)?.operationId, fixedOpId);
+  clearPendingPlaceOperation(projectId);
+  assert.equal(readPendingPlaceOperation(projectId), null);
+
+  for (let idx = 1; idx <= MAX_PENDING_PLACE_OPERATIONS; idx += 1) {
+    assert.equal(
+      writePendingPlaceOperation(projectId, {
+        operationId: `00000000-0000-4000-8000-${String(idx).padStart(12, "0")}`,
+        confirmedVersion: previewVersion,
+        mode: "workbench_workflow",
+        storyboardKey: `cap-key-${idx}`,
+        status: "uncertain",
+      }),
+      true,
+    );
+  }
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: "00000000-0000-4000-8000-000000000099",
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "cap-key-9",
+      status: "uncertain",
+    }),
+    false,
+  );
+  assert.equal(
+    readPendingPlaceOperations(projectId).length,
+    MAX_PENDING_PLACE_OPERATIONS,
+  );
+  assert.equal(
+    readPendingPlaceOperation(projectId, "cap-key-1")?.operationId,
+    "00000000-0000-4000-8000-000000000001",
+  );
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: "00000000-0000-4000-8000-000000000001",
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "cap-key-1",
+      status: "submitting",
+    }),
+    true,
+  );
+  clearPendingPlaceOperation(
+    projectId,
+    "00000000-0000-4000-8000-000000000001",
+  );
+  assert.equal(
+    writePendingPlaceOperation(projectId, {
+      operationId: "00000000-0000-4000-8000-000000000099",
+      confirmedVersion: previewVersion,
+      mode: "workbench_workflow",
+      storyboardKey: "cap-key-9",
+      status: "uncertain",
+    }),
+    true,
+  );
   clearPendingPlaceOperation(projectId);
   assert.equal(readPendingPlaceOperation(projectId), null);
 
@@ -1059,4 +1135,159 @@ test("stream reader cancels on error frames and malformed NDJSON, invalid IDs ar
     }),
     false,
   );
+});
+
+test("mergePendingPlaceOperations and writePendingPlaceOperation agree on overlapping aliases", (t) => {
+  const originalSessionStorage = globalThis.sessionStorage;
+  const memStore = new Map<string, string>();
+  globalThis.sessionStorage = {
+    getItem: (key: string) => memStore.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memStore.set(key, value);
+    },
+    removeItem: (key: string) => {
+      memStore.delete(key);
+    },
+    clear: () => {
+      memStore.clear();
+    },
+    key: (index: number) => Array.from(memStore.keys())[index] ?? null,
+    get length() {
+      return memStore.size;
+    },
+  } as Storage;
+  t.after(() => {
+    globalThis.sessionStorage = originalSessionStorage;
+  });
+
+  const projectId = "12121212-1212-4121-8121-121212121212";
+  const version = "34343434-3434-4343-8343-343434343434";
+  const entryA = {
+    operationId: "aaaaaaaa-0000-4000-8000-000000000001",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "sk-a",
+    sanitizedKey: "san-a",
+    status: "uncertain" as const,
+  };
+  const entryB = {
+    operationId: "bbbbbbbb-0000-4000-8000-000000000002",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "sk-b",
+    sanitizedKey: "san-b",
+    status: "uncertain" as const,
+  };
+  const entryC = {
+    operationId: "cccccccc-0000-4000-8000-000000000003",
+    confirmedVersion: version,
+    mode: "progressive_workflow" as const,
+    storyboardKey: "sk-c",
+    sanitizedKey: "san-c",
+    status: "uncertain" as const,
+  };
+  const bridgeAB = {
+    operationId: "dddddddd-0000-4000-8000-000000000004",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "sk-a",
+    sanitizedKey: "san-b",
+    status: "submitting" as const,
+  };
+
+  assert.equal(writePendingPlaceOperation(projectId, entryA), true);
+  assert.equal(writePendingPlaceOperation(projectId, entryB), true);
+  assert.equal(writePendingPlaceOperation(projectId, entryC), true);
+  assert.equal(writePendingPlaceOperation(projectId, bridgeAB), true);
+
+  const mergedTwoKeys = mergePendingPlaceOperations([
+    entryA,
+    entryB,
+    entryC,
+    bridgeAB,
+  ]);
+  const storedTwoKeys = readPendingPlaceOperations(projectId);
+  assert.deepEqual(mergedTwoKeys, [entryC, bridgeAB]);
+  assert.deepEqual(storedTwoKeys, mergedTwoKeys);
+
+  clearPendingPlaceOperation(projectId);
+  const entry1 = {
+    operationId: "eeeeeeee-0000-4000-8000-000000000001",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "sk-1",
+    sanitizedKey: "san-1",
+    status: "uncertain" as const,
+  };
+  const entry2 = {
+    operationId: "eeeeeeee-0000-4000-8000-000000000002",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "sk-2",
+    sanitizedKey: "san-2",
+    status: "uncertain" as const,
+  };
+  const entry3 = {
+    operationId: "eeeeeeee-0000-4000-8000-000000000003",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "sk-3",
+    sanitizedKey: "san-3",
+    status: "uncertain" as const,
+  };
+  const bridgeAllThree = {
+    operationId: entry1.operationId,
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: entry2.storyboardKey,
+    sanitizedKey: entry3.sanitizedKey,
+    status: "submitting" as const,
+  };
+
+  assert.equal(writePendingPlaceOperation(projectId, entry1), true);
+  assert.equal(writePendingPlaceOperation(projectId, entry2), true);
+  assert.equal(writePendingPlaceOperation(projectId, entry3), true);
+  assert.equal(writePendingPlaceOperation(projectId, bridgeAllThree), true);
+
+  const mergedThreeKeys = mergePendingPlaceOperations([
+    entry1,
+    entry2,
+    entry3,
+    bridgeAllThree,
+  ]);
+  const storedThreeKeys = readPendingPlaceOperations(projectId);
+  assert.deepEqual(mergedThreeKeys, [bridgeAllThree]);
+  assert.deepEqual(storedThreeKeys, mergedThreeKeys);
+
+  clearPendingPlaceOperation(projectId);
+  const fullPool = Array.from({ length: MAX_PENDING_PLACE_OPERATIONS }, (_, idx) => ({
+    operationId: `ffffffff-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: `full-sk-${idx + 1}`,
+    sanitizedKey: `full-san-${idx + 1}`,
+    status: "uncertain" as const,
+  }));
+  for (const item of fullPool) {
+    assert.equal(writePendingPlaceOperation(projectId, item), true);
+  }
+  const bridgeAtCap = {
+    operationId: "ffffffff-0000-4000-8000-000000000099",
+    confirmedVersion: version,
+    mode: "workbench_workflow" as const,
+    storyboardKey: "full-sk-1",
+    sanitizedKey: "full-san-2",
+    status: "submitting" as const,
+  };
+  assert.equal(writePendingPlaceOperation(projectId, bridgeAtCap), true);
+  const mergedAtCap = mergePendingPlaceOperations([...fullPool, bridgeAtCap]);
+  const storedAtCap = readPendingPlaceOperations(projectId);
+  assert.equal(mergedAtCap.length, MAX_PENDING_PLACE_OPERATIONS - 1);
+  assert.deepEqual(storedAtCap, mergedAtCap);
+
+  memStore.set(
+    `opendirector.drama.pendingPlace.v1:${projectId}`,
+    JSON.stringify([entryA, entryB, entryC, bridgeAB]),
+  );
+  assert.deepEqual(readPendingPlaceOperations(projectId), [entryC, bridgeAB]);
 });

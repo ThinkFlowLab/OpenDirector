@@ -2107,24 +2107,85 @@ export async function placeStoryboard(
 const pendingPlaceKey = (projectId: string) =>
   `opendirector.drama.pendingPlace.v1:${projectId}`;
 
-export function readPendingPlaceOperation(
+export const MAX_PENDING_PLACE_OPERATIONS = 8;
+
+export type PendingPlaceIdentity = Pick<
+  DramaPendingPlaceOperation,
+  "operationId" | "storyboardKey" | "sanitizedKey"
+>;
+
+export function isSamePendingPlaceIdentity(
+  a: PendingPlaceIdentity,
+  b: PendingPlaceIdentity,
+): boolean {
+  return (
+    a.operationId === b.operationId ||
+    a.storyboardKey === b.storyboardKey ||
+    Boolean(
+      a.sanitizedKey && b.sanitizedKey && a.sanitizedKey === b.sanitizedKey,
+    )
+  );
+}
+
+export function mergePendingPlaceOperations(
+  items: readonly DramaPendingPlaceOperation[],
+): DramaPendingPlaceOperation[] {
+  let merged: DramaPendingPlaceOperation[] = [];
+  for (const item of items) {
+    merged = merged.filter(
+      (existing) => !isSamePendingPlaceIdentity(existing, item),
+    );
+    merged.push(item);
+  }
+  return merged;
+}
+
+function isValidPendingPlaceOperation(
+  value: unknown,
+): value is DramaPendingPlaceOperation {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as DramaPendingPlaceOperation;
+  return (
+    isValidUuid(candidate.operationId) &&
+    isValidUuid(candidate.confirmedVersion) &&
+    typeof candidate.storyboardKey === "string" &&
+    candidate.storyboardKey.length > 0
+  );
+}
+
+export function readPendingPlaceOperations(
   projectId: string,
-): DramaPendingPlaceOperation | null {
+): DramaPendingPlaceOperation[] {
   try {
     const raw = sessionStorage.getItem(pendingPlaceKey(projectId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as DramaPendingPlaceOperation;
-    if (
-      parsed &&
-      isValidUuid(parsed.operationId) &&
-      isValidUuid(parsed.confirmedVersion)
-    ) {
-      return parsed;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return mergePendingPlaceOperations(
+        parsed.filter(isValidPendingPlaceOperation),
+      );
+    }
+    return isValidPendingPlaceOperation(parsed) ? [parsed] : [];
+  } catch {
+    return [];
+  }
+}
+
+export function readPendingPlaceOperation(
+  projectId: string,
+  storyboardKey?: string,
+): DramaPendingPlaceOperation | null {
+  const entries = readPendingPlaceOperations(projectId);
+  if (entries.length === 0) return null;
+  if (storyboardKey !== undefined) {
+    for (let idx = entries.length - 1; idx >= 0; idx -= 1) {
+      if (entries[idx]!.storyboardKey === storyboardKey) {
+        return entries[idx]!;
+      }
     }
     return null;
-  } catch {
-    return null;
   }
+  return entries[entries.length - 1] ?? null;
 }
 
 export function writePendingPlaceOperation(
@@ -2132,8 +2193,16 @@ export function writePendingPlaceOperation(
   op: DramaPendingPlaceOperation,
 ): boolean {
   try {
-    sessionStorage.setItem(pendingPlaceKey(projectId), JSON.stringify(op));
-    const verified = readPendingPlaceOperation(projectId);
+    const current = readPendingPlaceOperations(projectId);
+    const next = mergePendingPlaceOperations([...current, op]);
+    const matchesExisting = current.some((item) =>
+      isSamePendingPlaceIdentity(item, op),
+    );
+    if (!matchesExisting && next.length > MAX_PENDING_PLACE_OPERATIONS) {
+      return false;
+    }
+    sessionStorage.setItem(pendingPlaceKey(projectId), JSON.stringify(next));
+    const verified = readPendingPlaceOperation(projectId, op.storyboardKey);
     return Boolean(
       verified &&
         verified.operationId === op.operationId &&
@@ -2144,9 +2213,29 @@ export function writePendingPlaceOperation(
   }
 }
 
-export function clearPendingPlaceOperation(projectId: string): void {
+export function clearPendingPlaceOperation(
+  projectId: string,
+  operationIdOrKey?: string,
+): void {
   try {
-    sessionStorage.removeItem(pendingPlaceKey(projectId));
+    if (operationIdOrKey === undefined) {
+      sessionStorage.removeItem(pendingPlaceKey(projectId));
+      return;
+    }
+    const remaining = readPendingPlaceOperations(projectId).filter(
+      (item) =>
+        item.operationId !== operationIdOrKey &&
+        item.storyboardKey !== operationIdOrKey &&
+        item.sanitizedKey !== operationIdOrKey,
+    );
+    if (remaining.length === 0) {
+      sessionStorage.removeItem(pendingPlaceKey(projectId));
+    } else {
+      sessionStorage.setItem(
+        pendingPlaceKey(projectId),
+        JSON.stringify(remaining),
+      );
+    }
   } catch {
     return;
   }

@@ -6,6 +6,10 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Storyboard coverage can hide missing silent action
+
+- A scene with all expected dialogue can still lose an intermediate silent action. [Check source integrity](../../tests/python/creation/test_drama_source_integrity.py) by removing and swapping middle action beats and changing the speaker of one repeated line. Verify the ordered source citations and speaker turns again after saving the draft.
+
 ## WorkBuddy can list models before sign-in
 
 [Issue #1497](https://github.com/ThinkFlowLab/OpenDirector/issues/1497) exposed a zero-turn probe that exited successfully without an account. Test a signed-out CLI with a populated model catalog. Then reject a real turn with HTTP 401 and check that the picker drops its cached ready state. A successful reply discussing the same error must still be delivered.
@@ -31,6 +35,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - [PR #904](https://github.com/ThinkFlowLab/OpenDirector/pull/904) reproduced an empty draft when a queued reply started after the user had saved new text, attachments and a skill in the original chat. Queue a message, save a different draft, switch chats, release the first turn and check the stored fields before and after reopening. Also stay on the original stream and verify that Stop targets the second turn and preserves the composer. A handoff frame alone cannot establish successful stream completion.
 
 ## Provider admission and result recovery
+
+- At `14fd9a989`, restarting the API for a preview retried interrupted jobs in another project. The jobs returned to the same status with new revisions. Use an isolated storage root before restarting a test instance and compare job revisions and event cursors as well as project content. / 在 `14fd9a989` 上，为预览重启 API 触发了其他工程中断作业的重试。作业状态恢复原样，修订号却已改变。重启测试实例前应隔离存储目录，核对工程内容时还要比较作业修订号和事件游标。
 
 - In [PR #957](https://github.com/ThinkFlowLab/OpenDirector/pull/957), the conversation selected a CLI model while durable generation resolved the default. Check generation from both the canvas and the assistant. After a failure, change the assistant model or select the CLI default, then retry with an old model still in the command. The new attempt must use the current assistant selection and preserve the old job record. Check queued recovery independently from a new attempt, and verify cache reuse when the assistant has selected a concrete model. During a canvas refresh, delay the assistant preference response and start a mixed pipeline. Check that no execution or generation job is created until the user retries after selection loads, and that selecting an API-only scope still works during the delay.
 - [PR #957](https://github.com/ThinkFlowLab/OpenDirector/pull/957) reproduced a duplicate request when Retry failed discarded a step's recoverable job. Fail local registration after the provider result has been cached and retry the group. Check that the job ID and provider call count stay the same and that the original result is adopted. Repeat after an unknown submission and verify that the ordinary retry leaves the original job and execution intact.

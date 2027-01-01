@@ -494,11 +494,11 @@ export function DramaBreakdownStage({
       const outSpan = Math.max(40, (rightX - outStartX) * 0.52);
 
       const strokeColor = isLight
-        ? `rgba(15, 23, 42, ${(0.08 + k.energy * 0.1).toFixed(3)})`
-        : `rgba(226, 232, 240, ${(0.1 + k.energy * 0.14).toFixed(3)})`;
+        ? `rgba(38, 55, 80, ${(0.08 + k.energy * 0.1).toFixed(3)})`
+        : `rgba(232, 225, 237, ${(0.1 + k.energy * 0.14).toFixed(3)})`;
       const glowStroke = isLight
-        ? `rgba(2, 132, 199, ${(0.08 + k.energy * 0.16).toFixed(3)})`
-        : `rgba(186, 230, 253, ${(0.08 + k.energy * 0.18).toFixed(3)})`;
+        ? `rgba(61, 107, 214, ${(0.08 + k.energy * 0.16).toFixed(3)})`
+        : `rgba(187, 156, 224, ${(0.08 + k.energy * 0.18).toFixed(3)})`;
 
       ctx.save();
       ctx.beginPath();
@@ -539,8 +539,8 @@ export function DramaBreakdownStage({
         ctx.beginPath();
         ctx.arc(px, py, 3, 0, Math.PI * 2);
         ctx.fillStyle = isLight
-          ? "rgba(2, 132, 199, 0.55)"
-          : "rgba(226, 232, 240, 0.72)";
+          ? "rgba(61, 107, 214, 0.58)"
+          : "rgba(224, 207, 245, 0.78)";
         ctx.fill();
       };
       drawEndpointDot(leftX, leftY);
@@ -588,18 +588,18 @@ export function DramaBreakdownStage({
           p.radius * 4,
         );
         if (isLight) {
-          halo.addColorStop(0, `rgba(2, 132, 199, ${(alpha * 0.85).toFixed(3)})`);
-          halo.addColorStop(1, "rgba(2, 132, 199, 0)");
+          halo.addColorStop(0, `rgba(61, 107, 214, ${(alpha * 0.85).toFixed(3)})`);
+          halo.addColorStop(1, "rgba(61, 107, 214, 0)");
         } else {
           halo.addColorStop(
             0,
-            `rgba(226, 232, 240, ${(alpha * 0.95).toFixed(3)})`,
+            `rgba(242, 230, 251, ${(alpha * 0.95).toFixed(3)})`,
           );
           halo.addColorStop(
             0.5,
-            `rgba(125, 211, 252, ${(alpha * 0.35).toFixed(3)})`,
+            `rgba(187, 156, 224, ${(alpha * 0.38).toFixed(3)})`,
           );
-          halo.addColorStop(1, "rgba(125, 211, 252, 0)");
+          halo.addColorStop(1, "rgba(187, 156, 224, 0)");
         }
         ctx.fillStyle = halo;
         ctx.beginPath();
