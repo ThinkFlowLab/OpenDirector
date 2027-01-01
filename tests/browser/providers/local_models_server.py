@@ -87,6 +87,14 @@ original_modelscope_verify = modelscope.verify
 sparse_runtime_files: set[str] = set()
 
 
+def advance_snapshot_revision() -> dict[str, int]:
+    service = app.state.local_models
+    service.revision += 1
+    service.catalog_revision += 1
+    service._save()
+    return {'revision': service.revision, 'catalogRevision': service.catalog_revision}
+
+
 def fixture_verify(path: Path, size: int, sha256: str, *, cancel=None) -> bool:
     try:
         resolved = str(Path(path).resolve())
@@ -177,6 +185,7 @@ async def windows(low: bool = False, distinct: bool = False) -> dict[str, str]:
                 return result
             space_plan_windows.__fixture_windows_volume__ = True
             installer.space_plan = space_plan_windows
+    advance_snapshot_revision()
     return {'platform': 'Windows'}
 
 
@@ -236,12 +245,14 @@ async def verified_weights() -> dict[str, int]:
 async def linux() -> dict[str, str]:
     app.state.local_engines.engines = original_engines
     app.state.local_models.device.update(platform='Linux', arch='x86_64', supported=False)
+    advance_snapshot_revision()
     return {'platform': 'Linux'}
 
 
 @app.post('/api/local-model-test/mac')
 async def mac() -> dict[str, str]:
     app.state.local_models.device.update(backend.device())
+    advance_snapshot_revision()
     return {'platform': 'Darwin'}
 
 
@@ -255,6 +266,11 @@ async def hold():
 async def release():
     backend.hold_download.set()
     return {'held': False}
+
+
+@app.post('/api/local-model-test/bump-revision')
+async def bump_revision() -> dict[str, int]:
+    return advance_snapshot_revision()
 
 
 @app.post('/api/local-model-test/hold-startup')

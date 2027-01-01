@@ -53,6 +53,8 @@ class LocalModels:
     async def start(self):
         values = await asyncio.to_thread(self.backend.open)
         try:
+            self.revision = max(self.revision, int(getattr(self.backend, 'revision', 0) or 0))
+            self.catalog_revision = max(self.catalog_revision, int(getattr(self.backend, 'catalog_revision', 0) or 0))
             seen = set()
             self.runtime_state = ('ready' if await asyncio.to_thread(self.backend.runtime_intact)
                                   else 'not_installed')
@@ -65,7 +67,13 @@ class LocalModels:
                 if value.get('configId'):
                     identifier(value['configId'])
                 self.records[value['id']] = {**value, 'registered': value.get('registered', False) or value.get('configId') in configured,
+                                              'attempt': int(value.get('attempt') or 1),
+                                              'statusRevision': int(value.get('statusRevision') or 0) + 1,
                                               'state': 'stopped', 'errorCode': None, 'progress': None}
+            if self.records:
+                self.revision += 1
+                self.catalog_revision += 1
+                self._save()
             if any(item['registered'] for item in self.records.values()):
                 await self.backend.start_gateway(self.acquire)
                 for record in self.records.values():
@@ -86,20 +94,27 @@ class LocalModels:
     def bind_cache(self, home, cache, updates):
         self.backend.hf_home, self.backend.cache = home, cache
         for key, fields in updates.items():
-            self.records[key].update(fields, state='stopped', errorCode=None, progress=None)
+            record = self.records[key]
+            record.update(fields, state='stopped', errorCode=None, progress=None)
+            record['statusRevision'] = int(record.get('statusRevision') or 0) + 1
         self.revision += 1
         self.catalog_revision += 1
+        self._save()
 
     def _save(self):
         self.backend.save([{key: item.get(key) for key in
-            ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered', 'accelerated')}
-            for item in self.records.values()])
+            ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered', 'accelerated',
+             'attempt', 'statusRevision')}
+            for item in self.records.values()],
+            revision=self.revision, catalog_revision=self.catalog_revision)
 
     def _update(self, record, *, affects_catalog=False, **changes):
         record.update(changes)
+        record['statusRevision'] = int(record.get('statusRevision') or 0) + 1
         self.revision += 1
         if affects_catalog:
             self.catalog_revision += 1
+        self._save()
 
     def recipe_download(self, item):
         acceleration = None
@@ -131,7 +146,8 @@ class LocalModels:
                 'deployments': self.deployments()}
 
     def deployments(self) -> list[dict[str, object]]:
-        fields = ('id', 'recipeId', 'configId', 'state', 'errorCode', 'progress', 'installed', 'revision', 'totalBytes', 'accelerated')
+        fields = ('id', 'recipeId', 'configId', 'state', 'errorCode', 'progress', 'installed', 'revision', 'totalBytes',
+                  'accelerated', 'attempt', 'statusRevision')
         return [{key: item.get(key) for key in fields} for item in self.records.values()]
 
     def record(self, deployment_id):
@@ -194,8 +210,10 @@ class LocalModels:
             deployment_id = str(uuid4())
             record = {'id': deployment_id, 'recipeId': recipe_id,
                       'configId': str(uuid5(UUID(deployment_id), 'model-config')), 'installed': False, 'registered': False,
-                      'revision': None, 'snapshot': None, 'totalBytes': None}
+                      'revision': None, 'snapshot': None, 'totalBytes': None,
+                      'attempt': 0, 'statusRevision': 0}
             self.records[record['id']] = record
+        record['attempt'] = int(record.get('attempt') or 0) + 1
         if accelerated is not None:
             record['accelerated'] = accelerated
         elif 'optionalAdapter' in self.recipes[recipe_id] and record.get('accelerated') is None:
@@ -483,9 +501,9 @@ class LocalModels:
             if record.get('configId') and any(item['id'] == record['configId'] for item in self.configs.list()):
                 self.configs.delete(record['configId'])
             del self.records[deployment_id]
-            self._save()
             self.revision += 1
             self.catalog_revision += 1
+            self._save()
 
     async def _monitor(self):
         while True:

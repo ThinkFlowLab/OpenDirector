@@ -1214,6 +1214,91 @@ def test_live_cache_rebinds_stopped_deployment(tmp_path, monkeypatch, platform):
         assert restored['installed'] and restored['snapshot'] == str(target)
 
 
+def test_live_cache_rebind_advances_status_revision_for_failed_and_installed_deployments(tmp_path, monkeypatch):
+    from opendirector.infrastructure.cuda_inference import MetalInferenceBackend
+
+    monkeypatch.setenv('OPENDIRECTOR_DESKTOP_DATA', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'work'))
+    monkeypatch.setenv('HF_HOME', str(tmp_path / 'A'))
+    monkeypatch.delenv('HF_HUB_CACHE', raising=False)
+    backend = MetalInferenceBackend(tmp_path / 'work')
+    failed_recipe = next(recipe for recipe in backend.catalog['models'] if recipe.get('requiredFiles'))
+    installed_recipe = min((recipe for recipe in backend.catalog['models'] if not recipe.get('requiredFiles')),
+                           key=lambda recipe: recipe['downloadBytes'])
+    original_cache = backend.cache
+    relative = {
+        recipe['id']: backend.snapshot_directory(recipe).relative_to(original_cache)
+        for recipe in (failed_recipe, installed_recipe)
+    }
+    target = tmp_path / 'B'
+    target.mkdir()
+    for recipe in (failed_recipe, installed_recipe):
+        for artifact in (recipe, *recipe.get('dependencies', [])):
+            folder = target / 'hub' / backend.snapshot_directory(artifact).relative_to(original_cache)
+            folder.mkdir(parents=True, exist_ok=True)
+            if artifact.get('requiredFiles'):
+                for name in artifact['requiredFiles']:
+                    (folder / name).write_bytes(b'model')
+            else:
+                size = artifact['downloadBytes'] - sum(
+                    dependency['downloadBytes'] for dependency in artifact.get('dependencies', []))
+                with (folder / 'weights.bin').open('wb') as file:
+                    file.truncate(size)
+    failed_id, installed_id = str(uuid4()), str(uuid4())
+    installed_snapshot = str((original_cache / relative[installed_recipe['id']]).resolve())
+    backend.root.mkdir(parents=True, exist_ok=True)
+    backend.save([
+        {'id': failed_id, 'recipeId': failed_recipe['id'], 'snapshot': None, 'installed': False,
+         'revision': None, 'totalBytes': None},
+        {'id': installed_id, 'recipeId': installed_recipe['id'], 'snapshot': installed_snapshot,
+         'installed': True, 'revision': installed_recipe['revision'],
+         'totalBytes': installed_recipe['downloadBytes']},
+    ])
+    fields = ('state', 'errorCode', 'progress', 'installed', 'revision', 'totalBytes',
+              'attempt', 'statusRevision')
+    headers = {'X-OpenDirector-Request': '1'}
+    expected_snapshot = {
+        failed_id: str((target.resolve() / 'hub' / relative[failed_recipe['id']])),
+        installed_id: str((target.resolve() / 'hub' / relative[installed_recipe['id']])),
+    }
+    with TestClient(create_app(local_inference_backend=backend), headers=headers) as client:
+        models = client.app.state.local_models
+        models._update(models.record(failed_id), state='failed', errorCode='local_model_download',
+                       progress={'phase': 'downloading_weights'})
+        before = {item['id']: {key: item.get(key) for key in fields} for item in models.status()['deployments']}
+        result = client.put('/api/settings/folders', json={'key': 'HF_HOME', 'path': str(target)})
+        assert result.is_success, result.text
+        after = {item['id']: item for item in models.status()['deployments']}
+        assert before[failed_id]['state'] == 'failed' and before[failed_id]['errorCode'] == 'local_model_download'
+        assert before[installed_id]['installed'] is True
+        for identifier, recipe in ((failed_id, failed_recipe), (installed_id, installed_recipe)):
+            assert after[identifier]['attempt'] == before[identifier]['attempt']
+            assert after[identifier]['statusRevision'] == before[identifier]['statusRevision'] + 1
+            assert (after[identifier]['attempt'], after[identifier]['statusRevision']) > (
+                before[identifier]['attempt'], before[identifier]['statusRevision'])
+            assert after[identifier]['state'] == 'stopped'
+            assert after[identifier]['errorCode'] is None and after[identifier]['progress'] is None
+            assert after[identifier]['installed'] is True
+            assert after[identifier]['revision'] == recipe['revision']
+            assert after[identifier]['totalBytes'] == recipe['downloadBytes']
+            assert models.record(identifier)['snapshot'] == expected_snapshot[identifier]
+        persisted = {item['id']: item for item in json.loads(backend.state_file.read_text())['deployments']}
+        for identifier in (failed_id, installed_id):
+            assert persisted[identifier]['statusRevision'] == after[identifier]['statusRevision']
+            assert persisted[identifier]['installed'] is True
+            assert persisted[identifier]['snapshot'] == expected_snapshot[identifier]
+    reopened = type(backend)(tmp_path / 'work')
+    with TestClient(create_app(local_inference_backend=reopened), headers=headers) as client:
+        restored = {item['id']: item for item in client.app.state.local_models.status()['deployments']}
+        for identifier, recipe in ((failed_id, failed_recipe), (installed_id, installed_recipe)):
+            assert restored[identifier]['state'] == 'stopped'
+            assert restored[identifier]['installed'] is True
+            assert restored[identifier]['revision'] == recipe['revision']
+            assert restored[identifier]['totalBytes'] == recipe['downloadBytes']
+            assert client.app.state.local_models.record(identifier)['snapshot'] == expected_snapshot[identifier]
+            assert restored[identifier]['statusRevision'] > after[identifier]['statusRevision']
+
+
 def test_cache_switch_survives_abrupt_host_exit(tmp_path, monkeypatch):
     import subprocess
     import sys

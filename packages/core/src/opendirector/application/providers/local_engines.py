@@ -57,6 +57,7 @@ class LocalAction:
 
 class Engine(Protocol):
     catalog_revision: int
+    revision: int
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None: ...
 
@@ -72,6 +73,10 @@ class Engine(Protocol):
 class LocalEngines:
     def __init__(self, *engines: Engine) -> None:
         self.engines = engines
+
+    @property
+    def revision(self) -> int:
+        return sum(getattr(engine, 'revision', 0) for engine in self.engines)
 
     @property
     def catalog_revision(self) -> int:
@@ -180,25 +185,47 @@ class LocalEngines:
                 await result
         return self._framework_status(framework_id) or status
 
-    async def snapshot(self) -> dict[str, object]:
+    async def capture(self) -> tuple[dict[str, object], int, int]:
         recipes = []
         deployments = []
         directories = {}
+        revision = 0
+        catalog_revision = 0
         for engine in self.engines:
-            for recipe in engine.recipes():
-                recipes.append(recipe)
-                if not recipe.platform_supported:
-                    continue
-                directories[getattr(engine, 'directory_key', recipe.engine)] = engine.directories()
-                record = await engine.deployment(recipe.id)
-                if record:
-                    deployments.append(record)
-        return {'library': model_library(recipes), 'deployments': deployments, 'directories': directories,
-                'frameworks': self.frameworks()}
+            engine_recipes = engine.recipes()
+            recipes.extend(engine_recipes)
+            supported = [recipe for recipe in engine_recipes if recipe.platform_supported]
+            if not supported:
+                revision += getattr(engine, 'revision', 0)
+                catalog_revision += engine.catalog_revision
+                continue
+            directories[getattr(engine, 'directory_key', supported[0].engine)] = engine.directories()
+            capture = getattr(engine, 'capture', None)
+            if capture is not None:
+                records, engine_revision, engine_catalog_revision = await capture(supported)
+            else:
+                records = []
+                for recipe in supported:
+                    record = await engine.deployment(recipe.id)
+                    if record:
+                        records.append(record)
+                engine_revision = getattr(engine, 'revision', 0)
+                engine_catalog_revision = engine.catalog_revision
+            deployments.extend(records)
+            revision += engine_revision
+            catalog_revision += engine_catalog_revision
+        detail = {'library': model_library(recipes), 'deployments': deployments, 'directories': directories,
+                  'frameworks': self.frameworks()}
+        return detail, revision, catalog_revision
+
+    async def snapshot(self) -> dict[str, object]:
+        detail, _, _ = await self.capture()
+        return detail
 
     @staticmethod
     def public_record(record: dict[str, object]) -> dict[str, object]:
-        return {key: record[key] for key in ('id', 'recipeId', 'state', 'installed', 'errorCode', 'capabilities', 'configId')
+        return {key: record[key] for key in ('id', 'recipeId', 'state', 'installed', 'errorCode', 'capabilities',
+                                             'configId', 'attempt', 'statusRevision')
                 if key in record}
 
     async def inventory(self) -> dict[str, object]:
@@ -275,8 +302,18 @@ class OmniEngine:
         self.other_platform_recipes = getattr(service.backend, 'other_platform_recipes', ())
 
     @property
+    def revision(self) -> int:
+        return self.service.revision
+
+    @property
     def catalog_revision(self) -> int:
         return self.service.catalog_revision
+
+    async def capture(self, recipes: list[Recipe]) -> tuple[list[dict[str, object]], int, int]:
+        records = self.service.deployments()
+        by_recipe = {record['recipeId']: record for record in records}
+        deployments = [by_recipe[recipe.id] for recipe in recipes if recipe.id in by_recipe]
+        return deployments, self.service.revision, self.service.catalog_revision
 
     def recipe_for_config(self, config: dict[str, object]) -> str | None:
         record = self.service.for_config(config['id'])
@@ -384,7 +421,6 @@ class ComfyEngine:
     def __init__(self, manager: ComfyUIManager, host: LocalModels) -> None:
         self.manager = manager
         self._bind_logs()
-        self.catalog_revision = 0
         self.device = host.device
         self.configs = host.configs
         self.busy = host.busy
@@ -394,6 +430,70 @@ class ComfyEngine:
         self.runtime_stage: str | None = None
         self.failure: str | None = None
         self.lock = asyncio.Lock()
+        self._lifecycle = 0
+        self._lifecycle_lock = threading.Lock()
+        self._transition: dict[str, object] | None = None
+        restored = self._revision_path().exists()
+        self._attempt, self._status_revision, self.catalog_revision = self._load_revision()
+        if restored:
+            self._status_revision += 1
+            self._persist_revision()
+        self._observed_signature: str | None = None
+
+    def _revision_path(self):
+        return self.manager.root / 'local-engine-revision.json'
+
+    @property
+    def revision(self) -> int:
+        return self._status_revision
+
+    def _load_revision(self) -> tuple[int, int, int]:
+        try:
+            value = json.loads(self._revision_path().read_text(encoding='utf-8'))
+            return (max(0, int(value.get('attempt', 0))), max(0, int(value.get('statusRevision', 0))),
+                    max(0, int(value.get('catalogRevision', 0))))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0, 0, 0
+
+    def _persist_revision(self) -> None:
+        try:
+            path = self._revision_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(path.name + '.tmp')
+            temporary.write_text(json.dumps({'attempt': self._attempt, 'statusRevision': self._status_revision,
+                                             'catalogRevision': self.catalog_revision}), encoding='utf-8')
+            temporary.replace(path)
+        except (OSError, ValueError, TypeError):
+            logger.warning('Unable to persist local engine revision counters', exc_info=True)
+
+    def _mark_lifecycle(self) -> None:
+        with self._lifecycle_lock:
+            self._lifecycle += 1
+
+    def _clear_transition(self) -> None:
+        self._transition = None
+        self._mark_lifecycle()
+
+    def _begin_attempt(self) -> None:
+        self._attempt += 1
+        self._status_revision += 1
+        self._observed_signature = None
+        self._mark_lifecycle()
+        self._persist_revision()
+
+    def _advance_status_revision(self) -> None:
+        self._status_revision += 1
+        self._observed_signature = None
+        self._mark_lifecycle()
+        self._persist_revision()
+
+    def _advance_catalog_revision(self) -> None:
+        self.catalog_revision += 1
+        self._persist_revision()
+
+    def _begin_transition(self, state: str, *, installed: bool, progress: dict[str, object] | None = None) -> None:
+        self._transition = {'state': state, 'installed': installed, 'progress': progress}
+        self._begin_attempt()
 
     def shutdown(self, *, deadline: float) -> None:
         try:
@@ -414,6 +514,42 @@ class ComfyEngine:
                 'logs': str(self.manager.layout.logs)}
 
     async def deployment(self, recipe_id: str) -> dict[str, object] | None:
+        for _ in range(4):
+            lifecycle = self._lifecycle
+            installing = self.installing
+            record = await self._deployment(recipe_id)
+            if self._lifecycle != lifecycle or self.installing != installing:
+                continue
+            if record is None:
+                if self._observed_signature is not None:
+                    self._status_revision += 1
+                    self._observed_signature = None
+                    self._persist_revision()
+                return None
+            signature = json.dumps(record, sort_keys=True, default=str)
+            if signature != self._observed_signature:
+                self._observed_signature = signature
+                self._status_revision += 1
+                self._persist_revision()
+            record['attempt'] = self._attempt
+            record['statusRevision'] = self._status_revision
+            return record
+        raise local_error('local_model_unstable', 503)
+
+    async def capture(self, recipes: list[Recipe]) -> tuple[list[dict[str, object]], int, int]:
+        deployments = []
+        for recipe in recipes:
+            record = await self.deployment(recipe.id)
+            if record:
+                deployments.append(record)
+        return deployments, self._status_revision, self.catalog_revision
+
+    async def _deployment(self, recipe_id: str) -> dict[str, object] | None:
+        if self._transition is not None and not self.installing:
+            return {'id': recipe_id, 'recipeId': recipe_id,
+                    'installed': self._transition.get('installed', True),
+                    'state': self._transition['state'], 'errorCode': None,
+                    'progress': self._transition.get('progress')}
         if self.installing:
             progress = await asyncio.to_thread(self.progress)
             return {'id': recipe_id, 'recipeId': recipe_id, 'installed': False,
@@ -430,12 +566,12 @@ class ComfyEngine:
         else:
             state = 'stopped'
         return {'id': recipe_id, 'recipeId': recipe_id, 'installed': status['installed'],
-                'state': state, 'errorCode': self.failure_code,
+                'state': state, 'errorCode': self.failure_code if state == 'failed' else None,
                 'capabilities': capabilities, 'totalBytes': status['weights_bytes']}
 
     @property
     def failure_code(self) -> str | None:
-        if self.failure == 'local_runtime_in_use':
+        if self.failure in ('local_runtime_in_use', 'local_model_start'):
             return self.failure
         return 'local_model_download' if self.failure else None
 
@@ -510,6 +646,7 @@ class ComfyEngine:
             raise local_error('local_framework_busy')
         self.runtime_failure = None
         self.runtime_stage = 'source'
+        self._mark_lifecycle()
 
         def run() -> None:
             try:
@@ -526,6 +663,8 @@ class ComfyEngine:
                     'local_h3_space': 'local_model_disk',
                 }.get(code, code)
                 self.runtime_stage = None
+            finally:
+                self._mark_lifecycle()
 
         with self.manager.supervisor.while_open():
             self.runtime_worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
@@ -561,6 +700,7 @@ class ComfyEngine:
                 lock.release()
         self.runtime_failure = None
         self.runtime_stage = None
+        self._mark_lifecycle()
         return next((item for item in self.frameworks() if item['id'] == framework_id), None)
 
     def progress(self) -> dict[str, object] | None:
@@ -628,18 +768,22 @@ class ComfyEngine:
             saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
                                      existing['id'] if existing else None, connection_type='self_hosted',
                                      protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
-            self.catalog_revision += 1
+            self._advance_catalog_revision()
             return saved
 
     async def stop(self) -> None:
         async with self.lock:
             self.check_idle()
+            self._mark_lifecycle()
             try:
-                await asyncio.to_thread(self.manager.stop)
-            except ComfyUIError as error:
-                raise ProjectError(str(error), error.status, code=error.code) from None
-            self.logs.mark('stopped')
-            self.catalog_revision += 1
+                try:
+                    await asyncio.to_thread(self.manager.stop)
+                except ComfyUIError as error:
+                    raise ProjectError(str(error), error.status, code=error.code) from None
+                self.logs.mark('stopped')
+                self._advance_catalog_revision()
+            finally:
+                self._mark_lifecycle()
 
 
 class H3LiteEngine(ComfyEngine):
@@ -671,8 +815,10 @@ class H3LiteEngine(ComfyEngine):
         if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
             raise local_error('local_model_recipe', 422)
         self.failure = None
+        self._begin_transition('preparing', installed=False, progress={'phase': 'resolving_files'})
 
         def run() -> None:
+            self._clear_transition()
             try:
                 self.install_runtime(capabilities or None)
                 self.register_connection(None, True)
@@ -681,10 +827,16 @@ class H3LiteEngine(ComfyEngine):
                 logger.exception('H3 installation or registration failed')
                 self.failure = error.code if getattr(error, 'code', None) == 'local_runtime_in_use' else str(error)
                 self.logs.mark('failed', error=self.failure_code)
+            finally:
+                self._mark_lifecycle()
 
-        with self.manager.supervisor.while_open():
-            self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
-            self.worker.start()
+        try:
+            with self.manager.supervisor.while_open():
+                self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
+                self.worker.start()
+        except Exception:
+            self._clear_transition()
+            raise
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
@@ -699,33 +851,49 @@ class H3LiteEngine(ComfyEngine):
                 if command.action == 'deploy':
                     return self.begin_install(command.accept_license, capabilities)
                 if command.action in ('start', 'restart'):
-                    if command.action == 'restart':
-                        await asyncio.to_thread(self.manager.stop)
-                        self.catalog_revision += 1
-                    self.logs.mark('start', begin=True)
+                    self.failure = None
+                    self._begin_transition('starting', installed=True,
+                                           progress={'phase': 'launching_process'})
                     try:
-                        await asyncio.to_thread(self.manager.start)
-                        self.check_idle()
-                        await asyncio.to_thread(self.register_connection, None, False)
-                    except Exception:
-                        self.logs.mark('failed', error='local_model_start')
-                        raise
-                    self.logs.mark('service')
-                    return
+                        if command.action == 'restart':
+                            await asyncio.to_thread(self.manager.stop)
+                            self._advance_catalog_revision()
+                        self.logs.mark('start', begin=True)
+                        try:
+                            await asyncio.to_thread(self.manager.start)
+                            self.check_idle()
+                            await asyncio.to_thread(self.register_connection, None, False)
+                        except Exception:
+                            self.failure = 'local_model_start'
+                            self.logs.mark('failed', error='local_model_start')
+                            raise
+                        self.logs.mark('service')
+                        return
+                    finally:
+                        self._clear_transition()
                 if command.action != 'remove' or not (capabilities or command.models or command.framework):
                     raise local_error('local_model_recipe', 422)
                 if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
                     raise local_error('local_model_recipe', 422)
-                value = await asyncio.to_thread(self.manager.uninstall, capabilities or None,
-                                                models=command.models, framework=command.framework)
-                self.failure = None
-                if not any(value.capabilities.values()) or command.framework:
-                    for item in self.connections():
-                        self.configs.delete(item['id'])
-                        self.catalog_revision += 1
-                elif self.connections():
-                    self.check_idle()
-                    await asyncio.to_thread(self.register_connection, None, True)
+                self._transition = {'state': 'stopping', 'installed': True, 'progress': None}
+                self._mark_lifecycle()
+                removed = False
+                try:
+                    value = await asyncio.to_thread(self.manager.uninstall, capabilities or None,
+                                                    models=command.models, framework=command.framework)
+                    removed = True
+                    self.failure = None
+                    if not any(value.capabilities.values()) or command.framework:
+                        for item in self.connections():
+                            self.configs.delete(item['id'])
+                            self._advance_catalog_revision()
+                    elif self.connections():
+                        self.check_idle()
+                        await asyncio.to_thread(self.register_connection, None, True)
+                finally:
+                    if removed:
+                        self._advance_status_revision()
+                    self._clear_transition()
             except ComfyUIError as error:
                 raise ProjectError(str(error), error.status, code=error.code) from None
 
@@ -755,7 +923,11 @@ class ComfyImageEngine(ComfyEngine):
                 raise local_error('local_weights_changed')
             if weight.inUse or self.connections():
                 raise local_error('local_weights_busy')
-            await asyncio.to_thread(self.manager.remove, models=True, framework=False)
+            self._mark_lifecycle()
+            try:
+                await asyncio.to_thread(self.manager.remove, models=True, framework=False)
+            finally:
+                self._mark_lifecycle()
 
     def recipe_for_config(self, config: dict[str, object]) -> str | None:
         if (config.get('protocol') == 'comfyui' and config.get('kind') == 'image'
@@ -764,11 +936,15 @@ class ComfyImageEngine(ComfyEngine):
             return self.directory_key
         return None
 
-    async def deployment(self, recipe_id: str) -> dict[str, object] | None:
-        if not self.installing and not self.failure and self.manager.removed:
+    async def _deployment(self, recipe_id: str) -> dict[str, object] | None:
+        if self._transition is None and not self.installing and not self.failure and self.manager.removed:
             return None
-        record = await super().deployment(recipe_id)
+        record = await super()._deployment(recipe_id)
         if record:
+            if self._transition is not None and not self.installing:
+                record['accelerated'] = self.install_accelerated if self._transition.get('state') == 'preparing' else self.manager.accelerated
+                record['configId'] = next((item['id'] for item in self.connections()), None)
+                return record
             if record['state'] == 'running':
                 record['state'] = 'ready'
             record['accelerated'] = self.install_accelerated if self.installing else self.manager.accelerated
@@ -795,6 +971,7 @@ class ComfyImageEngine(ComfyEngine):
         return record
 
     def install(self, accelerated: bool) -> None:
+        self._clear_transition()
         try:
             capabilities = list(self.recipes()[0].capabilities)
             if accelerated:
@@ -811,6 +988,8 @@ class ComfyImageEngine(ComfyEngine):
                                 'local_h3_python': 'local_model_runtime'}.get(getattr(error, 'code', None), 'local_model_download')
 
             self.logs.mark('failed', error=self.failure)
+        finally:
+            self._mark_lifecycle()
 
     def start_and_connect(self, accelerated: bool | None) -> None:
         try:
@@ -835,28 +1014,49 @@ class ComfyImageEngine(ComfyEngine):
         async with self.lock:
             self.check_idle()
             if command.action == 'remove':
+                self._transition = {'state': 'stopping', 'installed': True, 'progress': None}
+                self._mark_lifecycle()
+                removed = False
                 try:
-                    await asyncio.to_thread(self.manager.remove, models=command.models, framework=command.framework)
-                except ComfyUIError as error:
-                    raise ProjectError(str(error), error.status, code=error.code) from None
-                for item in self.connections():
-                    self.configs.delete(item['id'])
-                    self.catalog_revision += 1
-                self.failure = None
-                return
+                    try:
+                        await asyncio.to_thread(self.manager.remove, models=command.models, framework=command.framework)
+                    except ComfyUIError as error:
+                        raise ProjectError(str(error), error.status, code=error.code) from None
+                    removed = True
+                    for item in self.connections():
+                        self.configs.delete(item['id'])
+                        self._advance_catalog_revision()
+                    self.failure = None
+                    return
+                finally:
+                    if removed:
+                        self._advance_status_revision()
+                    self._clear_transition()
             if command.action == 'deploy':
                 if await asyncio.to_thread(self.manager.supervisor.running):
                     raise local_error('local_model_busy')
                 await asyncio.to_thread(self.manager.installer.select_profile)
                 self.failure = None
                 self.install_accelerated = bool(recipe.acceleration) and command.accelerated is not False
-                with self.manager.supervisor.while_open():
-                    self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
-                                                   name=f'{recipe.id}-install', daemon=True)
-                    self.worker.start()
+                self._begin_transition('preparing', installed=False, progress={'phase': 'resolving_files'})
+                try:
+                    with self.manager.supervisor.while_open():
+                        self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
+                                                       name=f'{recipe.id}-install', daemon=True)
+                        self.worker.start()
+                except Exception:
+                    self._clear_transition()
+                    raise
                 return
+            if command.action == 'start':
+                requested = self.manager.accelerated if command.accelerated is None else command.accelerated
+                if (await asyncio.to_thread(self.manager.supervisor.running)
+                        and requested != self.manager.accelerated):
+                    raise local_error('local_model_busy')
             self.failure = None
             self.starting = True
+            self._begin_transition('starting', installed=True,
+                                   progress={'phase': 'launching_process'})
             try:
                 self.logs.mark('start', begin=True)
                 if command.action == 'restart':
@@ -872,6 +1072,7 @@ class ComfyImageEngine(ComfyEngine):
                 raise
             finally:
                 self.starting = False
+                self._clear_transition()
 
 
 class MossEngine(ComfyImageEngine):

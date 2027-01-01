@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 import json
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -406,6 +407,30 @@ def test_repeated_deploy_is_idempotent_cancel_preserves_revision_and_retry_resum
         assert backend.installs == 1 and len(client.get('/api/model-configs').json()) == 1
 
 
+def test_deployment_attempt_and_status_revision_advance_across_retries(tmp_path):
+    backend = FakeBackend(tmp_path)
+    backend.fail_ready = True
+    route = '/api/local-models/recipes/moss-tts-nano/actions'
+    with application(tmp_path, backend) as (client, service, _):
+        first = client.post(route, json={'action': 'deploy'}).json()['deployment']
+        assert first['attempt'] == 1
+        failed = wait_state(client, first['id'], 'failed')
+        assert failed['attempt'] == 1 and failed['statusRevision'] > first['statusRevision']
+        first_revision = failed['statusRevision']
+        backend.fail_ready = False
+        retry = client.post(route, json={'action': 'deploy'}).json()['deployment']
+        assert retry['id'] == failed['id'] and retry['attempt'] == 2
+        ready = wait_state(client, first['id'], 'ready')
+        assert ready['attempt'] == 2 and ready['statusRevision'] > max(first_revision, retry['statusRevision'])
+        assert client.post(route, json={'action': 'stop', 'deploymentId': ready['id']}).status_code == 200
+        stopped = wait_state(client, first['id'], 'stopped')
+        assert stopped['attempt'] == 2 and stopped['statusRevision'] > ready['statusRevision']
+        started = client.post(route, json={'action': 'start', 'deploymentId': ready['id']}).json()['deployment']
+        assert started['attempt'] == 3
+        assert wait_state(client, first['id'], 'ready')['attempt'] == 3
+        assert service.record(first['id'])['attempt'] == 3
+
+
 def test_active_request_prevents_stopping_its_model_but_allows_other_models(tmp_path):
     with application(tmp_path) as (client, service, _):
         value = deploy(client)
@@ -663,6 +688,358 @@ def test_restart_keeps_model_identity_rotates_credentials_and_never_trusts_old_r
         assert backend.downloads == []
         assert len(client.get('/api/model-configs').json()) == 1
         assert service.configs.list()[0]['id'] == original['configId']
+
+
+def test_restart_advances_status_revision_on_restored_state(tmp_path):
+    with application(tmp_path) as (client, _, _):
+        ready = deploy(client)
+        assert ready['attempt'] == 1
+    with application(tmp_path) as (client, _, _):
+        restored = next(
+            item for item in client.get('/api/local-models').json()['deployments']
+            if item['id'] == ready['id']
+        )
+        assert restored['state'] == 'stopped'
+        assert restored['attempt'] == ready['attempt']
+        assert restored['statusRevision'] > ready['statusRevision']
+    with application(tmp_path) as (client, _, _):
+        restored_again = next(
+            item for item in client.get('/api/local-models').json()['deployments']
+            if item['id'] == ready['id']
+        )
+        assert restored_again['state'] == 'stopped'
+        assert restored_again['attempt'] == ready['attempt']
+        assert restored_again['statusRevision'] > restored['statusRevision']
+
+
+def test_local_model_revision_persists_and_advances_across_removal_and_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    with application(tmp_path) as (client, _, backend):
+        ready = deploy(client)
+        before_remove = client.get('/api/local-models').json()
+        assert client.delete(f"/api/local-models/{ready['id']}").status_code == 204
+        after_remove = client.get('/api/local-models').json()
+        assert after_remove['revision'] > before_remove['revision']
+        assert after_remove['catalogRevision'] > before_remove['catalogRevision']
+        persisted = json.loads(backend.state_file.read_text())
+        assert persisted['revision'] == after_remove['revision']
+        assert persisted['catalogRevision'] == after_remove['catalogRevision']
+    with application(tmp_path) as (client, _, _):
+        reopened = client.get('/api/local-models').json()
+        assert reopened['revision'] >= after_remove['revision']
+        assert reopened['catalogRevision'] >= after_remove['catalogRevision']
+        deploy(client)
+        advanced = client.get('/api/local-models').json()
+        assert advanced['revision'] > after_remove['revision']
+        assert advanced['catalogRevision'] > after_remove['catalogRevision']
+
+
+def test_failed_moss_remove_advances_top_level_revision_and_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        engine.failure = 'local_model_download'
+        before = client.get('/api/local-models?library=true').json()
+        failed = next(item for item in before['deployments'] if item['recipeId'] == recipe.id)
+        assert failed['state'] == 'failed' and failed['errorCode'] == 'local_model_download'
+        revision_before = client.get('/api/local-models').json()['revision']
+
+        def remove(**_):
+            engine.manager.layout.state.parent.mkdir(parents=True, exist_ok=True)
+            engine.manager.layout.state.write_text('{"enabledCapabilities": []}', encoding='utf-8')
+
+        monkeypatch.setattr(engine.manager, 'remove', remove)
+        response = client.post(f'/api/local-models/recipes/{recipe.id}/actions',
+                               json={'action': 'remove', 'deploymentId': recipe.id, 'models': True})
+        assert response.status_code == 200, response.text
+        assert response.json()['deployment'] is None
+        after = client.get('/api/local-models?library=true').json()
+        assert after['revision'] > revision_before
+        after_revision = after['revision']
+        assert not after['deployments']
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        reopened = client.get('/api/local-models?library=true').json()
+        assert reopened['revision'] >= after_revision
+        assert not reopened['deployments']
+
+
+def test_failed_moss_deployment_restart_advances_revision_and_clears_stale_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        engine.failure = 'local_model_download'
+        before = client.get('/api/local-models?library=true').json()
+        failed = next(item for item in before['deployments'] if item['recipeId'] == recipe.id)
+        assert failed['state'] == 'failed' and failed['errorCode'] == 'local_model_download'
+        revision_before = before['revision']
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        reopened = client.get('/api/local-models?library=true').json()
+        assert reopened['deployments'] == []
+        assert reopened['revision'] > revision_before
+
+
+def test_library_snapshot_retries_concurrent_replacement_with_consistent_revision(tmp_path):
+    with application(tmp_path) as (client, service, _):
+        first = deploy(client)
+        registry = client.app.state.local_engines
+        _, recipe = registry.resolve('moss-image-base')
+        blocker = FixtureEngine(recipe)
+        entered = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        async def blocked_deployment(recipe_id):
+            calls.append(recipe_id)
+            if len(calls) == 1:
+                entered.set()
+                while not release.is_set():
+                    await asyncio.sleep(0.01)
+            return None
+
+        blocker.deployment = blocked_deployment
+        registry.engines += (blocker,)
+        snapshot_url = '/api/local-models?library=true'
+        previous_revision = client.get('/api/local-models').json()['revision']
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(client.get, snapshot_url)
+            try:
+                assert entered.wait(3)
+                assert client.delete(f"/api/local-models/{first['id']}").status_code == 204
+                response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+                assert response.status_code == 202, response.text
+                replacement = wait_state(client, response.json()['id'], 'ready')
+                latest = client.get('/api/local-models').json()
+                revision = latest['revision']
+                catalog_revision = latest['catalogRevision']
+                assert revision > previous_revision
+            finally:
+                release.set()
+            pending_response = pending.result(timeout=10)
+        assert pending_response.status_code == 200, pending_response.text
+        payload = pending_response.json()
+        assert payload['revision'] == revision
+        assert payload['catalogRevision'] == catalog_revision
+        deployments = {item['id']: item for item in payload['deployments'] if item['recipeId'] == 'moss-image-base'}
+        assert first['id'] not in deployments
+        assert deployments[replacement['id']]['state'] == 'ready'
+        assert len(calls) >= 2
+        settled = client.get(snapshot_url).json()
+        assert settled['revision'] == payload['revision']
+        assert settled['catalogRevision'] == payload['catalogRevision']
+        settled_deployments = {item['id'] for item in settled['deployments'] if item['recipeId'] == 'moss-image-base'}
+        assert settled_deployments == {replacement['id']}
+
+
+def test_library_snapshot_is_bounded_while_progress_keeps_advancing(tmp_path):
+    with application(tmp_path) as (client, _, _):
+        registry = client.app.state.local_engines
+        _, recipe = registry.resolve('moss-image-base')
+
+        class ProgressEngine:
+            def __init__(self):
+                self.recipe = replace(recipe, id='progress-recipe', engine='fixture', backend='cpu',
+                                      acceleration=None, actions=())
+                self._revision = 0
+                self._catalog_revision = 0
+                self.active = True
+                self.calls = 0
+
+            @property
+            def revision(self):
+                value = self._revision
+                if self.active:
+                    self._revision += 1
+                return value
+
+            @property
+            def catalog_revision(self):
+                value = self._catalog_revision
+                if self.active:
+                    self._catalog_revision += 1
+                return value
+
+            def recipes(self):
+                return [self.recipe]
+
+            def recipe_for_config(self, config):
+                return None
+
+            def directories(self):
+                return {'runtime': '/private/progress', 'weights': '/private/progress'}
+
+            async def deployment(self, recipe_id):
+                self.calls += 1
+                if self.active:
+                    self._revision += 1
+                return {'id': 'progress-install', 'recipeId': recipe_id, 'installed': False,
+                        'state': 'downloading', 'attempt': 1, 'statusRevision': self._revision,
+                        'progress': {'phase': 'downloading_weights', 'completedBytes': self._revision,
+                                     'totalBytes': 100}}
+
+        engine = ProgressEngine()
+        registry.engines += (engine,)
+        result = {}
+
+        def fetch():
+            try:
+                result['response'] = client.get('/api/local-models?library=true')
+            except BaseException as error:
+                result['error'] = error
+
+        thread = threading.Thread(target=fetch, daemon=True)
+        thread.start()
+        thread.join(timeout=2)
+        if thread.is_alive():
+            engine.active = False
+            thread.join(timeout=2)
+            pytest.fail('library snapshot did not return while progress kept advancing')
+        assert 'error' not in result, result.get('error')
+        response = result['response']
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        record = next(item for item in payload['deployments'] if item['recipeId'] == 'progress-recipe')
+        assert record['statusRevision'] == payload['revision']
+        assert 1 < engine.calls <= 4
+
+
+@pytest.mark.parametrize('route', ['snapshot', 'deployment'])
+def test_local_model_routes_preserve_existing_comfy_deployment_after_lifecycle_conflict(tmp_path, monkeypatch, route):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        status = {
+            'installed': True, 'env_ready': True, 'weights_bytes': 12,
+            'capabilities': {'t2i': True}, 'running': True,
+        }
+        entered = [threading.Event() for _ in range(4)]
+        release = [threading.Event() for _ in range(4)]
+        calls = []
+        gate = {'on': False}
+
+        def status_value():
+            value = dict(status)
+            if gate['on']:
+                index = len(calls)
+                calls.append(index)
+                if index < 4:
+                    entered[index].set()
+                    assert release[index].wait(5)
+            return value
+
+        monkeypatch.setattr(engine.manager, 'status', status_value)
+        snapshot_url = '/api/local-models?library=true'
+        deployment_url = f'/api/local-models/recipes/{recipe.id}'
+        before_snapshot = client.get(snapshot_url).json()
+        existing = next(item for item in before_snapshot['deployments'] if item['recipeId'] == recipe.id)
+        assert existing['state'] == 'ready'
+        target = snapshot_url if route == 'snapshot' else deployment_url
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            gate['on'] = True
+            calls.clear()
+            pending = pool.submit(client.get, target)
+            try:
+                for index in range(4):
+                    assert entered[index].wait(5)
+                    engine._mark_lifecycle()
+                    if index == 0:
+                        engine._advance_catalog_revision()
+                    release[index].set()
+                response = pending.result(timeout=10)
+            finally:
+                gate['on'] = False
+                for item in release:
+                    item.set()
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        if route == 'snapshot':
+            record = next(item for item in payload['deployments'] if item['recipeId'] == recipe.id)
+            assert record['id'] == existing['id'] and record['state'] == 'ready'
+            assert record['statusRevision'] == existing['statusRevision']
+        else:
+            record = payload['deployment']
+            assert record is not None
+            assert record['id'] == existing['id'] and record['state'] == 'ready'
+            assert record['statusRevision'] == existing['statusRevision']
+        after = client.get(snapshot_url).json()
+        assert any(item['id'] == existing['id'] and item['state'] == 'ready' for item in after['deployments'])
+
+
+@pytest.mark.parametrize('route', ['snapshot', 'deployment'])
+def test_local_model_routes_return_retryable_conflict_when_lifecycle_never_settles(tmp_path, monkeypatch, route):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'models-root'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (
+        local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA', driver='590.2', vram_mb=24576),
+    ))
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('moss-image-sft-comfyui')
+        status = {
+            'installed': True, 'env_ready': True, 'weights_bytes': 12,
+            'capabilities': {'t2i': True}, 'running': True,
+        }
+        calls = []
+
+        def status_value():
+            calls.append(1)
+            engine._mark_lifecycle()
+            return dict(status)
+
+        monkeypatch.setattr(engine.manager, 'status', status_value)
+        snapshot_url = '/api/local-models?library=true'
+        target = snapshot_url if route == 'snapshot' else f'/api/local-models/recipes/{recipe.id}'
+        for language, expected in [('en-US', 'kept changing'), ('zh-CN', '状态持续变化')]:
+            before = len(calls)
+            response = client.get(target, headers={'Accept-Language': language})
+            assert response.status_code == 503, response.text
+            payload = response.json()
+            assert payload['code'] == 'local_model_unstable'
+            assert expected in payload['detail']
+            assert 1 < len(calls) - before <= 16
+
+
+def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
+    backend = FakeBackend(tmp_path)
+    backend.hold_download.clear()
+    crash_workspace = tmp_path / 'crash'
+    relative_state = backend.state_file.relative_to(tmp_path)
+    with application(tmp_path, backend) as (client, _, _):
+        record = client.post('/api/local-models', json={'recipeId': 'moss-image-base'}).json()
+        observed = None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            values = client.get('/api/local-models').json()['deployments']
+            current = next(item for item in values if item['id'] == record['id'])
+            if current['state'] == 'downloading' and (current.get('progress') or {}).get('phase') == 'downloading_weights':
+                observed = current
+                break
+            time.sleep(0.01)
+        assert observed is not None
+        assert backend.state_file.exists()
+        crash_state = crash_workspace / relative_state
+        crash_state.parent.mkdir(parents=True)
+        shutil.copy2(backend.state_file, crash_state)
+    with application(crash_workspace) as (client, _, _):
+        restored = next(
+            item for item in client.get('/api/local-models').json()['deployments']
+            if item['id'] == record['id']
+        )
+        assert restored['state'] == 'stopped'
+        assert restored['attempt'] == observed['attempt']
+        assert restored['statusRevision'] > observed['statusRevision']
 
 
 def test_failure_does_not_publish_model_and_retry_reuses_download(tmp_path):
@@ -1049,6 +1426,43 @@ for _ in range(500):
         assert client.get(url.removesuffix('/actions')).json()['deployment']['state'] == 'failed'
 
 
+def test_h3_install_failure_keeps_readable_status_error_and_normalized_deployment_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+
+    def install(self: H3LiteInstaller, *, accept_license: bool, capabilities: list[str], progress) -> None:
+        raise ComfyUIError('local_h3_space', needed=12)
+
+    monkeypatch.setattr(H3LiteInstaller, 'install', install)
+    with application(tmp_path) as (client, service, _backend):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        response = client.post('/api/local-models/recipes/comfyui-h3-lite/actions',
+                               json={'action': 'deploy', 'acceptLicense': True})
+        assert response.status_code == 200
+        engine.worker.join(5)
+        readable = '磁盘剩余空间不足，需要约 12 GiB。'
+        assert engine.failure == readable
+        install_status = client.get('/api/local-models/recipes/comfyui-h3-lite/setup').json()['status']['install']
+        assert install_status['running'] is False
+        assert install_status['error'] == readable
+        failed = client.get('/api/local-models/recipes/comfyui-h3-lite').json()['deployment']
+        assert failed['state'] == 'failed'
+        assert failed['errorCode'] == 'local_model_download'
+        engine.failure = None
+
+        def fail_start() -> None:
+            raise OSError('boom')
+
+        monkeypatch.setattr(engine.manager, 'start', fail_start)
+        with pytest.raises(OSError):
+            asyncio.run(engine.execute(recipe, LocalAction(action='start', deployment_id=recipe.id)))
+        started = client.get('/api/local-models/recipes/comfyui-h3-lite').json()['deployment']
+        assert started['state'] == 'failed'
+        assert started['errorCode'] == 'local_model_start'
+
+
 @pytest.mark.parametrize('managed', [True, False])
 def test_comfy_recipe_actions_protect_active_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool,
@@ -1229,6 +1643,8 @@ class FixtureEngine:
                               actions=('start', 'stop'))
         self.config_id = config_id
         self.state = 'ready'
+        self.attempt = 1
+        self.status_revision = 1
 
     def recipes(self) -> list[Recipe]:
         return [self.recipe]
@@ -1242,12 +1658,16 @@ class FixtureEngine:
     async def deployment(self, recipe_id: str) -> dict[str, object]:
         assert recipe_id == self.recipe.id
         return {'id': 'fixture-install', 'recipeId': recipe_id, 'installed': True,
-                'state': self.state, 'configId': self.config_id}
+                'state': self.state, 'configId': self.config_id,
+                'attempt': self.attempt, 'statusRevision': self.status_revision}
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         assert recipe == self.recipe
         assert command.deployment_id == 'fixture-install'
         self.state = {'stop': 'stopped', 'start': 'ready'}[command.action]
+        if command.action == 'start':
+            self.attempt += 1
+        self.status_revision += 1
         self.catalog_revision += 1
 
 

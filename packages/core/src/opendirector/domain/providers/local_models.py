@@ -101,6 +101,7 @@ ERRORS = {
     'local_model_managed': ('请在“本地模型”页面管理这个服务。', 'Manage this service on the Local models page.'),
     'local_model_locked': ('另一个 OpenDirector 实例正在管理本地模型。', 'Another OpenDirector instance is managing local models.'),
     'local_model_state': ('本地模型安装记录无法读取，原文件未覆盖。', 'Local model installation records could not be read. The original file was kept.'),
+    'local_model_unstable': ('本地模型状态持续变化，暂时无法读取一致状态，请稍后重试。', 'The local model state kept changing, so a consistent status could not be read. Try again in a moment.'),
 }
 
 
