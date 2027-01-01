@@ -901,7 +901,9 @@ class AgentTools:
         if name == 'storyboard_rebreak_segment':
             from opendirector.application.creation.creation_storyboard import StoryboardRebreakSegmentRequest
             request = _tool_input(StoryboardRebreakSegmentRequest, {'parseMode': 'rule', **arguments})
-            return await asyncio.to_thread(self.storyboard.rebreak_segment, project_id, request)
+            return await asyncio.to_thread(
+                self.storyboard.rebreak_segment, project_id, request, session=session,
+            )
         if name in {'storyboard_draft', 'storyboard_preview', 'storyboard_diff', 'storyboard_place'}:
             from opendirector.domain.creation.storyboard import Storyboard, StoryboardMode, StoryboardRevision, storyboard_error
             if name == 'storyboard_preview':

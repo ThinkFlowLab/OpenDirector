@@ -123,7 +123,7 @@ def _station_reply(request, *, broken):
 def test_unconfigured_and_wrong_kind_models_report_bilingual_errors(station_script):
     store, pid, session, configs, script_asset = station_script
     svc_no_llm = CreationStoryboardService(store, configs)
-    auto_no_llm = svc_no_llm.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', locale='zh-CN')
+    auto_no_llm = svc_no_llm.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', session=session, locale='zh-CN')
     assert auto_no_llm['breakdownMeta']['engine'] == 'rule'
     assert auto_no_llm['breakdownMeta']['harnessValidated'] is True
 
@@ -147,6 +147,7 @@ def test_unconfigured_and_wrong_kind_models_report_bilingual_errors(station_scri
             asset_id=script_asset.id,
             parse_mode='llm',
             llm_model_config_id=UUID(img_cfg['id']),
+            session=session,
             locale='en-US',
         )
     assert bad_model_exc.value.status == 422
@@ -154,7 +155,7 @@ def test_unconfigured_and_wrong_kind_models_report_bilingual_errors(station_scri
 
 
 def test_repair_resolves_missing_dialogue_and_invalid_citations(station_script):
-    store, pid, _, configs, script_asset = station_script
+    store, pid, session, configs, script_asset = station_script
     _agent_model(configs, 'deepseek-v4-pro', 'sk-test-pro')
     flash_cfg = _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
     llm_calls: list[tuple[str, list[dict]]] = []
@@ -169,7 +170,7 @@ def test_repair_resolves_missing_dialogue_and_invalid_citations(station_script):
         return payload
 
     svc_repair = CreationStoryboardService(store, configs, llm_complete=repair_mock_completer)
-    draft_repaired = svc_repair.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', locale='zh-CN')
+    draft_repaired = svc_repair.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', session=session, locale='zh-CN')
 
     assert len(llm_calls) == 2
     assert llm_calls[0][0] == 'deepseek-flash'
@@ -261,6 +262,7 @@ def test_explicit_model_preserves_spreadsheet_rows_and_duration_warnings(tmp_pat
         asset_id=table_asset.id,
         parse_mode='llm',
         llm_model_config_id=UUID(pro_cfg['id']),
+        session=session,
         locale='zh-CN',
     )
     assert table_draft['breakdownMeta']['modelName'] == 'deepseek-v4-pro'
@@ -273,20 +275,20 @@ def test_explicit_model_preserves_spreadsheet_rows_and_duration_warnings(tmp_pat
 
 
 def test_provider_failure_falls_back_only_in_auto_mode(station_script):
-    store, pid, _, configs, script_asset = station_script
+    store, pid, session, configs, script_asset = station_script
     _agent_model(configs, 'deepseek-flash', 'sk-test-flash')
 
     def failing_completer(cfg: dict, req) -> str:
         raise RuntimeError('upstream timeout')
 
     svc_fail = CreationStoryboardService(store, configs, llm_complete=failing_completer)
-    fallback_res = svc_fail.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', locale='zh-CN')
+    fallback_res = svc_fail.draft_from_script(pid, asset_id=script_asset.id, parse_mode='auto', session=session, locale='zh-CN')
     assert fallback_res['breakdownMeta']['engine'] == 'rule_fallback'
     assert fallback_res['breakdownMeta']['modelName'] == 'deepseek-flash'
     assert len(fallback_res['breakdownMeta']['notes']) >= 1
 
     with pytest.raises(ProjectError) as strict_fail_exc:
-        svc_fail.draft_from_script(pid, asset_id=script_asset.id, parse_mode='llm', locale='en-US')
+        svc_fail.draft_from_script(pid, asset_id=script_asset.id, parse_mode='llm', session=session, locale='en-US')
     assert strict_fail_exc.value.code == 'storyboard_llm_failed'
     assert 'deepseek-flash' in str(strict_fail_exc.value)
 
@@ -485,7 +487,7 @@ def test_l1_l5_frozen_patch_ids_blast_radius_and_isolated_rebreak_segment(tmp_pa
                 'instruction': '拆成两镜快切',
                 'llmModelConfigId': flash_cfg['id'],
             },
-            headers={'Accept-Language': 'zh-CN'},
+            headers={'Accept-Language': 'zh-CN', 'X-OpenDirector-Session': session},
         )
         assert rb_res.status_code == 200
         rb_body = rb_res.json()
@@ -1480,6 +1482,7 @@ def test_ten_column_and_rule_stream_report_unverified_when_l5_has_blockers_and_e
     rebroken_en = svc_transport_en.rebreak_segment(
         pid,
         StoryboardRebreakSegmentRequest(storyboard=zh_sb, segmentId=seg_id, parseMode='auto'),
+        session=session,
         locale='en-US',
     )
     assert rebroken_en['breakdownMeta']['engine'] == 'rule_fallback'
@@ -1496,6 +1499,7 @@ def test_ten_column_and_rule_stream_report_unverified_when_l5_has_blockers_and_e
         svc_transport_en.rebreak_segment(
             pid,
             StoryboardRebreakSegmentRequest(storyboard=zh_sb, segmentId=seg_id, parseMode='llm'),
+            session=session,
             locale='en-US',
         )
     assert exc_rebreak_llm_en.value.code == 'storyboard_llm_failed'
@@ -1727,7 +1731,7 @@ def test_rebreak_strict_structured_refs_and_honest_readback_gate(tmp_path):
         assert auto_meta.engine == 'rule_fallback'
         assert auto_meta.harnessValidated is False
 
-    store, pid, _ = make_project_case(tmp_path)
+    store, pid, session = make_project_case(tmp_path)
     configs = ModelConfigs(store.local.repository)
     saved_cfg = _agent_model(configs, 'deepseek-chat', 'sk-double')
     service = CreationStoryboardService(
@@ -1743,6 +1747,7 @@ def test_rebreak_strict_structured_refs_and_honest_readback_gate(tmp_path):
             parseMode='llm',
             llmModelConfigId=UUID(saved_cfg['id']),
         ),
+        session=session,
         locale='en-US',
     )
     assert rebreak_resp['readbackVerification']['passed'] is False

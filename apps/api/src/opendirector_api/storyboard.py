@@ -317,11 +317,13 @@ def register_storyboard_routes(
         project_id: UUID,
         value: StoryboardRebreakSegmentRequest,
         request: Request,
+        x_opendirector_session: UUID | None = Header(default=None),
     ):
+        session = str(x_opendirector_session) if x_opendirector_session else None
         req_locale = request.headers.get('accept-language')
         return await run_in_threadpool(
             storyboard_service.rebreak_segment, project_id, value,
-            locale=req_locale,
+            session=session, locale=req_locale,
         )
 
     return router

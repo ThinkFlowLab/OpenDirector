@@ -2045,8 +2045,7 @@ def storyboard_draft_command(
     if client.live:
         emit(_call_with_identity(client.call, "storyboard_draft", payload, identity=getattr(client, "operation_id", None)))
         return
-    if asset_id is None:
-        client.open()
+    client.open()
     emit(client.request("POST", client.path("/storyboard/draft"), json=payload))
 
 

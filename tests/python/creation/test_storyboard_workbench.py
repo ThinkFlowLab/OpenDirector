@@ -652,7 +652,7 @@ def test_http_routes_cli_and_builtin_agent_tools_equivalence(tmp_path, monkeypat
     agent_tools = AgentTools(store, None, ModelConfigs(tmp_path))
 
     planning_ctx = RunContext(
-        runtime='default', project_id=pid, turn_id=uuid4(), session=str(uuid4()), directory=proj_dir,
+        runtime='default', project_id=pid, turn_id=uuid4(), session=session, directory=proj_dir,
         config=None, messages=[], selected_skills=[], mode='ask', task_stage='planning',
     )
     planning_gw = ToolGateway(agent_tools, planning_ctx)
@@ -1048,7 +1048,8 @@ def test_tabular_order_mixed_sources_standalone_cli_sessions_and_bilingual_templ
         cli.app, ['--project', str(pid), 'canvas', 'storyboard-draft', '--asset-id', str(agent_src_asset.id)]
     )
     assert res_ro_draft.exit_code == 0, res_ro_draft.output
-    assert not any(path.endswith('/open') for _, path in request_log)
+    assert any(path.endswith('/open') for _, path in request_log)
+    assert any(m == 'DELETE' and '/api/creation/sessions/' in path for m, path in request_log)
 
     script_file = tmp_path / 'cli_ep.md'
     script_file.write_text('## Scene 1\nErin: Standalone CLI write.\n', encoding='utf-8')
@@ -3034,3 +3035,135 @@ def test_saved_cli_drafts_recover_across_preview_cache_loss_and_legacy_text_only
     env_rich_receipt = json.loads(env_rich_placed.output)
     assert env_rich_receipt['status'] == 'applied'
     assert env_rich_receipt['readbackVerification']['passed'] is True
+
+
+def test_storyboard_draft_and_rebreak_enforce_editing_lease_for_existing_assets(tmp_path, monkeypatch):
+    import opendirector.application.creation.creation_storyboard as creation_storyboard_module
+    from opendirector.application.creation.creation_storyboard import StoryboardRebreakSegmentRequest
+
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    script = import_project_file(store, pid, session, 'lease.md', '第一场 走廊\n陈默：快走！\n'.encode('utf-8'))
+    draft = service.draft_from_script(pid, asset_id=script.id, parse_mode='rule', session=session)
+    plan = Storyboard.model_validate(draft['storyboard'])
+    rebreak = StoryboardRebreakSegmentRequest(
+        storyboard=plan, segmentId=plan.l3Segments[0].id, parseMode='rule',
+    )
+    draft_path = service._state_dir / f'draft-{pid}.json'
+    persisted_before = draft_path.read_bytes()
+
+    for call in (
+        lambda: service.draft_from_script(pid, asset_id=script.id, parse_mode='rule'),
+        lambda: service.prepare_draft_context(pid, asset_id=script.id, parse_mode='rule'),
+        lambda: service.rebreak_segment(pid, rebreak),
+    ):
+        with pytest.raises(ProjectError) as missing:
+            call()
+        assert missing.value.status == 409
+    assert draft_path.read_bytes() == persisted_before
+
+    http = TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1'})
+    denied = http.post(
+        f'/api/creation/projects/{pid}/storyboard/rebreak-segment',
+        json=rebreak.model_dump(mode='json'),
+    )
+    assert denied.status_code == 409
+    assert draft_path.read_bytes() == persisted_before
+
+    with store.local.transaction() as db:
+        db.execute('UPDATE sessions SET expires=0 WHERE project_id=?', (str(pid),))
+    for call in (
+        lambda: service.draft_from_script(pid, asset_id=script.id, parse_mode='rule', session=session),
+        lambda: service.prepare_draft_context(pid, asset_id=script.id, parse_mode='rule', session=session),
+        lambda: service.rebreak_segment(pid, rebreak, session=session),
+    ):
+        with pytest.raises(ProjectError) as expired:
+            call()
+        assert expired.value.status == 409
+        assert expired.value.code == 'session_expired'
+    assert draft_path.read_bytes() == persisted_before
+
+    stream_session = str(uuid4())
+    store.open(pid, stream_session)
+    ctx = service.prepare_draft_context(pid, asset_id=script.id, parse_mode='rule', session=stream_session)
+
+    async def stream_after_expiry():
+        events = service.stream_prepared_draft(ctx)
+        first = await anext(events)
+        assert first['type'] == 'anchoring_done'
+        with store.local.transaction() as db:
+            db.execute('UPDATE sessions SET expires=0 WHERE project_id=?', (str(pid),))
+        with pytest.raises(ProjectError) as expired_stream:
+            async for _ in events:
+                pass
+        assert expired_stream.value.code == 'session_expired'
+
+    asyncio.run(stream_after_expiry())
+    assert draft_path.read_bytes() == persisted_before
+
+    draft_session = str(uuid4())
+    store.open(pid, draft_session)
+    original_rule_build = creation_storyboard_module.build_rule_draft_storyboard
+
+    def expire_during_rule_build(*args, **kwargs):
+        with store.local.transaction() as db:
+            db.execute('UPDATE sessions SET expires=0 WHERE project_id=?', (str(pid),))
+        return original_rule_build(*args, **kwargs)
+
+    monkeypatch.setattr(creation_storyboard_module, 'build_rule_draft_storyboard', expire_during_rule_build)
+    with pytest.raises(ProjectError) as expired_before_save:
+        service.draft_from_script(pid, asset_id=script.id, parse_mode='rule', session=draft_session)
+    assert expired_before_save.value.code == 'session_expired'
+    assert draft_path.read_bytes() == persisted_before
+    monkeypatch.setattr(creation_storyboard_module, 'build_rule_draft_storyboard', original_rule_build)
+
+    rebreak_session = str(uuid4())
+    store.open(pid, rebreak_session)
+    original_rebreak = creation_storyboard_module.rebreak_l3_segment
+
+    def expire_during_rebreak(*args, **kwargs):
+        with store.local.transaction() as db:
+            db.execute('UPDATE sessions SET expires=0 WHERE project_id=?', (str(pid),))
+        return original_rebreak(*args, **kwargs)
+
+    monkeypatch.setattr(creation_storyboard_module, 'rebreak_l3_segment', expire_during_rebreak)
+    with pytest.raises(ProjectError) as expired_rebreak:
+        service.rebreak_segment(pid, rebreak, session=rebreak_session)
+    assert expired_rebreak.value.code == 'session_expired'
+    assert draft_path.read_bytes() == persisted_before
+
+
+def test_rebreak_uses_submitted_storyboard_source_ids_not_saved_draft(tmp_path):
+    from opendirector.application.creation.creation_storyboard import StoryboardRebreakSegmentRequest
+
+    store, pid, session = make_project_case(tmp_path)
+    service = CreationStoryboardService(store)
+    first = import_project_file(store, pid, session, 'first.md', b'# First\n## Scene 1\nAva: One.\n')
+    second = import_project_file(store, pid, session, 'second.md', b'# Second\n## Scene 2\nBen: Two.\n')
+    third = import_project_file(store, pid, session, 'third.md', b'# Third\n## Scene 3\nCara: Three.\n')
+    draft_a = service.draft_from_script(pid, asset_id=first.id, parse_mode='rule', session=session)
+    plan = Storyboard.model_validate(draft_a['storyboard'])
+    scene = plan.scenes[0]
+    first_shot = scene.shots[0].model_copy(update={
+        'sources': (
+            Citation(assetId=second.id, locator='L2'),
+            Citation(assetId=first.id, locator='L1'),
+        ),
+    })
+    plan = plan.model_copy(update={
+        'scenes': (scene.model_copy(update={'shots': (first_shot, *scene.shots[1:])}),),
+    })
+
+    service.draft_from_script(pid, asset_id=third.id, parse_mode='rule', session=session)
+    assert service._read_state_json(f'draft-{pid}.json')['sourceAssetIds'] == [str(third.id)]
+
+    response = service.rebreak_segment(
+        pid,
+        StoryboardRebreakSegmentRequest(
+            storyboard=plan, segmentId=plan.l3Segments[0].id, parseMode='rule',
+        ),
+        session=session,
+    )
+    saved = service._read_state_json(f'draft-{pid}.json')
+    assert saved['sourceAssetIds'] == [str(second.id), str(first.id)]
+    assert response['readbackVerification']['passed'] is True

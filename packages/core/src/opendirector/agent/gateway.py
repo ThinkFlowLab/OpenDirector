@@ -186,6 +186,7 @@ _LEASE_MUTATION_TOOLS = frozenset({
     'motion_edit',
     'timeline_package_import',
     'storyboard_place',
+    'storyboard_rebreak_segment',
     'audio_transcribe',
     'video_compress',
     'video_matting',
@@ -198,10 +199,7 @@ _LEASE_MUTATION_TOOLS = frozenset({
 
 def _requires_edit_lease(name: str, arguments: object) -> bool:
     if name == 'storyboard_draft':
-        return (
-            isinstance(arguments, dict) and not arguments.get('assetId') and not arguments.get('assetIds')
-            and isinstance(arguments.get('text'), str) and bool(arguments['text'].strip())
-        )
+        return isinstance(arguments, dict)
     if name == 'linked_media':
         return isinstance(arguments, dict) and arguments.get('action') not in {'status', 'operation'}
     if name == 'workshop':

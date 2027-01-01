@@ -421,6 +421,21 @@ class CreationStoryboardService:
         except Exception:
             return None
 
+    def _require_edit_lease(self, project_id: UUID, session: str | None) -> None:
+        self.projects.verify_session(project_id, session)
+
+    @staticmethod
+    def _storyboard_source_ids(plan: Storyboard) -> list[UUID]:
+        ids: list[UUID] = []
+        citations = (
+            *(citation for scene in plan.scenes for shot in scene.shots for citation in shot.sources),
+            *plan.expectedBeatSources,
+        )
+        for citation in citations:
+            if citation.assetId not in ids:
+                ids.append(citation.assetId)
+        return ids
+
     @staticmethod
     def script_command(project_id: UUID, operation_id: UUID | None, text: str | None, title: str | None, locale=None):
         cleaned_text = (text or '').strip()
@@ -473,6 +488,7 @@ class CreationStoryboardService:
             raise storyboard_error('storyboard_source_conflict', locale)
         if parse_mode not in {'auto', 'llm', 'rule'}:
             raise storyboard_error('storyboard_input', locale)
+        self._require_edit_lease(project_id, session)
         resolved_llm = resolve_drama_llm_config(
             self.configs,
             llm_model_config_id=llm_model_config_id,
@@ -549,6 +565,7 @@ class CreationStoryboardService:
             'wroteTextAsset': wrote_text_asset,
             'autoOptimizeTiming': auto_optimize_timing,
             'adaptTargetToNaturalFloor': adapt_target_to_natural_floor,
+            'session': session,
         }
 
     def _finalize_draft_response(
@@ -563,6 +580,7 @@ class CreationStoryboardService:
         adapt_target_to_natural_floor: bool,
         is_ten_column: bool,
         locale: str | None,
+        session: str | None,
     ) -> dict:
         timing_opt_summary: dict | None = None
         if auto_optimize_timing and not is_ten_column:
@@ -573,6 +591,7 @@ class CreationStoryboardService:
             )
         storyboard = with_derived_timecodes(storyboard)
         ui_loc_final = _diagnostic_locale(storyboard, locale)
+        self._require_edit_lease(project_id, session)
         self._save_draft_plan(project_id, ordered_ids, storyboard)
         persisted_draft = self._load_draft_plan(project_id)
         snap_now = self.projects.snapshot(project_id)
@@ -646,7 +665,9 @@ class CreationStoryboardService:
         parse_mode: StoryboardParseMode = ctx['parseMode']
         locale: str | None = ctx['locale']
         anchored_plan: AnchoredScriptPlan = ctx['anchoredPlan']
+        session: str | None = ctx.get('session')
 
+        self._require_edit_lease(project_id, session)
         total_chars = sum(len(seg.text) for seg in anchored_plan.segments)
         effective_engine = 'llm' if (resolved_llm is not None and parse_mode in {'auto', 'llm'}) else 'rule'
         model_name = (
@@ -805,6 +826,7 @@ class CreationStoryboardService:
             adapt_target_to_natural_floor=bool(ctx.get('adaptTargetToNaturalFloor')),
             is_ten_column=(ten_col_sb is not None),
             locale=locale,
+            session=session,
         )
         yield {
             'type': 'complete',
@@ -915,6 +937,7 @@ class CreationStoryboardService:
             adapt_target_to_natural_floor=adapt_target_to_natural_floor,
             is_ten_column=(ten_col_sb is not None),
             locale=locale,
+            session=session,
         )
 
     def rebreak_segment(
@@ -922,8 +945,10 @@ class CreationStoryboardService:
         project_id: UUID,
         request: StoryboardRebreakSegmentRequest,
         *,
+        session: str | None = None,
         locale: str | None = None,
     ) -> dict:
+        self._require_edit_lease(project_id, session)
         resolved_llm = resolve_drama_llm_config(
             self.configs,
             llm_model_config_id=request.llmModelConfigId,
@@ -941,22 +966,8 @@ class CreationStoryboardService:
             llm_complete=self._llm_complete,
         )
         ui_loc = _diagnostic_locale(updated_sb, locale)
-        existing_draft = self._read_state_json(f'draft-{project_id}.json')
-        preserved_ids: list[UUID] = []
-        if isinstance(existing_draft, dict) and isinstance(existing_draft.get('sourceAssetIds'), list):
-            for raw_aid in existing_draft['sourceAssetIds']:
-                try:
-                    uid = UUID(str(raw_aid))
-                except ValueError:
-                    continue
-                if uid not in preserved_ids:
-                    preserved_ids.append(uid)
-        if not preserved_ids:
-            for sc_obj in updated_sb.scenes:
-                for sh_obj in sc_obj.shots:
-                    for cit in sh_obj.sources:
-                        if cit.assetId not in preserved_ids:
-                            preserved_ids.append(cit.assetId)
+        preserved_ids = self._storyboard_source_ids(request.storyboard)
+        self._require_edit_lease(project_id, session)
         self._save_draft_plan(project_id, preserved_ids, updated_sb)
         persisted_rebroken = self._load_draft_plan(project_id)
         snap = self.projects.snapshot(project_id)
