@@ -4,7 +4,7 @@ import { errorMessage, sessionId } from "../../../backend/api.ts";
 import { creationClient } from "../../../backend/creationClient.ts";
 import {
   type EditingState, type EditHandoffNotice, claimIdleProject, confirmEditHandoff, getEditingState,
-  installEditingState, isHandoffLocked, lockHandoff, readEditingState, takeEditingOwnership,
+  installEditingState, isHandoffLocked, lockHandoff, readEditingState, takeEditingOwnership, waitForTerminalHandoff,
   DisconnectedEditor, recoverEditingOwnership,
 } from "../../../backend/editSession.ts";
 import { activeBackendProjectId, serializeSessionChange } from "../../../backend/projects.ts";
@@ -107,9 +107,17 @@ export function useEditSession(rt: WorkspaceRuntime) {
       } catch {
         if (!ownsSession()) return;
         const version = pushVersion;
-        let state = await confirmEditHandoff(doc.id, notice.id, false, "canceled").catch(() => undefined);
+        const retry = confirmEditHandoff(doc.id, notice.id, false, "canceled");
+        const recovery = new AbortController();
+        const signal = AbortSignal.any([controller.signal, recovery.signal, AbortSignal.timeout(4000)]);
+        const stateAfterTerminal = async () => {
+          await waitForTerminalHandoff(doc.id, notice.id, signal);
+          return readEditingState(doc.id, { signal });
+        };
+        let state = await (release ? Promise.any([retry, stateAfterTerminal()]) : retry).catch(() => undefined);
+        recovery.abort();
         if (!state) {
-          if (release) await new Promise(resolve => setTimeout(resolve, Math.max(0, expires - performance.now())));
+          if (release && ownsSession()) await new Promise(resolve => setTimeout(resolve, Math.max(0, expires - performance.now())));
           if (!ownsSession()) return;
           state = await readEditingState(doc.id, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
         }

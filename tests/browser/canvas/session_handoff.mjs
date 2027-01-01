@@ -383,8 +383,16 @@ try {
       const sender = chat ? guest : owner;
       const pattern = chat ? "**/edit-session/first-edit" : "**/edit-session/handoffs/*/confirm";
       let held;
+      let heldRetry;
+      const ownerPolls = [];
+      owner.on("request", request => {
+        if (request.method() === "GET" && request.url().includes("/edit-session/handoffs/")) ownerPolls.push(request.url());
+      });
       await focus();
-      await sender.route(pattern, route => { held = route; }, { times: 1 });
+      await sender.route(pattern, route => {
+        if (!held) held = route;
+        else heldRetry = route;
+      }, { times: chat ? 1 : 2 });
       try {
         await guest.keyboard.insertText(line);
         await until(() => Boolean(held), Boolean, kind + " request intercepted before reload");
@@ -397,7 +405,18 @@ try {
           if (!held.request().failure()) throw error;
         });
       }
-      await owner.locator(".cw-handoff-status").waitFor({ state: "hidden" });
+      try {
+        await owner.locator(".cw-handoff-status").waitFor({ state: "hidden", ...(chat ? {} : { timeout: 8000 }) });
+        if (!chat) {
+          assert.ok(heldRetry, "the cancellation retry is still waiting");
+          assert.ok(ownerPolls.length > 0, "the owner verifies the terminal handoff without a cancellation receipt");
+          await owner.locator('[data-edit-mode="edit"][aria-busy="false"]').waitFor();
+        }
+      } finally {
+        if (heldRetry) await heldRetry.abort().catch(error => {
+          if (!heldRetry.request().failure()) throw error;
+        });
+      }
       await recovery.waitFor();
       const restored = await recovery.locator("textarea").inputValue();
       assert.equal(restored, line + suffix);

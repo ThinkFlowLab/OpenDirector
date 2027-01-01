@@ -693,6 +693,8 @@ class LocalProjects:
 
     def handoff_status(self, db, project_id, handoff_id, session, *, page_id, cancel=False):
         row = self._handoff(db, project_id, handoff_id)
+        if not cancel and row['from_session'] == session and row['from_page'] == page_id:
+            return {'id': handoff_id, 'status': row['status'], 'reason': row['reason']}, False
         if row['to_session'] != session or row['to_page'] != page_id:
             raise ProjectError('该交接请求不属于当前窗口。', 409, code='edit_handoff_forbidden')
         pending = row['status'] == 'pending'
