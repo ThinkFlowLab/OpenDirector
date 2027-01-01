@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { installRequestHold } from "../../browser/support/requestHold.mjs";
+import { installRequestHold, type RequestRouteHandler } from "../../browser/support/requestHold.mjs";
 
 test("request holds reuse interception, release once and pass unrelated traffic", async () => {
   const registrations: unknown[][] = [];
-  let handle;
+  let handle: RequestRouteHandler<{ id: string }> = async () => { assert.fail("Route was not installed"); };
   const context = {
-    async route(...args) { registrations.push(args); handle = args[1]; },
+    async route(pattern: string | RegExp, handler: typeof handle) {
+      registrations.push([pattern, handler]);
+      handle = handler;
+    },
   };
   const arm = await installRequestHold(context, /confirmation$/);
   const passed: string[] = [];
