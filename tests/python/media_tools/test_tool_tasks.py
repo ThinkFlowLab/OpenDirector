@@ -4,6 +4,7 @@ import io
 import json
 import random
 import subprocess
+import sys
 import time
 from copy import deepcopy
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 from generation_helpers import new_project
 from opendirector.agent.tools import AgentTools
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
+from opendirector.application.media_tools.tool_context import ToolContext
 from opendirector.application.media_tools.tool_task_lifecycle import ToolTaskWriteRejected
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.application.providers.model_availability import ModelAvailability
@@ -25,7 +27,7 @@ from opendirector.infrastructure.local_projects import LocalProjects, child
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.capability_probe import CapabilityProbe
 from opendirector.integrations.model_adapters import OpenAIImages, VllmOmniSegmentation, adapter_for, capabilities_of
-from opendirector.media import processing
+from opendirector.media import ffmpeg_progress, processing
 from opendirector_api.main import create_app
 from PIL import Image
 from test_model_availability import document
@@ -532,7 +534,115 @@ def test_video_prompts_are_translated_only_when_a_chat_model_is_connected():
     assert asyncio.run(context(chat).video_prompt('', 'Keep it.')) == 'Keep it.'
 
 
-def test_audio_separation_is_local(project):
+@pytest.mark.parametrize('stall, status', [(False, 422), (True, 504)])
+def test_ffmpeg_progress_does_not_wait_for_inherited_handles(monkeypatch, stall, status):
+    popen = subprocess.Popen
+    child = r"import time; print('frame=1\nprogress=continue', flush=True); time.sleep(4)"
+    wrapper = f"""
+import os, subprocess, sys, time
+subprocess.Popen([sys.executable, '-c', {child!r}], stdout=sys.stdout, stderr=sys.stderr)
+while not os.fstat(1).st_size:
+    time.sleep(0.01)
+print('encoder failed', file=sys.stderr, flush=True)
+time.sleep({4 if stall else 0})
+sys.exit(1)
+"""
+    monkeypatch.setattr(subprocess, 'Popen', lambda args, **kw: popen([sys.executable, '-c', wrapper], **kw))
+    meter = ffmpeg_progress.FFmpegProgress(None)
+    started = time.monotonic()
+    with pytest.raises(ProjectError) as error:
+        processing._run(['ffmpeg'], timeout=1, progress=meter)
+    assert time.monotonic() - started < 3
+    assert meter.latest['frame'] == 1
+    assert error.value.status == status
+    if not stall:
+        assert 'encoder failed' in str(error.value)
+
+
+def test_ffmpeg_reports_distinguish_activity_from_output_advances(monkeypatch):
+    clock = iter(range(1, 7))
+    monkeypatch.setattr(ffmpeg_progress, 'time_ns', lambda: next(clock) * 1_000_000)
+    progress = ffmpeg_progress.FFmpegProgress(None)
+
+    def report(fields):
+        progress.consume(io.BytesIO(fields + b'\nprogress=continue\n'))
+        return progress.latest
+
+    assert report(b'out_time_us=N/A\nframe=N/A') == {'reportedAt': 1}
+    first = report(b'out_time_us=1234567\nframe=10')
+    assert first == {'processedMs': 1234, 'frame': 10, 'reportedAt': 2, 'advancedAt': 2}
+    assert report(b'out_time_us=1234567\nframe=10') == {**first, 'reportedAt': 3}
+    assert report(b'out_time_us=-100\nframe=4') == {**first, 'reportedAt': 4}
+    assert report(b'frame=11') == {**first, 'frame': 11, 'reportedAt': 5, 'advancedAt': 5}
+    partial = io.BytesIO(b'out_time_us=9000000\nprogress=con')
+    progress.consume(partial)
+    assert progress.latest['processedMs'] == 1234
+    progress.consume(io.BytesIO(partial.read() + b'tinue\n'))
+    assert progress.latest['processedMs'] == 9000
+
+
+@pytest.mark.anyio
+async def test_live_media_progress_is_scoped_to_each_task(project, monkeypatch):
+    store, pid, session = project
+    source = upload(store, pid, session, 'clip.mp4', sound_mp4(2))
+    configs = configure(store)
+    tools = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store)
+    agent = AgentTools(store, SimpleNamespace(tool_tasks=tools), configs)
+    ready = asyncio.Barrier(3)
+    finish = asyncio.Event()
+    start = ToolContext.media_step
+
+    async def hold(ctx, phase, *, full_duration=True):
+        meter = await start(ctx, phase, full_duration=full_duration)
+        amount = 500000 if full_duration else 750000
+        meter.consume(io.BytesIO(f'out_time_us={amount}\nprogress=continue\n'.encode()))
+        await ready.wait()
+        await (finish if full_duration else asyncio.Event()).wait()
+        return meter
+
+    async def query(**kwargs):
+        result = await agent.execute(UUID(pid), uuid4(), session, str(uuid4()), 'query',
+                                     dict(type='media.progress', **kwargs), [], None)
+        return {row['id']: row for row in result['tasks']}
+
+    monkeypatch.setattr(ToolContext, 'media_step', hold)
+    video, audio = str(uuid4()), str(uuid4())
+    try:
+        for tid, tool in [(video, 'video-compress'), (audio, 'audio-separation')]:
+            await tools.submit(pid, dict(id=tid, tool=tool, sourceAssetIds=[source], parameters={}, boxes=[]), session)
+        await asyncio.wait_for(ready.wait(), 10)
+        live = await query()
+        canvas = {task['id']: task for task in tools.list(pid)}
+        assert live.keys() == canvas.keys() == {video, audio}
+        assert live[video]['mediaProgress']['processedMs'] == 500
+        assert live[audio]['mediaProgress']['processedMs'] == 750
+        assert 'totalMs' not in live[audio]['mediaProgress']
+        for tid, sample in live.items():
+            assert await query(objectId=tid) == {tid: sample}
+            assert sample == {key: canvas[tid][key] for key in sample}
+        finish.set()
+        await tools.jobs[pid, video]
+        assert 'mediaProgress' not in (await query(objectId=video))[video]
+        assert await query() == {audio: live[audio]}
+        await tools.cancel(pid, audio, session)
+        cancelled = (await query(objectId=audio))[audio]
+        assert cancelled['status'] == 'cancelled' and 'mediaProgress' not in cancelled
+        assert await query() == {}
+    finally:
+        await tools.close()
+
+
+def test_audio_separation_is_local(project, monkeypatch):
+    reports = []
+    run_ffmpeg = ffmpeg_progress.FFmpegProgress.run
+
+    def observe(meter, args, timeout):
+        assert meter.latest is None
+        result = run_ffmpeg(meter, args, timeout)
+        reports.append(meter.latest)
+        return result
+
+    monkeypatch.setattr(ffmpeg_progress.FFmpegProgress, 'run', observe)
     store, project_id, session = project
     configs = configure(store)
     clip = upload(store, project_id, session, 'clip.mp4', sound_mp4(2))
@@ -540,6 +650,8 @@ def test_audio_separation_is_local(project):
                {'tool': 'audio-separation', 'sourceAssetIds': [clip], 'parameters': {'mode': 'all'}})
     assert task['status'] == 'succeeded', task['error']
     assert [item['kind'] for item in task['outputs']] == ['audio', 'video']
+    assert len(reports) == 2 and 'mediaProgress' not in task
+    assert all(report['processedMs'] > 0 and 'totalMs' not in report for report in reports)
     task = run(store, configs, None, project_id, session,
                {'tool': 'audio-separation', 'sourceAssetIds': [clip], 'parameters': {'mode': 'voice'}})
     assert task['status'] == 'succeeded' and task['outputs'][0]['kind'] == 'audio'

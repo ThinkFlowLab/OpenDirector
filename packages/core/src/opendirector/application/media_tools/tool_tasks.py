@@ -34,6 +34,7 @@ from .tool_task_lifecycle import ToolTaskLifecycle, ToolTaskWriteRejected
 from .tool_video_inputs import video_execution
 
 ACTIVE = {'queued', 'running'}
+FFMPEG_TOOLS = {'audio-separation', 'video-compress', 'video-upscale', 'video-frame-interpolation'}
 MAX_SOURCES = 20
 
 
@@ -100,6 +101,7 @@ class ToolTasks(ToolTaskLifecycle):
         self.store, self.configs, self.assets = store, configs, assets
         self.transport, self.poll_interval = transport, poll_interval
         self.jobs: dict[tuple[str, str], asyncio.Task] = {}
+        self._media_progress: dict[tuple[str, str], tuple[str, media.FFmpegProgress]] = {}
         self.model_jobs = {}
         self.limit = asyncio.Semaphore(concurrency)
         self.previews = asyncio.Semaphore(2)
@@ -336,6 +338,23 @@ class ToolTasks(ToolTaskLifecycle):
         path = gateway().child(self._folder(directory, create=False), task_id + '.json')
         return self._read_task(project_id, path, session)
 
+    async def media_progress(self, project_id: str, task_id: str | None = None) -> dict:
+        """Read a specific execution or just the current jobs, without scanning project history."""
+        ids = [task_id] if task_id else [tid for pid, tid in self.jobs if pid == project_id]
+
+        def read():
+            folder = self._folder(self._read_directory(project_id), create=False)
+            tasks = []
+            for tid in ids:
+                task = self._read_task(project_id, gateway().child(folder, identifier(tid) + '.json'))
+                if task['tool'] not in FFMPEG_TOOLS or (not task_id and task['status'] not in ACTIVE):
+                    continue
+                fields = ('id', 'tool', 'status', 'phase', 'sourceAssetIds', 'placement', 'localState', 'mediaProgress')
+                tasks.append({key: task[key] for key in fields if key in task})
+            return {'tasks': tasks}
+
+        return await asyncio.to_thread(read)
+
     def _read_task(self, project_id, path, session=None):
         identifier(path.stem)
         if not path.is_file():
@@ -355,6 +374,11 @@ class ToolTasks(ToolTaskLifecycle):
             records = self.assets._records(path.parent.parent, project_id)
             source = records.get(task['sourceAssetIds'][0], {})
             task.update(sourceFingerprint=source.get('fingerprint'), sourceKind=source.get('kind'))
+        active = self._media_progress.get((project_id, path.stem))
+        if active and task['status'] == 'running' and not task.get('cancelRequested') and task.get('phase') == active[0]:
+            sample = active[1].latest
+            if sample is not None:
+                task['mediaProgress'] = sample.copy()
         return task
 
     # Submission ----------------------------------------------------------------
@@ -603,8 +627,17 @@ class ToolTasks(ToolTaskLifecycle):
                     mask = (await blocking(read, task['maskAssetId'])).data if task['maskAssetId'] else None
                     annotation = (await blocking(read, task['annotationAssetId'])).data if task.get('annotationAssetId') else None
 
+                    key = (task['projectId'], task['id'])
+
                     async def progress(message):
+                        self._media_progress.pop(key, None)
                         await self._update(directory, task, phase=message)
+
+                    def track_media(full_duration):
+                        duration = records[task['sourceAssetIds'][0]].get('durationMs') if full_duration else None
+                        meter = media.FFmpegProgress(duration)
+                        self._media_progress[key] = (task['phase'], meter)
+                        return meter
 
                     def frozen_model(capability):
                         if capability == 'image.edit' and task.get('backgroundCompletion') == 'transparent':
@@ -694,8 +727,12 @@ class ToolTasks(ToolTaskLifecycle):
                                           annotation=annotation, edit_max_images=edit_max_images,
                                           native_mask=task.get('imageExecutionPolicy') is not None and task.get('imageExecution', {}).get('mode') == 'native_mask',
                                           segment_available='image.segment' in task['requires'], depth_model=depth_model,
-                                          camera_model=camera_model, body_model=body_model, transcription_model=transcription_model)
-                    outputs = await spec.recipe(context)
+                                          camera_model=camera_model, body_model=body_model, transcription_model=transcription_model,
+                                          track_media=track_media)
+                    try:
+                        outputs = await spec.recipe(context)
+                    finally:
+                        self._media_progress.pop(key, None)
 
                     async def preserve():
                         await self._update(directory, task, phase='正在保存结果')

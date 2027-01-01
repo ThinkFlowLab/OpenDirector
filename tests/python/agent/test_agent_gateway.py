@@ -1330,6 +1330,7 @@ async def test_a_query_argument_shape_that_is_not_read_only_stays_a_tool_error(g
     for arguments in ({'type': ['job.status']}, ['job.status'], None, {'objectId': str(uuid4())}):
         assert not _read_only('query', arguments)
     assert _read_only('query', {'type': 'job.status'})
+    assert _read_only('query', {'type': 'media.progress'})
     assert not _read_only('execute_command', {'type': 'job.status'})
     for arguments in ({'type': ['job.status']}, ['job.status']):
         result = await gateway.call('poll', 'query', arguments)

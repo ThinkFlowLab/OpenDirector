@@ -1,8 +1,9 @@
 import { KlingDraft } from "./KlingDraft";
 import { useState } from "react";
-import { generationTaskActions, type GenerationJob } from "./generationHistory";
+import { awaitingToolPlacement, generationTaskActions, type GenerationJob } from "./generationHistory";
 import { CanvasIcon } from "./CanvasIcon";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
+import { translateToolText } from "../media-tools/toolText";
 
 export function GenerationHistoryPanel({
   jobs,
@@ -76,6 +77,16 @@ export function GenerationHistoryPanel({
     interrupted: t("generation.history.interrupted"),
   };
   const taskActions = (job: GenerationJob) => generationTaskActions(job, authoritative);
+  const title = (job: GenerationJob) =>
+    job.tool ? translateToolText(locale, job.title) : job.title;
+  const status = (job: GenerationJob) => {
+    if (job.toolTask?.localState === "stopping") return t("generation.history.stopping");
+    if (job.tool && job.status === "cancelled") return t("generation.history.localStopped");
+    if (job.tool && job.status === "interrupted") return t("generation.history.toolInterrupted");
+    if (awaitingToolPlacement(job)) return t("errors.tools.waitingForCanvas");
+    if (job.activityPhase === "processing") return job.message;
+    return job.videoIssue?.title ?? labels[job.status];
+  };
   return (
     <>
       <p className="cw-panel-note">
@@ -120,7 +131,7 @@ export function GenerationHistoryPanel({
             <input
               type="checkbox"
               aria-label={t("generation.history.selectJob", {
-                title: job.title,
+                title: title(job),
               })}
               checked={selected.includes(job.id)}
               disabled={!job.outputs?.length}
@@ -132,24 +143,20 @@ export function GenerationHistoryPanel({
                 )
               }
             />
-            <strong>{job.title}</strong>
+            <strong>{title(job)}</strong>
           </label>
           <small>
             {job.createdAt
               ? new Date(job.createdAt).toLocaleString(locale)
               : job.time}{" "}
             ·{" "}
-            {job.toolTask?.localState === "stopping"
-              ? t("generation.history.stopping")
-              : job.tool && job.status === "cancelled"
-                ? t("generation.history.localStopped")
-                : job.tool && job.status === "interrupted"
-                  ? t("generation.history.toolInterrupted")
-                  : job.videoIssue?.title ?? labels[job.status]}
+            {status(job)}
           </small>
           {job.videoIssue
             ? <small>{job.videoIssue.detail}</small>
-            : job.message && <small>{job.message}</small>}
+            : job.activityPhase !== "processing" && (!awaitingToolPlacement(job) || job.toolTask?.unavailable) &&
+              job.message && <small>{job.message}</small>}
+          {job.toolTask?.progress && <small>{job.toolTask.progress.text}</small>}
           {job.generationSource && (
             <small>
               {t("generation.history.source", { source: job.generationSource.label })}

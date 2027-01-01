@@ -18,6 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter, ImageOps
 
 from opendirector.domain.projects import ProjectError
+from opendirector.media.ffmpeg_progress import FFmpegProgress
 
 MAX_PIXELS = 8192 * 8192
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
@@ -113,8 +114,10 @@ def cover_box(image: Image.Image, box) -> Image.Image:
 
 # Video ----------------------------------------------------------------------
 
-def _process(arguments, *, timeout):
+def _process(arguments, *, timeout, progress: FFmpegProgress | None = None):
     try:
+        if progress is not None:
+            return progress.run(arguments, timeout)
         return subprocess.run(arguments, capture_output=True, timeout=timeout)
     except FileNotFoundError:
         raise ProjectError('未找到 ffmpeg/ffprobe，请安装后重试。', 503) from None
@@ -126,12 +129,12 @@ def _failed(detail: str) -> ProjectError:
     return ProjectError(f'本地媒体处理失败：{detail[:200]}', 422)
 
 
-def _run(arguments, *, timeout=900):
-    completed = _process(arguments, timeout=timeout)
+def _run(arguments, *, timeout=900, progress: FFmpegProgress | None = None):
+    completed = _process(arguments, timeout=timeout, progress=progress)
     if completed.returncode != 0:
         detail = completed.stderr.decode(errors='replace').strip().splitlines()[-1:] or ['']
         raise _failed(detail[0])
-    return completed.stdout
+    return completed.stdout or b''
 
 
 HWACCEL_SETTING = 'OPENDIRECTOR_HWACCEL'
@@ -347,23 +350,25 @@ def trim(source: Path, seconds: float, out: Path, *, start: float = 0) -> Path:
     return out
 
 
-def upscale(source: Path, long_edge: int, out: Path) -> bytes:
+def upscale(source: Path, long_edge: int, out: Path, *, progress: FFmpegProgress | None = None) -> bytes:
     info = video_info(source)
     if max(info['width'], info['height']) >= long_edge:
         raise ProjectError('视频已达到或超过目标清晰度。', 422)
     scale = long_edge / max(info['width'], info['height'])
     width, height = (round(info['width'] * scale / 2) * 2, round(info['height'] * scale / 2) * 2)
     _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'scale={width}:{height}:flags=lanczos,unsharp=5:5:0.6',
-          '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-c:a', 'copy', '-movflags', '+faststart', str(out)], timeout=1800)
+          '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-c:a', 'copy', '-movflags', '+faststart', str(out)],
+         timeout=1800, progress=progress)
     return out.read_bytes()
 
 
-def interpolate(source: Path, fps: int, out: Path) -> bytes:
+def interpolate(source: Path, fps: int, out: Path, *, progress: FFmpegProgress | None = None) -> bytes:
     info = video_info(source)
     if info['fps'] >= fps - 0.5:
         raise ProjectError(f'视频已是 {round(info["fps"])} fps，无需补帧到 {fps} fps。', 422)
     _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vf', f'minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:vsbmc=1',
-          '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', str(out)], timeout=1800)
+          '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', str(out)],
+         timeout=1800, progress=progress)
     return out.read_bytes()
 
 
@@ -507,7 +512,7 @@ def concat(workspace: Workspace, parts: list[Path], name='joined.mp4') -> bytes:
     return out.read_bytes()
 
 
-def audio_track(source: Path, out: Path, *, mode='all') -> bytes:
+def audio_track(source: Path, out: Path, *, mode='all', progress: FFmpegProgress | None = None) -> bytes:
     """The soundtrack, or a filter-based estimate of its voice or accompaniment.
 
     No model runs here: `voice` keeps the centred speech band, `background`
@@ -524,12 +529,13 @@ def audio_track(source: Path, out: Path, *, mode='all') -> bytes:
     arguments = ['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-vn']
     if filters[mode]:
         arguments += ['-af', filters[mode]]
-    _run([*arguments, '-c:a', 'libmp3lame', '-q:a', '2', str(out)])
+    _run([*arguments, '-c:a', 'libmp3lame', '-q:a', '2', str(out)], progress=progress)
     return out.read_bytes()
 
 
-def without_audio(source: Path, out: Path) -> bytes:
-    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-an', '-c:v', 'copy', '-movflags', '+faststart', str(out)])
+def without_audio(source: Path, out: Path, *, progress: FFmpegProgress | None = None) -> bytes:
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-an', '-c:v', 'copy', '-movflags', '+faststart', str(out)],
+         progress=progress)
     return out.read_bytes()
 
 

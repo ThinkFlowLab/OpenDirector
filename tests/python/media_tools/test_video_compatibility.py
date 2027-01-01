@@ -346,6 +346,8 @@ def test_compression_via_agent_keeps_source_and_publishes_new_asset(project):
             assert first['status'] in {'queued', 'running', 'succeeded'}
             await asyncio.gather(*service.jobs.values())
             done = await call('compression_task', dict(taskId=task_id, action='get'))
+            [finished] = (await call('query', dict(type='media.progress', objectId=task_id)))['tasks']
+            assert finished['id'] == task_id and finished['status'] == 'succeeded' and 'mediaProgress' not in finished
             assert done['status'] == 'succeeded', done
             replay = await call('video_compress', args)
             assert replay['outputs'] == done['outputs']

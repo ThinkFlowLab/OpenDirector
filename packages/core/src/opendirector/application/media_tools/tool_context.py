@@ -48,7 +48,8 @@ class ToolContext:
     def __init__(self, *, sources, mask, boxes, parameters, image_model, video_model, progress, video_submitted=None, cutout_model=None,
                  edit_model=None, edit_seconds=(4.0, 15.0), chat_model=None, segment_model=None, track_model=None,
                  edit_keeps_layout=True, annotation=None, edit_max_images=1, segment_available=False, depth_model=None,
-                 native_mask=False, video_execution=None, camera_model=None, body_model=None, transcription_model=None):
+                 native_mask=False, video_execution=None, camera_model=None, body_model=None, transcription_model=None,
+                 track_media=None):
         self.sources: list[Source] = sources
         self.mask: bytes | None = mask
         self.annotation: bytes | None = annotation
@@ -62,6 +63,7 @@ class ToolContext:
         self._segment, self._track, self._depth = segment_model, track_model, depth_model
         self._camera, self._bodies = camera_model, body_model
         self._transcription = transcription_model
+        self._track_media = track_media
         # img2img models redraw in place by strength; instruction editors recompose the picture.
         self.edit_keeps_layout = edit_keeps_layout
         # Shortest and longest clip one redraw accepts; longer sources are processed piecewise.
@@ -91,6 +93,10 @@ class ToolContext:
 
     async def progress(self, message):
         await self._progress(message)
+
+    async def media_step(self, message: str, *, full_duration: bool = True) -> media.FFmpegProgress | None:
+        await self.progress(message)
+        return self._track_media(full_duration) if self._track_media else None
 
     async def transcribe(self, request):
         return await self._transcription(request)

@@ -85,7 +85,7 @@ function ProgressRing({ progress }: { progress: number }) {
 export function GeneratingOverlay({
   activity,
   hasAsset,
-  progress: actualProgress,
+  progress,
   label,
 }: {
   activity: NodeGenerationActivity;
@@ -100,6 +100,7 @@ export function GeneratingOverlay({
       ? undefined
       : formatMediaTime(Math.max(0, now - activity.startedAt) / 1000);
   const liveness = generationLiveness(activity, now);
+  const actualProgress = progress ?? activity.media?.fraction;
   return (
     <div
       className={`cw-generating${hasAsset ? " cw-generating-with-asset" : ""}`}
@@ -130,15 +131,16 @@ export function GeneratingOverlay({
           aria-atomic="true"
         >
           <span className="cw-generating-indicator" aria-hidden="true" />
-          <span>{label ?? t(generationLabelKey(activity))}</span>
+          <span>{label ?? activity.media?.phase ?? t(generationLabelKey(activity))}</span>
           {activity.count > 1 && (
             <span className="cw-generating-count">
               {t("generation.overlay.tasks", { count: activity.count })}
             </span>
           )}
         </div>
-        {(elapsed || liveness) && (
+        {(activity.media?.text || elapsed || liveness) && (
           <div className="cw-generating-meta">
+            {activity.media?.text && <span className="cw-generating-media">{activity.media.text}</span>}
             {elapsed && (
               <span className="cw-generating-elapsed">{elapsed}</span>
             )}

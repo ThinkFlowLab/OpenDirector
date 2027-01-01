@@ -849,6 +849,11 @@ class JobStatusQuery(QueryBase):
     until: Literal['all', 'any'] = Field(default='all', description='Return after every selected job or any job reaches a terminal state.')
 
 
+class MediaProgressQuery(QueryBase):
+    type: Literal['media.progress'] = Field(description='Read the current phase and FFmpeg progress of local media tasks.')
+    objectId: UUID | None = Field(default=None, description='Tool task ID. Omit to list active local media tasks.')
+
+
 class AssetPreviewQuery(QueryBase):
     type: Literal['asset.preview'] = Field(description='Preview an asset; does not establish model observation.')
     objectId: UUID = Field(description='Asset ID.')
@@ -920,7 +925,7 @@ class ResultFeedbackResult(Contract):
 
 
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
-                  CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
+                  CanvasStatusQuery | JobStatusQuery | MediaProgressQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
                   PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery | ResultFeedbackQuery, Field(discriminator='type')]
 
 

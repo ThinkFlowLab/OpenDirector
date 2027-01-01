@@ -86,6 +86,7 @@ export interface GenerationJob {
   targetTitle?: string;
   /** Execution and placement facts read from the independent tool ledger. */
   toolTask?: {
+    progress?: { text: string; fraction?: number };
     canCancel?: boolean;
     cancelRequested?: boolean;
     localState?: "active" | "stopping" | "stopped";
@@ -98,6 +99,15 @@ export interface GenerationJob {
     outputIds: string[];
     unavailable?: boolean;
   };
+}
+
+export function isFFmpegTool(tool: CanvasToolTask["tool"]) {
+  return tool === "audio-separation" || tool === "video-compress" ||
+    tool === "video-upscale" || tool === "video-frame-interpolation";
+}
+
+export function awaitingToolPlacement(job: GenerationJob): boolean {
+  return job.status === "succeeded" && job.toolTask?.placement === "pending";
 }
 
 /** Project tool progress and older results from execution records. Saved

@@ -404,27 +404,31 @@ async def audio_separation(ctx: ToolContext):
         path = work.write(f'source.{suffix}', source.data)
         if mode == 'backgroundSound' and not await blocking(media.is_stereo_with_side, path):
             raise ProjectError('单声道音频无法在本地估计背景声，需要接入具备音轨分离能力的模型。', 422)
-        await ctx.progress('正在分离音轨')
-        audio = await blocking(media.audio_track, path, work.path / 'track.mp3',
-                                        mode={'all': 'all', 'voice': 'voice', 'backgroundSound': 'background'}[mode])
+        progress = await ctx.media_step('正在分离音轨', full_duration=source.kind == 'audio')
+        audio = await blocking(media.audio_track, path, work.path / 'track.mp3', progress=progress,
+                               mode={'all': 'all', 'voice': 'voice', 'backgroundSound': 'background'}[mode])
         outputs.append(Output('audio', audio, 'mp3', AUDIO_MODES[mode]))
         if mode == 'all' and source.kind == 'video':
             # Splitting a clip yields both halves: its soundtrack and the silent picture.
-            outputs.append(Output('video', await blocking(media.without_audio, path, work.path / 'silent.mp4'), 'mp4', '无声视频'))
+            progress = await ctx.media_step('正在整理视频', full_duration=False)
+            silent = await blocking(media.without_audio, path, work.path / 'silent.mp4', progress=progress)
+            outputs.append(Output('video', silent, 'mp4', '无声视频'))
     return outputs
 
 async def video_upscale(ctx: ToolContext):
     source = _source_video(ctx)
     edge = {'2K': 2560, '4K': 3840}[ctx.choice('resolution', ('2K', '4K'), '4K')]
-    await ctx.progress('正在放大视频')
+    progress = await ctx.media_step('正在放大视频')
     with media.Workspace() as work:
-        data = await blocking(media.upscale, work.write('source.mp4', source.data), edge, work.path / 'out.mp4')
+        data = await blocking(media.upscale, work.write('source.mp4', source.data), edge, work.path / 'out.mp4',
+                              progress=progress)
     return [Output('video', data, 'mp4', f'超清 {ctx.parameters.get("resolution", "4K")}')]
 
 async def frame_interpolation(ctx: ToolContext):
     source = _source_video(ctx)
     fps = int(ctx.choice('fps', (30, 60, '30', '60'), 60))
-    await ctx.progress(f'正在补帧到 {fps} fps')
+    progress = await ctx.media_step(f'正在补帧到 {fps} fps')
     with media.Workspace() as work:
-        data = await blocking(media.interpolate, work.write('source.mp4', source.data), fps, work.path / 'out.mp4')
+        data = await blocking(media.interpolate, work.write('source.mp4', source.data), fps, work.path / 'out.mp4',
+                              progress=progress)
     return [Output('video', data, 'mp4', f'补帧 {fps}fps')]

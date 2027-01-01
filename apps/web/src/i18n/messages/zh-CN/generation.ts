@@ -352,6 +352,9 @@ export const generation = {
   "generation.action.closeVoice": "关闭语音库",
 
   "generation.overlay.tasks": "{count} 个任务",
+  "generation.media.progress": "{time} / {total} · {percent}%",
+  "generation.media.processed": "已处理 {time}",
+  "generation.media.frames": "已处理 {count} 帧",
   "generation.activity.preparing": "正在准备参考",
   "generation.activity.submitting": "正在提交到模型服务",
   "generation.activity.queued": "排队中",

@@ -1,5 +1,5 @@
 import type { BackendTask } from "../../backend/generation.ts";
-import type { GenerationJob } from "./generationHistory.ts";
+import { awaitingToolPlacement, isFFmpegTool, type GenerationJob } from "./generationHistory.ts";
 import type { CanvasNode } from "../providers/model.ts";
 import { expectedDuration } from "./generationDurations.ts";
 
@@ -33,12 +33,9 @@ export function jobActivities(
       job.deliveredAssetId &&
       (shown ? shown !== job.deliveredAssetId : empty),
     );
-    const finishing = delivering || Boolean(
-      job.toolTask &&
-      job.status === "succeeded" &&
-      job.toolTask.placement === "pending",
-    );
+    const finishing = delivering || awaitingToolPlacement(job);
     if (job.status !== "running" && !finishing) return [];
+    const localMedia = job.tool && isFFmpegTool(job.tool.tool);
     const transcription = job.tool?.tool === "audio-transcribe";
     const kind =
       job.targetKind ??
@@ -63,11 +60,12 @@ export function jobActivities(
       {
         documentId,
         nodeId: job.targetNodeId ?? job.nodeId,
-        startedAt: job.createdAt,
-        expectedMs: transcription
+        startedAt: localMedia ? undefined : job.createdAt,
+        expectedMs: transcription || localMedia
           ? undefined
           : expectedDuration(job.durationKey ?? `tool:${job.tool?.tool}`, kind),
         phase,
+        ...(localMedia ? { media: { phase: job.message, ...job.toolTask?.progress } } : {}),
         ...(typeof job.liveConfirmedAt === "number"
           ? { confirmedAt: job.liveConfirmedAt }
           : {}),
@@ -85,6 +83,7 @@ export type GenerationPhase =
   | "submitting"
   | "queued"
   | "generating"
+  | "processing"
   | "transcribing"
   | "finishing";
 
@@ -97,6 +96,7 @@ export const GENERATION_LABELS: Record<GenerationPhase, MessageKey> = {
   submitting: "generation.activity.submitting",
   queued: "generation.activity.queued",
   generating: "generation.activity.generating",
+  processing: "errors.tools.phase.generic",
   transcribing: "localModels.transcribing",
   finishing: "generation.activity.finishing",
 };
@@ -110,15 +110,11 @@ export interface ActiveGeneration {
   expectedMs?: number;
   confirmedAt?: number;
   serviceStage?: GenerationServiceStage;
+  media?: { phase?: string; text?: string; fraction?: number };
 }
 
-export interface NodeGenerationActivity {
-  phase: GenerationPhase;
+export interface NodeGenerationActivity extends Omit<ActiveGeneration, "documentId" | "nodeId"> {
   count: number;
-  startedAt?: number;
-  expectedMs?: number;
-  confirmedAt?: number;
-  serviceStage?: GenerationServiceStage;
 }
 
 export function generationPhase(
@@ -182,6 +178,7 @@ const PRIORITY: Record<GenerationPhase, number> = {
   preparing: 2,
   submitting: 3,
   generating: 4,
+  processing: 4,
   transcribing: 4,
 };
 
@@ -195,6 +192,12 @@ export function generationActivities(
   for (const run of runs) {
     if (run.documentId !== documentId) continue;
     const previous = nodes.get(run.nodeId);
+    const count = (previous?.count ?? 0) + 1;
+    const visible = previous && PRIORITY[previous.phase] > PRIORITY[run.phase] ? previous : run;
+    if (visible.media) {
+      nodes.set(run.nodeId, { count, phase: visible.phase, media: visible.media });
+      continue;
+    }
     // Several runs on one node finish together: the earliest start, the longest expectation.
     const startedAt = [previous?.startedAt, run.startedAt].filter(
       (value): value is number => value !== undefined,
@@ -216,11 +219,8 @@ export function generationActivities(
           : run.serviceStage
         : run.serviceStage ?? previous?.serviceStage;
     nodes.set(run.nodeId, {
-      count: (previous?.count ?? 0) + 1,
-      phase:
-        previous && PRIORITY[previous.phase] > PRIORITY[run.phase]
-          ? previous.phase
-          : run.phase,
+      count,
+      phase: visible.phase,
       ...(startedAt.length ? { startedAt: Math.min(...startedAt) } : {}),
       ...(expectedMs.length ? { expectedMs: Math.max(...expectedMs) } : {}),
       ...(confirmedAt.length ? { confirmedAt: Math.max(...confirmedAt) } : {}),

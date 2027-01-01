@@ -1581,6 +1581,11 @@ class CreationCanvas:
             return await self.wait_item_status(query.projectId, query.objectId, query.waitSeconds)
         if query.type == 'job.status':
             return await self.wait_jobs(query.projectId, query.objectIds, query.waitSeconds, query.until)
+        if query.type == 'media.progress':
+            service = getattr(generation, 'tool_tasks', None)
+            if service is None:
+                raise ProjectError('任务服务不可用。', 503)
+            return await service.media_progress(str(query.projectId), str(query.objectId) if query.objectId else None)
         if query.type == 'receipt.get':
             return to_jsonable_python(await asyncio.to_thread(self.projects.receipt, query.projectId, query.objectId))
         if query.type == 'asset.preview':

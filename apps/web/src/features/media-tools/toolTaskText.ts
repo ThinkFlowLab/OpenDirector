@@ -2,11 +2,37 @@
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey, MessageParams } from "../../i18n/types.ts";
 import { defaultTranslate } from "../assistant/assistantTranslate.ts";
+import { formatMediaTime } from "../canvas/mediaPlayback.ts";
 import { getActiveLocale } from "../../i18n/messages.ts";
 import { translateToolText } from "./toolText.ts";
 import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
 
 const CJK = /[\u3400-\u9fff]/;
+
+export interface MediaProgress {
+  processedMs?: number;
+  totalMs?: number;
+  frame?: number;
+  reportedAt: number;
+  advancedAt?: number;
+}
+
+export function mediaProgressDisplay(report?: MediaProgress) {
+  if (!report) return;
+  const { processedMs, totalMs, frame } = report;
+  if (processedMs == null || processedMs < 0) {
+    if (frame != null && frame >= 0) return { text: defaultTranslate("generation.media.frames", { count: frame }) };
+    return;
+  }
+  const clock = (ms: number) => `${formatMediaTime(ms / 1000)}.${Math.floor(ms / 100) % 10}`;
+  const time = clock(processedMs);
+  if (totalMs == null || totalMs <= 0) return { text: defaultTranslate("generation.media.processed", { time }) };
+  const percent = Math.min(processedMs * 100 / totalMs, 100);
+  return {
+    text: defaultTranslate("generation.media.progress", { time, total: clock(totalMs), percent: Math.floor(percent) }),
+    fraction: percent / 100,
+  };
+}
 
 export interface ToolTaskFailure {
   code: string;

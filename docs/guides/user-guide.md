@@ -281,6 +281,8 @@ The emotion list follows the selected MiniMax model: `fluent` is available on 2.
 
 Open **Generation history** at the top right to view task progress, results, and failure details.
 
+For local audio separation, video compression, frame interpolation and upscaling, the node shows the current step. Once FFmpeg reports progress, the node and history show the media time processed or the frame count. A percentage appears when the total duration is known. After processing, you can follow the steps to save the result and place it on the canvas. You can also ask the assistant how far a task has progressed.
+
 If the latest video attempt runs into a problem, the node keeps the previous video and shows the reason and next step, even after a reload. After a timeout the provider may still be generating the video. Choose **Check original task** to check progress. If the video is ready but the download failed, choose **Resume download** to retrieve the original result. Neither action submits a new generation request. If the submission status is unknown, check the provider console before trying again to avoid duplicate charges.
 
 - You can request cancellation of queued or running tasks.

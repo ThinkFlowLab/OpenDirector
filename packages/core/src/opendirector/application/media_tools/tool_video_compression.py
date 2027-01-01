@@ -32,7 +32,7 @@ def compression_preset(parameters):
     return PRESETS[key]
 
 
-def _run_ffmpeg(original, output, preset):
+def _run_ffmpeg(original, output, preset, progress):
     factor = f'min(1,{preset.short_edge}/min(iw*sar,ih))' if preset.short_edge else '1'
     size = f"scale=w='max(2,trunc(iw*sar*{factor}/2)*2)':h='max(2,trunc(ih*{factor}/2)*2)':flags=lanczos,setsar=1"
     media._run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', str(original),
@@ -41,26 +41,26 @@ def _run_ffmpeg(original, output, preset):
                 '-c:v', 'libx264', '-preset', 'medium', '-crf', str(preset.crf),
                 '-maxrate', f'{preset.maxrate}k', '-bufsize', f'{preset.maxrate * 2}k',
                 '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', f'{preset.audio_rate}k',
-                '-movflags', '+faststart', str(output)], timeout=3600)
+                '-movflags', '+faststart', str(output)], timeout=3600, progress=progress)
 
 
-def _compress(source, preset):
+def _compress(source, preset, progress):
     if source.path is not None:
-        _run_ffmpeg(source.path, source.path.parent / 'compressed.mp4', preset)
+        _run_ffmpeg(source.path, source.path.parent / 'compressed.mp4', preset, progress)
         return None
     with media.Workspace() as work:
         original = work.write('source', source.data)
         output = work.path / 'compressed.mp4'
-        _run_ffmpeg(original, output, preset)
+        _run_ffmpeg(original, output, preset, progress)
         return output.read_bytes()
 
 
 async def video_compress(ctx):
     preset = compression_preset(ctx.parameters)
-    await ctx.progress('正在压缩视频')
+    progress = await ctx.media_step('正在压缩视频')
     source = ctx.sources[0]
     title = f'{PurePath(source.name).stem}-H264'
-    data = await blocking(_compress, source, preset)
+    data = await blocking(_compress, source, preset, progress)
     if source.path is not None:
         return [Output('video', b'', 'mp4', title, path=source.path.parent / 'compressed.mp4')]
     return [Output('video', data, 'mp4', title)]

@@ -6362,6 +6362,7 @@
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
                 "job.status": "#/$defs/JobStatusQuery",
+                "media.progress": "#/$defs/MediaProgressQuery",
                 "object.get": "#/$defs/ObjectQuery",
                 "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
@@ -6393,6 +6394,9 @@
               },
               {
                 "$ref": "#/$defs/JobStatusQuery"
+              },
+              {
+                "$ref": "#/$defs/MediaProgressQuery"
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
@@ -11885,6 +11889,50 @@
           "size"
         ],
         "title": "MediaMetadata",
+        "type": "object"
+      },
+      "MediaProgressQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "media.progress",
+            "description": "Read the current phase and FFmpeg progress of local media tasks.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Tool task ID. Omit to list active local media tasks.",
+            "title": "Objectid"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "MediaProgressQuery",
         "type": "object"
       },
       "MediaPublicationOutput": {
@@ -25203,6 +25251,7 @@
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
             "job.status": "#/$defs/JobStatusQuery",
+            "media.progress": "#/$defs/MediaProgressQuery",
             "object.get": "#/$defs/ObjectQuery",
             "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
@@ -25234,6 +25283,9 @@
           },
           {
             "$ref": "#/$defs/JobStatusQuery"
+          },
+          {
+            "$ref": "#/$defs/MediaProgressQuery"
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
@@ -31917,6 +31969,7 @@
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
                 "job.status": "#/$defs/JobStatusQuery",
+                "media.progress": "#/$defs/MediaProgressQuery",
                 "object.get": "#/$defs/ObjectQuery",
                 "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
@@ -31948,6 +32001,9 @@
               },
               {
                 "$ref": "#/$defs/JobStatusQuery"
+              },
+              {
+                "$ref": "#/$defs/MediaProgressQuery"
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
@@ -37659,6 +37715,51 @@
           "channels"
         ],
         "title": "MediaMetadata",
+        "type": "object"
+      },
+      "MediaProgressQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "media.progress",
+            "description": "Read the current phase and FFmpeg progress of local media tasks.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Tool task ID. Omit to list active local media tasks.",
+            "title": "Objectid"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "MediaProgressQuery",
         "type": "object"
       },
       "MediaPublicationOutput": {
@@ -51428,6 +51529,7 @@
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
             "job.status": "#/$defs/JobStatusQuery",
+            "media.progress": "#/$defs/MediaProgressQuery",
             "object.get": "#/$defs/ObjectQuery",
             "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
@@ -51459,6 +51561,9 @@
           },
           {
             "$ref": "#/$defs/JobStatusQuery"
+          },
+          {
+            "$ref": "#/$defs/MediaProgressQuery"
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"

@@ -1,6 +1,6 @@
 import type { ToolModelPreset } from "./models.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GenerationJob } from "../features/canvas/generationHistory.ts";
+import { isFFmpegTool, type GenerationJob } from "../features/canvas/generationHistory.ts";
 import type { ServiceResult } from "../features/canvas/linkedResults.ts";
 import type {
   CanvasToolId,
@@ -14,6 +14,8 @@ import { CANVAS_TOOLS } from "../features/media-tools/toolCatalog.ts";
 import { ApiError, errorMessage, json, request } from "./api.ts";
 import { creationClient } from "./creationClient.ts";
 import {
+  mediaProgressDisplay,
+  type MediaProgress,
   toolTaskError,
   toolTaskPhase,
   type ToolTaskFailure,
@@ -75,6 +77,7 @@ export interface ToolTask {
     | "cancelled"
     | "interrupted";
   phase: string | null;
+  mediaProgress?: MediaProgress;
   error: string | null;
   errorDetails?: ToolTaskFailure;
   outputs: ToolTaskOutput[];
@@ -509,6 +512,11 @@ export async function toolHistoryJobs(
         unavailable = true;
         outputFailure = failure;
       }
+      const media = isFFmpegTool(task.tool);
+      const queued = task.status === "queued" && (media || task.tool === "audio-transcribe");
+      const processing = media && task.status === "running";
+      const phase = media && queued ? tNow("generation.activity.queued")
+        : toolTaskPhase(task.phase) ?? (processing ? tNow("errors.tools.phase.generic") : undefined);
       const job = {
         id: task.id,
         taskId: task.id,
@@ -522,7 +530,7 @@ export async function toolHistoryJobs(
         finishedAt: task.finishedAt ? Date.parse(task.finishedAt) : undefined,
         durationKey: `tool:${task.tool}`,
         status: task.status === "queued" ? "running" : task.status,
-        activityPhase: task.tool === "audio-transcribe" && task.status === "queued" ? "queued" : undefined,
+        activityPhase: queued ? "queued" : processing ? "processing" : undefined,
         message:
           toolTaskMessage(task) ??
           (unavailable
@@ -534,7 +542,7 @@ export async function toolHistoryJobs(
                 : tNow("errors.tools.resultReadFailed", {
                     error: errorMessage(outputFailure),
                   })
-            : (toolTaskPhase(task.phase) ??
+            : (phase ??
               (task.placement === "placed"
                 ? tNow("errors.tools.addedToCanvas")
                 : task.placement === "unplaced"
@@ -559,6 +567,8 @@ export async function toolHistoryJobs(
             }
           : undefined,
         toolTask: {
+          progress: processing && !task.cancelRequested && task.localState !== "stopping"
+            ? mediaProgressDisplay(task.mediaProgress) : undefined,
           canCancel:
             !task.cancelRequested &&
             (["queued", "running"].includes(task.status) ||
@@ -590,6 +600,8 @@ export async function toolHistoryJobs(
         old.status === job.status &&
         old.activityPhase === job.activityPhase &&
         old.message === job.message &&
+        old.toolTask.progress?.text === job.toolTask.progress?.text &&
+        old.toolTask.progress?.fraction === job.toolTask.progress?.fraction &&
         old.toolTask.placement === job.toolTask.placement &&
         old.toolTask.canCancel === job.toolTask.canCancel &&
         old.toolTask.cancelRequested === job.toolTask.cancelRequested &&

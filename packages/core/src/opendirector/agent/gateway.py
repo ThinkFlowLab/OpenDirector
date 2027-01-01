@@ -44,7 +44,7 @@ class ToolResult:
 
 # Reads are answered from immutable snapshots, so a wait cannot block unrelated
 # work; writes still hold the turn's single execution slot.
-READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'object.get', 'canvas.status', 'receipt.get'})
+READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'media.progress', 'object.get', 'canvas.status', 'receipt.get'})
 # Queries that wait for a business state. Closing a turn cancels them; a read
 # that has not been answered is worth nothing once the turn is over.
 WAITING_QUERIES = frozenset({'job.status', 'canvas.status'})
