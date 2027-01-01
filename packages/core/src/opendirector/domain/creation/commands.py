@@ -750,7 +750,8 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_r
                     'voice_not_found', 'voice_delete_unsupported',
                     'voice_consent_required', 'voice_name_invalid', 'voice_audio_invalid', 'voice_format',
                     'voice_size', 'voice_duration', 'voice_provider_protocol', 'voice_provider_error', 'voice_provider_timeout', 'voice_model_unsupported',
-                    'voice_name_taken', 'voice_provider_quota', 'model_storage_invalid', 'model_storage_incomplete']
+                    'voice_name_taken', 'voice_provider_quota', 'model_storage_invalid', 'model_storage_incomplete',
+                    'transcription_generation']
 
 
 class ContractIssue(Contract):

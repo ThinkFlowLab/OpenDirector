@@ -33,6 +33,7 @@ const protocolLabels: Record<string, MessageKey> = {
   vllm_omni_bodies: "models.protocolOption.bodies",
   vllm_omni_music: "models.protocolOption.music",
   vllm_omni_score: "models.protocolOption.score",
+  vllm_omni_asr: "models.protocolOption.asr",
 };
 
 export function protocolLabel(kind: ModelKind, protocol: string): MessageKey {
@@ -110,6 +111,7 @@ export type ConnectionPatch = Partial<
     | "capabilityAutoCheck"
     | "connectionType"
     | "protocol"
+    | "presetId"
   >
 >;
 
