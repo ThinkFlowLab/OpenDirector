@@ -271,6 +271,16 @@ def video_info(path: Path) -> dict:
             'hasAudio': any(item.get('codec_type') == 'audio' for item in streams)}
 
 
+def decoded_size(path: Path, *, first_video: bool = False) -> tuple[int, int]:
+    """Read FFmpeg's output dimensions after autorotation without writing a full frame to the pipe."""
+    stream = ['-map', '0:v:0'] if first_video else []
+    header = _run(['ffmpeg', '-v', 'error', '-i', str(path), *stream, '-an', '-frames:v', '1', '-f', 'framecrc', '-'], timeout=60)
+    size = re.search(rb'#dimensions 0: ([0-9]+)x([0-9]+)', header)
+    if not size:
+        raise ProjectError('素材中没有视频画面。', 422)
+    return int(size[1]), int(size[2])
+
+
 def extract_video_frames(data: bytes, frames: tuple[int, int]) -> tuple[bytes, ...]:
     """Decode exact frame ordinals without timestamp seeking or rate conversion."""
     with Workspace() as workspace:

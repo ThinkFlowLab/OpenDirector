@@ -26,7 +26,7 @@ from opendirector.domain.generation import GenerationError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.model_adapters import VllmOmniBodies, VllmOmniCamera, capabilities_of
 from opendirector.media import processing
-from test_tool_tasks import SAM3, VDA, configure, project, run, sound_mp4, upload  # noqa: F401
+from test_tool_tasks import SAM3, VDA, configure, project, rotated_mp4, run, sound_mp4, upload  # noqa: F401
 
 pytestmark = pytest.mark.cpu
 
@@ -260,6 +260,18 @@ def check_blockout_of_a_clip_with_no_people_and_no_confident_depth_is_the_backgr
     assert video_facts(data, tmp_path) == (WIDTH, HEIGHT, '24/1', FRAMES, False)
     assert all(abs(value - 238) < 6 for value in frame_of(data, tmp_path, 12).getpixel((48, 32)))
     assert json.loads(output_bytes(store, project_id, task, 1))['scene']['triangles'] == 0
+
+
+def test_blockout_uses_the_display_size_of_a_rotated_clip(project, tmp_path):
+    store, project_id, session = project
+    clip = rotated_mp4(tmp_path, size=f'{HEIGHT}x{WIDTH}')
+    source = upload(store, project_id, session, 'clip.mp4', clip)
+    task = run(store, configure_blockout(store), httpx.MockTransport(services([])), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    assert video_facts(output_bytes(store, project_id, task, 0), tmp_path) == (WIDTH, HEIGHT, '24/1', FRAMES, False)
+    layout = json.loads(output_bytes(store, project_id, task, 1))
+    assert (layout['width'], layout['height']) == (WIDTH, HEIGHT)
 
 
 def test_blockout_refuses_long_clips_before_any_model_call(tmp_path_factory):
