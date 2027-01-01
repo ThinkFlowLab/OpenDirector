@@ -1125,6 +1125,123 @@ def test_existing_project_catalog_must_survive_reopen(tmp_path, monkeypatch):
         assert client.app.state.project_store.database == project.resolve() / '.opendirector/catalog.sqlite3'
 
 
+def test_folder_recovery_save_reselect_then_restart_enters_normal_workspace(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from opendirector import installation
+    from opendirector.installation import startup_choice
+    from opendirector_api import main as api_main
+
+    desktop = tmp_path / 'desktop'
+    desktop.mkdir()
+    hf_home = tmp_path / 'hf'
+    hf_home.mkdir()
+    monkeypatch.setenv('OPENDIRECTOR_DESKTOP_DATA', str(desktop))
+    monkeypatch.setenv('HF_HOME', str(hf_home))
+    for key in ('OPENDIRECTOR_ROOT', 'OPENDIRECTOR_PROJECT_HOME', 'HF_HUB_CACHE', 'OPENDIRECTOR_LOCAL_MODELS_ROOT'):
+        monkeypatch.delenv(key, raising=False)
+    (desktop / 'project-location.json').write_text(json.dumps({'initialize': str(tmp_path / 'unplugged')}))
+    dist = tmp_path / 'dist'
+    dist.mkdir()
+    (dist / 'index.html').write_text(
+        '<!doctype html><html><head><title>OpenDirector</title></head><body></body></html>', encoding='utf-8')
+    monkeypatch.setattr(installation, 'web_root', lambda: dist)
+    monkeypatch.setattr(api_main, 'web_root', lambda: dist)
+    startup_choice.cache_clear()
+    installation._host_folders = None
+
+    headers = {'X-OpenDirector-Request': '1'}
+    url = '/api/settings/folders'
+    projects_a, projects_b, projects_c = (tmp_path / name for name in ('projects-a', 'projects-b', 'projects-c'))
+    for directory in (projects_a, projects_b, projects_c):
+        directory.mkdir()
+    with TestClient(create_app()) as client:
+        assert client.get('/api/health', headers=headers).json()['status'] == 'folder_recovery'
+        assert '<meta name="folder-recovery" content="1">' in client.get('/').text
+        unavailable = client.get(url + '/unavailable', headers=headers).json()
+        old_token = unavailable['OPENDIRECTOR_ROOT']
+        first = client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': str(projects_a)},
+                           headers={**headers, 'If-Match': old_token})
+        assert first.is_success, first.text
+        first_payload = first.json()
+        assert first_payload['saved'] is True and first_payload['custom'] is True
+        token_a = first_payload['token']
+        assert isinstance(token_a, str) and token_a and token_a != old_token
+        assert client.get(url + '/unavailable', headers=headers).json()['OPENDIRECTOR_ROOT'] == token_a
+        stale = client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': str(projects_b)},
+                           headers={**headers, 'If-Match': old_token})
+        assert stale.status_code == 409 and stale.json()['code'] == 'folder_changed'
+        second = client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': str(projects_b)},
+                            headers={**headers, 'If-Match': token_a})
+        assert second.is_success, second.text
+        token_b = second.json()['token']
+        assert token_b != token_a
+        cleared = client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': None},
+                             headers={**headers, 'If-Match': token_b})
+        assert cleared.is_success, cleared.text
+        cleared_payload = cleared.json()
+        assert cleared_payload['custom'] is False and cleared_payload['token']
+        token_cleared = cleared_payload['token']
+        assert client.get(url + '/unavailable', headers=headers).json()['OPENDIRECTOR_ROOT'] == token_cleared
+        assert client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': str(projects_a)},
+                          headers={**headers, 'If-Match': token_b}).status_code == 409
+        third = client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': str(projects_c)},
+                           headers={**headers, 'If-Match': token_cleared})
+        assert third.is_success, third.text
+        third_payload = third.json()
+        assert third_payload['custom'] is True and third_payload['token'] != token_cleared
+        final_token = third_payload['token']
+        assert client.get(url + '/unavailable', headers=headers).json()['OPENDIRECTOR_ROOT'] == final_token
+
+    startup_choice.cache_clear()
+    installation._host_folders = None
+    script = """
+import json
+import sys
+from pathlib import Path
+from uuid import uuid4
+from fastapi.testclient import TestClient
+from opendirector import installation
+from opendirector_api import main as api_main
+
+installation.web_root = lambda: Path(sys.argv[1])
+api_main.web_root = lambda: Path(sys.argv[1])
+installation.startup_choice.cache_clear()
+installation._host_folders = None
+headers = {'X-OpenDirector-Request': '1'}
+with TestClient(api_main.create_app(), headers=headers) as client:
+    health = client.get('/api/health').json()
+    page = client.get('/')
+    project_id = str(uuid4())
+    created = client.post(f'/api/creation/projects/{project_id}/commands', json={
+        'projectId': project_id, 'commandId': str(uuid4()), 'type': 'project.create',
+        'payload': {'name': 'Recovered workspace'},
+    })
+    assert created.status_code == 200, created.text
+    projects = client.get('/api/creation/projects').json()['projects']
+    assert any(item['id'] == project_id for item in projects), projects
+    print(json.dumps({'health': health, 'recoveryMeta': 'folder-recovery' in page.text,
+                      'projectIds': [item['id'] for item in projects]}))
+"""
+    root = Path(__file__).resolve().parents[3]
+    env = {
+        **os.environ,
+        'PYTHONPATH': os.pathsep.join([
+            str(root / 'packages' / 'core' / 'src'),
+            str(root / 'apps' / 'api' / 'src'),
+        ]),
+    }
+    restarted = subprocess.run(
+        [sys.executable, '-c', script, str(dist)], capture_output=True, text=True, timeout=60, env=env, cwd=root)
+    assert restarted.returncode == 0, restarted.stderr
+    payload = json.loads(restarted.stdout.strip().splitlines()[-1])
+    assert payload['health'] == {'status': 'ok'}
+    assert payload['recoveryMeta'] is False
+    assert len(payload['projectIds']) == 1
+    assert (projects_c / 'projects').is_dir()
+
+
 def test_live_shared_manager(tmp_path, monkeypatch):
     from filelock import FileLock, Timeout
     monkeypatch.setenv('OPENDIRECTOR_DESKTOP_DATA', str(tmp_path))

@@ -121,7 +121,8 @@ class FolderSettings:
             root = None if selection.path is None else checked_folder(selection.key, selection.path)
             target.parent.mkdir(parents=True, exist_ok=True)
             with FileLock(str(target) + '.lock', timeout=5):
-                if self.startup.unavailable:
+                recovering = bool(self.startup.unavailable)
+                if recovering:
                     raw = preference_bytes(target)
                     if (not token or self.startup.unavailable.get(selection.key) != token
                             or preference_token(raw) != token):
@@ -135,7 +136,12 @@ class FolderSettings:
                     write_json(target, str(root) if initialized else {'initialize': str(root)})
                 else:
                     write_json(target, {'root': str(root)})
-                return {'saved': True} if self.startup.unavailable else self.snapshot()
+                if recovering:
+                    raw_after = preference_bytes(target)
+                    new_token = preference_token(raw_after)
+                    self.startup.unavailable[selection.key] = new_token
+                    return {'saved': True, 'token': new_token, 'custom': raw_after is not None}
+                return self.snapshot()
         except (ValueError, RuntimeError, OSError) as exc:
             raise ProjectError('请选择存在且可写的文件夹。', 422,
                                code='folder_unavailable') from exc
