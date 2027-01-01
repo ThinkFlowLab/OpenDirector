@@ -2420,6 +2420,8 @@ def test_native_session_reuse_resets_when_memory_changes(tmp_path_factory, actio
 
 
 def check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch, tmp_path, action):
+    from opendirector.agent import memory as agent_memory
+    monkeypatch.setattr(agent_memory, 'PREPARE_TIMEOUT_SECONDS', 5.0)
     client, _, _ = assistant
     monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
     root = _memory_project(client, f'Memory Native {uuid4().hex[:8]}')
