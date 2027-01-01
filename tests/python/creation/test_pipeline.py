@@ -35,6 +35,7 @@ class StubProvider:
         self.barrier_prompts = set(barrier_prompts or ())
         self.arrived = set()
         self.barrier_ready = asyncio.Event()
+        self.started = asyncio.Event()
         self.fail_prompts = set(fail_prompts or ())
         self.gate = gate
 
@@ -44,6 +45,7 @@ class StubProvider:
     async def generate(self, config, task, submitted):
         prompt = task.inputSnapshot.spec.prompt if hasattr(task, 'inputSnapshot') else task['prompt']
         self.calls.append(prompt)
+        self.started.set()
         if prompt in self.barrier_prompts:
             self.arrived.add(prompt)
             if self.barrier_prompts <= self.arrived:
@@ -397,6 +399,7 @@ async def check_pipeline_pause_resume_and_idempotent_replay(project):
         assert exc.value.code == 'command_conflict'
 
         # Request pause while step A is in-flight; release gate so step A finishes and pipeline pauses before B.
+        await asyncio.wait_for(provider.started.wait(), timeout=5)
         pause_cmd = parse_command({
             'type': 'pipeline.pause',
             'projectId': str(pid),
