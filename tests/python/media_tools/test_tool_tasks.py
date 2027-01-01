@@ -949,7 +949,7 @@ def configure_depth(store):
     return configs
 
 
-def depth_server(log, tmp_path, *, metric=False, shade=40, meters=(0.0, 1.0), extra_frames=0):
+def depth_server(log, tmp_path, *, metric=False, shade=40, meters=(0.0, 1.0), extra_frames=0, fps=24):
     """Answers /videos/depth with a flat gray clip of the uploaded clip's size and frame count."""
     def handle(request):
         assert request.url.path == '/v1/videos/depth'
@@ -970,11 +970,11 @@ def depth_server(log, tmp_path, *, metric=False, shade=40, meters=(0.0, 1.0), ex
                                          capture_output=True, check=True).stdout)['streams'][0]
         log.append({**fields, 'width': info['width'], 'height': info['height'], 'frames': int(info['nb_read_frames'])})
         color = f'0x{shade:02x}{shade:02x}{shade:02x}'
-        video = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f"color=c={color}:size={info['width']}x{info['height']}:rate=24",
+        video = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f"color=c={color}:size={info['width']}x{info['height']}:rate={fps}",
                                 '-frames:v', str(int(info['nb_read_frames']) + extra_frames), '-pix_fmt', 'yuv420p', '-f', 'mp4',
                                 '-movflags', 'frag_keyframe+empty_moov', 'pipe:1'], capture_output=True, check=True).stdout
         return httpx.Response(200, json={'width': info['width'], 'height': info['height'], 'num_frames': int(info['nb_read_frames']),
-                                         'fps': 24.0, 'metric': metric, 'depth_min': meters[0], 'depth_max': meters[1],
+                                         'fps': float(fps), 'metric': metric, 'depth_min': meters[0], 'depth_max': meters[1],
                                          'video': base64.b64encode(video).decode(), 'depth': None})
     return handle
 
@@ -1542,6 +1542,97 @@ def test_video_matting_mask_is_white_on_black_for_later_steps(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     project = make_project_case(tmp_path)
     check_mask_composite_rejects_a_mask_on_another_timeline(project)
+
+
+@pytest.mark.parametrize('extra_frames', [-1, 1])
+def test_video_mask_rejects_a_misaligned_tracking_result(project, tmp_path, extra_frames):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', mp4(1))
+    server = structure_reference_server([], [], tmp_path, extra_tracked_frames=extra_frames)
+    task = run(store, configure_structure_reference(store), httpx.MockTransport(server), project_id, session,
+               {'tool': 'video-matting', 'sourceAssetIds': [source], 'parameters': {'background': 'mask'}})
+    assert task['status'] == 'failed'
+    assert task['errorDetails']['code'] == 'tool_structure_reference_misaligned'
+    assert task['outputs'] == []
+
+
+@pytest.mark.parametrize('legacy_mask', [False, True])
+def test_mask_and_composite_keep_the_content_frame_times(project, tmp_path, legacy_mask):
+    store, project_id, session = project
+    path = tmp_path / 'variable.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x36:rate=24:duration=1.25',
+                    '-vf', "select='not(between(n,20,25))'", processing._frame_sync_option(), 'passthrough',
+                    '-c:v', 'libx264', '-bf', '3', '-x264-params', 'b-adapt=0', str(path)], check=True, capture_output=True)
+    source = upload(store, project_id, session, path.name, path.read_bytes())
+    configs = configure(store, SAM3)
+    expected = [index / 24 for index in range(30) if not 20 <= index < 26]
+
+    def check_output(task):
+        assert task['status'] == 'succeeded', task['error']
+        output = task['outputs'][0]
+        result = tmp_path / f"{task['id']}.mp4"
+        result.write_bytes(CreationToolAssets(store).read_bytes(project_id, output['id']))
+        assert processing.frame_times(result) == pytest.approx(expected, abs=0.0001)
+        assert output['durationMs'] == 1250
+        return output['id']
+
+    if legacy_mask:
+        mask = upload(store, project_id, session, 'mask.mp4', gray_mp4(1, color='white'))
+    else:
+        mask = check_output(run(store, configs, httpx.MockTransport(tracking_server([])), project_id, session,
+                                {'tool': 'video-matting', 'sourceAssetIds': [source], 'parameters': {'background': 'mask'}}))
+    check_output(run(store, configs, None, project_id, session,
+                     {'tool': 'video-mask-composite', 'sourceAssetIds': [source, mask]}))
+
+
+def test_mask_preserves_the_video_track_end_on_a_millisecond_clock(tmp_path):
+    path = tmp_path / 'source.mkv'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=64x36:r=24:d=1',
+                    '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '2', '-c:v', 'libx264',
+                    '-bf', '0', '-c:a', 'pcm_s16le', str(path)], check=True, capture_output=True)
+    assert processing.mask_frame_boundaries(path, 24)[-1] == 1
+
+
+def test_variable_rate_mask_can_still_be_paired_with_depth_from_the_same_source(project, tmp_path):
+    store, project_id, session = project
+    path = tmp_path / 'variable.mkv'
+    raw = tmp_path / 'raw.mkv'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x36:rate=24',
+                    '-vf', 'settb=1/90000,setpts=PTS+750*floor(N/8)', '-frames:v', '24',
+                    processing._frame_sync_option(), 'passthrough', '-enc_time_base', '1:90000',
+                    '-c:v', 'libx264', '-bf', '0', str(raw)], check=True, capture_output=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-i', str(raw), '-c', 'copy', '-r', '24', str(path)],
+                   check=True, capture_output=True)
+    assert processing.video_info(path)['fps'] == 24
+    source = upload(store, project_id, session, path.name, path.read_bytes())
+    configs = configure_structure_reference(store)
+    server = httpx.MockTransport(structure_reference_server([], [], tmp_path))
+    mask = run(store, configs, server, project_id, session,
+               {'tool': 'video-matting', 'sourceAssetIds': [source], 'parameters': {'background': 'mask'}})
+    depth = run(store, configs, server, project_id, session, {'tool': 'video-depth-capture', 'sourceAssetIds': [source]})
+    assert mask['status'] == depth['status'] == 'succeeded'
+    mask_id = mask['outputs'][0]['id']
+    imported = upload(store, project_id, session, 'mask.mp4', CreationToolAssets(store).read_bytes(project_id, mask_id))
+    for content, matte in ((source, mask_id), (source, imported), (depth['outputs'][0]['id'], mask_id)):
+        task = run(store, configs, None, project_id, session,
+                   {'tool': 'video-mask-composite', 'sourceAssetIds': [content, matte]})
+        assert task['status'] == 'succeeded', task['error']
+        output = task['outputs'][0]
+        result = tmp_path / f"{task['id']}.mp4"
+        result.write_bytes(CreationToolAssets(store).read_bytes(project_id, output['id']))
+        if content == source:
+            assert processing.frame_times(result) == processing.frame_times(path)
+            assert output['durationMs'] == mask['outputs'][0]['durationMs']
+        else:
+            assert processing.frame_times(result) == pytest.approx([index / 24 for index in range(24)], abs=0.0001)
+            assert output['durationMs'] == 1000
+
+    slow = run(store, configs, httpx.MockTransport(depth_server([], tmp_path, fps=12)), project_id, session,
+               {'tool': 'video-depth-capture', 'sourceAssetIds': [source]})
+    assert slow['status'] == 'succeeded'
+    rejected = run(store, configs, None, project_id, session,
+                   {'tool': 'video-mask-composite', 'sourceAssetIds': [slow['outputs'][0]['id'], mask_id]})
+    assert rejected['status'] == 'failed' and '帧率' in rejected['error']
 
 
 def check_video_matting_mask_is_white_on_black_for_later_steps(project, tmp_path):

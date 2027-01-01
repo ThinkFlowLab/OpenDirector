@@ -26,7 +26,8 @@ class CreationToolAssets:
                     durationMs=round(asset.metadata.durationSeconds * 1000) if asset.metadata.durationSeconds else None)
 
     def _records(self, directory, project_id):
-        return {str(asset.id): self.record(asset) for asset in self.assets.list(project_id)}
+        return {str(asset.id): self.record(asset) | {'toolTaskId': asset.provenance.toolTaskId}
+                for asset in self.assets.list(project_id)}
 
     def read_bytes(self, project_id, asset_id, *, local=True):
         if local:

@@ -131,6 +131,9 @@ async def video_matting(ctx: ToolContext):
             clip = await blocking(media.conform, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
         await ctx.progress(f"正在识别并跟踪「{'、'.join(label for _, label in pairs)}」")
         tracks = await ctx.track(clip.read_bytes(), tuple(concept for concept, _ in pairs))
+        times = await blocking(media.mask_frame_boundaries, raw, info['fps']) if background == 'mask' else []
+        if times and len(times) != len(tracks.frames) + 1:
+            raise ProjectError(STRUCTURE_REFERENCE_MISALIGNED, 502, code='tool_structure_reference_misaligned')
         if not any(tracks.frames):
             label = '、'.join(label for _, label in pairs)
             raise ToolInputError(f'视频中没有识别到「{label}」，请换一种描述后重试。',
@@ -139,8 +142,8 @@ async def video_matting(ctx: ToolContext):
         await blocking(_write_mattes, tracks, work.path / 'mattes')
         if background == 'mask':
             # White where the tracked objects are, black elsewhere: an input for 遮罩合成 and other masked steps.
-            data = await blocking(media.encode_frames, str(work.path / 'mattes' / '%05d.png'), info['fps'], work.path / 'mask.mp4')
-            return [Output('video', data, 'mp4', '视频遮罩')]
+            data = await blocking(media.encode_mask_frames, work.path / 'mattes', info['fps'], work.path / 'mask.mp4', times)
+            return [Output('video', data, 'mp4', '视频遮罩', mask_source_fps=info['fps'])]
         data, suffix = await blocking(media.matte, clip, str(work.path / 'mattes' / '%05d.png'), info['fps'],
                                                work.path / 'matted', background=background)
     return [Output('video', data, suffix, '视频抠像')]
@@ -203,18 +206,19 @@ async def mask_composite(ctx: ToolContext):
             raise ProjectError(f'遮罩合成单次最多处理 {COMPOSITE_MAX_FRAMES} 帧，请先裁剪视频。', 422)
         mask_raw = work.write('mask', mask.data)
         mask_info = await blocking(media.video_info, mask_raw)
-        # Frames are paired by index, so the mask must share the content's timeline
-        # (e.g. both made from the same source clip); otherwise the mask drifts silently.
-        if abs(mask_info['fps'] - info['fps']) > 0.01:
-            raise ProjectError('遮罩视频与内容视频的帧率不一致，请使用由同一段视频生成的遮罩。', 422)
+        times = await blocking(media.mask_frame_boundaries, raw, info['fps'])
+        mask_fps = mask.mask_source_fps or mask_info['fps']
+        if abs(mask_fps - info['fps']) > 0.01:
+            if not times or times != await blocking(media.mask_frame_boundaries, mask_raw, mask_info['fps']):
+                raise ProjectError('遮罩视频与内容视频的帧率不一致，请使用由同一段视频生成的遮罩。', 422)
         await ctx.progress('正在读取画面和遮罩')
         frames = await blocking(media.frames_of, raw, work.path / 'content-frames')
         mattes = await blocking(media.frames_of, mask_raw, work.path / 'mask-frames', gray=True)
-        if len(frames) != len(mattes):
+        if len(frames) != len(mattes) or (times and len(times) != len(frames) + 1):
             raise ProjectError('遮罩视频与内容视频的帧数不一致，请使用由同一段视频生成的遮罩。', 422)
         await ctx.progress('正在合成')
         await blocking(composite_frames, frames, mattes, work.path / 'composite', stretch=stretch)
-        data = await blocking(media.encode_frames, str(work.path / 'composite' / '%05d.png'), info['fps'], work.path / 'composite.mp4')
+        data = await blocking(media.encode_mask_frames, work.path / 'composite', info['fps'], work.path / 'composite.mp4', times)
     return [Output('video', data, 'mp4', '遮罩合成')]
 
 DEPTH_MAX_SECONDS = 30

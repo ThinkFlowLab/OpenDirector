@@ -373,10 +373,10 @@ def conform(source: Path, out: Path, *, width: int, height: int, fps: float, sta
     return out
 
 
-_FRAME_SYNC: list[str] = []
+_FRAME_SYNC: list[tuple[str, str]] = []
 
 
-def _frame_sync_option(deadline: float | None = None) -> str:
+def _frame_options(deadline: float | None = None) -> tuple[str, str]:
     """Probe once per server process: FFmpeg 9 removed vsync; 4 lacks fps_mode."""
     if not _FRAME_SYNC:
         timeout = 10 if deadline is None else _remaining(deadline, 10)
@@ -386,8 +386,13 @@ def _frame_sync_option(deadline: float | None = None) -> str:
         option = next((option for option in ('-fps_mode', '-vsync') if option in options), None)
         if option is None:
             raise ProjectError('当前 ffmpeg 不支持保留视频帧时序，请安装完整版本并重启应用。', 503)
-        _FRAME_SYNC.append(option)
+        script = '-filter_script:v' if '-filter_script' in options else '-/filter:v'
+        _FRAME_SYNC.append((option, script))
     return _FRAME_SYNC[0]
+
+
+def _frame_sync_option(deadline: float | None = None) -> str:
+    return _frame_options(deadline)[0]
 
 
 def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
@@ -481,6 +486,60 @@ def encode_frames(pattern: str, fps: float, out: Path, *, crf: int = 12, max_meg
     scale = f'scale={size[0]}:{size[1]}:flags=lanczos,setsar=1,' if size else ''
     _run(['ffmpeg', '-v', 'error', '-y', '-framerate', _rational(fps), '-i', pattern, '-vf', f'{scale}format=yuv420p',
           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), *ceiling, '-movflags', '+faststart', str(out)])
+    return out.read_bytes()
+
+
+def mask_frame_boundaries(source: Path, fps: float) -> list[Fraction]:
+    probe = json.loads(_run(['ffprobe', '-v', 'error', '-select_streams', 'V', '-show_entries',
+                             'stream=time_base,start_pts,duration_ts:stream_tags=DURATION:frame=best_effort_timestamp,duration,pkt_duration',
+                             '-of', 'json', str(source)], timeout=300))
+    frames = probe.get('frames', [])
+    if len(probe.get('streams', [])) != 1 or not frames or any('best_effort_timestamp' not in frame for frame in frames):
+        return []
+    stream = probe['streams'][0]
+    unit = Fraction(stream['time_base'])
+    ticks = [frame['best_effort_timestamp'] for frame in frames]
+    if any(a >= b for a, b in zip(ticks, ticks[1:])):
+        return []
+    end = stream.get('start_pts', ticks[0]) + stream.get('duration_ts', 0)
+    if end <= ticks[-1]:
+        tag = stream.get('tags', {}).get('DURATION', '')
+        if re.fullmatch(r'[0-9]{1,4}:[0-5][0-9]:[0-5][0-9](?:[.][0-9]{1,9})?', tag):
+            hours, minutes, seconds = tag.split(':')
+            end = round((int(hours) * 3600 + int(minutes) * 60 + Fraction(seconds)) / unit)
+    if end <= ticks[-1]:
+        last = frames[-1].get('duration') or frames[-1].get('pkt_duration') or round(1 / (fps * unit))
+        end = ticks[-1] + max(1, last)
+    ticks.append(end)
+    return [(tick - ticks[0]) * unit for tick in ticks]
+
+
+def _balanced_setpts(ticks: list[int], start: int, stop: int) -> str:
+    if stop - start == 1:
+        return str(ticks[start])
+    middle = (start + stop) // 2
+    left = _balanced_setpts(ticks, start, middle)
+    right = _balanced_setpts(ticks, middle, stop)
+    return f'if(lt(N,{middle}),{left},{right})'
+
+
+def encode_mask_frames(folder: Path, fps: float, out: Path, times: list[Fraction]) -> bytes:
+    pattern = str(folder / '%05d.png')
+    rate = Fraction(_rational(fps))
+    if not times or all(time * rate == index for index, time in enumerate(times)):
+        return encode_frames(pattern, fps, out)
+    scale = math.lcm(*(time.denominator for time in times))
+    ticks = [int(time * scale) for time in times]
+    expression = _balanced_setpts(ticks, 0, len(ticks))
+    script = out.with_suffix('.filter')
+    script.write_text(f"tpad=stop=1:stop_mode=clone,settb=1/{scale},setpts='{expression}',format=yuv420p", encoding='ascii')
+    sync, filter_option = _frame_options()
+    with_end_frame = out.with_suffix('.padded.mp4')
+    _run(['ffmpeg', '-v', 'error', '-y', '-framerate', str(rate), '-i', pattern, filter_option, str(script),
+          sync, 'passthrough', '-enc_time_base', f'1:{scale}', '-c:v', 'libx264', '-preset', 'veryfast',
+          '-crf', '12', '-bf', '0', '-use_editlist', '0', str(with_end_frame)])
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(with_end_frame), '-frames:v', str(len(times) - 1),
+          '-c', 'copy', '-movflags', '+faststart', str(out)])
     return out.read_bytes()
 
 
