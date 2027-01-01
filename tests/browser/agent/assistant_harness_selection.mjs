@@ -34,6 +34,8 @@ const catalogPath = "/api/harness-generation?runtime=codex";
 
 const browser = await launchBrowser();
 const verification = Promise.withResolvers();
+const slowProbe = Promise.withResolvers();
+const freeSlot = Promise.withResolvers();
 let statusPause, catalogPause;
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -43,7 +45,44 @@ try {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
   });
   const defaultRuntime = { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false };
-  await page.route(/\/assistant\/runtimes\?probe=false$/, route => route.fulfill({ json: [defaultRuntime, codex] }));
+  const deepseek = { ...codex, id: "deepseek", label: "DeepSeek Harness", status: "checking" };
+  const workbuddy = { ...codex, id: "workbuddy", label: "WorkBuddy", status: "checking" };
+  const claude = { ...deepseek, id: "claude", label: "Claude" };
+  const pi = { ...deepseek, id: "pi", label: "Pi" };
+  const started = new Set();
+  page.on("request", request => {
+    const match = request.url().match(/runtimes\/(deepseek|claude|pi|workbuddy)\/status$/);
+    if (match) started.add(match[1]);
+  });
+  const pendingDrafts = new Set();
+  let lastDraftTraffic = 0;
+  page.on("request", request => {
+    if (request.method() === "PUT" && request.url().endsWith("/assistant/draft")) {
+      pendingDrafts.add(request);
+      lastDraftTraffic = Date.now();
+    }
+  });
+  const finishDraft = request => {
+    if (pendingDrafts.delete(request)) lastDraftTraffic = Date.now();
+  };
+  page.on("requestfinished", finishDraft);
+  page.on("requestfailed", finishDraft);
+  let deepseekRequests = 0;
+  await page.route(/\/assistant\/runtimes\?probe=false$/, route =>
+    route.fulfill({ json: [defaultRuntime, codex, deepseek, claude, pi, workbuddy] }));
+  for (const item of [claude, pi]) {
+    await page.route(`**/assistant/runtimes/${item.id}/status`, async route => {
+      await freeSlot.promise;
+      await route.fulfill({ json: { ...item, status: "needs_login" } });
+    });
+  }
+  await page.route("**/assistant/runtimes/deepseek/status", async route => {
+    deepseekRequests++;
+    await slowProbe.promise;
+    await route.fulfill({ json: { ...deepseek, status: "needs_login" } });
+  });
+  await page.route("**/assistant/runtimes/workbuddy/status", route =>
+    route.fulfill({ json: { ...workbuddy, status: "needs_login" } }));
   await page.route("**/assistant/runtimes/default/status", route => route.fulfill({ json: defaultRuntime }));
   await page.route("**/assistant/runtimes/codex/status", async route => {
     if (statusPause) await statusPause.promise;
@@ -63,6 +102,9 @@ try {
     } });
   });
 
+  const warmStatus = page.waitForResponse("**/assistant/runtimes/workbuddy/status");
+  const firstGroup = Promise.all(["deepseek", "claude"].map(id =>
+    page.waitForRequest(`**/assistant/runtimes/${id}/status`)));
   await page.goto(`${base}/projects/${projectId}`);
   const clientPartition = await page.evaluate(() => localStorage.getItem("opendirector.clientPartition.v1"));
   assert.ok(clientPartition);
@@ -79,7 +121,79 @@ try {
 
   const chatToggle = page.getByRole("button", { name: "Chat with AI", exact: true });
   if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
-  await page.getByRole("button", { name: /^Agent: / }).click();
+  await firstGroup;
+  assert.equal(started.size, 2, "Additional probes wait for a free readiness slot");
+  const waitForCleanDraft = async () => {
+    const deadline = Date.now() + 15000;
+    while (pendingDrafts.size || Date.now() - lastDraftTraffic < 500) {
+      assert.ok(Date.now() < deadline, "The previously saved draft must settle before a readiness-only check");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  const draftFields = async () => {
+    const value = await readAssistant();
+    return Object.fromEntries(["conversationId", "draft", "draftContent", "assets", "thinking",
+      "builtinModelThinking", "modelSelections", "automaticImageSelection", "runtime", "runtimeModel", "harnessModels", "skills"]
+      .map(key => [key, value[key]]));
+  };
+  const agentButton = page.getByRole("button", { name: /^Agent: / });
+  const harnessRow = label => page.getByRole("menuitemradio").filter({ hasText: label });
+  const withoutDraftWrite = async update => {
+    await waitForCleanDraft();
+    const before = await draftFields();
+    const writes = [];
+    const observeDraft = request => {
+      if (request.method() === "PUT" && request.url().endsWith("/assistant/draft")) writes.push(request.postDataJSON());
+    };
+    page.on("request", observeDraft);
+    try {
+      await update();
+      await page.waitForTimeout(500);
+      assert.deepEqual(await draftFields(), before);
+      assert.deepEqual(writes, [], "Read-only background readiness must not PUT a clean assistant draft");
+    } finally {
+      page.off("request", observeDraft);
+    }
+  };
+  await expectSaved(apiModel.id);
+  assert.ok((await readAssistant()).modelSelections.agent);
+  await withoutDraftWrite(async () => {
+    freeSlot.resolve();
+    await warmStatus;
+    assert.equal(started.size, 4, "The free slot drains the queue while DeepSeek is pending");
+    await agentButton.click();
+    await harnessRow("WorkBuddy").getByText("Not signed in").waitFor();
+  });
+  await page.keyboard.press("Escape");
+  await page.getByRole("menuitemradio").first().waitFor({ state: "hidden" });
+
+  const editor = page.locator("#canvas-assistant").getByRole("textbox", { name: "Message content", exact: true });
+  const draftText = "Save this while readiness is pending";
+  const errors = page.locator("#canvas-assistant .cw-assistant-error").filter({ hasText: "Could not save the draft." });
+  const retryRequests = [];
+  const draftRoute = "**/assistant/draft";
+  await page.route(draftRoute, async route => {
+    retryRequests.push(route.request().postDataJSON().draft);
+    if (retryRequests.length === 1) return route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+    await route.continue();
+  });
+  await editor.fill(draftText);
+  await errors.waitFor();
+  assert.equal((await readAssistant()).draft, "");
+  await errors.getByRole("button", { name: "Retry", exact: true }).click();
+  await errors.waitFor({ state: "hidden" });
+  await waitForCleanDraft();
+  assert.deepEqual(retryRequests, [draftText, draftText]);
+  assert.equal((await readAssistant()).draft, draftText);
+  await page.unroute(draftRoute);
+
+  await agentButton.click();
+  await withoutDraftWrite(async () => {
+    slowProbe.resolve();
+    await harnessRow("DeepSeek Harness").getByText("Not signed in").waitFor();
+  });
+  assert.equal(deepseekRequests, 1, "A faster sibling must not restart the pending CLI");
+  console.log("Background readiness completed without draft writes; dirty draft failure and explicit retry preserved input");
   await page.getByRole("menuitemradio").filter({ hasText: "Codex" }).click();
 
   const picker = page.getByRole("button", { name: "Model settings: Multimodal", exact: true });
@@ -177,6 +291,8 @@ try {
   assert.equal((await readAssistant()).modelSelections.image, apiModel.id);
   console.log("Assistant kept manual image sources across refresh, verification and removal of the selected API model");
 } finally {
+  freeSlot.resolve();
+  slowProbe.resolve();
   verification.resolve();
   statusPause?.resolve();
   catalogPause?.resolve();

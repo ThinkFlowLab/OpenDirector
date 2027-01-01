@@ -54,6 +54,7 @@ const runtimeStatusKeys: Record<RuntimeInfo["status"], MessageKey> = {
   checking: "assistant.agent.status.checking",
   ready: "firstRun.harnessDetected",
   not_installed: "assistant.agent.status.notInstalled",
+  launch_failed: "assistant.agent.status.launchFailed",
   needs_login: "assistant.agent.status.needsLogin",
   needs_configuration: "assistant.agent.status.needsConfiguration",
   unsupported_version: "assistant.agent.status.unsupportedVersion",
@@ -63,6 +64,7 @@ const runtimeStatusKeys: Record<RuntimeInfo["status"], MessageKey> = {
 type HarnessStatus = RuntimeInfo | "checking" | "failed";
 const dshHints: Partial<Record<RuntimeInfo["status"], MessageKey>> = {
   not_installed: "firstRun.dshInstall",
+  launch_failed: "firstRun.dshFailed",
   needs_login: "firstRun.dshLogin",
   needs_configuration: "firstRun.dshConfigure",
   unsupported_version: "firstRun.dshFailed",

@@ -36,6 +36,7 @@ export interface RuntimeInfo {
     | "checking"
     | "ready"
     | "not_installed"
+    | "launch_failed"
     | "needs_login"
     | "needs_configuration"
     | "unsupported_version"

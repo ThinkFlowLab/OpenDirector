@@ -73,6 +73,8 @@ Choose **Pi** or **OpenCode** under external harnesses to use your own CLI and i
 
 Antigravity has been verified on macOS only. On Linux and Windows, whether `agy` applies OpenDirector's sandbox policy is unverified. Antigravity keeps its conversations in the global `agy` history under `~/.gemini/antigravity-cli/`.
 
+On Windows, OpenDirector also checks the DeepSeek Harness desktop app for `dsh.cmd` and versioned WorkBuddy installations for `codebuddy`. The extensionless WorkBuddy script requires Node.js on the backend PATH. If the CLI is installed but cannot start, check the launcher and dependencies and retry detection. If prompted to sign in, use the corresponding harness.
+
 WorkBuddy Code runs the `codebuddy` or `cbc` executable. Install the standalone npm CLI with `npm install -g @tencent-ai/codebuddy-code`, or use the CLI bundled with the WorkBuddy desktop app. Run `codebuddy` in a terminal on the computer running OpenDirector and sign in with `/login`. If you use an API key, check the key configured for the CLI. Select WorkBuddy Code in the Agent menu and click **Check again**. This reads the CLI account status without sending a test message. If the model service rejects your credentials, correct them, check again and resend your message manually.
 
 Open **Settings → Model connections**. Add models for chat, image, video, or audio generation as needed.

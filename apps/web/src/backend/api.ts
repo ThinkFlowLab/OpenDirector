@@ -129,6 +129,8 @@ const PROJECT_PATH = /^\/creation\/projects\/([^/?]+)\//;
 // Leave connection capacity for opening projects and accepting commands.
 export const backgroundReads = new PriorityLimiter(3);
 const metadataReads = new PriorityLimiter(2);
+const runtimeStatusReads = new PriorityLimiter(2);
+const RUNTIME_STATUS_READ = /^\/creation\/projects\/[^/]+\/assistant\/runtimes\/[^/?]+\/status(?:\?|$)/;
 const coverReads = new PriorityLimiter(1);
 
 export function coverRead<T>(task: () => Promise<T>, signal?: AbortSignal) {
@@ -182,8 +184,12 @@ export function request<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const run = () => requestNow<T>(path, options);
-  if ((options.method === undefined || options.method === "GET") && BACKGROUND_PROJECT_READ.test(path))
-    return backgroundRead(run, options.signal ?? undefined);
+  if (options.method === undefined || options.method === "GET") {
+    const signal = options.signal ?? undefined;
+    if (RUNTIME_STATUS_READ.test(path))
+      return runtimeStatusReads.run(() => backgroundReads.run(run, { signal, priority: 1 }), { signal });
+    if (BACKGROUND_PROJECT_READ.test(path)) return backgroundRead(run, signal);
+  }
   return run();
 }
 

@@ -117,6 +117,10 @@ try {
   dsh = { ...missing, available: true, status: "needs_login" };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await intro.getByText(/Sign in to DeepSeek Harness/).waitFor();
+  dsh = { ...dsh, status: "launch_failed" };
+  await intro.getByRole("button", { name: "Check again" }).click();
+  await intro.getByText(/Installed but could not start/).waitFor();
+  await intro.getByText(/Found dsh but could not verify/).waitFor();
   probeGate = Promise.withResolvers();
   const retry = page.waitForRequest("**/assistant/runtimes/deepseek/status");
   await intro.getByRole("button", { name: "Check again" }).click();

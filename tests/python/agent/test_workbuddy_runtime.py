@@ -246,6 +246,37 @@ for event in {events!r}:
             assert reply['status'] == 'complete'
 
 
+def test_workbuddy_spawn_failure_including_windows(tmp_path, monkeypatch):
+    local = LocalProjects(tmp_path)
+    binary = tmp_path / 'codebuddy.exe'
+    binary.touch()
+    monkeypatch.setattr(native, 'executable', lambda kind: str(binary) if kind == 'workbuddy' else sys.executable)
+    command = native.command
+
+    def remove_resolved_launcher(*args, **kwargs):
+        result = command(*args, **kwargs)
+        assert result[0][0] == str(binary)
+        assert binary.is_file()
+        binary.unlink()
+        return result
+
+    monkeypatch.setattr(native, 'command', remove_resolved_launcher)
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        pid = str(uuid4())
+        path = f'/api/creation/projects/{pid}'
+        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'Vanished launcher'}}).status_code == 200
+        assert client.post(path + '/open').status_code == 200
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': 'workbuddy', 'runtimeModel': 'hy4flash-free', 'text': 'Reply OK.'})
+        assert response.status_code == 200
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        reply = events[-1]['conversation']['messages'][-1]
+        assert not binary.exists()
+        assert reply['errorCode'] == 'agent_cli_launch_failed'
+
+
 def test_silent_zero_exit_reports_output_invalid(tmp_path, monkeypatch):
     local = LocalProjects(tmp_path)
     script = tmp_path / 'silent_cli.py'
@@ -352,3 +383,35 @@ def test_unconfirmed_cleanup_surfaces_without_primary_failure(tmp_path, monkeypa
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
         reply = events[-1]['conversation']['messages'][-1]
         assert reply['errorCode'] == 'agent_cli_cleanup_failed'
+
+
+def test_windows_workbuddy_bundle_uses_node_and_scoped_environment(tmp_path, monkeypatch):
+    binary = tmp_path / 'cli' / 'bin' / 'codebuddy'
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    bundle = binary.parent.parent / 'dist' / 'codebuddy-lite-wb.mjs'
+    bundle.parent.mkdir()
+    bundle.touch()
+    monkeypatch.setattr(workbuddy.sys, 'platform', 'win32')
+    monkeypatch.setattr(workbuddy.shutil, 'which', lambda _: 'node.exe')
+    args, env = workbuddy.launch(str(binary), {'EXISTING': 'value'})
+    assert args == ['node.exe', str(binary)]
+    assert env == {'EXISTING': 'value', 'CODEBUDDY_FORCE_LITE_WB_BUNDLE': '1'}
+    assert 'CODEBUDDY_FORCE_LITE_WB_BUNDLE' not in os.environ
+
+
+def test_workbuddy_probe_reports_unlaunchable_cli(tmp_path, monkeypatch):
+    binary = tmp_path / 'codebuddy'
+    binary.touch()
+    monkeypatch.setattr(native, 'executable', lambda _: str(binary))
+    monkeypatch.setattr(catalog, 'executable', lambda _: str(binary))
+
+    def missing_node(*args, **kwargs):
+        raise FileNotFoundError('node')
+
+    monkeypatch.setattr(workbuddy, 'launch', missing_node)
+    from opendirector.agent import runtime
+    assert asyncio.run(runtime.runtime_readiness('workbuddy')) == 'launch_failed'
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(catalog.model_choices('workbuddy'))
+    assert caught.value.code == 'agent_cli_launch_failed'

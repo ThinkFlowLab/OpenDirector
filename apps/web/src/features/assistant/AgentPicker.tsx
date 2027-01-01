@@ -34,6 +34,21 @@ const EFFORT_LABELS: Record<"auto" | "low" | "medium" | "high", MessageKey> = {
   high: "assistant.agent.effort.high",
 };
 
+const MAX_BACKGROUND_PROBES = 2;
+const PROBE_DELAY_MS = 350;
+
+function RuntimeProbe({ id, refresh }: {
+  id: AgentRuntime;
+  refresh: (runtime: AgentRuntime, signal: AbortSignal) => Promise<void>;
+}) {
+  useEffect(() => {
+    const abort = new AbortController();
+    void refresh(id, abort.signal).catch(() => {});
+    return () => abort.abort();
+  }, [id, refresh]);
+  return null;
+}
+
 export function AgentPicker({
   ref,
   projectId,
@@ -72,6 +87,17 @@ export function AgentPicker({
     return rank(a.id) - rank(b.id);
   });
   const [open, setOpen] = useState(false);
+  const [warm, setWarm] = useState(false);
+  const canProbe = visible && !disabled;
+  useEffect(() => {
+    if (!canProbe || open) {
+      setWarm(canProbe);
+      return;
+    }
+    if (warm) return;
+    const timer = window.setTimeout(() => setWarm(true), PROBE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [canProbe, open, warm]);
   const [editing, setEditing] = useState<Harness | null>(null);
   const [editingModel, setEditingModel] = useState<string | null>(null);
   const [setup, setSetup] = useState<Harness | null>(null);
@@ -109,6 +135,8 @@ export function AgentPicker({
       ? t("assistant.agent.status.checking")
       : item.status === "not_installed"
       ? t("assistant.agent.status.notInstalled")
+      : item.status === "launch_failed"
+      ? t("assistant.agent.status.launchFailed")
       : item.status === "needs_login"
         ? t("assistant.agent.status.needsLogin")
         : item.status === "needs_configuration"
@@ -183,13 +211,7 @@ export function AgentPicker({
       ? (rows.find((item) => item.id === selected)?.label ?? selected)
       : (rows.find((item) => item.isDefault)?.label ?? t("assistant.agent.cliDefault"));
   }
-  const nextProbe = open ? runtimes.find((item) => item.id !== runtime && item.status === "checking")?.id : undefined;
-  useEffect(() => {
-    if (!nextProbe) return;
-    const abort = new AbortController();
-    void onRefresh(nextProbe, abort.signal).catch(() => {});
-    return () => abort.abort();
-  }, [nextProbe, onRefresh]);
+  const pending = runtimes.filter((item) => item.id !== runtime && item.status === "checking");
 
   const currentCli = visible && harness?.modelSource === "cli" && harness.status === "ready" ? runtime : null;
   useEffect(() => {
@@ -384,6 +406,9 @@ export function AgentPicker({
         <span>{title}</span>
         <CanvasIcon name="chevron" />
       </button>
+      {canProbe && (open || warm) && pending.slice(0, MAX_BACKGROUND_PROBES).map(({ id }) => (
+        <RuntimeProbe key={id} id={id} refresh={onRefresh} />
+      ))}
       {open && !disabled && (
         <div
           className="cw-agent-menu"
@@ -439,7 +464,7 @@ export function AgentPicker({
                     >
                       {t("assistant.agent.installGuide")}
                     </a>
-                  ) : setupSpec.id !== "codex" || setupSpec.status === "needs_login" ? (
+                  ) : setupSpec.status === "launch_failed" ? null : setupSpec.id !== "codex" || setupSpec.status === "needs_login" ? (
                     <>
                       <p>{t("assistant.agent.terminal")}</p>
                       <div className="cw-agent-command">

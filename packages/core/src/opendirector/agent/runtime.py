@@ -137,7 +137,7 @@ async def runtime_catalog_cached() -> list[dict]:
 
 async def runtime_readiness(engine: str, *, account_identity: dict | None = None) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
-    executable = await installation_cached(engine, refresh=engine == 'deepseek')
+    executable = await installation_cached(engine, refresh=engine in {'deepseek', 'workbuddy'})
     if executable is None:
         return 'not_installed'
     if engine == 'deepseek':
@@ -147,7 +147,7 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
         except ProjectError as error:
             return 'needs_login' if error.status == 401 else 'unknown'
         except OSError:
-            return 'unknown'
+            return 'launch_failed'
     if engine == 'jiuwenswarm':
         return await jiuwenswarm.readiness(executable)
     if engine == 'pi':

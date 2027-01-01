@@ -11,7 +11,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from opendirector.agent import workbuddy
-from opendirector.agent.native import codex_environment, executable
+from opendirector.agent.native import cli_launch_error, codex_environment, executable
 from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
 
@@ -134,6 +134,8 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
         status, models = await workbuddy.initialize(binary)
         if status == 'needs_login':
             raise workbuddy.login_error()
+        if status == 'launch_failed':
+            raise cli_launch_error()
         if not isinstance(models, list) or any(not isinstance(item, dict) or not isinstance(item.get('id'), str)
                                                or not isinstance(item.get('name') or '', str) for item in models):
             raise ProjectError('CLI 未返回模型列表。', 503)

@@ -146,6 +146,14 @@ def codex_session_available(session_id: str) -> bool:
                for path in (home / folder).glob(f'**/*{session_id}*.jsonl'))
 
 
+def cli_launch_error() -> ProjectError:
+    return ProjectError('已安装，但无法启动。请检查命令行程序及其依赖。', 503, code='agent_cli_launch_failed')
+
+
+def workbuddy_launcher(binary: str, env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str] | None]:
+    return workbuddy.launch(binary, env)
+
+
 def command(runtime: str, work: Path, socket: str, token: str, model: str | None,
             model_url: str, catalog: list[dict], *, input_modalities: list[str] | None = None,
             bridge_env: dict[str, str] | None = None,
@@ -223,7 +231,7 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         if runtime == 'workbuddy':
             tools += ',ViewImage'
             allowed.append('ViewImage')
-        launcher = workbuddy.launcher(binary) if runtime == 'workbuddy' else [binary]
+        launcher = [binary]
         sources = workbuddy.SETTING_SOURCES if runtime == 'workbuddy' else ''
         args = [*launcher, '-p', '--verbose', '--system-prompt', SYSTEM,
             '--output-format', 'stream-json', '--plugin-dir', str(plugin), '--tools', tools,
@@ -234,6 +242,12 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         args += ['--input-format', 'stream-json', '--replay-user-messages']
     if model:
         args += ['--model', model]
+    if runtime == 'workbuddy':
+        try:
+            launcher, env = workbuddy_launcher(binary, env)
+            args = [*launcher, *args[1:]]
+        except OSError as error:
+            raise cli_launch_error() from error
     return args, env
 
 
@@ -583,6 +597,8 @@ class NativeRuntime:
                 except OSError as error:
                     if runtime == 'deepseek' and isinstance(error, PermissionError):
                         raise deepseek.access_failure(work, 'dsh_launch_denied') from error
+                    if runtime == 'workbuddy':
+                        raise cli_launch_error() from error
                     if run.runtime == 'default':
                         raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable') from error
                     raise

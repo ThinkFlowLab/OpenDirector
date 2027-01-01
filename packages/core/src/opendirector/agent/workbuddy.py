@@ -1,6 +1,7 @@
 """WorkBuddy's headless sign-in and terminal failure protocol."""
 import asyncio
 import json
+import os
 import re
 import shutil
 import sys
@@ -18,14 +19,26 @@ _LOGIN = re.compile(
     r'unauthorized\b|auth(?:entication)?_(?:required|failed|error)\b|invalid_api_key\b|token_expired\b)', re.I)
 
 
-def launcher(binary: str) -> list[str]:
+def launch(binary: str, env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str] | None]:
     path = Path(binary)
-    if sys.platform == 'win32' and path.suffix.lower() in {'.cmd', '.bat'}:
-        entry = path.parent / 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
-        node = shutil.which('node')
-        if entry.is_file() and node:
-            return [node, str(entry)]
-    return [binary]
+    if sys.platform == 'win32':
+        if path.is_absolute() and path.name == 'codebuddy':
+            node = shutil.which('node')
+            if not node:
+                raise FileNotFoundError('node')
+            if (path.parent.parent / 'dist/codebuddy-lite-wb.mjs').is_file():
+                env = {**(os.environ if env is None else env), 'CODEBUDDY_FORCE_LITE_WB_BUNDLE': '1'}
+            return [node, binary], env
+        if path.suffix.lower() in {'.cmd', '.bat'}:
+            entry = path.parent / 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
+            node = shutil.which('node')
+            if entry.is_file() and node:
+                return [node, str(entry)], env
+    return [binary], env
+
+
+def launcher(binary: str) -> list[str]:
+    return launch(binary)[0]
 
 
 def auth_error(detail) -> bool:
@@ -78,14 +91,15 @@ def _account_status(result: dict) -> str:
 async def initialize(binary: str) -> tuple[str, list | None]:
     request = {'type': 'control_request', 'request_id': 'model-catalog', 'request': {'subtype': 'initialize'}}
     try:
+        args, env = launch(binary)
         process = await asyncio.create_subprocess_exec(
-            *launcher(binary), '-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
+            *args, '-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
             '--no-session-persistence', '--setting-sources', SETTING_SOURCES,
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, start_new_session=True)
+            stderr=asyncio.subprocess.PIPE, start_new_session=True, env=env)
     except OSError:
-        return 'unknown', None
+        return 'launch_failed', None
     try:
         output, error = await asyncio.wait_for(process.communicate((json.dumps(request) + '\n').encode()), INITIALIZE_TIMEOUT)
     except (OSError, TimeoutError):

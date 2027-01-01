@@ -86,7 +86,7 @@ import { AssetMedia } from "../library/useAssetMedia.tsx";
 
 type ScriptTask = "adapt" | "review";
 
-const UNUSABLE_RUNTIME = new Set(["not_installed", "needs_login", "needs_configuration", "unsupported_version"]);
+const UNUSABLE_RUNTIME = new Set(["not_installed", "launch_failed", "needs_login", "needs_configuration", "unsupported_version"]);
 
 function kindOf(asset: ChatAsset) {
   return asset.type.startsWith("image/")
