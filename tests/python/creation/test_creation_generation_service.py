@@ -1956,6 +1956,7 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
         assert chinese['message'] == issue['message']
         assert english['localizedMessages'] == chinese['localizedMessages'] == {
             'en-US': english['message'], 'zh-CN': chinese['message'],
+            'ar-EG': 'حتى 8 صور؛ أُضيفت 9 صور.',
         }
         assert store.snapshot(pid).jobs == ()
     finally:

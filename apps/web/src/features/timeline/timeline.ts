@@ -262,6 +262,16 @@ export function timelineRulerStep(
   );
 }
 
+export function timelineZoomScrollLeft(
+  scrollLeft: number,
+  anchorX: number,
+  pixelsPerSecond: number,
+  nextPixelsPerSecond: number,
+): number {
+  const time = Math.max(0, (scrollLeft + anchorX) / pixelsPerSecond);
+  return Math.max(0, time * nextPixelsPerSecond - anchorX);
+}
+
 /** Ordering changes visual placement; audio ordering keeps explicit placement untouched. */
 export function moveTimelineClip(
   timeline: TimelineData,

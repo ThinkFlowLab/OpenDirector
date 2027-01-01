@@ -9,6 +9,7 @@
 import { translate } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/types.ts";
 import type { CanvasToolDefinition, ToolField } from "./toolCatalog.ts";
+import { AR } from "./toolTextAr.ts";
 
 const EN: Record<string, string> = {
   [translate("zh-CN", "localModels.transcribeTitle")]: translate("en-US", "localModels.transcribeTitle"),
@@ -270,6 +271,7 @@ const EN: Record<string, string> = {
 };
 
 export function translateToolText(locale: Locale, value: string): string {
+  if (locale === "ar-EG") return AR[value] ?? EN[value] ?? value;
   return locale === "en-US" ? (EN[value] ?? value) : value;
 }
 

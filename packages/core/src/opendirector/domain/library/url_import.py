@@ -27,6 +27,22 @@ URL_IMPORT_MESSAGES = {
                                       'This operation ID was already used with a different link. Use a new operation ID.'),
 }
 
+URL_IMPORT_MESSAGES_AR = {
+    'url_import_invalid': 'أدخل رابطًا صالحًا لصفحة فيديو.',
+    'url_import_private': 'لا يمكن تنزيل مقاطع الفيديو من هذا الحاسوب أو الشبكة المحلية.',
+    'url_import_unsupported': 'لا يمكن تنزيل هذا الموقع أو الفيديو هنا. نزّل الفيديو واستورد الملف بدلًا من ذلك.',
+    'url_import_failed': 'تعذّر تنزيل الفيديو من هذا الرابط.',
+    'url_import_timeout': 'انتهت مهلة التنزيل. نزّل الفيديو واستورد الملف بدلًا من ذلك.',
+    'url_import_unavailable': 'مكوّن تنزيل الروابط yt-dlp غير مثبّت. أعد تثبيت OpenDirector وحاول مرة أخرى.',
+    'url_import_playlist': 'هذا الرابط قائمة تشغيل أو مجموعة. استخدم رابط فيديو واحد.',
+    'url_import_live': 'لا يمكن تنزيل البث المباشر أو القادم.',
+    'url_import_too_long': 'الفيديو أطول من 15 دقيقة. قصّ الجزء الذي تريد الإشارة إليه أولًا.',
+    'url_import_too_large': 'ملف الفيديو أكبر من 512 MB. استخدم إصدارًا أقصر أو أقل دقة.',
+    'url_import_cancelled': 'تم إلغاء التنزيل.',
+    'url_import_handle_conflict': 'تم إلغاء مقبض الرفع هذا أو استُخدم بالفعل لرابط آخر. استخدم مقبضًا جديدًا.',
+    'url_import_operation_conflict': 'استُخدم معرّف العملية هذا بالفعل مع رابط مختلف. استخدم معرّف عملية جديدًا.',
+}
+
 URL_IMPORT_STATUS = {'url_import_unavailable': 503, 'url_import_cancelled': 499, 'url_import_handle_conflict': 409,
                      'url_import_operation_conflict': 409, 'url_import_timeout': 504}
 
@@ -44,7 +60,13 @@ def url_import_message(code: str | None, language: str | None, message: str = ''
     messages = URL_IMPORT_MESSAGES.get(code or '')
     if messages is None:
         return None
-    english = (language or '').lower().startswith('en')
-    text = messages[1 if english else 0]
+    primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
+    subtag = primary.replace('_', '-').split('-', 1)[0]
     detail = message.partition(DETAIL_SEPARATOR)[2].strip()
-    return f'{text} {detail}' if english and detail else (message if detail else text)
+    if subtag == 'ar':
+        text = URL_IMPORT_MESSAGES_AR.get(code or '', messages[1])
+        return f'{text} {detail}' if detail else text
+    if subtag and subtag != 'zh':
+        text = messages[1]
+        return f'{text} {detail}' if detail else text
+    return message if detail else messages[0]

@@ -33,12 +33,25 @@ OBSERVATION_MESSAGES = {
 }
 
 
+OBSERVATION_ARABIC = {
+    'observation_context_missing': 'سياق المحادثة الحالي غير متاح، فلم تُسجَّل ملاحظة الوسائط.',
+    'observation_context_invalid': 'هوية المحادثة الحالية غير صالحة، فلم تُسجَّل ملاحظة الوسائط.',
+    'observation_config_unavailable': 'بصمة إعدادات النموذج الحالية غير متاحة، فلم تُسجَّل ملاحظة الوسائط.',
+    'observation_asset_mismatch': 'يجب أن تشير الملاحظة إلى إصدار الأصل الدقيق في هذا المشروع. مرجع الأصل قديم أو مفقود أو من نوع خاطئ.',
+    'observation_unknown': 'لم يتم العثور على ملاحظة الوسائط في المحادثة الحالية.',
+    'observation_stale': 'تشير ملاحظة الوسائط إلى إصدار أصل قديم أو إعدادات نموذج قديمة ولا يمكن تأكيدها.',
+    'observation_suppressed': 'حذف المستخدم ملاحظة الوسائط هذه أو كتمها ولا يمكن استعادتها.',
+}
+
+
 def observation_error_message(code: str, language: str | None) -> str | None:
     messages = OBSERVATION_MESSAGES.get(code)
     if messages is None:
         return None
-    english = (language or '').lower().startswith('en')
-    return messages[1 if english else 0]
+    primary = (language or '').lower().replace('_', '-').split('-')[0]
+    if primary == 'ar':
+        return OBSERVATION_ARABIC[code]
+    return messages[0 if primary in ('', 'zh') else 1]
 
 
 def observation_error(code: str, status: int = 409) -> ProjectError:

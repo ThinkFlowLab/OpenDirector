@@ -19,6 +19,16 @@ SKILL_ENGLISH = {
     'skill_version_mismatch': 'The selected skill does not match the installed built-in version.',
 }
 
+SKILL_ARABIC = {
+    'skill_server_outdated': 'حدّث خادم OpenDirector لقراءة محتوى المهارة.',
+    'skill_not_found': 'لا توجد مهارة بهذا الاسم.',
+    'skill_ambiguous': 'توجد مهارات متعددة بهذا الاسم. حلّ التعارض قبل المتابعة.',
+    'skill_resource_unavailable': 'مورد المهارة المطلوب غير متاح أو ليس نصاً بترميز UTF-8.',
+    'skill_resource_too_large': 'تتجاوز المهارة حد حجم الموارد أو عدد الملفات.',
+    'skill_script_forbidden': 'يمكن تشغيل مساعدات Python المدمجة المثبتة تحت scripts/ فقط.',
+    'skill_version_mismatch': 'المهارة المحددة لا تطابق الإصدار المدمج المثبت.',
+}
+
 _TEXT = {'.md', '.txt', '.csv', '.json', '.yaml', '.yml', '.jinja', '.jinja2', '.py'}
 _DIRECTORIES = {'references', 'scripts', 'examples', 'assets', 'templates', 'agents'}
 _MAX_FILE = 1024 * 1024

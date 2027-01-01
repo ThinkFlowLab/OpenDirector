@@ -1,12 +1,14 @@
 import * as en from "../../i18n/messages/en-US/screenplay.ts";
+import * as ar from "../../i18n/messages/ar-EG/screenplay.ts";
 import * as zh from "../../i18n/messages/zh-CN/screenplay.ts";
 
 export function isSoundSource(label: string) {
   const name = label
     .trim()
     .replace(zh.sourceDelivery, "")
-    .replace(en.sourceDelivery, "");
-  return zh.soundSource.test(name) || en.soundSource.test(name);
+    .replace(en.sourceDelivery, "")
+    .replace(ar.sourceDelivery, "");
+  return zh.soundSource.test(name) || en.soundSource.test(name) || ar.soundSource.test(name);
 }
 
 export type ScriptLine =
@@ -37,6 +39,16 @@ function speechSeconds(line: string) {
   return characters / 3.5 + words / 2.5;
 }
 
+function sceneNumber(value: string | undefined) {
+  if (!value) return NaN;
+  return Number(
+    value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => {
+      const code = digit.codePointAt(0)!;
+      return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+    }),
+  );
+}
+
 export function parseScreenplay(source: string) {
   const scenes: ScriptScene[] = [];
   const cast = new Set<string>();
@@ -62,14 +74,14 @@ export function parseScreenplay(source: string) {
       if (line) scene?.lines.push({ kind: "note", text: raw });
       continue;
     }
-    const heading = zh.sceneHeading.exec(line) ?? en.sceneHeading.exec(line);
+    const heading = zh.sceneHeading.exec(line) ?? en.sceneHeading.exec(line) ?? ar.sceneHeading.exec(line);
     if (heading) {
       if (scene)
         scene.end =
           scene.start + text.slice(scene.start, start).trimEnd().length;
       scenes.push({
         heading: heading[1]!,
-        number: Number(heading[3]),
+        number: sceneNumber(heading[3]),
         start,
         end: text.length,
         cast: [],
@@ -80,10 +92,10 @@ export function parseScreenplay(source: string) {
       continue;
     }
     if (!scene) continue;
-    const names = zh.castLine.exec(line) ?? en.castLine.exec(line);
+    const names = zh.castLine.exec(line) ?? en.castLine.exec(line) ?? ar.castLine.exec(line);
     if (names) {
       for (const name of names[1]!
-        .split(/[,，、;；]/)
+        .split(/[,،，、;؛]/)
         .map((part) => part.trim())
         .filter(Boolean)) {
         if (isSoundSource(name)) continue;

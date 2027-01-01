@@ -95,3 +95,7 @@ code {
 .canvas-loading-spinner { box-sizing: border-box; width: 15px; height: 15px; flex: 0 0 15px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: canvas-loading-spin .8s linear infinite; }
 @keyframes canvas-loading-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .canvas-loading-spinner { animation: none; } }
+
+[dir="rtl"] svg[data-directional] {
+  transform: scaleX(-1);
+}

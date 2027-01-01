@@ -1493,6 +1493,7 @@ export function WorkspaceView({ rt, editingState, editSession, enterCanvas }: {
                         ),
                       )}
                       size={REFERENCE_PORT_ICON_SIZE}
+                      mirrorInRtl={false}
                     />
                   </button>
                 ))}

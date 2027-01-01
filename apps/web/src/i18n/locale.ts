@@ -5,7 +5,7 @@ export const LOCALE_KEY = "opendirector.locale.v1";
 export const DEFAULT_LOCALE: Locale = "zh-CN";
 
 export function isLocale(value: unknown): value is Locale {
-  return value === "zh-CN" || value === "en-US";
+  return value === "zh-CN" || value === "en-US" || value === "ar-EG";
 }
 
 function browserLanguage(): string {
@@ -13,7 +13,6 @@ function browserLanguage(): string {
   return navigator.languages?.[0] ?? navigator.language ?? "";
 }
 
-/** Saved preference wins; otherwise Chinese browsers stay Chinese, everyone else gets English. */
 export function detectLocale(): Locale {
   try {
     const saved = localStorage.getItem(LOCALE_KEY);
@@ -21,7 +20,10 @@ export function detectLocale(): Locale {
   } catch {
     // Private mode can reject storage; detection still works.
   }
-  return /^zh\b/i.test(browserLanguage()) ? "zh-CN" : "en-US";
+  const lang = browserLanguage();
+  if (/^zh\b/i.test(lang)) return "zh-CN";
+  if (/^ar\b/i.test(lang)) return "ar-EG";
+  return "en-US";
 }
 
 export function writeLocale(locale: Locale): void {
@@ -36,5 +38,5 @@ export function applyDocumentLocale(locale: Locale): void {
   if (typeof document === "undefined") return;
   document.documentElement.lang = locale;
   document.documentElement.dataset.locale = locale;
-  document.documentElement.dir = "ltr";
+  document.documentElement.dir = locale === "ar-EG" ? "rtl" : "ltr";
 }

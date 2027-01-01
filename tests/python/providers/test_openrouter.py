@@ -33,7 +33,7 @@ from opendirector.integrations.generation_capability_parameters import generatio
 from opendirector.integrations.model_capabilities import read_service_models, read_video_capabilities
 from opendirector.integrations.openrouter import OpenRouterGeneration
 from opendirector.integrations.providers import GenerationProviders
-from opendirector_api.localization import ENGLISH_BY_CODE, localized_error_for_language
+from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE, localized_error_for_language
 from generation_helpers import command, new_project, prepared, settled
 from test_creation_canvas_service import send, ver
 
@@ -865,6 +865,38 @@ def test_openrouter_error_codes_have_english_localization():
         status=422,
         code='model_list_http_error',
     )
+
+
+def test_openrouter_error_codes_have_arabic_localization():
+    for code in (
+        'openrouter_model',
+        'openrouter_output',
+        'openrouter_parameters',
+        'openrouter_image',
+        'openrouter_frames',
+        'openrouter_media',
+        'openrouter_prompt',
+        'openrouter_video_cancel',
+    ):
+        assert code in ARABIC_BY_CODE and ARABIC_BY_CODE[code].strip()
+    assert (
+        localized_error_for_language('ar-EG', chinese='模型声明超过 2 MB，未修改配置。', status=422)
+        == 'يتجاوز إعلان النموذج 2 MB. لم يتغيّر شيء.'
+    )
+    arabic_404 = localized_error_for_language(
+        'ar-EG',
+        chinese=f'读取模型列表失败（HTTP 404，GET {BASE}/videos/models）：服务地址没有 /videos/models 接口；未修改配置。',
+        status=422,
+        code='model_list_http_error',
+    )
+    assert 'نقطة نهاية /videos/models' in arabic_404
+    arabic_405 = localized_error_for_language(
+        'ar-EG',
+        chinese=f'读取模型列表失败（HTTP 405，GET {BASE}/images/models）：服务地址不支持 GET /images/models；未修改配置。',
+        status=422,
+        code='model_list_http_error',
+    )
+    assert 'GET /images/models' in arabic_405
 
 
 @pytest.mark.anyio

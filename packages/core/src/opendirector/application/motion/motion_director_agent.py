@@ -525,9 +525,11 @@ def _build_director_system_prompt(
 def _infer_text_language(text: str, fallback: str = "en-US") -> str:
     if re.search(r"[\u4e00-\u9fff]", text):
         return "zh-CN"
+    if re.search(r"[\u0600-\u06ff]", text):
+        return "ar-EG"
     if re.search(r"[A-Za-z]", text):
         return "en-US"
-    return "zh-CN" if fallback == "zh-CN" else "en-US"
+    return fallback if fallback in {"zh-CN", "en-US", "ar-EG"} else "en-US"
 
 
 def _infer_user_language(messages: list[dict[str, str]], fallback: str = "en-US") -> str:
@@ -536,7 +538,7 @@ def _infer_user_language(messages: list[dict[str, str]], fallback: str = "en-US"
             content = str(msg.get("content") or "").strip()
             if content:
                 return _infer_text_language(content, fallback=fallback)
-    return "zh-CN" if fallback == "zh-CN" else "en-US"
+    return fallback if fallback in {"zh-CN", "en-US", "ar-EG"} else "en-US"
 
 
 def _bind_registered_asset_slots(web: dict[str, Any], slot_by_url: dict[str, str]) -> dict[str, Any]:
@@ -690,7 +692,9 @@ async def stream_motion_director_chat(
     require_session: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     config = motion_generation._resolve_agent_model(model_id)
-    user_lang = _infer_user_language(messages, fallback="en-US")
+    _subtag = (language or "").strip().split(",", 1)[0].split(";", 1)[0].strip().lower().replace("_", "-").split("-", 1)[0]
+    _fallback = {"zh": "zh-CN", "ar": "ar-EG"}.get(_subtag, "en-US")
+    user_lang = _infer_user_language(messages, fallback=_fallback)
     registered_turn_assets: dict[str, str] = {}
 
     modalities = set(config.get("inputModalities") or ("text",))
@@ -2034,6 +2038,12 @@ async def stream_motion_director_chat(
                     if did_rollback
                     else f"\n\n> 注意：最终检查检测到脚本运行时错误（{rollback_error_raw}）；当前没有可回滚的历史验收版本，请检查或继续修复脚本。"
                 )
+            elif user_lang == "ar-EG":
+                warn_line = (
+                    f"\n\n> تنبيه: آخر تعديل على النص البرمجي لم يتم التحقق منه تسبب في خطأ أثناء التشغيل ({rollback_error_raw})، وتم التراجع عنه تلقائيًا إلى آخر نسخة سليمة تم التحقق منها."
+                    if did_rollback
+                    else f"\n\n> تنبيه: اكتشف الفحص النهائي خطأ في النص البرمجي أثناء التشغيل ({rollback_error_raw})؛ لا توجد نسخة سابقة تم التحقق منها للتراجع إليها، يرجى الفحص أو مواصلة الإصلاح."
+                )
             else:
                 warn_line = f"\n\n> Note: {rollback_error_note}"
             yield {"type": "delta", "text": warn_line}
@@ -2093,15 +2103,24 @@ async def stream_motion_director_chat(
                     fallback_msg = (
                         f"{base_stop_msg}"
                         + (f"\n执行回执：{receipt_lines}" if receipt_lines and user_lang == "zh-CN" else "")
-                        + (f"\nReceipts: {receipt_lines}" if receipt_lines and user_lang != "zh-CN" else "")
+                        + (f"\nإيصالات التنفيذ: {receipt_lines}" if receipt_lines and user_lang == "ar-EG" else "")
+                        + (f"\nReceipts: {receipt_lines}" if receipt_lines and user_lang not in {"zh-CN", "ar-EG"} else "")
                     )
-                else:
+                elif user_lang == "zh-CN":
                     fallback_msg = (
                         f"已达到本轮最大工具步数（{MAX_AGENT_STEPS} 步），"
                         + ("已将已完成的修改同步到画布。" if web_updated else "画布未发生变更。")
                         + (f"\n执行回执：{receipt_lines}" if receipt_lines else "")
-                        if user_lang == "zh-CN"
-                        else f"Reached the per-turn tool step limit ({MAX_AGENT_STEPS} steps). "
+                    )
+                elif user_lang == "ar-EG":
+                    fallback_msg = (
+                        f"تم الوصول إلى الحد الأقصى لخطوات الأدوات في هذه الجولة ({MAX_AGENT_STEPS} خطوة). "
+                        + ("تمت مزامنة التعديلات المكتملة مع اللوحة." if web_updated else "لم يتم تنفيذ أي تعديلات على اللوحة.")
+                        + (f"\nإيصالات التنفيذ: {receipt_lines}" if receipt_lines else "")
+                    )
+                else:
+                    fallback_msg = (
+                        f"Reached the per-turn tool step limit ({MAX_AGENT_STEPS} steps). "
                         + ("Completed edits have been synced to the canvas." if web_updated else "No canvas edits were committed.")
                         + (f"\nReceipts: {receipt_lines}" if receipt_lines else "")
                     )

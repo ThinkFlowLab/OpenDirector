@@ -197,7 +197,7 @@ class MotionChatRequest(BaseModel):
     messages: list[MotionChatMessage] = Field(min_length=1, max_length=100)
     modelId: str | None = Field(default=None, max_length=128)
     thinking: Literal["auto", "off", "low", "medium", "high"] = Field(default="auto")
-    language: Literal["zh-CN", "en-US"] = Field(default="zh-CN")
+    language: Literal["zh-CN", "en-US", "ar-EG"] = Field(default="zh-CN")
     width: int = Field(default=1920, ge=128, le=3840)
     height: int = Field(default=1080, ge=128, le=2160)
     fps: int = Field(default=30, ge=1, le=60)

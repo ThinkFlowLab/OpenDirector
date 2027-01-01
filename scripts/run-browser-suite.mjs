@@ -61,6 +61,7 @@ const workflows = [
     script: "tests/browser/media-tools/canvas_layers.mjs",
     args: ["--generated"],
   },
+  { name: "arabic rtl", script: "tests/browser/docs/arabic_rtl.mjs" },
   {
     name: "canvas switch",
     script: "tests/browser/canvas/canvas_switch.mjs",

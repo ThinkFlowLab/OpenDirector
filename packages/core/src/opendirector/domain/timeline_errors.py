@@ -45,12 +45,36 @@ TIMELINE_MESSAGES = {
 }
 
 
+TIMELINE_MESSAGES_AR = {
+    'timeline_package_invalid': 'حزمة خط زمني قابلة للتحرير غير صالحة أو غير مدعومة.',
+    'timeline_package_too_large': 'يجب ألا تتجاوز حزم الخط الزمني القابلة للتحرير 512 MiB.',
+    'timeline_revision_missing': 'مراجعة الخط الزمني غير موجودة.',
+    'timeline_import_missing': 'استيراد حزمة الخط الزمني غير موجود.',
+    'timeline_import_conflict': 'معرّف عملية الاستيراد مستخدم بالفعل لإدخال مختلف.',
+    'timeline_registration_rejected': 'تم رفض تسجيل مورد الخط الزمني.',
+    'timeline_font_too_large': 'يجب ألا تتجاوز ملفات الخطوط 32 MiB.',
+    'timeline_font_unavailable': 'ملف الخط غير متاح.',
+    'timeline_font_unsupported': 'تُدعم فقط الخطوط الثابتة TTF وOTF.',
+    'timeline_font_invalid': 'بيانات الخط غير صالحة أو غير مكتملة.',
+    'timeline_font_fingerprint': 'يختلف محتوى الخط عن بصمته المسجلة.',
+    'timeline_font_coverage': 'لا يغطي الخط المحدد جميع أحرف النص.',
+    'timeline_font_total_bytes': 'يجب ألا يتجاوز إجمالي خطوط الخط الزمني 64 MiB.',
+    'timeline_font_unverified': 'مورد خط الخط الزمني ليس خطًا ثابتًا موثقًا.',
+    'timeline_font_mime': 'يختلف تنسيق خط الخط الزمني عن نوع MIME المسجل له.',
+    'timeline_bundled_font_fingerprint': 'عدم تطابق بصمة الخط المضمّن.',
+    'timeline_bundled_font_unavailable': 'الخط المضمّن غير متاح.',
+}
+
+
 def timeline_error_message(code: str, language: str | None) -> str | None:
     messages = TIMELINE_MESSAGES.get(code)
     if messages is None:
         return None
-    english = (language or "").lower().startswith("en")
-    return messages[1 if english else 0]
+    primary = (language or "").strip().split(",", 1)[0].split(";", 1)[0].strip().lower()
+    subtag = primary.replace("_", "-").split("-", 1)[0]
+    if subtag == "ar":
+        return TIMELINE_MESSAGES_AR.get(code, messages[1])
+    return messages[0 if subtag in {"", "zh"} else 1]
 
 
 def timeline_error(code: TimelineIssueCode, status: int = 400) -> ProjectError:
