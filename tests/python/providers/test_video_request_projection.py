@@ -34,6 +34,8 @@ def test_generation_preserves_media_counts_and_transmitted_purposes(tmp_path_fac
         ('reference', [reference('video')], {'text': 1, 'video': 1, 'reference_video': 1}),
         ('continuation', [reference('video', 'continuation', 'latent'), reference('image')],
          {'text': 1, 'image': 1, 'reference_image': 1}),
+        ('continuation', [reference('video', 'continuation', 'latent'), reference('video')],
+         {'text': 1, 'video': 1, 'reference_video': 1}),
     ]:
         tmp_path = tmp_path_factory.mktemp('case')
         with make_service_case(tmp_path) as service:
@@ -55,16 +57,18 @@ def test_tool_request_describes_all_uploaded_roles_including_default_masks(tmp_p
             assert dict(request.input_counts) == roles
 
 
-@pytest.mark.parametrize('mode,has_images,has_audio', [
-    ('first_frame', False, False), ('first_frame', True, False), ('reference', True, True),
-    ('continuation', False, False), ('continuation', True, False), ('continuation', False, True),
+@pytest.mark.parametrize('mode,has_images,has_audio,has_videos', [
+    ('first_frame', False, False, False), ('first_frame', True, False, False), ('reference', True, True, False),
+    ('reference', False, False, True), ('continuation', False, False, False), ('continuation', True, False, False),
+    ('continuation', False, True, False), ('continuation', False, False, True),
 ])
 @pytest.mark.parametrize('frozen_frames', [None, 124])
-def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode, has_images, has_audio, frozen_frames):
+def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode, has_images, has_audio, has_videos, frozen_frames):
     from opendirector.integrations.vllm_omni import VllmOmniGeneration
     configs, saved, _, _ = service
     config = video_config(configs, saved)
     refs = ([reference('image')] if has_images else []) + ([reference('audio')] if has_audio else [])
+    refs += [reference('video')] if has_videos else []
     if mode == 'continuation':
         refs.append(reference('video', 'continuation', 'latent'))
     parameters = {'duration': 5, 'ratio': '9:16', 'resolution': '720P', 'size': '768x1344'}
@@ -73,6 +77,7 @@ def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode
     request = generation_request(config, spec(mode), refs, parameters=parameters)
     prepared = {'prompt': 'test', 'images': ['data:image/png;base64,YQ=='] if has_images else [],
                 'audios': ['data:audio/wav;base64,YQ=='] if has_audio else [],
+                'videos': ['data:video/mp4;base64,YQ=='] if has_videos else [],
                 'continueFrom': 'accepted-job', 'continueSize': (1344, 768) if mode == 'continuation' else None}
     fields, _ = VllmOmniGeneration(None).form(config, {'videoMode': mode, 'parameters': parameters}, prepared)
     checked = dict(request.parameters)
@@ -82,6 +87,8 @@ def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode
         key: str(value) for key, value in sent.items()}
     assert fields['size'] == f"{checked['width']}x{checked['height']}"
     assert fields['num_frames'] == str(frozen_frames if frozen_frames is not None else 120)
+    if has_videos:
+        assert checked['task'] == json.loads(fields['extra_params'])['task'] == 'ref2va'
 
 
 def test_tool_parameters_are_shared_with_actual_uploads():

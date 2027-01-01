@@ -201,12 +201,19 @@ export function referenceIssue(
     return false;
   };
   if (isLocked(a) || isLocked(b)) return "locked";
+  const otherVersion = (edge: CanvasEdge) =>
+    intent === "generation_input" && edge.referenceBinding === "pinned" &&
+    a.type === "video" && a.data.backendAssetId && b.data.settings?.videoMode === "continuation" &&
+    b.data.promptContent?.some((part) =>
+      part.type === "reference" && part.binding === "asset" && part.referenceId === edge.id &&
+      part.assetId !== a.data.backendAssetId,
+    );
   if (
     document.edges.some(
       (e) =>
         e.source === source &&
         e.target === target &&
-        (e.intent ?? "generation_input") === intent,
+        (e.intent ?? "generation_input") === intent && !otherVersion(e),
     )
   )
     return "duplicate_relation";

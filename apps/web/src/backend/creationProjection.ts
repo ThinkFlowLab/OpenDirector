@@ -34,13 +34,14 @@ import {
   parseLocalStageValue,
 } from "../features/media-tools/stageDocument.ts";
 import { mediaBlobDataUrl } from "../features/media-tools/localMediaRuntime.ts";
-import { generationContentPatch } from "../features/canvas/generationReferenceContent.ts";
+import { generationContentPatch, isFollowedInput } from "../features/canvas/generationReferenceContent.ts";
 import { audioTaskParameters } from "../features/media-tools/audioTask.ts";
 import { assemblyResource, staleAssembly } from "../features/media-tools/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import { ApiError, sessionId } from "./api.ts";
 import { hasCanvasDraft } from "./workspaceDrafts.ts";
 import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
+import { pinnedAssetKey } from "../features/library/pinnedReferenceAssets.ts";
 import {
   assetReference,
   committedEventCursor,
@@ -1108,6 +1109,13 @@ export class CreationProjection {
                 : [],
             );
             if (pinned.length) node.data.settings.pinnedFrames = pinned;
+            const [source, ...others] = currentReferences.filter(
+              (ref) => ref.targetSpecId === spec.id && ref.role === "continuation",
+            );
+            if (source && !others.length)
+              node.data.settings.continuationNodeId = source.binding === "follow_current"
+                ? source.source.id
+                : pinnedAssetKey(source.source.assetId);
           }
           const selected = snapshot.results.find(
             (r) => r.id === spec.currentResultId,
@@ -2344,65 +2352,6 @@ export class CreationProjection {
       };
       addReference(reference);
     }
-    for (const node of document.nodes.filter((node) => node.type === "video")) {
-      const target = items.get(node.id),
-        specId =
-          specs.get(node.id) ??
-          (target ? itemSpec(basis, target)?.id : undefined);
-      if (!specId) continue;
-      const settings = node.data.settings;
-      for (const ref of basis.references.filter(
-        (ref) => ref.active && ref.targetSpecId === specId,
-      )) {
-        if (
-          operations.some(
-            (op) =>
-              op.type === "reference.remove" &&
-              op.payload.referenceId === ref.id,
-          )
-        )
-          continue;
-        const sourceKind =
-          ref.binding === "follow_current"
-            ? items.get(ref.source.id)?.kind
-            : ref.source.kind;
-        const role = canvasReferenceRole(settings, sourceKind, ref);
-        const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
-        if (role !== ref.role || (frameTimeMs ?? null) !== (ref.frameTimeMs ?? null)) {
-          expect("reference", ref);
-          const { frameTimeMs: _previous, ...rest } = ref;
-          operations.push({
-            type: "reference.update",
-            payload: {
-              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
-            },
-          });
-        }
-      }
-      for (let index = 0; index < operations.length; index++) {
-        const op = operations[index]!;
-        if (
-          (op.type === "reference.add" || op.type === "reference.restore") &&
-          op.payload.reference.targetSpecId === specId
-        ) {
-          const ref = op.payload.reference;
-          const sourceKind =
-            ref.binding === "follow_current"
-              ? (document.nodes.find((item) => item.id === ref.source.id)
-                  ?.type ?? items.get(ref.source.id)?.kind)
-              : ref.source.kind;
-          const role = canvasReferenceRole(settings, sourceKind, ref);
-          const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
-          const { frameTimeMs: _previous, ...rest } = ref;
-          operations[index] = {
-            type: op.type,
-            payload: {
-              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
-            },
-          };
-        }
-      }
-    }
     for (const node of document.nodes) {
       const old = oldNodes.get(node.id),
         specId =
@@ -2514,7 +2463,7 @@ export class CreationProjection {
       for (const mention of node.data.promptMentions ?? []) {
         const edge = document.edges.find(
           (edge) =>
-            edge.source === mention.sourceNodeId && edge.target === node.id,
+            isFollowedInput(edge) && edge.source === mention.sourceNodeId && edge.target === node.id,
         );
         const existing = basis.references.find(
           (ref) =>
@@ -2566,6 +2515,65 @@ export class CreationProjection {
         type: "generationSpec.setPrompt",
         payload: { specId, prompt: node.data.prompt, promptContent: content },
       });
+    }
+    for (const node of document.nodes.filter((node) => node.type === "video")) {
+      const target = items.get(node.id),
+        specId =
+          specs.get(node.id) ??
+          (target ? itemSpec(basis, target)?.id : undefined);
+      if (!specId) continue;
+      const settings = node.data.settings;
+      for (const ref of basis.references.filter(
+        (ref) => ref.active && ref.targetSpecId === specId,
+      )) {
+        if (
+          operations.some(
+            (op) =>
+              op.type === "reference.remove" &&
+              op.payload.referenceId === ref.id,
+          )
+        )
+          continue;
+        const sourceKind =
+          ref.binding === "follow_current"
+            ? items.get(ref.source.id)?.kind
+            : ref.source.kind;
+        const role = canvasReferenceRole(settings, sourceKind, ref);
+        const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
+        if (role !== ref.role || (frameTimeMs ?? null) !== (ref.frameTimeMs ?? null)) {
+          expect("reference", ref);
+          const { frameTimeMs: _previous, ...rest } = ref;
+          operations.push({
+            type: "reference.update",
+            payload: {
+              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
+            },
+          });
+        }
+      }
+      for (let index = 0; index < operations.length; index++) {
+        const op = operations[index]!;
+        if (
+          (op.type === "reference.add" || op.type === "reference.restore") &&
+          op.payload.reference.targetSpecId === specId
+        ) {
+          const ref = op.payload.reference;
+          const sourceKind =
+            ref.binding === "follow_current"
+              ? (document.nodes.find((item) => item.id === ref.source.id)
+                  ?.type ?? items.get(ref.source.id)?.kind)
+              : ref.source.kind;
+          const role = canvasReferenceRole(settings, sourceKind, ref);
+          const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
+          const { frameTimeMs: _previous, ...rest } = ref;
+          operations[index] = {
+            type: op.type,
+            payload: {
+              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
+            },
+          };
+        }
+      }
     }
     return { operations, versions: [...versions.values()] };
   }

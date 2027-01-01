@@ -67,7 +67,7 @@ try {
   await page.route(/\/api\/model-configs$/, async (route) => {
     const response = await route.fetch();
     const configs = await response.json();
-    await route.fulfill({ response, json: configs.filter((item) => !["agent", "image", "audio"].includes(item.kind)) });
+    await route.fulfill({ response, json: configs.filter((item) => !["agent", "image", "video", "audio"].includes(item.kind)) });
   });
   await page.route("**/assistant/runtimes/codex/models", route => route.fulfill({ json: [] }));
   let verified = false;

@@ -21,6 +21,7 @@ import {
   type CanvasNode,
   type Point,
 } from "../providers/model.ts";
+import { pinnedAssetKey } from "../library/pinnedReferenceAssets.ts";
 import { referenceSnapshot } from "./referenceEvidence.ts";
 import { agentGenerationBlocker, agentNodeSettings, resolveTextSource } from "./textGeneration.ts";
 
@@ -253,7 +254,14 @@ export function canvasKeyAction(input: {
 }
 
 
-type SubmissionAsset = { id: string; kind?: string | null; size?: number; name?: string };
+type SubmissionAsset = {
+  id: string;
+  kind?: string | null;
+  name?: string;
+  size?: number;
+  durationSeconds?: number | null;
+  metadata?: { size: number; durationSeconds?: number | null };
+};
 
 /** Identity keys used to avoid counting a pinned asset that already arrives as a follow node. */
 function precheckSourceKeys(node: CanvasNode): string[] {
@@ -280,10 +288,12 @@ export function pinnedPrecheckNodes(input: {
     if (part.type !== "reference" || part.binding !== "asset") continue;
     const asset = input.assets.find((item) => item.id === part.assetId);
     const kind = asset?.kind;
-    if (!kind || !["text", "image", "video", "audio"].includes(kind)) continue;
+    if (!asset || !kind || !["text", "image", "video", "audio"].includes(kind)) continue;
+    const duration = asset.durationSeconds ?? asset.metadata?.durationSeconds;
+    const size = asset.size ?? asset.metadata?.size;
     const keys = [
       `asset:${part.assetId}`,
-      ...(part.fingerprint ? [`fp:${part.fingerprint}`] : []),
+      ...(kind !== "video" && part.fingerprint ? [`fp:${part.fingerprint}`] : []),
     ];
     if (keys.some((key) => used.has(key))) continue;
     const extra = createNode(
@@ -295,10 +305,11 @@ export function pinnedPrecheckNodes(input: {
         ...(kind === "text"
           ? { text: part.name || " " }
           : {
-              src: `pinned-asset:${part.assetId}`,
+              src: pinnedAssetKey(part.assetId),
               assetState: "ready" as const,
             }),
-        ...(typeof asset.size === "number" ? { byteSize: asset.size } : {}),
+        ...(size != null ? { byteSize: size } : {}),
+        ...(duration != null ? { media: { durationSeconds: duration } } : {}),
       },
     );
     for (const key of [...precheckSourceKeys(extra), ...keys]) used.add(key);

@@ -106,14 +106,23 @@ class ProviderMedia:
         else:
             stream, asset = self.runtime.assets.open_media(project_id, asset_id)
             with stream:
-                data = stream.read()
+                data = stream.read(asset.metadata.size + 1)
+                if len(data) != asset.metadata.size:
+                    raise ProjectError('素材文件内容已变化，已阻止返回错误媒体。', 409, code='storage_unavailable')
+        return data, self.metadata(project_id, asset_id, asset)
+
+    def asset_metadata(self, project_id, asset_id):
+        return self.metadata(project_id, asset_id, self.runtime.assets.get(project_id, asset_id))
+
+    @staticmethod
+    def metadata(project_id, asset_id, asset):
         metadata = media_record(asset)
         job = _INPUTS.get()
         if job and str(job.projectId) == str(project_id):
             frozen = next((r for r in job.inputSnapshot.references if str(r.asset.assetId) == str(asset_id)), None)
             if frozen and frozen.name:
                 metadata['name'] = frozen.name
-        return data, metadata
+        return metadata
 
     def generation_task(self, project_id, job_id):
         return self.runtime.task(self.runtime.get_job(project_id, job_id))

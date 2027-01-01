@@ -1,6 +1,9 @@
 import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
 import type { ReferenceAsset } from "../assistant/chatReferenceContent.ts";
 
+export const PINNED_SOURCE = "pinned-asset:";
+export const pinnedAssetKey = (assetId: string) => `${PINNED_SOURCE}${assetId}`;
+
 export type PinnedReferenceAsset = ReferenceAsset & { referenceId: string };
 
 export function pinnedReferenceAsset(asset: Asset): ReferenceAsset {
@@ -11,6 +14,7 @@ export function pinnedReferenceAsset(asset: Asset): ReferenceAsset {
     kind: asset.kind,
     type: asset.metadata.mimeType,
     size: asset.metadata.size,
+    ...(asset.metadata.durationSeconds != null ? { durationSeconds: asset.metadata.durationSeconds } : {}),
     fingerprint: asset.fingerprint,
   };
 }

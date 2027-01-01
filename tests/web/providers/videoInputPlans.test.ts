@@ -67,7 +67,9 @@ test("native H3 retains its request compiler on discovery and restore", () => {
     assert.equal(recommendVideo(id).videoAdapter, "minimax_h3");
     const model = recommendVideo(id, { first: true, video: true });
     assert.equal(model.videoAdapter, "minimax_h3");
-    assert.deepEqual(model.videoInputs?.modes, ["first"]);
+    assert.deepEqual(model.videoInputs?.modes, ["video", "first"]);
+    assert.ok(recommendVideo(id).videoInputs?.modes.includes("video"));
+    assert.ok(!recommendVideo(id, { video: false }).videoInputs?.modes.includes("video"));
   }
   assert.equal(recommendVideo("custom", {}, "minimax_h3").videoAdapter, "minimax_h3");
   assert.equal(recommendVideo("FastH3-Omni", { first: true }).videoAdapter, "fasth3");

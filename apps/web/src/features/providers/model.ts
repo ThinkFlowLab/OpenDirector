@@ -1,5 +1,6 @@
 import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../../contracts/generated.ts";
 
+import { PINNED_SOURCE, pinnedAssetKey } from "../library/pinnedReferenceAssets.ts";
 import type { VoiceSelection } from "../../backend/voices.ts";
 import type { ImageParameters, VideoReferenceUrl } from "../../contracts/generated.ts";
 import { indexNodes, ancestors, isNodeLocked } from "../canvas/hierarchy.ts";
@@ -20,6 +21,8 @@ import {
 import {
   generationContent,
   generationContentPatch,
+  generationEditorPatch,
+  isFollowedInput,
 } from "../canvas/generationReferenceContent.ts";
 import {
   fillConnectedFrames,
@@ -77,6 +80,7 @@ export interface GenerationSettings {
   referenceMediaUrls?: readonly VideoReferenceUrl[];
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
+  continuationNodeId?: string;
   frameSlotsInitialized?: boolean;
   pinnedFrames?: { nodeId: string; seconds: number }[];
   audioCreationType?: "audio" | "music";
@@ -640,8 +644,7 @@ export function applyCommand(
     const incoming = logical.filter((source) =>
       next.edges.some(
         (edge) =>
-          edge.intent !== "post_edit_result" &&
-          edge.referenceBinding !== "pinned" &&
+          isFollowedInput(edge) &&
           edge.target === node.id &&
           edge.source === source.id,
       ),
@@ -654,7 +657,7 @@ export function applyCommand(
         (source) =>
           next.edges.find(
             (edge) =>
-              edge.intent !== "post_edit_result" &&
+              isFollowedInput(edge) &&
               edge.target === node.id &&
               edge.source === source,
           )?.id,
@@ -962,7 +965,7 @@ function applyCanvasCommand(
     for (const node of document.nodes.filter(locked)) {
       protectedIds.add(node.id);
       for (const id of node.data.stack?.nodeIds ?? []) protectedIds.add(id);
-      for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId"] as const) {
+      for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId", "continuationNodeId"] as const) {
         if (hiding && key === "speechSubjectId") continue;
         const id = node.data.settings?.[key];
         if (id) protectedIds.add(id);
@@ -1183,7 +1186,12 @@ function applyCanvasCommand(
       locked(target) &&
       edge.intent !== "post_edit_result" &&
       (target.data.settings?.firstFrameNodeId === edge.source ||
-        target.data.settings?.lastFrameNodeId === edge.source)
+        target.data.settings?.lastFrameNodeId === edge.source ||
+        (isFollowedInput(edge) && target.data.settings?.continuationNodeId === edge.source) ||
+        (edge.referenceBinding === "pinned" && target.data.promptContent?.some(
+          (part) => part.type === "reference" && part.binding === "asset" &&
+            part.referenceId === edge.id && pinnedAssetKey(part.assetId) === target.data.settings?.continuationNodeId,
+        )))
     )
       removed.delete(edge.id);
   }
@@ -1210,8 +1218,7 @@ function applyCanvasCommand(
         const incoming = logicalNodes.filter((source) =>
           document.edges.some(
             (edge) =>
-              edge.intent !== "post_edit_result" &&
-              edge.referenceBinding !== "pinned" &&
+              isFollowedInput(edge) &&
               edge.source === source.id &&
               edge.target === node.id,
           ),
@@ -1221,23 +1228,23 @@ function applyCanvasCommand(
             part.type !== "reference" ||
             !unlinked.some(
               (edge) =>
-                edge.source === part.nodeId || edge.id === part.referenceId,
+                edge.id === part.referenceId || (isFollowedInput(edge) && edge.source === part.nodeId),
             ),
         );
         node = {
           ...node,
-          data: { ...node.data, ...generationContentPatch(content) },
+          data: { ...node.data, ...generationEditorPatch(node, content) },
         };
       }
       if (!node.data.settings) return node;
       const settings = mapSettingsNodeReferences(node.data.settings, (id, key) =>
         key !== "speechSubjectId" &&
         disconnected.some(
-          (edge) => edge.source === id && edge.target === node.id,
+          (edge) => isFollowedInput(edge) && edge.source === id && edge.target === node.id,
         ) &&
         !edges.some(
           (edge) =>
-            edge.intent !== "post_edit_result" &&
+            isFollowedInput(edge) &&
             edge.source === id &&
             edge.target === node.id,
         )
@@ -1256,13 +1263,13 @@ export function mapSettingsNodeReferences(
   settings: GenerationSettings,
   resolve: (
     id: string,
-    key?: "firstFrameNodeId" | "lastFrameNodeId" | "speechSubjectId",
+    key?: "firstFrameNodeId" | "lastFrameNodeId" | "speechSubjectId" | "continuationNodeId",
   ) => string | undefined,
 ): GenerationSettings {
   let next = settings;
-  for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId"] as const) {
+  for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId", "continuationNodeId"] as const) {
     const before = settings[key];
-    if (before === undefined) continue;
+    if (before === undefined || (key === "continuationNodeId" && before.startsWith(PINNED_SOURCE))) continue;
     const after = resolve(before, key);
     if (after === before) continue;
     if (next === settings) next = { ...settings };

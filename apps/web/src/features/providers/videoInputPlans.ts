@@ -5,7 +5,7 @@ export const reference: VideoInput[] = ["image", "video", "audio"];
 export const frames: VideoInput[] = ["first", "last", "pair"];
 export const all: VideoInput[] = ["text", ...reference, ...frames, "continuation", "control"];
 
-export const nativeInputs: VideoInput[] = ["text", "image", "audio", "first", "continuation"];
+export const nativeInputs: VideoInput[] = ["text", ...reference, "first", "continuation"];
 
 function knownAdapter(name: string) {
   if (["minimax-h3", "minimax-h3-ref2va"].includes(name)) return "minimax_h3";
@@ -41,7 +41,7 @@ export function recommendVideo(id: string, flags: Record<string, boolean> = {}, 
   const fast = !native && /^fasth3-omni(-|$)/.test(name);
   const ref = name === "minimax-h3-ref2va";
   const fl = name === "minimax-h3-fl2va";
-  const defaults: VideoInput[] = native ? (ref ? ["image", "audio"] : nativeInputs)
+  const defaults: VideoInput[] = native ? (ref ? reference : nativeInputs)
     : fast ? reference : fl ? ["text", ...frames] : ["text", ...reference];
   return { videoAdapter: adapter, videoInputs: {
     interface: choice === "auto" ? "auto" : "h3",

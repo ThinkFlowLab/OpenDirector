@@ -1,9 +1,29 @@
+import { pinnedAssetKey } from "../library/pinnedReferenceAssets.ts";
 import { referenceByteLimit } from "../../contracts/ruleFacts.generated.ts";
-import type { CanvasNode } from "../providers/model.ts";
+import { createNode, type CanvasNode } from "../providers/model.ts";
 import { nodeMentionOptions, type MentionOption } from "./referenceMentions.ts";
-import type { ReferenceAsset } from "../assistant/chatReferenceContent.ts";
+import { assetKind, type ReferenceAsset } from "../assistant/chatReferenceContent.ts";
 import { assetDisplayName } from "../library/assetNames.ts";
 import { tNow } from "../../i18n/messages.ts";
+
+export function pinnedEditorSource(
+  asset: ReferenceAsset,
+  data: { src?: string; text?: string } = { src: "inventory", text: "inventory" },
+) {
+  const source = createNode(assetKind(asset) as CanvasNode["type"], undefined, {
+    ...data,
+    title: asset.name,
+    byteSize: asset.size,
+    media: {
+      width: asset.width ?? undefined,
+      height: asset.height ?? undefined,
+      durationSeconds: asset.durationSeconds ?? undefined,
+    },
+    mediaRole: "asset",
+  });
+  source.id = pinnedAssetKey(asset.id);
+  return source;
+}
 
 export function assetOptionId(
   asset: Pick<ReferenceAsset, "id" | "nodeId" | "sourceRole">,

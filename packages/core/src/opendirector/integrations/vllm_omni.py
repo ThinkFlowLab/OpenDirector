@@ -17,7 +17,7 @@ import httpx
 from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
+from opendirector.domain.providers.video_capabilities import h3_task, mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
@@ -41,18 +41,13 @@ def generation_fields(parameters, mode, *, has_images=False, has_audio=False, ha
     fields = video_frame_parameters(parameters.get('duration', 5), parameters.get('fps', FPS), parameters.get('num_frames'))
     if parameters.get('resolution') and parameters.get('size'):
         fields['size'] = parameters['size']
-    extra = {}
+    extra = {'task': h3_task(mode, has_images=has_images, has_audio=has_audio,
+                             has_videos=has_videos, has_guides=has_guides)}
     if mode == 'continuation':
-        extra['task'] = 'ref2va' if has_images or has_audio else 't2va'
         width, height = continue_size or (None, None)
         if width and height:
             fields['size'] = f'{width}x{height}'
-    elif mode == 'reference' and (has_images or has_audio or has_videos or has_guides):
-        extra['task'] = 'ref2va'
-    elif has_images:
-        extra['task'] = 'fl2va'
-    else:
-        extra['task'] = 't2va'
+    elif extra['task'] == 't2va':
         # H3 requires aspect_ratio for t2va without continue_from, even with an explicit size.
         ratio = parameters.get('ratio')
         extra['aspect_ratio'] = ratio if ratio in RATIOS else '16:9'
@@ -163,8 +158,8 @@ class VllmOmniGeneration:
             files.append(('input_reference', _upload(prepared['images'][0], 'first_frame')))
             prepared = {**prepared, 'images': []}
         files.extend(('input_references', _upload(image, f'image_{index}')) for index, image in enumerate(prepared['images'], 1))
-        files.extend(('input_references', _upload(audio, f'audio_{index}')) for index, audio in enumerate(prepared['audios'], 1))
         files.extend(('input_references', _upload(video, f'video_{index}')) for index, video in enumerate(prepared.get('videos', ()), 1))
+        files.extend(('input_references', _upload(audio, f'audio_{index}')) for index, audio in enumerate(prepared['audios'], 1))
         if guide := task.get('h3Guide'):
             if prepared.get('guides'):
                 raise mixed_h3_guide_error()

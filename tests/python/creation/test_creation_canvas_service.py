@@ -792,6 +792,40 @@ def check_canvas_reference_sources_create_a_connected_video_node(project, bindin
         assert pinned == asset_ref(asset)
 
 
+def test_one_source_cannot_be_saved_as_both_continuation_and_reference(project):
+    from opendirector_api.localization import localized_error_for_language
+    store, pid, session = project
+    hop, _ = media(project, kind='video', title='Hop 1', purpose='generation')
+    spec_id, item_id = uuid4(), uuid4()
+
+    def follow(role):
+        return dict(id=uuid4(), projectId=pid, targetSpecId=spec_id, role=role, binding='follow_current', source=dict(id=hop.id))
+
+    def create(*roles):
+        return send(store, pid, 'canvas.createGeneration', session=session,
+            spec=dict(id=spec_id, projectId=pid, kind='video', purpose='generation', prompt='Keep climbing',
+                parameters=dict(durationSeconds=5, videoMode='continuation')),
+            item=dict(id=item_id, projectId=pid, kind='video', binding=dict(role='generation', objectRef=dict(id=spec_id))),
+            references=[follow(role) for role in roles])
+
+    for roles in (('continuation', 'reference'), ('reference', 'continuation')):
+        before = store.snapshot(pid)
+        receipt = create(*roles)
+        assert receipt.status == 'rejected'
+        assert [(issue.code, issue.message) for issue in receipt.issues] == [('invalid_input', '续写来源视频不能同时作为参考视频。')]
+        assert localized_error_for_language('en-US', chinese=receipt.issues[0].message, status=422, code='invalid_input') == (
+            'The clip being continued cannot also be a reference video. Remove one of the two references.')
+        assert store.snapshot(pid) == before
+    assert create('continuation', 'continuation').status == 'applied'
+    assert [ref.role for ref in store.snapshot(pid).references] == ['continuation']
+    spec = next(value for value in store.snapshot(pid).generationSpecs if value.id == spec_id)
+    added = send(store, pid, 'reference.add', session=session, versions=[ver('generation_spec', spec)], reference=follow('reference'))
+    assert added.status == 'rejected' and added.issues[0].message == '续写来源视频不能同时作为参考视频。'
+    repeated = send(store, pid, 'reference.add', session=session, versions=[ver('generation_spec', spec)], reference=follow('continuation'))
+    assert repeated.status == 'noop', repeated.issues
+    assert [ref.role for ref in store.snapshot(pid).references] == ['continuation']
+
+
 def test_material_show_uses_media_ratio_unless_size_authored(tmp_path_factory):
     for explicit in [False, True]:
         for size in [(600, 600), (600, 900), (900, 600)]:

@@ -2014,11 +2014,29 @@ def test_native_h3_plan_is_normalized_to_effective_modes_on_save(tmp_path):
         response = client.post("/api/model-configs", json=config)
         assert response.is_success, response.text
         modes = response.json()["inputRules"]["videoInputs"]["modes"]
-        assert modes == ["text", "image", "audio", "first", "continuation"]
+        assert modes == ["text", "image", "video", "audio", "first", "continuation"]
         assert response.json()["inputRules"]["videoModes"] == ["reference", "first_frame", "continuation"]
     with make_api_case(tmp_path) as (client, _):
         saved = client.get("/api/model-configs").json()[0]
-        assert saved["inputRules"]["videoInputs"]["modes"] == ["text", "image", "audio", "first", "continuation"]
+        assert saved["inputRules"]["videoInputs"]["modes"] == ["text", "image", "video", "audio", "first", "continuation"]
+
+
+@pytest.mark.parametrize("modes,counts", [
+    (["video", "audio"], (3, 0)),
+    (["continuation"], (0, 0)),
+    (["video", "continuation"], (3, 3)),
+])
+def test_native_reference_video_limits_follow_saved_input_choices(tmp_path, modes, counts):
+    plan = dict(source="manual", interface="h3", sampling="default", modes=modes)
+    config = payload("video", modelId="MiniMax-H3", protocol="vllm_omni",
+                     connectionType="self_hosted", videoAdapter="minimax_h3", videoInputs=plan)
+    with make_api_case(tmp_path) as (client, _):
+        response = client.post("/api/model-configs", json=config)
+        assert response.is_success, response.text
+    with make_api_case(tmp_path) as (client, _):
+        rules = client.get("/api/model-configs").json()[0]["inputRules"]
+        assert rules["videoInputs"] == plan
+        assert (rules["maxVideos"], rules.get("maxContinuationVideos", 0)) == counts
 
 
 def test_reject_audio_only_video_selection(tmp_path):
@@ -2036,7 +2054,7 @@ def test_reject_audio_only_video_selection(tmp_path):
         assert client.post("/api/model-configs/batch", json=batch).is_success
 
 
-@pytest.mark.parametrize("modes", [["audio", "video"], ["audio", "pair"]])
+@pytest.mark.parametrize("modes", [["audio", "control"], ["audio", "pair"]])
 def test_native_h3_rejects_audio_only_after_mode_normalization(tmp_path, modes):
     with make_api_case(tmp_path) as (client, _):
         plan = dict(source="manual", interface="h3", sampling="default", modes=modes)

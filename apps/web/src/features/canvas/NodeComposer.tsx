@@ -62,6 +62,7 @@ import {
   isMuseVideo,
   backendReferenceIssue,
   backendReferences,
+  continuationSourceOptions,
   modelLabel,
   isGenerationModel,
   isMusicModel,
@@ -733,6 +734,19 @@ export function NodeComposer({
   const frameCandidates = incomingNodes.filter(
     (node) => node.data.kind === "image",
   );
+  const continuationOptions = backend
+    ? continuationSourceOptions(settings, config?.inputRules, [...incomingNodes, ...(pinnedPrecheck ?? [])])
+    : null;
+  const continuationLabels = new Map(
+    (continuationOptions ?? []).map((option) => [
+      option.key,
+      option.pinned
+        ? option.title
+          ? t("generation.continuationSource.pinned", { title: option.title })
+          : t("generation.continuationSource.pinnedClip")
+        : t("generation.continuationSource.option", { title: option.title ?? "" }),
+    ]),
+  );
   const projectFrames = firstLast && referenceControls?.onFrame
     ? referenceCandidates(
         referenceControls.nodes.filter((source) => source.type === "image"),
@@ -1289,7 +1303,10 @@ export function NodeComposer({
             const frameIssue = frameImageLimitIssue(settings, sources);
             if (frameIssue) return frameIssue;
             if (!config) return null;
-            return referenceBudgetIssue(sources, config, settings);
+            const inputs = config.inputRules.profile === "vllm-omni-h3"
+              ? [...new Map([...incomingNodes, ...sources].map((source) => [source.id, source])).values()]
+              : sources;
+            return referenceBudgetIssue(inputs, config, settings);
           }}
           onUpdate={onUpdate}
           running={running || optimizing}
@@ -1753,6 +1770,25 @@ export function NodeComposer({
                   ))}
                 </select>
               </TooltipRegion>
+            )}
+            {continuationOptions && (
+              <select
+                className="cw-continuation-source"
+                aria-label={t("generation.continuationSource")}
+                title={continuationLabels.get(settings.continuationNodeId ?? "") ?? t("generation.continuationSource.choose")}
+                value={settings.continuationNodeId ?? ""}
+                disabled={running || optimizing}
+                onChange={(event) =>
+                  updateSettings({ continuationNodeId: event.target.value || undefined })
+                }
+              >
+                <option value="">{t("generation.continuationSource.choose")}</option>
+                {continuationOptions.map((option) => (
+                  <option key={option.key} value={option.key}>
+                    {continuationLabels.get(option.key)}
+                  </option>
+                ))}
+              </select>
             )}
             {followsReference && (
               <select

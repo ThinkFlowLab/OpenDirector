@@ -1,7 +1,7 @@
 import { indexNodes, ancestors, isNodeLocked } from "./hierarchy.ts";
 import { mapCanvasToolTaskReferences } from "../media-tools/toolCatalog.ts";
 import { mapSettingsNodeReferences } from "../providers/model.ts";
-import { generationContentPatch } from "./generationReferenceContent.ts";
+import { generationContentPatch, isFollowedInput } from "./generationReferenceContent.ts";
 import { absolutePosition, boundsOfNodes } from "./geometry.ts";
 import { applyCommand, createNode } from "../providers/model.ts";
 import { derivedNodeTitle, takenNodeTitles } from "../providers/model.ts";
@@ -407,7 +407,7 @@ export function pasteFragment(
     if (copy.type === "image") copy.data.copiedSourceId = node.id;
     copy.data = remapDataReferences(copy.data, remapped);
     if (copy.data.settings && node.data.settings) {
-      for (const field of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+      for (const field of ["firstFrameNodeId", "lastFrameNodeId", "continuationNodeId"] as const) {
         const original = node.data.settings[field];
         if (
           original &&
@@ -451,9 +451,12 @@ export function pasteFragment(
         edgeIds.has(edge.id) ||
         (byId.has(edge.target) && incomingBoundaryIds.has(edge.id)))
     : fragment.edges;
+  const pinnedEdgeIds = new Map<string, string>();
+  for (const edge of incomingEdges)
+    if (edge.referenceBinding === "pinned") pinnedEdgeIds.set(edge.id, newId());
   const edges = incomingEdges.map((edge) => ({
     ...structuredClone(edge),
-    id: newId(),
+    id: pinnedEdgeIds.get(edge.id) ?? newId(),
     source: remapped.get(edge.source) ?? edge.source,
     target: remapped.get(edge.target)!,
   }));
@@ -469,7 +472,7 @@ export function pasteFragment(
       if (part.type !== "reference") return part;
       if (part.binding === "asset") {
         const key = part.referenceId ?? `${part.assetId}:${part.fingerprint}`;
-        if (!pinned.has(key)) pinned.set(key, newId());
+        if (!pinned.has(key)) pinned.set(key, pinnedEdgeIds.get(key) ?? newId());
         return { ...part, referenceId: pinned.get(key)! };
       }
       const source = part.nodeId && (remapped.get(part.nodeId) ?? part.nodeId);
@@ -477,7 +480,7 @@ export function pasteFragment(
         return { type: "text" as const, text: `@${part.name}` };
       let edge = edges.find(
         (edge) =>
-          edge.intent !== "post_edit_result" &&
+          isFollowedInput(edge) &&
           edge.source === source &&
           edge.target === node.id,
       );

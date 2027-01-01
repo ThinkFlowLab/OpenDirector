@@ -12,6 +12,7 @@ import type {
   CanvasNodeKind,
   Point,
 } from "../providers/model.ts";
+import { PINNED_SOURCE } from "../library/pinnedReferenceAssets.ts";
 import { MAX_ZOOM, MIN_ZOOM } from "../providers/model.ts";
 import { tNow } from "../../i18n/messages.ts";
 import { parseAssetSource } from "../../backend/assetSource.ts";
@@ -256,19 +257,22 @@ export function parseDocument(input: unknown): Result<CanvasDocument> {
     edgeIds.add(raw.id);
   }
   for (const node of nodes) {
-    for (const key of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+    for (const key of ["firstFrameNodeId", "lastFrameNodeId", "continuationNodeId"] as const) {
       const id = node.data.settings?.[key];
       if (
         id !== undefined &&
+        !(key === "continuationNodeId" && id.startsWith(PINNED_SOURCE)) &&
         (!nodeIds.has(id) ||
           !edges.some(
             (edge) =>
               edge.intent !== "post_edit_result" &&
+              (key !== "continuationNodeId" || edge.referenceBinding !== "pinned") &&
               edge.source === id &&
               edge.target === node.id,
           ))
       )
-        return failure("invalid-document", tNow("errors.storage.frameReference"));
+        return failure("invalid-document", tNow(key === "continuationNodeId"
+          ? "errors.storage.continuationSource" : "errors.storage.frameReference"));
     }
     if (
       node.data.taskDraft &&

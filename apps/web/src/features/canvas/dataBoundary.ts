@@ -55,6 +55,7 @@ const SETTINGS_KEYS = [
   "returnLastFrame",
   "firstFrameNodeId",
   "lastFrameNodeId",
+  "continuationNodeId",
   "frameSlotsInitialized",
   "pinnedFrames",
   "referenceMediaUrls",
@@ -177,6 +178,7 @@ export function isGenerationSettings(
     (value.firstFrameNodeId === undefined ||
       nonempty(value.firstFrameNodeId)) &&
     (value.lastFrameNodeId === undefined || nonempty(value.lastFrameNodeId)) &&
+    (value.continuationNodeId === undefined || nonempty(value.continuationNodeId)) &&
     (value.frameSlotsInitialized === undefined ||
       typeof value.frameSlotsInitialized === "boolean") &&
     (value.pinnedFrames === undefined ||

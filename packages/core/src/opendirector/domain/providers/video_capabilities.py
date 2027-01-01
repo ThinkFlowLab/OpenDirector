@@ -18,6 +18,12 @@ H3_STANDARD_VIDEO_SECONDS = (4, 15)
 FASTH3_LONG_VIDEO_MAX_SECONDS = 30
 
 
+def h3_task(mode, *, has_images=False, has_audio=False, has_videos=False, has_guides=False):
+    if mode in {'reference', 'continuation'}:
+        return 'ref2va' if has_images or has_audio or has_videos or has_guides else 't2va'
+    return 'fl2va' if has_images else 't2va'
+
+
 class VideoOutput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     resolution: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,23}$', description='Requested output resolution.')
