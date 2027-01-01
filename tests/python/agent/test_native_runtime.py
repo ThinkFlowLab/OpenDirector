@@ -282,15 +282,19 @@ print(json.dumps({{'type':'assistant','session_id':'fixture-session',
     reply = {'id': 'a-reply', 'role': 'assistant', 'content': 'completed', 'status': 'complete'}
     first_fp, _ = session_fingerprints([user], common['conversation_id'])
     second_fp, resume_fp = session_fingerprints([user, reply], common['conversation_id'], segment=True)
+    summary = 'Rolling summary checkpoint: segment summary'
 
     async def closed(): pass
 
     async def exercise():
-        for messages, session_fp, resume in (
-            ([{'role': 'user', 'content': 'first user'}], first_fp, None),
-            ([{'role': 'user', 'content': 'segment input'}], second_fp, resume_fp),
+        for messages, summary_message, session_fp, resume in (
+            ([{'role': 'user', 'content': 'first user'}], None, first_fp, None),
+            ([{'role': 'system', 'content': 'OLD HISTORY MUST NOT BE DISPATCHED'},
+              {'role': 'system', 'content': summary},
+              {'role': 'user', 'content': 'segment input'}], summary, second_fp, resume_fp),
         ):
             run = RunContext(**common, turn_id=uuid4(), messages=messages,
+                             context_summary=summary_message,
                              session_fingerprint=session_fp, resume_fingerprint=resume)
             events = [event async for event in native.NativeRuntime().stream(
                 run, SimpleNamespace(close=closed))]
@@ -301,7 +305,10 @@ print(json.dumps({{'type':'assistant','session_id':'fixture-session',
     assert '--resume' not in calls[0]['argv']
     assert '--resume' in calls[1]['argv']
     assert json.loads(calls[1]['prompt'].splitlines()[-1]) == [
-        {'role': 'user', 'content': 'segment input'}]
+        {'role': 'system', 'content': summary},
+        {'role': 'user', 'content': 'segment input'},
+    ]
+    assert 'OLD HISTORY MUST NOT BE DISPATCHED' not in calls[1]['prompt']
 
 
 def test_session_fingerprints_validate_full_history_and_segments():
