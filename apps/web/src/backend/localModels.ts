@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
+import { reconcileLocalProgress, type LocalProgressCache } from "./localModelProgress.ts";
 
 export function localRecipePath(id: string) {
   return `/local-models/recipes/${encodeURIComponent(id)}`;
@@ -15,6 +16,7 @@ export type DeploymentState =
   | "stopping"
   | "stopped"
   | "failed";
+export type LocalProgressNotice = "failed" | "stopped" | "stopping" | "reset";
 export interface LocalRecipe {
   id: string;
   name: string;
@@ -58,6 +60,9 @@ export interface LocalDeployment {
   installed: boolean;
   revision: string | null;
   totalBytes: number | null;
+  progressRetained?: boolean;
+  progressUpdatedAt?: number | null;
+  progressNotice?: LocalProgressNotice | null;
   progress: {
     step?: string;
     percent?: number;
@@ -70,6 +75,7 @@ export interface LocalDeployment {
     totalBytes?: number;
     bytesPerSecond?: number | null;
     sampledAt?: number;
+    attemptStartedAt?: number;
     completed?: number;
     total?: number;
     unit?: string;
@@ -178,6 +184,7 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
   const alive = useRef(true);
   const requestId = useRef(0);
   const libraryOpen = useRef(false);
+  const progressCache = useRef<LocalProgressCache>({});
   const refresh = useCallback(async () => {
     const serial = ++requestId.current;
     try {
@@ -186,8 +193,15 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
       );
       if (!alive.current || serial !== requestId.current) return;
       const previous = current.current;
-      current.current = next;
-      setSnapshot(next);
+      const reconciled = reconcileLocalProgress(
+        progressCache.current,
+        next.deployments,
+        Date.now(),
+      );
+      progressCache.current = reconciled.cache;
+      const trusted = { ...next, deployments: reconciled.deployments };
+      current.current = trusted;
+      setSnapshot(trusted);
       setError("");
       if (previous && next.catalogRevision !== previous.catalogRevision)
         await changed.current();

@@ -9,7 +9,6 @@ from opendirector.local_download_sources import (
 )
 from opendirector.local_comfyui import hardware
 from opendirector.local_comfyui.image_base import ComfyImageInstaller
-from opendirector.local_comfyui.installer import _read_json
 from opendirector.local_comfyui.catalog import Artifact, Capability
 
 MODEL_ID = 'OpenMOSS-Team/MOSS-Image-SFT'
@@ -143,7 +142,7 @@ class MossInstaller(ComfyImageInstaller):
 
     @cached_property
     def profile(self) -> MemoryProfile:
-        saved = _read_json(self.layout.state).get('memoryProfile')
+        saved = self.read_state().get('memoryProfile')
         if saved in PROFILES:
             return MemoryProfile(saved)
         device = self._device()
@@ -165,7 +164,7 @@ class MossInstaller(ComfyImageInstaller):
 
     def installed_space_capabilities(self) -> list[str]:
         enabled = self._enabled_capabilities()
-        stored = _read_json(self.layout.state).get('enabledCapabilities')
+        stored = self.read_state().get('enabledCapabilities')
         installed = []
         if ('t2i' in enabled
                 and all(self.layout.has_weight(item) for item in self.model_files(['t2i']))):
