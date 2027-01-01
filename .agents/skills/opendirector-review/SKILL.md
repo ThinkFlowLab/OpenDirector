@@ -71,6 +71,9 @@ mergeability and evidence required for the claims already made. A deliberately
 waiting Release aggregate or heavy jobs not yet run are expected here, not
 reasons to withhold. List them in `Not run:`; do not claim success. Do not
 require full CI or a final PASS before issuing PRECHECK PASS.
+After the pending-status flow is enabled, inspect both native checks and
+commit statuses: the same-name required status can be pending even when
+the native aggregate is green. Do not treat that as full CI success.
 
 Submit a structured GitHub Review (not a conversation comment) with one of
 these exact first lines and the **full** current PR head SHA:
@@ -171,7 +174,10 @@ gh pr checks <number> --repo ThinkFlowLab/OpenDirector
 ```
 
 Confirm the check run's SHA in the Actions URL or check-run payload. A
-green run on an older head is not evidence for this tip.
+green run on an older head is not evidence for this tip. For a review-first
+PR, inspect both native check runs and commit statuses on that head; the
+same-name `checks / checks` pending commit status blocks final PASS even if
+the native aggregate is green. Confirm the applicable heavy jobs actually ran.
 
 - Green required checks on this SHA, and a clean merge against current
   main: eligible for PASS when the rest of the review is clean.

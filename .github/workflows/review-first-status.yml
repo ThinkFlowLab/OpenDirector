@@ -1,0 +1,31 @@
+name: Review-first status
+
+on:
+  workflow_run:
+    workflows: [Release checks]
+    types: [in_progress, completed]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: vars.REVIEW_FIRST_PENDING_STATUS == 'true' && github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.head_branch, 'ci-review-first/')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    concurrency:
+      group: review-first-status-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Publish required Release status on the exact PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/review_first.py publish-status

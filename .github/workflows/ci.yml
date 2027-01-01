@@ -22,7 +22,9 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+      statuses: read
     uses: ./.github/workflows/release-checks.yml
     with:
       static-checks: true
       review-first-pilot: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'ci-review-first/') }}
+      review-first-pending-status: ${{ vars.REVIEW_FIRST_PENDING_STATUS == 'true' }}

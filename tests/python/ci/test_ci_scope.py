@@ -348,7 +348,7 @@ def test_workflow_wires_every_heavy_lane_to_successful_static_scope():
     assert set(jobs['static']['outputs']) == {'run-heavy', 'run-desktop', 'scope-reason', 'changed-files'}
     for lane in ['python', 'python-native', 'windows-cli', 'frontend', 'browser']:
         assert jobs[lane]['needs'] == ['static', 'review-first']
-        assert "(!inputs.review-first-pilot || needs.review-first.result == 'success')" in jobs[lane]['if']
+        assert "(!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true'))" in jobs[lane]['if']
         assert "needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false'" in jobs[lane]['if']
         assert "!inputs.static-checks && needs.static.result == 'skipped'" in jobs[lane]['if']
     shards = json.loads((ROOT / 'scripts/ci/python_shards.json').read_text(encoding='utf-8'))['shards']
@@ -384,7 +384,7 @@ def test_ci_and_release_share_read_only_installer_checks():
 
     desktop = workflow('release-checks')['jobs']['desktop']
     assert desktop['needs'] == ['static', 'review-first']
-    assert "(!inputs.review-first-pilot || needs.review-first.result == 'success')" in desktop['if']
+    assert "(!inputs.review-first-pilot || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true'))" in desktop['if']
     assert "needs.static.outputs.run-desktop != 'false'" in desktop['if']
     assert '!inputs.static-checks' in desktop['if']
     assert desktop['uses'] == workflow('desktop-release')['jobs']['installers']['uses']
@@ -485,16 +485,19 @@ SUMMARY_SCRIPT = Path(__file__).resolve().parents[3] / 'scripts/ci/summarize_che
 LANES = ['static', 'python', 'python-native', 'windows-cli', 'frontend', 'browser', 'desktop']
 
 
-def run_summary(tmp_path, statuses, enabled=True, *, scope=None, event='pull_request', pilot=False):
+def run_summary(tmp_path, statuses, enabled=True, *, scope=None, event='pull_request', pilot=False, pending=False, waiting=False, attempt='1'):
     summary = tmp_path / 'summary.md'
     results = {lane: {'result': status} for lane, status in statuses.items()}
     results.setdefault('review-first', {'result': 'success' if pilot else 'skipped'})
     if scope is not None:
         results['static']['outputs'] = scope
+    if waiting:
+        results['review-first']['outputs'] = {'waiting': 'true', 'admitted': 'false'}
     result = subprocess.run(
         [sys.executable, str(SUMMARY_SCRIPT)],
         env={**os.environ, 'CHECK_RESULTS': json.dumps(results), 'GITHUB_EVENT_NAME': event,
             'STATIC_ENABLED': json.dumps(enabled), 'REVIEW_FIRST_ENABLED': json.dumps(pilot),
+            'REVIEW_FIRST_PENDING_STATUS': json.dumps(pending), 'GITHUB_RUN_ATTEMPT': attempt,
             'GITHUB_STEP_SUMMARY': str(summary),
             'PYTHONIOENCODING': 'utf-8'},
         capture_output=True, text=True, encoding='utf-8', timeout=10,
@@ -638,3 +641,20 @@ def test_pilot_docs_only_retains_existing_scope_exception(tmp_path):
     assert result.returncode == 0, result.stderr
     result, _ = run_summary(tmp_path, dict.fromkeys(LANES, 'success'), enabled=False, pilot=True)
     assert result.returncode != 0
+
+
+def test_pending_pilot_does_not_claim_full_ci_and_rejects_unproven_skip(tmp_path):
+    statuses = {**dict.fromkeys(LANES, 'skipped'), 'static': 'success', 'review-first': 'success'}
+    scope = {'run-heavy': 'true', 'run-desktop': 'true', 'scope-reason': 'non_documentation', 'changed-files': '4'}
+    result, summary = run_summary(tmp_path, statuses, scope=scope, pilot=True, pending=True, waiting=True)
+    assert result.returncode == 0, result.stderr
+    assert 'required commit status is pending' in summary.read_text(encoding='utf-8')
+    for settings in ({'pending': False}, {'waiting': False}, {'scope': {}}, {'event': 'merge_group'}, {'attempt': '2'}):
+        options = dict(scope=scope, pilot=True, pending=True, waiting=True)
+        options.update(settings)
+        result, _ = run_summary(tmp_path, statuses, **options)
+        assert result.returncode != 0
+    for status in ('success', 'failure', 'cancelled'):
+        result, _ = run_summary(tmp_path, {**statuses, 'browser': status}, scope=scope,
+                                pilot=True, pending=True, waiting=True)
+        assert result.returncode != 0

@@ -1,12 +1,16 @@
 """Authorize a review-first retry; dispatch only from a trusted workflow."""
 import argparse
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import time
 from urllib.parse import quote
+
+from select_checks import desktop_input, documentation
 
 
 PREFIX = 'ci-review-first/'
@@ -15,6 +19,13 @@ WORKFLOW = '.github/workflows/ci.yml'
 SIGNAL = '.github/workflows/review-first-signal.yml'
 ADMISSION_JOB = 'checks / review-first'
 STATIC_JOB = 'checks / static'
+AGGREGATE = 'checks / checks'
+STATUS_ACTOR = 'github-actions[bot]'
+HEAVY_LANES = ('python', 'python-native', 'windows-cli', 'frontend', 'browser', 'desktop')
+PYTHON_SHARDS = ('core', 'creation', 'agent-decisions', 'agent-cli', 'agent-core', 'media')
+BROWSER_CASES = ('voice-fixture', 'assistant-fixtures-1', 'assistant-fixtures-2',
+                 *(f'isolated, {shard}/6' for shard in range(1, 7)))
+DESKTOP_JOBS = ('macos', 'windows', 'windows-arm64')
 
 
 def workflow_path(run):
@@ -79,8 +90,8 @@ def eligible_runs(repo, pr, prefix, *, read=api):
             yield run
 
 
-def live_candidate(pr, head, merge_sha):
-    return (pilot(pr) and pr.get('state') == 'open' and not pr.get('draft')
+def live_candidate(pr, head, merge_sha, *, include_drafts=False):
+    return (pilot(pr) and pr.get('state') == 'open' and (include_drafts or not pr.get('draft'))
             and type((pr['head'].get('repo') or {}).get('id')) is int
             and pr['head']['repo']['id'] > 0
             and SHA.fullmatch(head or '') is not None
@@ -154,7 +165,7 @@ def source_key(pr):
     return hashlib.sha256(json.dumps([source, pr['head']['ref'], pr['head']['sha']]).encode('utf-8')).hexdigest()
 
 
-def dispatch_candidates(event, repo, *, read=api):
+def dispatch_candidates(event, repo, *, include_drafts=False, read=api):
     signal = event['workflow_run']
     head = signal.get('head_sha', '')
     kind = (workflow_path(signal), signal.get('event'))
@@ -177,7 +188,7 @@ def dispatch_candidates(event, repo, *, read=api):
     matches = []
     for pr in pages(path, read=read):
         actual_source = (pr['head'].get('repo') or {}).get('id')
-        if (live_candidate(pr, head, pr.get('merge_commit_sha'))
+        if (live_candidate(pr, head, pr.get('merge_commit_sha'), include_drafts=include_drafts)
                 and pr['head']['ref'] == branch
                 and type(actual_source) is int and actual_source > 0
                 and (use_live_sources or actual_source == source)):
@@ -192,7 +203,7 @@ def identity_matrix(event, repo, *, read=api):
     return [{'number': pr['number'], 'key': source_key(pr)} for pr in matches], reason
 
 
-def dispatch_target(event, repo, *, number=None, key=None, read=api):
+def dispatch_target(event, repo, *, number=None, key=None, pending_enabled=False, read=api):
     """Revalidate one live PR and select only its waiting admission job."""
     matches, reason = dispatch_candidates(event, repo, read=read)
     if not matches:
@@ -213,34 +224,228 @@ def dispatch_target(event, repo, *, number=None, key=None, read=api):
     run = runs[0]
     if run.get('run_attempt') != 1:
         return None, 'automatic retry already attempted; manual retry only'
-    if run.get('status') != 'completed' or run.get('conclusion') != 'failure':
+    waiting_result = run.get('conclusion')
+    if run.get('status') != 'completed' or waiting_result not in {'failure', 'success'}:
         return None, 'original static-only run has not finished waiting'
+    if waiting_result == 'success' and (not pending_enabled or not waiting_status(repo, pr, run['id'], read=read)):
+        return None, 'successful static-only run lacks the required pending status'
     jobs = attempt_jobs(repo, int(run['id']), int(run['run_attempt']), read=read)
     if not static_success(jobs):
         return None, 'static did not pass on latest attempt'
     admission = unique_job(jobs, ADMISSION_JOB)
-    if (not admission or admission.get('conclusion') != 'failure'
+    if (not admission or admission.get('conclusion') != waiting_result
             or admission.get('run_id') != run['id'] or admission.get('run_attempt') != 1
             or type(admission.get('id')) is not int or admission['id'] <= 0):
         return None, 'expected waiting admission job is missing'
-    aggregate = unique_job(jobs, 'checks / checks')
-    if (aggregate or {}).get('conclusion') != 'failure':
+    aggregate = unique_job(jobs, AGGREGATE)
+    if (aggregate or {}).get('conclusion') != waiting_result:
         return None, 'expected blocked aggregate is missing'
-    heavy_names = ('checks / python', 'checks / python-native', 'checks / windows-cli',
-                   'checks / frontend', 'checks / browser', 'checks / desktop')
-    for name in heavy_names:
-        matching = [job for job in jobs if job.get('name') == name]
-        if len(matching) != 1 or matching[0].get('conclusion') != 'skipped':
-            return None, 'original run is not a static-only attempt'
+    if not heavy_skipped(jobs):
+        return None, 'original run is not a static-only attempt'
     current = read(f'repos/{repo}/pulls/{pr["number"]}')
     if not live_candidate(current, head, pr['merge_commit_sha']) or source_key(current) != source_key(pr):
         return None, 'candidate changed before retry'
     return (int(run['id']), admission['id']), 'review and static-only original run verified'
 
 
+def run_url(repo, run_id):
+    return f'https://github.com/{repo}/actions/runs/{run_id}'
+
+
+def waiting_description(merge_sha, run_id):
+    return f'Waiting for PRECHECK PASS | {merge_sha} | run {run_id}'
+
+
+def waiting_status(repo, pr, run_id, *, read=api):
+    statuses = pages(f'repos/{repo}/commits/{pr["head"]["sha"]}/statuses', read=read)
+    entry = next((item for item in statuses
+                  if str(item.get('context') or '').casefold() == AGGREGATE.casefold()), {})
+    return bool(entry and entry.get('state') == 'pending'
+                and (entry.get('creator') or {}).get('login') == STATUS_ACTOR
+                and entry.get('description') == waiting_description(pr['merge_commit_sha'], run_id)
+                and entry.get('target_url') == run_url(repo, run_id))
+
+
+def initial_wait(event, repo, merge_sha, run_id, *, read=api):
+    original = event['pull_request']
+    pr = read(f'repos/{repo}/pulls/{int(original["number"])}')
+    return (live_candidate(pr, original['head']['sha'], merge_sha, include_drafts=True)
+            and source_key(pr) == source_key(original) and waiting_status(repo, pr, run_id, read=read))
+
+
+def heavy_skipped(jobs):
+    return all((unique_job(jobs, f'checks / {lane}') or {}).get('conclusion') == 'skipped'
+               for lane in HEAVY_LANES)
+
+
+def heavy_success(jobs, *, desktop_required):
+    required = [*(f'checks / python ({shard})' for shard in PYTHON_SHARDS),
+                'checks / python-native', 'checks / windows-cli', 'checks / frontend',
+                *(f'checks / browser ({case})' for case in BROWSER_CASES)]
+    if desktop_required:
+        required.extend(f'checks / desktop / {job}' for job in DESKTOP_JOBS)
+    elif (unique_job(jobs, 'checks / desktop') or {}).get('conclusion') != 'skipped':
+        return False
+    return all((unique_job(jobs, name) or {}).get('conclusion') == 'success' for name in required)
+
+
+def tree_leaves(repo, tree_sha, *, read=api):
+    tree = read(f'repos/{repo}/git/trees/{tree_sha}?recursive=1')
+    if tree.get('sha') != tree_sha or tree.get('truncated') is not False:
+        raise ValueError('Incomplete tree')
+    entries = tree['tree']
+    if not isinstance(entries, list):
+        raise ValueError('Missing tree entries')
+    leaves, seen = {}, set()
+    for entry in entries:
+        path, mode, kind, sha = (entry[key] for key in ('path', 'mode', 'type', 'sha'))
+        if (not isinstance(path, str) or path in seen or '\\' in path or '\0' in path
+                or any(part in {'', '.', '..'} for part in path.split('/'))
+                or not SHA.fullmatch(sha)):
+            raise ValueError('Invalid tree entry')
+        seen.add(path)
+        if (kind, mode) == ('tree', '040000'):
+            continue
+        if (kind, mode) not in {('blob', '100644'), ('blob', '100755'), ('blob', '120000'),
+                                ('commit', '160000')}:
+            raise ValueError('Unknown tree entry')
+        leaves[path] = (mode, kind, sha)
+    return leaves
+
+
+def trusted_main_sha(repo, *, read=api):
+    try:
+        ref = read(f'repos/{repo}/git/ref/heads/main')
+        target = ref['object']
+        sha = target['sha']
+        if ref['ref'] == 'refs/heads/main' and target['type'] == 'commit' and SHA.fullmatch(sha):
+            return sha
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def candidate_changed_paths(repo, pr, base, *, read=api):
+    try:
+        head, merge = pr['head']['sha'], pr['merge_commit_sha']
+        if not all(SHA.fullmatch(sha or '') for sha in (base, head, merge)):
+            return None
+        candidate = read(f'repos/{repo}/git/commits/{merge}')
+        if (candidate.get('sha') != merge
+                or [parent['sha'] for parent in candidate['parents']] != [base, head]):
+            return None
+        original = read(f'repos/{repo}/git/commits/{base}')
+        if original.get('sha') != base:
+            return None
+        before_sha, after_sha = original['tree']['sha'], candidate['tree']['sha']
+        if not all(SHA.fullmatch(sha) for sha in (before_sha, after_sha)):
+            return None
+        before = tree_leaves(repo, before_sha, read=read)
+        after = tree_leaves(repo, after_sha, read=read)
+        return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def status_result(repo, pr, run, *, base_sha=None, read=api):
+    run_id, attempt = run['id'], run['run_attempt']
+    pending = ('pending', waiting_description(pr['merge_commit_sha'], run_id))
+    if run['status'] == 'in_progress':
+        return pending if attempt == 1 else ('pending', 'Full Release checks running')
+    if run['status'] != 'completed':
+        return None
+    jobs = attempt_jobs(repo, run_id, attempt, read=read)
+    admission = (unique_job(jobs, ADMISSION_JOB) or {}).get('conclusion')
+    aggregate = (unique_job(jobs, AGGREGATE) or {}).get('conclusion')
+    if (attempt == 1 and static_success(jobs) and heavy_skipped(jobs)
+            and admission == aggregate and admission in {'success', 'failure'}):
+        return pending
+    if run['conclusion'] != 'success' or aggregate != 'success':
+        return 'failure', 'Release checks failed or did not complete'
+    static_runs = list(eligible_runs(repo, pr, 'static', read=read))
+    if len(static_runs) != 1 or static_runs[0]['id'] != run_id:
+        return 'pending', 'Exact merge candidate static evidence unavailable'
+    for prior in range(attempt - 1, 0, -1):
+        previous = attempt_jobs(repo, run_id, prior, read=read)
+        names = {job['name'] for job in jobs}
+        jobs.extend(job for job in previous if job['name'] not in names)
+    if not static_success(jobs):
+        return 'pending', 'Successful static check unavailable'
+    admission = (unique_job(jobs, ADMISSION_JOB) or {}).get('conclusion')
+    paths = candidate_changed_paths(repo, pr, base_sha, read=read)
+    if paths is None:
+        return 'pending', 'Exact candidate change scope unavailable'
+    if paths and all(documentation(path) for path in paths):
+        if admission == 'skipped' and heavy_skipped(jobs):
+            return 'success', 'Documentation-only Release checks passed'
+        return 'pending', 'Documentation-only check evidence unavailable'
+    desktop_required = not paths or any(desktop_input(path) for path in paths)
+    if (attempt < 2 or admission != 'success' or not heavy_success(jobs, desktop_required=desktop_required)
+            or not any(item['id'] == run_id for item in eligible_runs(repo, pr, 'started', read=read))):
+        return 'pending', 'Full checks or admission evidence unavailable'
+    return 'success', 'Full Release checks passed'
+
+
+def pending_protocol(repo, pr, *, read=api):
+    file = read(f'repos/{repo}/contents/{WORKFLOW}?ref={pr["merge_commit_sha"]}')
+    return (file.get('encoding') == 'base64'
+            and b'review-first-pending-status:' in base64.b64decode(file['content']))
+
+
+def status_target(event, repo, *, read=api):
+    signal = event['workflow_run']
+    if (workflow_path(signal), signal.get('event')) != (WORKFLOW, 'pull_request'):
+        return None
+    matches, _ = dispatch_candidates(event, repo, include_drafts=True, read=read)
+    if len(matches) != 1:
+        return None
+    pr = matches[0]
+    if not pending_protocol(repo, pr, read=read):
+        return None
+    head, merge_sha = pr['head']['sha'], pr['merge_commit_sha']
+    if any(other['number'] != pr['number'] and other['head']['sha'] == head
+           for other in pages(f'repos/{repo}/pulls?state=open&base=main', read=read)):
+        return None
+    run_id = signal['id']
+    run_path = f'repos/{repo}/actions/runs/{run_id}'
+    run = read(run_path)
+    if (not matching_run(run, pr) or run['id'] != run_id or run['status'] != signal['status']
+            or run['run_attempt'] != signal['run_attempt']):
+        return None
+    runs = pages(f'repos/{repo}/actions/workflows/ci.yml/runs?head_sha={head}&event=pull_request',
+                 'workflow_runs', read=read)
+    if max((item['id'] for item in runs if matching_run(item, pr)), default=0) != run_id:
+        return None
+    base_sha = (trusted_main_sha(repo, read=read)
+                if run['status'] == 'completed' and run['conclusion'] == 'success' else None)
+    result = status_result(repo, pr, run, base_sha=base_sha, read=read)
+    current = read(f'repos/{repo}/pulls/{pr["number"]}')
+    latest = read(run_path)
+    if (not result or not live_candidate(current, head, merge_sha, include_drafts=True)
+            or source_key(current) != source_key(pr) or latest['status'] != run['status']
+            or latest['run_attempt'] != run['run_attempt']):
+        return None
+    state, description = result
+    if state == 'success' and trusted_main_sha(repo, read=read) != base_sha:
+        return None
+    return head, state, description, run_url(repo, run_id)
+
+
+def set_status(repo, target):
+    head, state, description, url = target
+    subprocess.run(['gh', 'api', '--method', 'POST', f'repos/{repo}/statuses/{head}',
+                    '-f', f'context={AGGREGATE}', '-f', f'state={state}',
+                    '-f', f'description={description}', '-f', f'target_url={url}'], check=True, timeout=30)
+
+
+def admission_output(admitted, waiting):
+    with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+        output.write(f'admitted={str(admitted).lower()}\nwaiting={str(waiting).lower()}\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['admit', 'identify', 'dispatch'])
+    parser.add_argument('mode', choices=['admit', 'identify', 'dispatch', 'publish-status'])
     mode = parser.parse_args().mode
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
     repo = os.environ['GITHUB_REPOSITORY']
@@ -251,9 +456,20 @@ def main():
             output.write(f"ready={str(bool(matrix)).lower()}\n")
             output.write(f"matrix={json.dumps({'include': matrix}, separators=(',', ':'))}\n")
         return
+    if mode == 'publish-status':
+        attempts = 6 if event['workflow_run']['status'] == 'in_progress' else 1
+        for retry in range(attempts):
+            target = status_target(event, repo)
+            if target:
+                set_status(repo, target)
+                return
+            if retry + 1 < attempts:
+                time.sleep(5)
+        return
+    pending_enabled = os.environ.get('REVIEW_FIRST_PENDING_STATUS') == 'true'
     if mode == 'dispatch':
         target, reason = dispatch_target(event, repo, number=int(os.environ['REVIEW_FIRST_PR']),
-                                         key=os.environ['REVIEW_FIRST_KEY'])
+                                         key=os.environ['REVIEW_FIRST_KEY'], pending_enabled=pending_enabled)
         print(reason)
         if target:
             run_id, job_id = target
@@ -262,11 +478,21 @@ def main():
                            check=True, timeout=30)
             print(f'requested admission job {job_id} and downstream checks in original Release run {run_id}')
         return
-    admitted, reason = admit(event, repo, os.environ['GITHUB_SHA'],
-                              int(os.environ['GITHUB_RUN_ID']), int(os.environ['GITHUB_RUN_ATTEMPT']))
+    merge_sha = os.environ['GITHUB_SHA']
+    run_id, attempt = int(os.environ['GITHUB_RUN_ID']), int(os.environ['GITHUB_RUN_ATTEMPT'])
+    if pending_enabled and attempt == 1:
+        for retry in range(6):
+            if initial_wait(event, repo, merge_sha, run_id):
+                admission_output(False, True)
+                print('Static checks passed; required commit status is waiting for PRECHECK PASS.')
+                return
+            if retry < 5:
+                time.sleep(5)
+    admitted, reason = admit(event, repo, merge_sha, run_id, attempt)
     print(reason)
     if not admitted:
         raise SystemExit(reason)
+    admission_output(True, False)
     Path('review-first-started.txt').write_text(os.environ['GITHUB_SHA'] + '\n', encoding='utf-8')
 
 
