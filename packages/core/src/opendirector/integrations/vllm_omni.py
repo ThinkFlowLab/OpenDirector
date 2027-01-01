@@ -20,7 +20,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
-from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
+from opendirector.integrations.generation_errors import _VIDEO_FAILURE_STATUSES, checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.reference_inputs import generation_references, references
 from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, bounded, endpoint, retry_poll
 from opendirector.media.async_work import blocking
@@ -93,30 +93,36 @@ def reference_upload(data, mime, name):
     return name + '.' + suffix, data, mime
 
 
+_MISSING_SOURCE = re.compile(r"continue_from video '[^']*' is unknown\b")
+
+
 def _missing_latents(value):
     error = value.get('error') if isinstance(value, dict) else None
     message = (error or {}).get('message') if isinstance(error, dict) else (value or {}).get('detail') if isinstance(value, dict) else None
-    return isinstance(message, str) and ('continue_from' in message or 'cached latents' in message)
+    return (isinstance(message, str) and 'continue_from' in message
+            and ('cached latents' in message or _MISSING_SOURCE.search(message) is not None))
 
 
 def _continuation_failure(stage):
     return GenerationError(GenerationFailure(category='reference', stage=stage,
         message='服务端已没有上一段视频的接续缓存（服务重启、缓存淘汰或任务不属于当前服务）。',
-        suggestion='请重新生成上一段视频后再接续，或改用首帧/素材参考模式；当前输入已保留。'), 409)
+        suggestion='请重新生成上一段视频后再接续，或改用首帧/素材参考模式；当前输入已保留。',
+        providerStatus='failed' if stage == 'poll' else None), 409)
 
 
 async def continuation_rejection(response, stage, secrets):
-    body = bytearray()
-    async for chunk in response.aiter_bytes():
-        body.extend(chunk[:max(0, 65536 - len(body))])
-        if len(body) >= 65536:
-            break
+    missing = False
+
+    def inspect_rejection(status, value):
+        nonlocal missing
+        missing = _missing_latents(value)
+
     try:
-        value = json.loads(body)
-    except (ValueError, UnicodeError):
-        value = None
-    raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
-        value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
+        await checked(response, stage=stage, secrets=secrets, on_rejection=inspect_rejection)
+    except GenerationError as error:
+        if missing and (stage == 'submit' or error.details.providerStatus == 'failed'):
+            raise _continuation_failure(stage) from error
+        raise
 
 
 async def download_omni_video(response, cache, *, secrets=()):
@@ -212,6 +218,8 @@ class VllmOmniGeneration:
                 url = base + '/' + quote(external_id, safe='')
                 async def read_status():
                     async with client.stream('GET', url, headers=headers) as response:
+                        if response.status_code in _VIDEO_FAILURE_STATUSES and task.get('videoMode') == 'continuation':
+                            await continuation_rejection(response, stage, secrets)
                         return json.loads(await bounded(response, stage=stage, secrets=secrets)), response.status_code
                 while True:
                     value, status_code = await retry_poll(read_status, self.retry_delays)
@@ -224,7 +232,7 @@ class VllmOmniGeneration:
                                 return 'mp4', pending
                         return 'mp4', await self._download(client, config, url + '/content', recovery_cache)
                     if status in {'failed', 'cancelled', 'expired'}:
-                        if status == 'failed' and _missing_latents(value):
+                        if status == 'failed' and task.get('videoMode') == 'continuation' and _missing_latents(value):
                             raise _continuation_failure(stage)
                         raise provider_failure(value, stage=stage, http_status=status_code, secrets=secrets)
                     if status not in {'queued', 'in_progress'}:
