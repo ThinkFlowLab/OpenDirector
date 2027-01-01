@@ -1,9 +1,12 @@
 import type { GenerationRequest, ReferenceInput } from "../../backend/generation.ts";
 import {
+  backendAspectRatios,
   backendBlocker,
   backendModel,
   backendReferences,
   backendVideoMode,
+  modelLabel,
+  serviceGenerationSettings,
   serviceVoice,
   type ModelConfig,
 } from "../../backend/rules.ts";
@@ -11,16 +14,30 @@ import { tNow } from "../../i18n/messages.ts";
 import { assistantReferences } from "../assistant/assistantReferences.ts";
 import type { PortSide } from "./connectionPorts.ts";
 import { getNodeGenerationSettings } from "./generationSettings.ts";
-import { generationContent } from "./generationReferenceContent.ts";
-import { promptWithPreset } from "../assistant/promptSkill.ts";
-import type { ResultSource } from "./linkedResults.ts";
+import { presetAspectRatio } from "./generationCatalog.ts";
+import { generationContent, incomingReferenceNodes } from "./generationReferenceContent.ts";
+import {
+  imagePresetsFromFields,
+  presetImageTitles,
+  presetSkillText,
+  promptWithPreset,
+} from "../assistant/promptSkill.ts";
+import { appendPresetGeneration, type ResultSource } from "./linkedResults.ts";
 import {
   createNode,
+  derivedNodeTitle,
+  takenNodeTitles,
   type CanvasCommand,
   type CanvasDocument,
   type CanvasNode,
   type Point,
 } from "../providers/model.ts";
+import {
+  applyModelResolution,
+  newNodeGenerationSettings,
+  resolveGenerationModel,
+} from "../providers/modelResolution.ts";
+import type { CanvasToolTask, ToolField } from "../media-tools/toolCatalog.ts";
 import { referenceSnapshot } from "./referenceEvidence.ts";
 import { agentGenerationBlocker, agentNodeSettings, resolveTextSource } from "./textGeneration.ts";
 
@@ -444,6 +461,204 @@ export function serviceGenerationPlan(input: {
     },
     count: settings.mode === "audio" ? 1 : (settings.count ?? 1),
     label: settings.prompt || input.node.data.title,
+  };
+}
+
+export function imagePresetPromptPrefix(input: {
+  node: CanvasNode;
+  sources?: readonly CanvasNode[];
+  models: readonly ModelConfig[];
+  fields?: readonly Pick<ToolField, "key" | "options">[];
+}): string | undefined {
+  if (input.node.type !== "image") return undefined;
+  const settings = getNodeGenerationSettings(input.node, input.models);
+  const value = settings.imagePreset ?? "none";
+  if (value === "none") return undefined;
+  const preset = imagePresetsFromFields(input.fields).find(
+    (item) => item.value === value,
+  );
+  if (!preset) return undefined;
+  const config = backendModel(settings, input.models);
+  return presetSkillText(
+    preset,
+    presetImageTitles(settings, input.sources ?? [], config),
+    settings.faceEmphasis === true,
+  );
+}
+
+export function usesPresetGenerationNode(
+  task: Pick<CanvasToolTask, "tool" | "parameters">,
+  fields?: readonly Pick<ToolField, "key" | "options">[],
+): boolean {
+  if (task.tool !== "image-presets") return false;
+  const value = task.parameters.preset;
+  if (typeof value !== "string" || value === "none") return false;
+  const option = fields
+    ?.find((field) => field.key === "preset")
+    ?.options?.find((item) => String(item.value) === value);
+  if (!option) return false;
+  const prompts = option.prompts?.length ?? 0;
+  const textPrompts =
+    option.textPrompts?.length ?? (option.textPrompt ? 1 : 0);
+  return prompts === 1 && textPrompts <= 1;
+}
+
+export function configureServiceGenerationDocument(
+  document: CanvasDocument,
+  request: GenerationRequest,
+  models: readonly ModelConfig[],
+): CanvasDocument {
+  return {
+    ...document,
+    nodes: document.nodes.map((node) =>
+      node.id !== request.nodeId
+        ? node
+        : {
+            ...node,
+            data: {
+              ...node.data,
+              prompt: request.prompt,
+              ...(request.kind === "text"
+                ? {
+                    agentSettings: {
+                      modelConfigId: request.config.id,
+                      thinking: request.thinking ?? "auto",
+                      maxTokens: request.maxTokens ?? 8192,
+                    },
+                  }
+                : {
+                    settings: {
+                      ...getNodeGenerationSettings(node, models),
+                      model: modelLabel(request.config),
+                      modelConfigId: request.config.id,
+                      prompt: request.prompt,
+                    },
+                  }),
+            },
+          },
+    ),
+  };
+}
+
+export type PresetGenerationPlan =
+  | { status: "blocked"; message: string | null }
+  | {
+      status: "ready";
+      document: CanvasDocument;
+      submissionDocument: CanvasDocument;
+      node: CanvasNode;
+      edgeId: string;
+      plan: Extract<ServiceGenerationPlan, { status: "ready" }>;
+    };
+
+export function presetGenerationPlan(input: {
+  document: CanvasDocument;
+  source: CanvasNode;
+  task: CanvasToolTask;
+  models: readonly ModelConfig[];
+  assets: readonly SubmissionAsset[];
+  title: string;
+  fields?: readonly Pick<ToolField, "key" | "options">[];
+}): PresetGenerationPlan {
+  const preset =
+    typeof input.task.parameters.preset === "string"
+      ? input.task.parameters.preset
+      : "none";
+  const selectedId =
+    typeof input.task.parameters.imageModelConfigId === "string" &&
+    input.task.parameters.imageModelConfigId
+      ? input.task.parameters.imageModelConfigId
+      : undefined;
+  let settings = newNodeGenerationSettings(
+    "image",
+    input.models,
+    selectedId ? { image: selectedId } : undefined,
+  );
+  if (selectedId) {
+    const resolved = applyModelResolution(
+      { ...settings, modelConfigId: selectedId },
+      resolveGenerationModel(
+        { modelConfigId: selectedId },
+        "image",
+        input.models,
+      ),
+    );
+    const config = backendModel(resolved, input.models);
+    settings =
+      config?.kind === "image"
+        ? serviceGenerationSettings(
+            { ...resolved, model: modelLabel(config) },
+            config,
+            [input.source],
+            true,
+          )
+        : resolved;
+  }
+  const config = backendModel(settings, input.models);
+  const aspectRatio = config
+    ? presetAspectRatio(preset, backendAspectRatios(settings, config))
+    : undefined;
+  settings = {
+    ...settings,
+    ...(aspectRatio ? { aspectRatio } : {}),
+  };
+  const appended = appendPresetGeneration(
+    input.document,
+    {
+      documentId: input.document.id,
+      nodeId: input.source.id,
+      kind: input.source.type,
+      src: input.source.data.src,
+    },
+    derivedNodeTitle(input.title, takenNodeTitles(input.document)),
+    settings,
+    preset,
+    input.task.parameters.faceEmphasis === true,
+    { taskDraft: input.task },
+  );
+  if (!appended.ids.length)
+    return { status: "blocked", message: appended.error ?? null };
+  const document = appended.document;
+  const created = document.nodes.find((item) => item.id === appended.ids[0])!;
+  const edge = document.edges.find(
+    (item) => item.source === input.source.id && item.target === created.id,
+  )!;
+  const incoming = incomingReferenceNodes(document, created.id, true);
+  const sources = presetReferenceSources({
+    node: created,
+    incoming,
+    assets: input.assets,
+  });
+  const promptPrefix = imagePresetPromptPrefix({
+    node: created,
+    sources,
+    models: input.models,
+    fields: input.fields,
+  });
+  const plan = serviceGenerationPlan({
+    document,
+    node: created,
+    incoming,
+    models: input.models,
+    assets: input.assets,
+    promptPrefix,
+  });
+  if (plan.status === "blocked")
+    return { status: "blocked", message: plan.message };
+  const submissionDocument = configureServiceGenerationDocument(
+    document,
+    plan.request,
+    input.models,
+  );
+  return {
+    status: "ready",
+    document,
+    submissionDocument,
+    node:
+      submissionDocument.nodes.find((item) => item.id === created.id) ??
+      created,
+    edgeId: edge.id,
+    plan,
   };
 }
 

@@ -259,13 +259,30 @@ export function appendPresetGeneration(
   settings: GenerationSettings,
   preset: string,
   faceEmphasis: boolean,
+  options?: { taskDraft?: CanvasToolTask },
 ): PlacementResult {
   const validation = validateNodeActionSource(document, source);
   if (!validation.node) return { document, ids: [], error: validation.error };
   const target = validation.node;
-  const p = absolutePosition(target, document.nodes);
+  const withDraft = options?.taskDraft
+    ? {
+        ...document,
+        nodes: document.nodes.map((node) =>
+          node.id === source.nodeId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  taskDraft: structuredClone(options.taskDraft!),
+                },
+              }
+            : node,
+        ),
+      }
+    : document;
+  const p = absolutePosition(target, withDraft.nodes);
   const [placed] = placeResults(
-    document, [{ kind: "image", src: "", mimeType: "", title }],
+    withDraft, [{ kind: "image", src: "", mimeType: "", title }],
     { x: p.x + target.width + 100, y: p.y },
   );
   const node = createNode("image", placed!.position, {
@@ -276,7 +293,7 @@ export function appendPresetGeneration(
   return {
     ids: [node.id],
     document: applyCommand(
-      { ...document, nodes: [...document.nodes, node] },
+      { ...withDraft, nodes: [...withDraft.nodes, node] },
       { type: "add-edge", edge: {
         id: crypto.randomUUID(), source: source.nodeId, target: node.id, intent: "generation_input",
       } },
