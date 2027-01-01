@@ -25,7 +25,7 @@ from filelock import Timeout
 
 from opendirector import local_hardware
 from opendirector.local_model_paths import huggingface_paths
-from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
 from opendirector.local_comfyui.installer import ComfyUIInstaller, Layout
 
 logger = logging.getLogger(__name__)
@@ -164,63 +164,8 @@ def _terminate(pid: int) -> None:
 
 def _guard_child(process: subprocess.Popen):
     """Kill the runtime with its parent on Windows, even without a clean exit."""
-    if os.name != 'nt':
-        return None
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
-        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                                     wintypes.LPVOID, wintypes.DWORD]
-        kernel32.SetInformationJobObject.restype = wintypes.BOOL
-        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-
-        class IoCounters(ctypes.Structure):
-            _fields_ = [('ReadOperationCount', ctypes.c_ulonglong),
-                        ('WriteOperationCount', ctypes.c_ulonglong),
-                        ('OtherOperationCount', ctypes.c_ulonglong),
-                        ('ReadTransferCount', ctypes.c_ulonglong),
-                        ('WriteTransferCount', ctypes.c_ulonglong),
-                        ('OtherTransferCount', ctypes.c_ulonglong)]
-
-        class BasicLimits(ctypes.Structure):
-            _fields_ = [('PerProcessUserTimeLimit', ctypes.c_int64),
-                        ('PerJobUserTimeLimit', ctypes.c_int64),
-                        ('LimitFlags', wintypes.DWORD),
-                        ('MinimumWorkingSetSize', ctypes.c_size_t),
-                        ('MaximumWorkingSetSize', ctypes.c_size_t),
-                        ('ActiveProcessLimit', wintypes.DWORD),
-                        ('Affinity', ctypes.c_size_t),
-                        ('PriorityClass', wintypes.DWORD),
-                        ('SchedulingClass', wintypes.DWORD)]
-
-        class ExtendedLimits(ctypes.Structure):
-            _fields_ = [('BasicLimitInformation', BasicLimits),
-                        ('IoInfo', IoCounters),
-                        ('ProcessMemoryLimit', ctypes.c_size_t),
-                        ('JobMemoryLimit', ctypes.c_size_t),
-                        ('PeakProcessMemoryUsed', ctypes.c_size_t),
-                        ('PeakJobMemoryUsed', ctypes.c_size_t)]
-
-        job = kernel32.CreateJobObjectW(None, None)
-        if not job:
-            return None
-        info = ExtendedLimits()
-        info.BasicLimitInformation.LimitFlags = 0x2000
-        if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
-            kernel32.CloseHandle(job)
-            return None
-        if not kernel32.AssignProcessToJobObject(job, int(process._handle)):
-            kernel32.CloseHandle(job)
-            return None
-        return job
-    except (OSError, AttributeError):
-        return None
+    from opendirector.local_comfyui.process_tree import guard_child
+    return guard_child(process)
 
 
 def _close_job(job) -> None:
@@ -424,6 +369,14 @@ class Supervisor:
             self._require_open(generation)
             yield
 
+    def _deployment_cancel(self, cancel: threading.Event | None = None):
+        return cancel if cancel is not None else getattr(self.installer, 'cancel_event', None)
+
+    @staticmethod
+    def _check_deployment_cancel(cancel: threading.Event | None) -> None:
+        if cancel is not None and cancel.is_set():
+            raise ComfyUICancelled()
+
     def _system_argv(self, port: int, timeout: float = 2.0) -> list[str] | None:
         try:
             response = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=_remaining(timeout))
@@ -490,7 +443,10 @@ class Supervisor:
         return self._system_argv(port, timeout) is not None
 
     def start(self, *, timeout: float = DEFAULT_START_TIMEOUT, cuda_uuid: str | None = None,
-              vram_args: VramArgs = ()) -> Running:
+              vram_args: VramArgs = (),
+              cancel: threading.Event | None = None) -> Running:
+        cancel = self._deployment_cancel(cancel)
+        self._check_deployment_cancel(cancel)
         with self.while_open():
             generation = self._generation
         if not self.installer.platform_ok:
@@ -501,23 +457,30 @@ class Supervisor:
             raise ComfyUIError('local_h3_not_installed')
         self.layout.runtime.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with self.installer.runtime_lock(timeout):
+            with self.installer.runtime_lock(timeout, cancel):
                 self._require_open(generation)
-                return self._start(timeout, cuda_uuid, vram_args, generation)
+                self._check_deployment_cancel(cancel)
+                return self._start(timeout, cuda_uuid, vram_args, generation, cancel)
         except Timeout:
             self._require_open(generation)
+            self._check_deployment_cancel(cancel)
             raise ComfyUIError('local_model_busy') from None
 
-    def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs, generation: int) -> Running:
+    def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs, generation: int,
+               cancel: threading.Event | None = None) -> Running:
         if not self.installer.status().installed:
             raise ComfyUIError('local_h3_not_installed')
+        self._check_deployment_cancel(cancel)
         current = self.running()
         if current and self.healthy(current.port):
             with self.while_open(generation):
+                self._check_deployment_cancel(cancel)
                 return current
         self.layout.ensure()
+        self._check_deployment_cancel(cancel)
         token = secrets.token_urlsafe(32)
         self._write_auth_node()
+        self._check_deployment_cancel(cancel)
         port = self.port
         if not _port_available(port):
             is_healthy, is_ours = self._probe_port(port)
@@ -525,6 +488,7 @@ class Supervisor:
                 pid = _pid_on_port(port)
                 adopted = Running(pid, port, 0)
                 with self.while_open(generation):
+                    self._check_deployment_cancel(cancel)
                     with suppress(OSError):
                         self._write_state(adopted)
                     return adopted
@@ -563,6 +527,7 @@ class Supervisor:
         if cuda_uuid:
             environment['CUDA_VISIBLE_DEVICES'] = cuda_uuid
         with self.while_open(generation):
+            self._check_deployment_cancel(cancel)
             with self.log_path.open('ab') as log:
                 process = subprocess.Popen(args, cwd=str(self.layout.source), env=environment,
                                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -572,19 +537,23 @@ class Supervisor:
             self._watch_exit(process)
         started = int(time.time())
         deadline = time.monotonic() + timeout
+        signal = self.installer._cancel_signal(cancel)
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise ComfyUIError('local_h3_start', detail=self.log_tail())
             is_healthy, is_ours = self._probe_port(port)
             ready = is_healthy and is_ours
             with self.while_open(generation):
+                if cancel is not None and cancel.is_set():
+                    self.stop()
+                    raise ComfyUICancelled()
                 if process.poll() is not None:
                     raise ComfyUIError('local_h3_start', detail=self.log_tail())
                 if ready:
                     running = Running(process.pid, port, started, token)
                     self._write_state(running)
                     return running
-            self.installer.cancel.wait(min(1.0, deadline - time.monotonic()))
+            signal.wait(min(1.0, max(0.0, deadline - time.monotonic())))
         with self.while_open(generation):
             self.stop()
         raise ComfyUIError('local_h3_timeout', seconds=int(timeout))

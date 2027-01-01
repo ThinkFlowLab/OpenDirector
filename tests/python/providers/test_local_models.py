@@ -996,7 +996,8 @@ def test_comfy_recipe_install_requires_consent_and_blocks_concurrent_actions(tmp
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
     entered = threading.Event()
 
-    def install(self: H3LiteInstaller, *, accept_license: bool, capabilities: list[str], progress) -> None:
+    def install(self: H3LiteInstaller, *, accept_license: bool, capabilities: list[str], progress,
+                cancel: threading.Event | None = None) -> None:
         assert accept_license and capabilities == ['t2v']
         progress({'step': 'environment'})
         entered.set()
@@ -1023,30 +1024,39 @@ for _ in range(500):
         assert client.post(url, json={**remove, 'models': 'true'}).status_code == 422
         assert client.post(url, json={**remove, 'framework': 1}).status_code == 422
         assert not entered.is_set()
-        try:
-            result = client.post(url, json={**request, 'acceptLicense': True})
-            assert result.json()['deployment']['state'] == 'downloading'
-            assert entered.wait(1)
-            logs = url.removesuffix('/actions') + '/logs'
-            for _ in range(200):
-                part, = client.get(logs).json()['parts']
-                if len(part['rows']) >= 4:
-                    break
-                time.sleep(.01)
-            assert part['phase'] == 'environment'
-            assert part['rows'][1:] == [
-                ['info', 'Collecting torch'], ['warn', 'WARNING: [URL]'], ['info', '[REDACTED]']]
-            recipe_url = url.removesuffix('/actions')
-            assert client.get(recipe_url + '/setup').json()['status']['install']['running']
-            assert client.post(url, json={'action': 'stop', 'deploymentId': 'comfyui-h3-lite'}).status_code == 409
-            assert client.post(url, json={**remove, 'models': True}).status_code == 409
-            assert client.post(url, json={**request, 'acceptLicense': True}).status_code == 409
-            assert client.put(recipe_url + '/root', json={'path': str(tmp_path / 'new-root')}).status_code == 409
-        finally:
-            (tmp_path / 'release').touch()
-            engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
-            engine.worker.join(5)
-        assert client.get(url.removesuffix('/actions')).json()['deployment']['state'] == 'failed'
+        result = client.post(url, json={**request, 'acceptLicense': True})
+        assert result.json()['deployment']['state'] == 'downloading'
+        assert entered.wait(1)
+        logs = url.removesuffix('/actions') + '/logs'
+        for _ in range(200):
+            part, = client.get(logs).json()['parts']
+            if len(part['rows']) >= 4:
+                break
+            time.sleep(.01)
+        assert part['phase'] == 'environment'
+        assert part['rows'][1:] == [
+            ['info', 'Collecting torch'], ['warn', 'WARNING: [URL]'], ['info', '[REDACTED]']]
+        recipe_url = url.removesuffix('/actions')
+        status = client.get(recipe_url + '/setup').json()['status']['install']
+        assert status['running'] and status['state'] == 'running'
+        assert client.post(url, json={**remove, 'models': True}).status_code == 409
+        assert client.post(url, json={**request, 'acceptLicense': True}).status_code == 409
+        assert client.put(recipe_url + '/root', json={'path': str(tmp_path / 'new-root')}).status_code == 409
+        stopped = client.post(url, json={'action': 'stop', 'deploymentId': 'comfyui-h3-lite'})
+        assert stopped.status_code == 200
+        assert stopped.json()['deployment']['state'] == 'cancelled'
+        engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        engine.worker.join(5)
+        assert not engine.installing and engine.cancelled
+        status = client.get(recipe_url + '/setup').json()['status']['install']
+        assert not status['running'] and status['state'] == 'cancelled' and status['error'] is None
+        assert client.get(recipe_url).json()['deployment']['state'] == 'cancelled'
+        assert not engine.connections()
+        (tmp_path / 'release').touch()
+        result = client.post(url, json={**request, 'acceptLicense': True})
+        assert result.json()['deployment']['state'] == 'downloading'
+        engine.worker.join(5)
+        assert client.get(recipe_url).json()['deployment']['state'] == 'failed'
 
 
 @pytest.mark.parametrize('managed', [True, False])

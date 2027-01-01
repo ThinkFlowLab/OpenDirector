@@ -87,7 +87,7 @@ original_modelscope_verify = modelscope.verify
 sparse_runtime_files: set[str] = set()
 
 
-def fixture_verify(path: Path, size: int, sha256: str, *, cancel=None) -> bool:
+def fixture_verify(path: Path, size: int, sha256: str, cancel=None) -> bool:
     try:
         resolved = str(Path(path).resolve())
         if (resolved in sparse_runtime_files and Path(path).is_file()

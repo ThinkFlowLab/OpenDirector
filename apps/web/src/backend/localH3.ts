@@ -77,6 +77,8 @@ export interface LocalH3Status {
   env_ready: boolean;
   weights_ready: boolean;
   weights_bytes: number;
+  partial_bytes: number;
+  runtime_partial_bytes: number;
   missing: string[];
   capabilities: Record<string, boolean>;
   artifacts: LocalH3Artifact[];
@@ -92,6 +94,7 @@ export interface LocalH3Status {
     running: boolean;
     error: string | null;
     progress: LocalH3InstallProgress | null;
+    state?: "running" | "cancelling" | "cancelled" | "failed" | null;
   };
 }
 
@@ -115,6 +118,13 @@ export function installLocalH3(recipeId: string, acceptLicense: boolean, capabil
   return request<{ deployment: LocalDeployment | null }>(
     `${localRecipePath(recipeId)}/actions`,
     json("POST", { action: "deploy", acceptLicense, capabilities }),
+  );
+}
+
+export function cancelLocalH3(recipeId: string) {
+  return request<{ deployment: LocalDeployment | null }>(
+    `${localRecipePath(recipeId)}/actions`,
+    json("POST", { action: "stop", deploymentId: recipeId }),
   );
 }
 
