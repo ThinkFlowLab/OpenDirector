@@ -271,6 +271,12 @@ To change only the second line, open the audio node containing that line and cho
 
 Changing or clearing the character default affects future character selections. Saved dialogue keeps its own voice. Deleting the character node from the canvas hides that node; voices saved in existing dialogue are retained. Check the current line's voice settings when selecting another character or voice.
 
+### MiniMax emotion, speed and pitch
+
+For MiniMax speech models, **Speech delivery controls** offers emotion (or automatic), speed from 0.5 to 2, and pitch from -12 to 12 semitones. Volume is under **Advanced settings**, from above 0 to 10. Expand **Character default delivery controls** to save or clear a character default. New lines inherit it; editing an existing line’s text preserves its saved controls even if the character default changes or is cleared. During concurrent-edit conflicts, **Keep mine** or **Use theirs** selects the character, delivery mode and controls together. Choose **Adjust this line** to override, or **Use service defaults** to omit the controls. Selecting the character default again copies its current values. Changing settings does not regenerate existing audio.
+
+The emotion list follows the selected MiniMax model: `fluent` is available on 2.6/2.8, and `whisper` only on 2.6. Directions in free text are not guessed or inserted into the spoken words. Project commands use `defaultSpeechDelivery` on the character and `speechDeliveryMode` (`inherit`, `override`, `none`) plus `speechDelivery` (`emotion`, `speed`, `pitch`, `volume`) on the line. Tasks freeze the controls actually submitted in their execution record.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.
@@ -363,6 +369,15 @@ Select a node, then choose an action from its toolbar.
 - **AI tools**: Extend images, erase content, remove backgrounds, edit images with AI, upscale, and more. Availability depends on the connected models.
 
 For a local edit, mark an area or create a selection first, then enter your instructions and confirm the action. If a required model capability is missing, follow the tool's instructions to configure it. Hover over a disabled control for an explanation.
+
+### Link media from a local drive, external drive, or mounted NAS
+
+On desktop, choosing images, video, or audio for the canvas or dropping files onto it links the originals by default. To keep an independent copy, open **Linked media** and select **Copy into project** before importing. Browser uploads still copy the files.
+
+- Check each file’s progress in **Linked media**. Once the app identifies the media, select **Preview** to play or seek. You can edit each file or use it with the agent as soon as verification and registration finish. An original can be available even if the player cannot decode a track.
+- Reconnect a disconnected drive. If you moved files, choose **Relink file** or **Relink from folder**. Relinking requires identical content. To adopt changed content, select the target node, choose **Replace selected node**, and pick the new file.
+- If generation or export is waiting for verification, confirm again when verification finishes. Check the provider and affected media before sending content to a remote service. If storage cannot keep the original stable during export, use **Copy into project** on the linked item first.
+- Removing a link leaves the original intact. To use the canvas on another machine, reconnect any missing media and export a `.canvas` file with the required media. Allow disk space for the archive and temporary copies during import.
 
 ### Import a video from a link
 
