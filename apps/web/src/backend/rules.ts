@@ -39,6 +39,7 @@ export type ModelKind = "agent" | "image" | "video" | "audio" | "vision";
 export type BackendVideoMode = "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
 export type VideoAdapter = "auto" | "h3" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
 export interface VideoCapabilities {
+  lockedAudio?: boolean;
   outputs: {
     resolution: string;
     durations: number[];
@@ -763,6 +764,12 @@ export function hasImplicitTextPrompt(
   );
 }
 
+export function supportsAudioPerformance(config?: ModelConfig) {
+  return config?.protocol === "vllm_omni" &&
+    ["h3", "fasth3", "minimax_h3"].includes(config.videoAdapter ?? "auto") &&
+    config.inputRules.videoCapabilities?.lockedAudio === true;
+}
+
 export function backendBlocker(
   settings: GenerationSettings,
   incoming: readonly CanvasNode[],
@@ -863,6 +870,12 @@ export function backendBlocker(
         ? tNow("errors.rules.musicStyle")
         : tNow("errors.rules.speechText");
   const rules = config.inputRules;
+  if (settings.mode === "video" && settings.audioPerformance) {
+    if (!supportsAudioPerformance(config)) return tNow("audioPerformance.unavailable");
+    const value = settings.audioPerformance;
+    if (!value.sourceAssetId || !value.dialogueAssetId || !value.speaker.trim() || !value.directions.trim())
+      return tNow("audioPerformance.incomplete");
+  }
   if (settings.mode === "audio" && settings.speechDeliveryMode !== "none" && settings.speechDelivery) {
     if (!rules.speechEmotions?.length) return tNow("speechDelivery.controlsUnsupported");
     if (settings.speechDelivery.emotion && !rules.speechEmotions.includes(settings.speechDelivery.emotion))

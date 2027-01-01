@@ -1,3 +1,4 @@
+import { AudioPerformanceFields } from "./AudioPerformanceFields.tsx";
 import { ToolModelSetup, type ToolSetup } from "../providers/ToolModelSetup";
 import { availabilitySummary } from "../providers/availabilityPresentation.ts";
 import { MiniMaxSpeechFields } from "./MiniMaxSpeechFields.tsx";
@@ -67,6 +68,7 @@ import {
   isMusicModel,
   hasMusicReference,
   hasImplicitTextPrompt,
+  supportsAudioPerformance,
   MUSIC_SECONDS,
   type ModelConfig,
 } from "../../backend/rules.ts";
@@ -1561,6 +1563,10 @@ export function NodeComposer({
                   ? (value) => onSetSubjectDelivery(speechSubject.id, value) : undefined} />
             ) : null}
 
+      {mode === "video" && (supportsAudioPerformance(config) || settings.audioPerformance) &&
+        <AudioPerformanceFields settings={settings} incoming={[...incomingNodes, ...(pinnedPrecheck ?? [])]} disabled={settingsDisabled}
+          supported={supportsAudioPerformance(config)} updateSettings={updateSettings} />}
+
       <div className="cw-composer-footer">
         <div className="cw-composer-options">
           {!serviceModels.length && onConfigureModel ? (
@@ -1641,7 +1647,7 @@ export function NodeComposer({
                 ? t("generation.field.signature")
                 : undefined
             }
-            disabled={settingsDisabled}
+            disabled={settingsDisabled || Boolean(settings.audioPerformance)}
             aria-expanded={panel === "parameters"}
             onClick={(event) => togglePanel("parameters", event.currentTarget)}
           >
@@ -1719,7 +1725,7 @@ export function NodeComposer({
                   aria-label={t("generation.videoMode")}
                   aria-description={selectedModeHint}
                   value={settings.videoMode ?? "reference"}
-                  disabled={settingsDisabled}
+                  disabled={settingsDisabled || Boolean(settings.audioPerformance)}
                   onChange={(event) =>
                     updateSettings({
                       videoMode: event.target
@@ -2007,7 +2013,7 @@ export function NodeComposer({
               aria-label={t("generation.duration")}
               aria-haspopup="dialog"
               aria-expanded={panel === "duration"}
-              disabled={settingsDisabled || !hasDurationPicker}
+              disabled={settingsDisabled || !hasDurationPicker || Boolean(settings.audioPerformance)}
               title={
                 followsControl
                   ? t("generation.duration.followsControl")
@@ -2018,7 +2024,9 @@ export function NodeComposer({
               onClick={(event) => togglePanel("duration", event.currentTarget)}
             >
               <span>
-                {followsControl
+                {settings.audioPerformance
+                  ? t("generation.field.followReference")
+                  : followsControl
                   ? t("generation.duration.followsControl")
                   : autoVideoDuration
                     ? t("generation.duration.autoVideo")

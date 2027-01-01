@@ -953,3 +953,8 @@
 .cw-speech-controls-advanced { grid-column: 1 / -1; }
 .cw-speech-controls input[type="range"] { width: 100%; }
 .cw-speech-controls-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.cw-audio-performance { display: block; flex: 0 0 auto; max-height: none; overflow: hidden; }
+.cw-audio-performance-body { max-height: min(18vh, 160px); overflow-y: auto; }
+.cw-audio-performance-body > label { margin-bottom: 10px; }
+.cw-audio-performance-body > label:first-of-type { flex-direction: row; align-items: center; }

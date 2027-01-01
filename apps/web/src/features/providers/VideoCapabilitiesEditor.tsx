@@ -6,6 +6,7 @@ import {
 } from "../../backend/videoCapabilities.ts";
 
 export interface VideoCapabilityDraft {
+  lockedAudio?: boolean;
   custom: boolean;
   outputs: VideoOutputDraft[];
   defaultResolution: string;
@@ -19,6 +20,7 @@ export function capabilityDraft(
 ): VideoCapabilityDraft {
   return {
     custom,
+    lockedAudio: caps?.lockedAudio ?? false,
     outputs: videoOutputDrafts(caps),
     defaultResolution: caps?.defaultResolution ?? "auto",
     defaultDuration: String(caps?.defaultDuration ?? 5),

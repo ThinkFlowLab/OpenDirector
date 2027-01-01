@@ -8,7 +8,7 @@ import {
   type ModelOptions,
 } from "../../backend/models.ts";
 import type { ModelConfig, VideoCapabilities } from "../../backend/rules.ts";
-import { createVideoCapabilities } from "../../backend/videoCapabilities.ts";
+import { createVideoCapabilities, normalizeLockedAudio } from "../../backend/videoCapabilities.ts";
 import {
   VideoCapabilitiesEditor,
   capabilityDraft,
@@ -99,6 +99,7 @@ export function ModelCapabilityCard({
       connection.protocol,
     );
   const updateDraft = (next: VideoCapabilityDraft, nextAdapter = adapter) => {
+    next = normalizeLockedAudio(next, nextAdapter, connection.protocol);
     setDraft(next);
     try {
       const capabilities = next.custom
@@ -111,7 +112,7 @@ export function ModelCapabilityCard({
             connection.protocol,
           )
         : null;
-      onChange({ videoCapabilities: capabilities, videoAdapter: nextAdapter });
+      onChange({ videoCapabilities: capabilities ? { ...capabilities, ...(next.lockedAudio ? { lockedAudio: true } : {}) } : null, videoAdapter: nextAdapter });
       setError("");
       onValidity("");
     } catch (failure) {
@@ -120,6 +121,10 @@ export function ModelCapabilityCard({
       onValidity(message);
     }
   };
+  useEffect(() => {
+    const next = normalizeLockedAudio(draft, adapter, connection.protocol);
+    if (draft.lockedAudio && !next.lockedAudio) updateDraft(next);
+  }, [adapter, connection.protocol, draft]);
   const load = async (source: "preset" | "service") => {
     setLoading(true);
     try {
@@ -301,6 +306,11 @@ export function ModelCapabilityCard({
                 {t("models.service.readService")}
               </button>
             </div>
+            {omni && ["h3", "fasth3", "minimax_h3"].includes(adapter) && <label>
+              <input type="checkbox" checked={draft.lockedAudio ?? false}
+                onChange={event => updateDraft({ ...draft, custom: true, lockedAudio: event.target.checked })} />
+              {t("audioPerformance.serviceCapability")}
+            </label>}
             <VideoCapabilitiesEditor
               value={draft}
               adapter={adapter}

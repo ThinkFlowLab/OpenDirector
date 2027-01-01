@@ -43,6 +43,9 @@ class VideoCapabilities(BaseModel):
     defaultDuration: Second = Field(default=5, description='Default output duration in seconds.')
     dimensionStep: Literal[1, 2, 8, 16, 32, 64] = Field(default=2, description='Required pixel alignment of output dimensions.')
 
+    lockedAudio: bool = Field(default=False, strict=True, exclude_if=lambda value: not value,
+        description="This endpoint implements the experimental Pika frozen_audio upload contract; ordinary H3 audio references do not imply support.")
+
     timelineGuides: bool = Field(default=False, strict=True, exclude_if=lambda value: not value,
         description='Whether this deployed FastH3 endpoint accepts native timeline guide uploads.')
 
@@ -197,6 +200,8 @@ def check_video_config(kind, protocol, adapter, capabilities, model_id=None):
             capabilities = VideoCapabilities.model_validate(capabilities).model_dump(exclude_none=True)
         except ValueError:
             raise ProjectError('视频输出规格无效，请检查分辨率、尺寸、时长和默认值。') from None
+        if capabilities.get('lockedAudio') and (protocol != 'vllm_omni' or adapter not in {'h3', 'fasth3', 'minimax_h3'}):
+            raise ProjectError('锁配音服务需要 H3 请求格式。', 422, code='audio_performance_unsupported')
         if capabilities.get('timelineGuides') and (protocol != 'vllm_omni' or adapter not in {'auto', 'h3', 'fasth3', 'fasth3_dual'}):
             raise timeline_guides_deployment_error()
         if protocol == openrouter.PROTOCOL:

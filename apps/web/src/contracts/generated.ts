@@ -194,6 +194,14 @@ export interface AudioParametersInput extends ContractInput {
   readonly videoUrl?: string | null;
 }
 
+export interface AudioPerformanceInput extends ContractInput {
+  readonly sourceAssetId?: string | null;
+  readonly dialogueAssetId?: string | null;
+  readonly speaker?: string;
+  readonly listeners?: string;
+  readonly directions?: string;
+}
+
 export interface AvailabilityCatalogInput extends ContractInput {
   readonly revision: string;
   readonly models: ReadonlyArray<ModelAvailabilityInput>;
@@ -2373,10 +2381,12 @@ export interface VideoCapabilitiesInput {
   readonly defaultResolution?: string;
   readonly defaultDuration?: number;
   readonly dimensionStep?: 1 | 2 | 8 | 16 | 32 | 64;
+  readonly lockedAudio?: boolean;
   readonly timelineGuides?: boolean;
 }
 
 export interface VideoExecutionInput extends ContractInput {
+  readonly audioPerformance?: AudioPerformanceInput | null;
   readonly kind: "video";
   readonly durationSeconds?: number | null;
   readonly size?: string | null;
@@ -2413,6 +2423,7 @@ export interface VideoOutputInput {
 }
 
 export interface VideoParametersInput extends ContractInput {
+  readonly audioPerformance?: AudioPerformanceInput | null;
   readonly seedance?: SeedanceOptionsInput | null;
   readonly h3Segment?: H3SegmentInput | null;
   readonly seed?: number | null;
@@ -2838,6 +2849,14 @@ export interface AudioParameters extends Contract {
   readonly subtitleAssetId?: string | null;
   readonly generateSubtitles?: boolean;
   readonly videoUrl?: string | null;
+}
+
+export interface AudioPerformance extends Contract {
+  readonly sourceAssetId: string | null;
+  readonly dialogueAssetId: string | null;
+  readonly speaker: string;
+  readonly listeners: string;
+  readonly directions: string;
 }
 
 export interface AvailabilityCatalog extends Contract {
@@ -5018,10 +5037,12 @@ export interface VideoCapabilities {
   readonly defaultResolution: string;
   readonly defaultDuration: number;
   readonly dimensionStep: 1 | 2 | 8 | 16 | 32 | 64;
+  readonly lockedAudio?: boolean;
   readonly timelineGuides?: boolean;
 }
 
 export interface VideoExecution extends Contract {
+  readonly audioPerformance?: AudioPerformance | null;
   readonly kind: "video";
   readonly durationSeconds: number | null;
   readonly size: string | null;
@@ -5058,6 +5079,7 @@ export interface VideoOutput {
 }
 
 export interface VideoParameters extends Contract {
+  readonly audioPerformance?: AudioPerformance | null;
   readonly seedance?: SeedanceOptions | null;
   readonly h3Segment?: H3Segment | null;
   readonly seed?: number | null;

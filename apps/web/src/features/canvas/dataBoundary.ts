@@ -32,11 +32,19 @@ const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 const nonempty = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
+export function audioPerformancePatch(enabled: boolean): Partial<GenerationSettings> {
+  return enabled ? { videoMode: "reference", audioEnabled: true, videoAutoDuration: false,
+    aspectRatio: "16:9", resolution: "480P", audioPerformance: { sourceAssetId: null,
+      dialogueAssetId: null, speaker: "", listeners: "", directions: "" } }
+    : { audioPerformance: undefined };
+}
+
 const optionalString = (value: unknown) =>
   value === undefined || typeof value === "string";
 const uniqueIds = (items: readonly { id: string }[]) =>
   new Set(items.map((item) => item.id)).size === items.length;
 const SETTINGS_KEYS = [
+  "audioPerformance",
   "speechDeliveryMode",
   "speechDelivery",
   "mode",
@@ -129,11 +137,17 @@ export function validSpeechDelivery(value: unknown): boolean {
     finite(value.volume) && value.volume > 0 && value.volume <= 10;
 }
 
+function validAudioPerformance(value: unknown): boolean {
+  return record(value) && ["sourceAssetId", "dialogueAssetId"].every(key => value[key] === null || nonempty(value[key])) &&
+    ["speaker", "listeners", "directions"].every(key => typeof value[key] === "string");
+}
+
 export function isGenerationSettings(
   value: unknown,
 ): value is GenerationSettings {
   return (
     record(value) &&
+    (value.audioPerformance === undefined || validAudioPerformance(value.audioPerformance)) &&
     (value.speechDeliveryMode === undefined || ["inherit", "override", "none"].includes(String(value.speechDeliveryMode))) &&
     (value.speechDelivery === undefined || validSpeechDelivery(value.speechDelivery)) &&
     typeof value.mode === "string" &&
@@ -265,6 +279,7 @@ export function copyGenerationSettings(
   if (next.referenceMediaUrls) next.referenceMediaUrls = next.referenceMediaUrls.map((link) => ({ ...link }));
   if (next.seedance) next.seedance = { ...next.seedance, arkMedia: [...next.seedance.arkMedia] };
   if (next.voiceSelection) next.voiceSelection = { ...next.voiceSelection };
+  if (next.audioPerformance) next.audioPerformance = { ...next.audioPerformance };
   if (next.speechDelivery) next.speechDelivery = { ...next.speechDelivery };
   // Documents written before the locale split stored the rendered "自动" label.
   if (next.aspectRatio === "自动") next.aspectRatio = "auto";
@@ -1131,6 +1146,7 @@ export const sameGenerationSettings = (
       a.source === b.source && a.hasReferenceAudio === b.hasReferenceAudio &&
       (a.embeddingDim ?? null) === (b.embeddingDim ?? null) &&
       (a.refText ?? null) === (b.refText ?? null)) :
+    key === "audioPerformance" ? JSON.stringify(a[key]) === JSON.stringify(b[key]) :
     key === "speechDelivery" ? JSON.stringify(a[key]) === JSON.stringify(b[key]) :
     key === "seedance" ? JSON.stringify(a[key]) === JSON.stringify(b[key]) :
     key === "referenceMediaUrls"

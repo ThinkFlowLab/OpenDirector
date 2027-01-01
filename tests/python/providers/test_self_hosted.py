@@ -833,13 +833,14 @@ def test_confirmed_failed_video_does_not_recover_or_generate_again(context):
     asyncio.run(run())
 
 
-def test_both_video_adapters_recognize_terminal_status_without_new_submission():
+@pytest.mark.parametrize('parameters', [None, {}])
+def test_both_video_adapters_recognize_terminal_status_without_new_submission(parameters):
     for state in ['failed', 'cancelled', 'expired']:
         for model in ['FastH3-Omni', 'MiniMaxAI/MiniMax-H3']:
-            check_both_video_adapters_recognize_terminal_status_without_new_submission(model, state)
+            check_both_video_adapters_recognize_terminal_status_without_new_submission(model, state, parameters)
 
 
-def check_both_video_adapters_recognize_terminal_status_without_new_submission(model, state):
+def check_both_video_adapters_recognize_terminal_status_without_new_submission(model, state, parameters):
     calls = []
     def handle(request):
         calls.append(request.method)
@@ -849,7 +850,8 @@ def check_both_video_adapters_recognize_terminal_status_without_new_submission(m
         'modelId': model, 'url': 'http://model.test/v1', 'authMode': 'none'}
     async def run():
         with pytest.raises(GenerationError) as caught:
-            await provider.generate(config, {'kind': 'video', 'externalTaskId': 'original-remote'}, None)
+            await provider.generate(config, {'kind': 'video', 'externalTaskId': 'original-remote',
+                **({'parameters': parameters} if parameters is not None else {})}, None)
         assert caught.value.details.providerStatus == state
     asyncio.run(run())
     assert calls == ['GET']

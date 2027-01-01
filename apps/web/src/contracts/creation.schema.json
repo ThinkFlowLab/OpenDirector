@@ -2016,6 +2016,62 @@
         "title": "AudioParameters",
         "type": "object"
       },
+      "AudioPerformance": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connected source shot asset, fixed in the accepted job.",
+            "title": "Sourceassetid"
+          },
+          "dialogueAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connected approved dialogue asset, used as frozen target audio rather than a reference soundtrack.",
+            "title": "Dialogueassetid"
+          },
+          "speaker": {
+            "default": "",
+            "description": "Unambiguous visible speaker identification, including position and appearance.",
+            "maxLength": 500,
+            "title": "Speaker",
+            "type": "string"
+          },
+          "listeners": {
+            "default": "",
+            "description": "Other visible people and their silent reactions.",
+            "maxLength": 2000,
+            "title": "Listeners",
+            "type": "string"
+          },
+          "directions": {
+            "default": "",
+            "description": "Whole-shot facial expressions, body language and scene performance directions.",
+            "maxLength": 4000,
+            "title": "Directions",
+            "type": "string"
+          }
+        },
+        "title": "AudioPerformance",
+        "type": "object"
+      },
       "AvailabilityCatalog": {
         "additionalProperties": false,
         "properties": {
@@ -22525,6 +22581,12 @@
             "title": "Dimensionstep",
             "type": "integer"
           },
+          "lockedAudio": {
+            "default": false,
+            "description": "This endpoint implements the experimental Pika frozen_audio upload contract; ordinary H3 audio references do not imply support.",
+            "title": "Lockedaudio",
+            "type": "boolean"
+          },
           "timelineGuides": {
             "default": false,
             "description": "Whether this deployed FastH3 endpoint accepts native timeline guide uploads.",
@@ -22542,6 +22604,18 @@
         "additionalProperties": false,
         "description": "Resolved adapter parameters, distinct from user intent and source layout.",
         "properties": {
+          "audioPerformance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AudioPerformance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Performance directions frozen at job acceptance; assets are fixed in the input snapshot."
+          },
           "kind": {
             "const": "video",
             "description": "Business object or media type.",
@@ -22947,6 +23021,18 @@
       "VideoParameters": {
         "additionalProperties": false,
         "properties": {
+          "audioPerformance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AudioPerformance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Approved dialogue driving whole-shot performance; requires a declared frozen-audio endpoint."
+          },
           "seedance": {
             "anyOf": [
               {
@@ -27452,6 +27538,69 @@
           "voice"
         ],
         "title": "AudioParameters",
+        "type": "object"
+      },
+      "AudioPerformance": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connected source shot asset, fixed in the accepted job.",
+            "title": "Sourceassetid"
+          },
+          "dialogueAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connected approved dialogue asset, used as frozen target audio rather than a reference soundtrack.",
+            "title": "Dialogueassetid"
+          },
+          "speaker": {
+            "default": "",
+            "description": "Unambiguous visible speaker identification, including position and appearance.",
+            "maxLength": 500,
+            "title": "Speaker",
+            "type": "string"
+          },
+          "listeners": {
+            "default": "",
+            "description": "Other visible people and their silent reactions.",
+            "maxLength": 2000,
+            "title": "Listeners",
+            "type": "string"
+          },
+          "directions": {
+            "default": "",
+            "description": "Whole-shot facial expressions, body language and scene performance directions.",
+            "maxLength": 4000,
+            "title": "Directions",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceAssetId",
+          "dialogueAssetId",
+          "speaker",
+          "listeners",
+          "directions"
+        ],
+        "title": "AudioPerformance",
         "type": "object"
       },
       "AvailabilityCatalog": {
@@ -48653,6 +48802,12 @@
             "title": "Dimensionstep",
             "type": "integer"
           },
+          "lockedAudio": {
+            "default": false,
+            "description": "This endpoint implements the experimental Pika frozen_audio upload contract; ordinary H3 audio references do not imply support.",
+            "title": "Lockedaudio",
+            "type": "boolean"
+          },
           "timelineGuides": {
             "default": false,
             "description": "Whether this deployed FastH3 endpoint accepts native timeline guide uploads.",
@@ -48673,6 +48828,18 @@
         "additionalProperties": false,
         "description": "Resolved adapter parameters, distinct from user intent and source layout.",
         "properties": {
+          "audioPerformance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AudioPerformance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Performance directions frozen at job acceptance; assets are fixed in the input snapshot."
+          },
           "kind": {
             "const": "video",
             "description": "Business object or media type.",
@@ -49096,6 +49263,18 @@
       "VideoParameters": {
         "additionalProperties": false,
         "properties": {
+          "audioPerformance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AudioPerformance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Approved dialogue driving whole-shot performance; requires a declared frozen-audio endpoint."
+          },
           "seedance": {
             "anyOf": [
               {

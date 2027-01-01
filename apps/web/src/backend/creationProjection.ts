@@ -1041,6 +1041,7 @@ export class CreationProjection {
                     ...(spec.parameters.referenceMediaUrls?.length
                       ? { referenceMediaUrls: spec.parameters.referenceMediaUrls }
                       : {}),
+                    audioPerformance: spec.parameters.audioPerformance ?? undefined,
                     seedance: spec.parameters.seedance ?? undefined,
                     videoAutoDuration: spec.parameters.autoDuration,
                     dynamicRange: spec.parameters.dynamicRange ?? undefined,
@@ -1380,6 +1381,7 @@ export class CreationProjection {
             durationSeconds: settings?.videoAutoDuration
               ? null
               : (settings?.durationSeconds ?? null),
+            ...(settings?.audioPerformance ? { audioPerformance: settings.audioPerformance } : {}),
             ...(settings?.seedance ? { seedance: settings.seedance } : {}),
             ...(settings?.videoAutoDuration ? { autoDuration: true } : {}),
             ...(settings?.dynamicRange ? { dynamicRange: settings.dynamicRange } : {}),
