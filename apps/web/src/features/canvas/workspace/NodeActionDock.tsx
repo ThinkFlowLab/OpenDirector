@@ -212,6 +212,10 @@ export function NodeActionDock({
               openEditor(actionNode, "mask");
             }}
             capability={actionCapability}
+            onRecheckDemucs={async () => {
+              const tools = await toolCatalog.refresh({ keepOnError: true });
+              return tools?.find((entry) => entry.id === "audio-separation")?.demucsReady;
+            }}
             onGenerate={(task) => void runToolTask(activeAction, task)}
           />
         )}

@@ -15,6 +15,7 @@ from opendirector.infrastructure.chrome_motion_frames import ChromeMotionFramePr
 from opendirector.infrastructure.creation_files import file_identity as read_file_identity
 from opendirector.infrastructure.directories import directory as ensure_directory, sync_directory
 from opendirector.infrastructure.execution_files import execution_file
+from opendirector.infrastructure.rename import rename_path
 from opendirector.infrastructure.timeline_package_imports import TimelinePackageImports
 from opendirector.infrastructure.creation_uploads import (
     CreationUploads, asset_name as normalize_asset_name, inspect_file as inspect_media_file,
@@ -57,6 +58,9 @@ class InfrastructureGateway:
 
     def execution_file(self, directory: Path, path: str, *, create=False):
         return execution_file(directory, path, create=create)
+
+    def rename_no_replace(self, source: Path, target: Path) -> None:
+        rename_path(source, target, allow_fallback=False)
 
     def sync_directory(self, path: Path) -> None:
         sync_directory(path)

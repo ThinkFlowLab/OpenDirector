@@ -1,3 +1,4 @@
+import { translateToolText } from "../media-tools/toolText.ts";
 import { KlingDraft } from "./KlingDraft";
 import { useState } from "react";
 import { generationTaskActions, type GenerationJob } from "./generationHistory";
@@ -32,6 +33,7 @@ export function GenerationHistoryPanel({
   readOnly?: boolean;
 }) {
   const { t, locale } = useI18n();
+  const jobTitle = (job: GenerationJob) => job.tool ? translateToolText(locale, job.title) : job.title;
   const durationFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
@@ -120,7 +122,7 @@ export function GenerationHistoryPanel({
             <input
               type="checkbox"
               aria-label={t("generation.history.selectJob", {
-                title: job.title,
+                title: jobTitle(job),
               })}
               checked={selected.includes(job.id)}
               disabled={!job.outputs?.length}
@@ -132,7 +134,7 @@ export function GenerationHistoryPanel({
                 )
               }
             />
-            <strong>{job.title}</strong>
+            <strong>{jobTitle(job)}</strong>
           </label>
           <small>
             {job.createdAt

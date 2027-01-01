@@ -1532,9 +1532,9 @@ async def test_read_only_tools_skip_write_lease_renewal(tmp_path, monkeypatch):
     assert _requires_edit_lease('read_project', {}) is False
     assert _requires_edit_lease('motion_render', {'editorId': str(uuid4()), 'path': 'out.mp4'}) is False
     assert _requires_edit_lease('motion_render', {'publishItemId': str(uuid4())}) is True
-    for submit_tool in ('audio_transcribe', 'video_matting', 'video_depth_capture', 'video_mask_composite'):
+    for submit_tool in ('audio_transcribe', 'audio_separate', 'video_matting', 'video_depth_capture', 'video_mask_composite'):
         assert _requires_edit_lease(submit_tool, {}) is True
-    for task_tool in ('transcription_task', 'compression_task', 'structure_reference_task', 'blockout_task',
+    for task_tool in ('transcription_task', 'separation_task', 'compression_task', 'structure_reference_task', 'blockout_task',
                       'matting_task', 'depth_capture_task', 'mask_composite_task'):
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'get'}) is False
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'cancel'}) is True
@@ -1995,6 +1995,8 @@ async def check_post_dispatch_failure_recovers_receipt_and_keeps_call_id_bound(g
 async def test_task_tool_input_failure_releases_id_before_service_dispatch(tmp_path_factory):
     for name, parameters, tool in [
         ('audio_transcribe', {}, 'audio-transcribe'),
+        ('audio_separate', {'stems': ['drums', 'bass']}, 'audio-separation'),
+        ('separation_task', {'action': 'get'}, 'audio-separation'),
         ('transcription_task', {'action': 'get'}, 'audio-transcribe'),
         ('video_compress', {'preset': 'preview'}, 'video-compress'),
         ('video_matting', {}, 'video-matting'),
@@ -2039,9 +2041,13 @@ async def check_task_tool_input_failure_releases_id_before_service_dispatch(gate
         arguments['sourceAssetIds'] = sources
         invalid_arguments.extend({'sourceAssetIds': value} for value in (
             None, [], sources[:1], sources + sources[:1], [sources[0], 'invalid-uuid']))
-    elif name == 'audio_transcribe' or name.startswith('video_'):
+    elif name in {'audio_transcribe', 'audio_separate'} or name.startswith('video_'):
         arguments['sourceAssetId'] = str(uuid4())
         invalid_arguments.extend({'sourceAssetId': value} for value in ('invalid-uuid', None, []))
+        if name == 'audio_separate':
+            arguments['sourceNodeId'] = str(uuid4())
+            invalid_arguments.extend([{'sourceNodeId': 'invalid-uuid'}, {'device': 'unknown'}])
+            invalid_arguments.extend({'stems': value} for value in ([], ['unknown'], ['bass', 'bass'], 'drums,bass'))
         if name == 'audio_transcribe':
             arguments['modelConfigId'] = str(uuid4())
             invalid_arguments.extend({'modelConfigId': value} for value in ('invalid-uuid', None, []))
@@ -2057,8 +2063,12 @@ async def check_task_tool_input_failure_releases_id_before_service_dispatch(gate
     conflict = await gateway.call('task', name, {**arguments, 'taskId': str(uuid4())})
     assert conflict.value['code'] == 'command_conflict'
     assert len(calls) == 1
-    if name == 'audio_transcribe' or name.startswith('video_'):
+    if name in {'audio_transcribe', 'audio_separate'} or name.startswith('video_'):
         assert calls[0]['tool'] == tool
+    if name == 'audio_separate':
+        assert calls[0]['canvas'] == {'nodeId': arguments['sourceNodeId'], 'sourceNodeIds': [arguments['sourceNodeId']]}
+        assert calls[0]['sourceAssetIds'] == [arguments['sourceAssetId']]
+        assert calls[0]['parameters'] == {'mode': 'demucs', 'drums': True, 'bass': True, 'device': 'auto'}
     if name == 'audio_transcribe':
         assert calls[0]['modelConfigIds'] == {'audio.transcribe': arguments['modelConfigId']}
     if name == 'video_mask_composite':

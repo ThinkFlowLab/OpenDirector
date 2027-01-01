@@ -360,17 +360,19 @@ async def test_project_summary_and_scoped_views_match_across_http_agent_and_cli(
         await gateway.close()
 
 
+def _stub_ffprobe(monkeypatch):
+    from shutil import which
+    from types import SimpleNamespace
+
+    from opendirector.media import probe
+
+    lookup = SimpleNamespace(which=lambda name: '/usr/bin/ffprobe' if name == 'ffprobe' else which(name))
+    monkeypatch.setattr(probe, 'shutil', lookup)
+
+
 @pytest.mark.anyio
 async def test_generation_precheck_has_zero_side_effects_and_localizes_errors(tmp_path, monkeypatch):
-    import shutil
-
-    from opendirector.media import probe as media_probe
-
-    monkeypatch.setattr(
-        media_probe.shutil,
-        'which',
-        lambda name: '/usr/bin/ffprobe' if name == 'ffprobe' else shutil.which(name),
-    )
+    _stub_ffprobe(monkeypatch)
     ctx = _seed_multi_shot_project(tmp_path)
     project_id = ctx['project_id']
     before_history = ctx['projects'].history(project_id)
@@ -508,18 +510,11 @@ async def test_generation_precheck_has_zero_side_effects_and_localizes_errors(tm
 
 
 def test_summary_includes_models_and_precheck_matches_submission_output_rules(tmp_path, monkeypatch):
-    import shutil
-
     from opendirector.application.creation.creation_generation import CreationGeneration
     from opendirector.domain.creation.validation import ContractError
     from opendirector.domain.projects import ProjectError
-    from opendirector.media import probe as media_probe
 
-    monkeypatch.setattr(
-        media_probe.shutil,
-        'which',
-        lambda name: '/usr/bin/ffprobe' if name == 'ffprobe' else shutil.which(name),
-    )
+    _stub_ffprobe(monkeypatch)
 
     ctx = _seed_multi_shot_project(tmp_path)
     projects = ctx['projects']
@@ -624,8 +619,6 @@ def test_summary_includes_models_and_precheck_matches_submission_output_rules(tm
 
 
 def test_precheck_shares_voice_selection_and_cached_capability_checks(tmp_path, monkeypatch):
-    import shutil
-
     from opendirector.application.creation.creation_generation import CreationGeneration
     from opendirector.application.library.voice_library import VoiceLibrary
     from opendirector.application.providers.model_availability import ModelAvailability
@@ -633,13 +626,8 @@ def test_precheck_shares_voice_selection_and_cached_capability_checks(tmp_path, 
     from opendirector.domain.input_rules import input_rules
     from opendirector.domain.projects import ProjectError
     from opendirector.integrations.capability_probe import CapabilityProbe
-    from opendirector.media import probe as media_probe
 
-    monkeypatch.setattr(
-        media_probe.shutil,
-        'which',
-        lambda name: '/usr/bin/ffprobe' if name == 'ffprobe' else shutil.which(name),
-    )
+    _stub_ffprobe(monkeypatch)
     ctx = _seed_multi_shot_project(tmp_path)
     projects = ctx['projects']
     models = ctx['models']
@@ -789,16 +777,9 @@ def test_live_cli_project_show_view_and_item_id_preserves_turn_references(capsys
 
 
 def test_precheck_promotes_empty_node_draft_spec_matching_submission(tmp_path, monkeypatch):
-    import shutil
-
     from opendirector.application.creation.creation_generation import CreationGeneration
-    from opendirector.media import probe as media_probe
 
-    monkeypatch.setattr(
-        media_probe.shutil,
-        'which',
-        lambda name: '/usr/bin/ffprobe' if name == 'ffprobe' else shutil.which(name),
-    )
+    _stub_ffprobe(monkeypatch)
     ctx = _seed_multi_shot_project(tmp_path)
     projects = ctx['projects']
     models = ctx['models']

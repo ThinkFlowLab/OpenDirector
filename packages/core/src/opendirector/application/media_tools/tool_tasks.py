@@ -170,6 +170,10 @@ class ToolTasks(ToolTaskLifecycle):
             if spec.recipe is None or (missing and not local_path):
                 entry['reason'] = f"需要接入具备「{'、'.join(LABELS[item] for item in missing or needs)}」能力的模型。"
                 entry.pop('reasonCode', None)
+            if spec.id == 'audio-separation':
+                from .tool_video_recipes import demucs_missing
+                entry['demucsMissing'] = demucs_missing()
+                entry['demucsReady'] = not entry['demucsMissing']
             tools.append(entry)
         selection = {'available': 'image.segment' in served}
         if not selection['available']:
@@ -293,6 +297,9 @@ class ToolTasks(ToolTaskLifecycle):
                 return self._settle_terminal(project_id, task_id, session)
             explicit_retained = (state == 'placed' and policy == 'explicit' and task.get('outputs')
                                  and task['status'] in {'failed', 'cancelled', 'interrupted'} and task.get('localState') == 'stopped')
+            if explicit_retained and task['tool'] == 'audio-separation' and task['parameters'].get('mode') == 'demucs':
+                from .tool_video_recipes import DEMUCS_STEMS
+                explicit_retained = len(task['outputs']) == sum(bool(task['parameters'].get(key)) for key in DEMUCS_STEMS)
             if task['status'] != 'succeeded' and not explicit_retained:
                 raise ToolTaskWriteRejected('工具任务尚未完成。', 409)
             if task.get('placement') == 'placed' and policy != 'explicit':
@@ -304,8 +311,11 @@ class ToolTasks(ToolTaskLifecycle):
                     _, task = recovered
                 else:
                     state = publish_outputs(self, task, session, policy, operation_id=operation_id)
-                return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']})
-            return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']}, session=session)
+                session = None
+            changes = {'placement': state, 'outputs': task['outputs']}
+            if task.get('placementError'):
+                changes['placementError'] = None
+            return self._change(project_id, task_id, changes, session=session)
 
     def _settle_terminal(self, project_id, task_id, session=None):
         # An accepted tool's canvas target remains visible as the place where
@@ -445,6 +455,10 @@ class ToolTasks(ToolTaskLifecycle):
             raise ProjectError('选区必须是图片。', 422)
         if annotation_id and records[annotation_id]['kind'] != 'image':
             raise ProjectError('标注必须是图片。', 422)
+        demucs = spec.id == 'audio-separation' and parameters.get('mode') == 'demucs'
+        if demucs:
+            from .tool_video_recipes import validate_demucs
+            validate_demucs(parameters, [records[key]['kind'] for key in source_ids])
         if local_image_resize(spec.id, parameters, records[source_ids[0]]):
             needs = ()
         canvas = value.get('canvas')
@@ -462,7 +476,7 @@ class ToolTasks(ToolTaskLifecycle):
         frozen = freeze_inputs(
             self, project_id, value,
             inputs=None if models else inputs,
-            max_input_bytes=None if (models or spec.id == 'video-compress') else MAX_IN_MEMORY_INPUT_BYTES,
+            max_input_bytes=None if (models or spec.id == 'video-compress' or demucs) else MAX_IN_MEMORY_INPUT_BYTES,
         )
         image_policy, image_plan, video_plan = None, None, None
         image_capability = next((name for name in ('image.edit', 'image.cutout', 'image.generate') if name in models), None)
@@ -536,7 +550,7 @@ class ToolTasks(ToolTaskLifecycle):
             try:
                 task, directory, records = await blocking(self._prepare, project_id, value, session)
                 if records is not None and key not in self.jobs:
-                    job = asyncio.create_task(self._run(task, directory, records))
+                    job = asyncio.create_task(self._run(task, directory, records, session))
                     self.jobs[key] = job
                     self.model_jobs[key] = set(task['modelConfigIds'].values())
                     def finished(done):
@@ -571,7 +585,7 @@ class ToolTasks(ToolTaskLifecycle):
         if task['status'] in {'failed', 'cancelled', 'interrupted'}:
             task.update(await blocking(self._settle_terminal, task['projectId'], task['id']))
 
-    async def _run(self, task, directory, records):
+    async def _run(self, task, directory, records, session=None):
         spec = TOOLS[task['tool']]
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
         try:
@@ -586,7 +600,8 @@ class ToolTasks(ToolTaskLifecycle):
                     data = self.assets.read_bytes(task['projectId'], asset_id, local=not task['modelConfigIds'])
                     return Source(record['kind'], data, record['name'])
                 with ExitStack() as workspace_stack:
-                    if task['tool'] == 'video-compress' and not task['modelConfigIds']:
+                    demucs = task['tool'] == 'audio-separation' and task['parameters'].get('mode') == 'demucs'
+                    if (task['tool'] == 'video-compress' or demucs) and not task['modelConfigIds']:
                         work = workspace_stack.enter_context(media.Workspace())
                         snapshot = self.projects.snapshot(task['projectId'])
 
@@ -737,5 +752,17 @@ class ToolTasks(ToolTaskLifecycle):
             else:
                 await self._update(directory, task, status='failed', localState='stopped', phase=None, error='工具执行出错，请检查素材和参数后重试。', finishedAt=_now())
             raise
+        else:
+            if demucs and task.get('canvas') and not task.get('cancelRequested'):
+                await blocking(self._place_stems, task['projectId'], task['id'], session)
         finally:
             MODEL_JOB_CONTEXT.reset(trace_token)
+
+    def _place_stems(self, project_id, task_id, session):
+        with self.projects._tool_lock(project_id):
+            if self.get(project_id, task_id).get('placement') != 'pending':
+                return
+            try:
+                self.placement(project_id, task_id, 'placed', session)
+            except (ProjectError, OSError):
+                self._change(project_id, task_id, {'placementError': 'canvas_publication_failed'})

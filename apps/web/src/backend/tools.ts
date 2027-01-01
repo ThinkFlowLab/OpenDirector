@@ -5,6 +5,7 @@ import type { ServiceResult } from "../features/canvas/linkedResults.ts";
 import type {
   CanvasToolId,
   ToolCapabilities,
+  ToolCapability,
   ToolField,
   ToolModelChoice,
   ToolParameters,
@@ -47,6 +48,8 @@ export interface ToolCatalogEntry {
   reasonCode?: string;
   note: string;
   parametersConfirmed: boolean;
+  demucsReady?: boolean;
+  demucsMissing?: ToolCapability["demucsMissing"];
   fields: ToolField[];
   requires: { capability: string; label: string }[];
   models: Record<string, ToolModelChoice[]>;
@@ -86,6 +89,7 @@ export interface ToolTask {
   sourceFingerprint?: string;
   sourceKind?: "image" | "video" | "audio";
   placement?: "pending" | "placed" | "unplaced";
+  placementError?: "canvas_publication_failed" | null;
   parameters?: ToolParameters;
   cancelRequested?: boolean;
   cancelRequestedAt?: string;
@@ -143,6 +147,8 @@ export function toolTaskMessage(task: ToolTask): string | undefined {
           : tNow("errors.tools.taskMessage.interruptedEnded");
     return tNow("errors.tools.taskMessage.interrupted", { detail });
   }
+  if (task.placement === "pending" && task.placementError === "canvas_publication_failed")
+    return tNow("tools.imageEditor.error.applyFailed");
   return toolTaskError(task.error, undefined, task.errorDetails);
 }
 
@@ -184,7 +190,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
     selectionPreview?: { available: boolean; reason?: string };
   }>();
   const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ keepOnError = false } = {}) => {
     const query = ++revisionRef.current;
     try {
       const next = await request<NonNullable<typeof catalog>>("/tools");
@@ -194,7 +200,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
       return next.tools;
     } catch (failure) {
       if (query !== revisionRef.current) return;
-      setCatalog(undefined);
+      if (!keepOnError) setCatalog(undefined);
       setError(errorMessage(failure));
     }
   }, []);
@@ -218,6 +224,8 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
         fields: entry.fields,
         models: entry.models,
         parametersConfirmed: entry.parametersConfirmed,
+        demucsReady: entry.demucsReady,
+        demucsMissing: entry.demucsMissing,
       },
     ]),
   );

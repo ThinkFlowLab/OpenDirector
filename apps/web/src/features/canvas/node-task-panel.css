@@ -102,6 +102,26 @@
   margin: 8px 0;
   font-size: 11px;
 }
+.cw-demucs-setup {
+  display: grid;
+  gap: 4px;
+  color: #c6ccda;
+}
+.cw-demucs-setup code {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #171920;
+  color: #e4e8f0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.cw-demucs-setup > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .cw-node-task-panel footer {
   justify-content: flex-end;
   flex-wrap: wrap;

@@ -27,6 +27,9 @@ class InfrastructurePorts(Protocol):
     def execution_file(self, directory: Path, path: str, *, create=False):
         """Open a scoped execution file through the platform's guarded adapter."""
 
+    def rename_no_replace(self, source: Path, target: Path) -> None:
+        """Rename atomically or fail without falling back to an unlocked check."""
+
     def sync_directory(self, path: Path) -> None:
         """Persist a directory entry where the platform supports it."""
 

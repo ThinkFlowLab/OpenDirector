@@ -180,6 +180,8 @@ opendirector serve
 
 Open the address printed by `opendirector serve`. For video processing, install FFmpeg with `libx264` and ffprobe.
 
+**Optional local music separation.** Select an audio asset on the canvas and open **Audio tools → Separate tracks → Demucs (local)**. If the Linux backend cannot find `demucs`, `ffmpeg` or `ffprobe`, choose **Copy command**. Run it on the backend host. Use a dedicated Python 3.11 or 3.12 virtual environment for Demucs 4. The FFmpeg command uses apt on Debian or Ubuntu. On other distributions, install FFmpeg with your package manager. If you change `PATH`, restart the backend with the updated environment. Choose **Recheck**, then select the stems to separate. Each selected stem appears as a WAV node connected to the original audio. Demucs may download weights on the first run. If saving a later stem fails, the failed task retains already registered assets for inspection. It cannot place a partial set on the canvas. Start a new separation to retry.
+
 #### Install the DeepSeek Harness plugin
 
 In DeepSeek Harness Desktop, open **Plugins** and select **Add plugin**. Enter `dsh-opendirector` and select **Install**.

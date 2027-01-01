@@ -14,6 +14,7 @@ import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 import {
   CANVAS_TOOLS,
   createCanvasToolTask,
+  demucsInstallCommand,
   initialToolParameters,
   toolFields,
   toolModelConfigIds,
@@ -39,6 +40,50 @@ import {
 import { serviceAudioSettings, backendBlocker, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 
 // Tool Tasks
+test("Demucs shows a retryable canvas error until publication succeeds", () => {
+  const task: ToolTask = {
+    id: "task", tool: "audio-separation", status: "succeeded", outputs: [],
+    phase: null, error: null, placement: "pending", placementError: "canvas_publication_failed",
+  };
+  try {
+    setActiveLocale("en-US");
+    assert.match(toolTaskMessage(task)!, /canvas.*Try again/);
+    setActiveLocale("zh-CN");
+    assert.match(toolTaskMessage(task)!, /画布.*重试/);
+    assert.equal(toolTaskMessage({ ...task, placement: "placed", placementError: null }), undefined);
+  } finally {
+    setActiveLocale("zh-CN");
+  }
+});
+
+test("Demucs setup offers only commands for missing Linux tools", () => {
+  const pip = "python -m pip install 'demucs==4.0.1' 'torchaudio==2.8.0' soundfile";
+  assert.equal(demucsInstallCommand([]), "");
+  assert.equal(demucsInstallCommand(["linux"]), "");
+  assert.equal(demucsInstallCommand(["demucs"]), pip);
+  assert.equal(demucsInstallCommand(["ffprobe"]), "sudo apt install ffmpeg");
+  assert.equal(demucsInstallCommand(["demucs", "ffmpeg", "ffprobe"]), `sudo apt install ffmpeg && ${pip}`);
+});
+
+test("Demucs requires a selected stem and clears options when switching modes", () => {
+  const song = [{ nodeId: "song", kind: "audio", src: "song.wav", title: "Song" }] as const;
+  const capability = { available: true, parametersConfirmed: true };
+  const task = (values: ToolParameters) => createCanvasToolTask("audio-separation", ["song"], values);
+  const missing = { ...capability, demucsReady: false };
+  try {
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      setActiveLocale(locale);
+      assert.match(validateToolTask(task({ mode: "demucs", drums: true }), song, missing)[0],
+        locale === "zh-CN" ? /安装.*ffprobe/ : /Install.*ffprobe/);
+      assert.deepEqual(validateToolTask(task({ mode: "voice" }), song, missing), []);
+    }
+  } finally {
+    setActiveLocale("zh-CN");
+  }
+  assert.equal(validateToolTask(task({ mode: "demucs", drums: false }), song, capability).length, 1);
+  assert.deepEqual(validateToolTask(task({ mode: "demucs", drums: true, bass: true }), song, capability), []);
+  assert.deepEqual(task({ mode: "voice", drums: true, device: "cpu" }).parameters, { mode: "voice" });
+});
 test("Tool Tasks — structured matting failures survive changed backend wording in both locales", async () => {
   // structured matting failures survive changed backend wording in both locales
   {

@@ -17,7 +17,7 @@ from opendirector.application.media_tools.tool_image_segments import cutout, lay
 from opendirector.application.media_tools.tool_video_compression import PRESETS as COMPRESSION_PRESETS, video_compress
 from opendirector.domain.media.image_presets import PRESETS, preset_instructions
 from opendirector.application.media_tools.tool_video_recipes import (
-    AUDIO_MODES, audio_separation, depth_capture, mask_composite, frame_interpolation, partial_reshoot,
+    AUDIO_MODES, DEMUCS_STEMS, audio_separation, depth_capture, mask_composite, frame_interpolation, partial_reshoot,
     structure_reference, subtitle_erasure, video_blockout, video_edit, video_matting, video_upscale,
 )
 
@@ -94,8 +94,12 @@ TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
     # Splitting off the soundtrack is local; true stems need a separation model.
     ToolSpec('audio-separation', ('video', 'audio'),
              lambda parameters: ('audio.separate',) if parameters.get('mode') in {'soundEffects', 'description'} else (),
-             audio_separation, (_select('mode', '分离方式', list(AUDIO_MODES.items()), 'all'),),
-             note='本地处理：完整音轨直接分离；人声/背景声为滤波近似，干净分轨需接入音轨分离模型。'),
+             audio_separation, (
+                 _select('mode', '分离方式', list(AUDIO_MODES.items()), 'all'),
+                 _select('device', '运行设备', [('auto', '自动'), ('cpu', 'CPU'), ('cuda', 'CUDA')], 'auto', required=False),
+                 *({'key': key, 'label': label, 'type': 'boolean', 'default': True, 'required': False}
+                   for key, label in DEMUCS_STEMS.items())),
+             note='完整音轨直接提取，人声和背景声可用滤波近似分离。音频素材还可用本地 Demucs 分轨。'),
     ToolSpec('video-compress', ('video',), _needs(), video_compress,
              (_select('preset', '压缩档位', [(key, value.label) for key, value in COMPRESSION_PRESETS.items()], 'balanced'),)),
     ToolSpec('video-upscale', ('video',), _needs(), video_upscale, note='本地 Lanczos 插值放大，不调用模型。'),

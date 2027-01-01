@@ -1493,9 +1493,10 @@ async def test_planning_admits_motion_and_task_inspection_only(tmp_path_factory)
         ('motion_scene', None, True),
         ('motion_inspect', None, True),
         *[(name, action, action == 'get')
-          for name in ('compression_task', 'structure_reference_task', 'blockout_task')
+          for name in ('compression_task', 'separation_task', 'structure_reference_task', 'blockout_task')
           for action in ('get', 'cancel', 'publish')],
         ('video_compress', None, False),
+        ('audio_separate', None, False),
         ('video_structure_reference', None, False),
         ('video_blockout', None, False),
         ('motion_render', None, False),
