@@ -3,6 +3,7 @@ import { addCanvasNode } from "../canvas_creation.mjs";
 import { chooseGenerationModel } from "../providers/model_picker.mjs";
 import { launchBrowser } from "../engine.mjs";
 import { attachPageDiagnostics, withFailureDiagnostics } from "../support/pageDiagnostics.mjs";
+import { installRequestHold } from "../support/requestHold.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
@@ -458,17 +459,14 @@ try {
       await editor.click();
       assert.deepEqual(await Promise.all([role(owner), role(guest)]), ["edit", "preview"]);
       assert.equal(requests.length, 0);
+      const armHold = await installRequestHold(context, /\/edit-session\/(?:first-edit|handoffs\/[^/]+\/confirm)$/);
       const hold = async (pattern, trigger) => {
-        const gate = Promise.withResolvers();
-        const started = Promise.withResolvers();
-        await context.route(pattern, async route => {
-          started.resolve();
-          await gate.promise;
-          await route.continue().catch(() => {});
-        }, { times: 1 });
+        const held = armHold(request => request.method() === "POST" &&
+          request.url().includes(path + "/edit-session/") &&
+          (pattern.endsWith("/confirm") ? request.url().endsWith("/confirm") : request.url().endsWith("/first-edit")));
         await trigger();
-        await Promise.race([started.promise, guest.waitForTimeout(8000).then(() => { throw Error(pattern); })]);
-        return gate.resolve;
+        await Promise.race([held.started, guest.waitForTimeout(8000).then(() => { throw Error(pattern); })]);
+        return held.release;
       };
       const confirm = "**/edit-session/handoffs/*/confirm";
       const line = locale === "zh-CN" ? "第一句台词" : "The first line";
