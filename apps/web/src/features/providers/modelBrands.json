@@ -220,6 +220,11 @@
       "org": "OpenRouter",
       "name": "OpenRouter",
       "badge": "OR"
+    },
+    {
+      "org": "MartLLM",
+      "name": "MartLLM",
+      "badge": "ML"
     }
   ]
 }
