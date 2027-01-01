@@ -68,6 +68,7 @@ import {
   isMusicModel,
   hasMusicReference,
   hasImplicitTextPrompt,
+  supportsAudioPerformance,
   MUSIC_SECONDS,
   type ModelConfig,
 } from "../../backend/rules.ts";
@@ -1562,9 +1563,9 @@ export function NodeComposer({
                   ? (value) => onSetSubjectDelivery(speechSubject.id, value) : undefined} />
             ) : null}
 
-      {mode === "video" && (config?.protocol === "vllm_omni" || settings.audioPerformance) &&
+      {mode === "video" && (supportsAudioPerformance(config) || settings.audioPerformance) &&
         <AudioPerformanceFields settings={settings} incoming={[...incomingNodes, ...(pinnedPrecheck ?? [])]} disabled={settingsDisabled}
-          supported={Boolean(config?.inputRules.videoCapabilities?.lockedAudio)} updateSettings={updateSettings} />}
+          supported={supportsAudioPerformance(config)} updateSettings={updateSettings} />}
 
       <div className="cw-composer-footer">
         <div className="cw-composer-options">

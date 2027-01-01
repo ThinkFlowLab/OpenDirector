@@ -152,7 +152,8 @@ class VllmOmniGeneration:
             audio, = references(self.store, task['projectId'], [str(performance.dialogueAssetId)])
             fields = {'model': config['modelId'], 'prompt': performance_prompt(performance, task['prompt']),
                       'request_id': task['id'], 'seed': str(task['parameters']['seed']),
-                      'size': '832x480', 'num_inference_steps': '8',
+                      'size': task['parameters']['size'],
+                      'num_inference_steps': str(task['parameters']['num_inference_steps']),
                       'num_frames': str(task['parameters']['num_frames'])}
             files = [('input_references', ('source.mp4', video[0], video[1]['type'])),
                      ('frozen_audio', ('dialogue.wav', audio[0], audio[1]['type']))]

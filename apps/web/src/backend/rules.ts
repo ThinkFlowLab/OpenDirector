@@ -764,6 +764,12 @@ export function hasImplicitTextPrompt(
   );
 }
 
+export function supportsAudioPerformance(config?: ModelConfig) {
+  return config?.protocol === "vllm_omni" &&
+    ["h3", "fasth3", "minimax_h3"].includes(config.videoAdapter ?? "auto") &&
+    config.inputRules.videoCapabilities?.lockedAudio === true;
+}
+
 export function backendBlocker(
   settings: GenerationSettings,
   incoming: readonly CanvasNode[],
@@ -865,8 +871,7 @@ export function backendBlocker(
         : tNow("errors.rules.speechText");
   const rules = config.inputRules;
   if (settings.mode === "video" && settings.audioPerformance) {
-    if (config.protocol !== "vllm_omni" || !["h3", "fasth3", "minimax_h3"].includes(config.videoAdapter ?? "auto") ||
-        !config.inputRules.videoCapabilities?.lockedAudio) return tNow("audioPerformance.unavailable");
+    if (!supportsAudioPerformance(config)) return tNow("audioPerformance.unavailable");
     const value = settings.audioPerformance;
     if (!value.sourceAssetId || !value.dialogueAssetId || !value.speaker.trim() || !value.directions.trim())
       return tNow("audioPerformance.incomplete");

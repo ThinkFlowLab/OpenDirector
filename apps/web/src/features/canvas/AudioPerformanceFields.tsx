@@ -9,6 +9,7 @@ export function AudioPerformanceFields({ settings, incoming, supported, disabled
 }) {
   const t = useT();
   const value = settings.audioPerformance;
+  if (!supported && !value) return null;
   const change = (patch: Partial<AudioPerformance>) => updateSettings({ audioPerformance: {
     sourceAssetId: null, dialogueAssetId: null, speaker: "", listeners: "", directions: "", ...value, ...patch,
   } });
@@ -17,7 +18,8 @@ export function AudioPerformanceFields({ settings, incoming, supported, disabled
     <div className="cw-audio-performance-body">
     <label><input type="checkbox" checked={Boolean(value)} onChange={event =>
       updateSettings(audioPerformancePatch(event.target.checked))} />{t("audioPerformance.enable")}</label>
-    {value && <>
+    {value && !supported && <p role="status">{t("audioPerformance.unavailable")}</p>}
+    {value && supported && <>
       {(["video", "audio"] as const).map(kind => {
         const key = kind === "video" ? "sourceAssetId" : "dialogueAssetId";
         const options = incoming.filter(node => node.type === kind && node.data.backendAssetId);
@@ -35,7 +37,7 @@ export function AudioPerformanceFields({ settings, incoming, supported, disabled
         <textarea value={value[key]} maxLength={key === "speaker" ? 500 : key === "listeners" ? 2000 : 4000}
           rows={key === "directions" ? 3 : 2} onChange={event => change({ [key]: event.target.value })} />
       </label>)}
-      <p role="status">{t(supported ? "audioPerformance.help" : "audioPerformance.unavailable")}</p>
+      <p role="status">{t("audioPerformance.help")}</p>
     </>}
     </div>
   </fieldset>;

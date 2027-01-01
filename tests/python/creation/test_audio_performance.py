@@ -97,7 +97,8 @@ async def test_locked_dialogue_request_and_cold_reopen(tmp_path, inputs, support
         assert job.execution.audioPerformance.model_dump(mode='json') == performance
         fields, files = calls[0]
         assert files == [('input_references', inputs[0]), ('frozen_audio', inputs[1])]
-        assert fields['num_inference_steps'] == '8'
+        assert fields['num_inference_steps'] == str(job.execution.numInferenceSteps) == '8'
+        assert fields['size'] == job.execution.size == '832x480'
         assert int(fields['num_frames']) == job.execution.numFrames
         assert job.execution.fps == 24
         assert performance['speaker'] in fields['prompt'] and performance['listeners'] in fields['prompt']
@@ -437,3 +438,18 @@ def test_abrupt_gateway_death_retains_lease_until_live_worker_stops(tmp_path):
                     os.kill(child, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+def test_performance_form_and_receipt_use_resolved_task_values(monkeypatch):
+    from opendirector.integrations import vllm_omni
+    monkeypatch.setattr(vllm_omni, 'references', lambda *args: [(b'fixture', {'type': 'fixture'})])
+    parameters = dict(audio_performance=dict(sourceAssetId=uuid4(), dialogueAssetId=uuid4(),
+        speaker='foreground', directions='delighted'), size='640x360', resolution='360P',
+        num_inference_steps=6, num_frames=124, fps=24, duration=124 / 24, seed=12, generate_audio=True)
+    task = dict(id=str(uuid4()), projectId=str(uuid4()), parameters=parameters, prompt='test')
+    config = dict(modelId='fixture', protocol='vllm_omni')
+    fields, _ = vllm_omni.VllmOmniGeneration(None).form(config, task, {})
+    execution = CreationGeneration._execution('video', parameters, config)
+    assert fields['size'] == execution['size'] == parameters['size']
+    assert int(fields['num_inference_steps']) == execution['numInferenceSteps'] == parameters['num_inference_steps']
+    assert execution['resolution'] == parameters['resolution']

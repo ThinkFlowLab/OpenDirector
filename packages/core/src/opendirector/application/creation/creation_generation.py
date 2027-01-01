@@ -609,9 +609,10 @@ class CreationGeneration(GenerationRuntime):
             parameters = {k: v for k, v in parameters.items() if k != 'duration'}
         if parameters.get('audio_performance') is not None:
             return dict(kind=kind, audioPerformance=parameters['audio_performance'],
-                        durationSeconds=parameters['duration'], size=parameters['size'], resolution='480P',
+                        durationSeconds=parameters['duration'], size=parameters['size'], resolution=parameters['resolution'],
                         numFrames=parameters['num_frames'], fps=parameters['fps'],
-                        numInferenceSteps=8, seed=parameters['seed'], generateAudio=True)
+                        numInferenceSteps=parameters['num_inference_steps'], seed=parameters['seed'],
+                        generateAudio=parameters['generate_audio'])
         mapping = {'durationSeconds': 'duration', 'size': 'size', 'resolution': 'resolution', 'fps': 'fps',
             'numFrames': 'num_frames', 'numInferenceSteps': 'num_inference_steps', 'guidanceScale': 'guidance_scale',
             'seed': 'seed', 'watermark': 'watermark', 'generateAudio': 'generate_audio'}

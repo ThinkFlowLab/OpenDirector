@@ -8,6 +8,19 @@ import { CreationProjection } from "../../../apps/web/src/backend/creationProjec
 import { CreationClient } from "../../../apps/web/src/backend/creationClient.ts";
 import type { CanvasItem, ProjectSnapshot, VideoGenerationSpec } from "../../../apps/web/src/contracts/generated.ts";
 
+import { supportsAudioPerformance, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
+
+test("only declared frozen dialogue endpoints can enable shot performance", () => {
+  const service = { protocol: "vllm_omni", videoAdapter: "fasth3",
+    inputRules: { videoCapabilities: { lockedAudio: true } } } as ModelConfig;
+  assert.equal(supportsAudioPerformance(service), true);
+  assert.equal(supportsAudioPerformance(undefined), false);
+  assert.equal(supportsAudioPerformance({ ...service, videoAdapter: "standard" }), false);
+  assert.equal(supportsAudioPerformance({ ...service, protocol: "openai" }), false);
+  assert.equal(supportsAudioPerformance({ ...service, inputRules: { ...service.inputRules,
+    videoCapabilities: { ...service.inputRules.videoCapabilities!, lockedAudio: false } } }), false);
+});
+
 const performance = { sourceAssetId: "video-a", dialogueAssetId: "audio-a", speaker: "Green shirt",
   listeners: "Others listen silently", directions: "Happy, then angry, then relieved" };
 
