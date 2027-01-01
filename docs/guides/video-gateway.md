@@ -6,9 +6,11 @@ The video gateway is a small local service that OpenDirector starts together wit
 
 ## When you need it
 
-vLLM-Omni serves few-step MiniMax-H3 adapters, such as Pika Flex Turbo, from the base weights. Each request must name the adapter in a `lora` field and use that adapter's step count and flow shift, or the server rejects it. OpenDirector's FastH3-Omni video requests carry no `lora` and always ask for 8 steps, so these adapters cannot be used directly.
+Native MiniMax-H3 connections can [declare weights directly](h3-lora.md). For a request-selected adapter, set its LoRA and matching sampling parameters. For a server that already loads six-step Pika H3 Flex at startup, declare the matching sampling settings and task limits and omit the LoRA. FastH3 Omni supports only ordinary LoRA adapters. With service-default sampling it omits the step count and lets the server choose.
 
-The gateway adds what the server needs to each request. You do not need it for FastH3 Omni or for base MiniMax-H3, which OpenDirector drives directly.
+Use the gateway to route model names at one address to different backends or to manage per-model parameters centrally. Avoid declaring the same LoRA in both places. The gateway overwrites the corresponding connection fields.
+
+Native H3 connections at the same address must agree on any declared partition. When routing to several partitions through a gateway, leave the partition unset or use a separate address for each backend.
 
 ## Configure it
 
@@ -49,7 +51,7 @@ models:
 
 `lora.path` is a path on the vLLM-Omni server, which may be another machine. The gateway sends it without checking it; the server reports a missing or mismatched file when a request arrives. Start that server with `--lora-backend peft` so that it accepts a per-request `lora`.
 
-Because OpenDirector always sends 8 steps, an entry whose weights need another step count must force it under `set`.
+The FastH3 multi-reference example below sends 8 steps. If the backend needs a different count, override it under `set`. Native MiniMax-H3 sends the declared step count and omits it when unset.
 
 ## Start it
 

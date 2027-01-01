@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage, json, request } from "./api.ts";
+import { ApiError, errorMessage, json, request } from "./api.ts";
 import { creationClient } from "./creationClient.ts";
 import { useLocalModels } from "./localModels.ts";
 import { chatRuntimeStatus, type AgentRuntime, type RuntimeInfo } from "./chat.ts";
@@ -22,7 +22,8 @@ import {
   updateAvailabilityErrors,
   type ModelAvailability,
 } from "./availability.ts";
-import type { AvailabilityCatalog } from "../contracts/generated.ts";
+import type { AvailabilityCatalog, VideoWeights } from "../contracts/generated.ts";
+import type { H3WeightPreset } from "./h3Weights.ts";
 import type { MessageKey } from "../i18n/types.ts";
 
 export const MODEL_KINDS: readonly {
@@ -54,7 +55,7 @@ export const MODEL_KINDS: readonly {
 
 export type ModelOptions = Pick<
   ModelConfigInput,
-  "inputModalities" | "videoAdapter" | "videoCapabilities" | "videoInputs"
+  "inputModalities" | "videoAdapter" | "videoCapabilities" | "videoInputs" | "videoWeights"
 >;
 
 export interface ModelConfigInput {
@@ -72,6 +73,7 @@ export interface ModelConfigInput {
   videoInputs?: ModelConfig["inputRules"]["videoInputs"] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
+  videoWeights?: VideoWeights | null;
 }
 
 export type ToolService =
@@ -139,6 +141,15 @@ export function discoverModels(value: ModelConfigInput, configId?: string) {
 
 export type ConnectionKind = Exclude<ModelKind, "vision">;
 
+export function rejectedEntryCodes(problem: unknown): Partial<Record<ConnectionKind, string>> | null {
+  if (!(problem instanceof ApiError) || problem.code !== "connection_entries_rejected") return null;
+  const rejected = (problem.details as { rejected?: unknown } | undefined)?.rejected;
+  return Object.fromEntries((Array.isArray(rejected) ? rejected : [])
+    .filter((item): item is { kind: ConnectionKind; code: string } =>
+      typeof item?.kind === "string" && typeof item?.code === "string")
+    .map((item) => [item.kind, item.code]));
+}
+
 export interface ConnectionDiscoveryRequest {
   url: string;
   apiKey: string;
@@ -202,6 +213,19 @@ export function readModelCapabilities(
   return request<{ videoCapabilities: VideoCapabilities | null }>(
     "/model-configs/capabilities",
     json("POST", { ...value, configId, source }),
+  );
+}
+
+export type H3WeightPresetDraft = Pick<
+  ModelConfigInput,
+  "kind" | "url" | "modelId" | "videoAdapter" | "protocol" | "connectionType" | "videoWeights"
+>;
+
+export function readH3WeightPreset(value: H3WeightPresetDraft) {
+  const { kind, url, modelId, videoAdapter, protocol, connectionType, videoWeights } = value;
+  return request<H3WeightPreset>(
+    "/model-configs/h3-weights",
+    json("POST", { kind, url, modelId, videoAdapter, protocol, connectionType, videoWeights }),
   );
 }
 

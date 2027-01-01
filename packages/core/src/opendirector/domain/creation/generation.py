@@ -19,7 +19,8 @@ from opendirector.domain.rule_facts import (
     REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS, TEXT_REFERENCE_BYTES,
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
 )
-from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
+from opendirector.domain.providers.h3_weights import MODE_TASKS, check_weight_rules, served_tasks, task_error
+from opendirector.domain.providers.video_capabilities import h3_task, mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment, validate_reference_media
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
 from .harness_sources import HARNESS_PROTOCOL
@@ -91,7 +92,7 @@ class VideoParameters(Contract):
     h3Segment: H3Segment | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Native H3 source-video segment and optional timeline guides.')
     seed: int | None = Field(default=None, strict=True, ge=0, le=2**31 - 1, exclude_if=lambda value: value is None,
-        description='Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.')
+        description='Fixed sampling seed for H3 on vLLM-Omni. FastH3 jobs draw one when omitted; native MiniMax-H3 jobs send it only when set.')
     generateAudio: bool = Field(default=True, description='Include audio; value must be allowed by model inputRules.generateAudioOptions.')
     videoMode: VideoMode = Field(default='first_frame', description='Video generation input mode.')
     autoDuration: bool = Field(default=False, exclude_if=lambda value: not value, description='Let the video model select the duration.')
@@ -925,18 +926,28 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('当前视频适配器不支持关闭生成音频。')
     if params.videoMode == 'first_frame' and len({ref.referenceId for ref in references if ref.asset.kind == 'image' and ref.subjectRole is None}) > FRAME_IMAGE_LIMIT:
         raise ValueError(f'首尾帧模式最多连接 {FRAME_IMAGE_LIMIT} 个图片节点，请先断开多余连线。')
+    served = task = None
+    if rules.profile in {'vllm-omni-h3', 'fasth3-omni'} and model.videoWeights is not None:
+        weights = model.videoWeights.model_dump(mode='json')
+        check_weight_rules(rules.profile, weights)
+        if rules.profile == 'vllm-omni-h3':
+            served = served_tasks(weights)
+            task = h3_task(params.videoMode, has_images='image' in kinds, has_audio='audio' in kinds,
+                           has_videos=any(ref.asset.kind == 'video' for ref in transmitted),
+                           has_guides=bool(keyframes or guide_id))
+            if params.videoMode in MODE_TASKS and params.videoMode not in rules.videoModes and task not in served:
+                raise task_error(task)
     if params.videoMode not in rules.videoModes:
         raise ValueError(f"当前模型不支持视频模式 {params.videoMode}；允许值：{', '.join(rules.videoModes)}。")
     if submitting and rules.videoInputs:
         enabled = set(rules.videoInputs.modes)
-        if params.videoMode == 'reference':
+        if params.videoMode == 'reference' or (params.videoMode == 'continuation' and rules.profile == 'vllm-omni-h3'):
             media = {ref.asset.kind for ref in transmitted if ref.asset.kind != 'text'}
             if h3_segment is not None and rules.profile == 'vllm-omni-h3':
                 enabled.add('video')
-            if not media and 'text' not in enabled and guide is None:
+            if params.videoMode == 'reference' and not media and 'text' not in enabled and guide is None:
                 raise ProjectError('Text-only generation is disabled. Add reference media.', 422, code='video_input_text')
-            if media.difference(enabled):
-                raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
+            validate_reference_media(enabled, media)
         if params.videoMode == 'first_frame':
             roles = {ref.role for ref in transmitted if ref.asset.kind == 'image'}
             choice = 'pair' if len(roles) > 1 else 'last' if 'last_frame' in roles else 'first' if roles else 'text'
@@ -959,6 +970,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError('视频续写会沿用原视频尺寸，不能修改分辨率。')
     elif any(ref.role == 'continuation' for ref in references):
         raise ValueError('续写参考必须使用续写模式。')
+    if served is not None and task not in served:
+        raise task_error(task)
     if params.videoMode == 'control':
         # FastH3 + ControlNet: one structure (depth) video fixes motion and layout; images give the look.
         control = [ref for ref in transmitted if ref.role == 'control']

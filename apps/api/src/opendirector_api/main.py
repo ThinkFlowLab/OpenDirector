@@ -55,13 +55,14 @@ from opendirector_api.voices import voice_routes
 from opendirector.local_comfyui.models.h3_lite import H3LiteManager
 from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.domain.providers.local_models import local_error
+from opendirector.domain.providers.h3_weight_presets import connection_weight_preset
 from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
 from opendirector_api.updates import update_routes
 from opendirector_api.examples import router as example_routes
-from opendirector_api.localization import localized_error
+from opendirector_api.localization import localized_error, localized_rejections
 from opendirector_api.models import (ModelConfigInput, ModelConfigPublic, AgentModelTest,
-    ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, ModelDiscoveryRequest, ModelBatchInput, ConnectionEntry,
+    ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, H3WeightsRequest, ModelDiscoveryRequest, ModelBatchInput, ConnectionEntry,
     ConnectionDiscoveryRequest, ConnectionSaveRequest,
     ToolTaskCreate, ToolPlacement, ImageSelectionCreate, AvailabilityRefresh, AvailabilityCatalog,
     ModelAvailability as ModelAvailabilityResponse, ModelStorage, ModelStoragePublic, HarnessCapabilitiesSave, HarnessCapabilityCheck, HarnessRuntime)
@@ -74,6 +75,11 @@ async def _cli_prompt_rewrite(runtime, model, thinking, messages):
 
 def video_capabilities(value):
     return value.videoCapabilities.model_dump(exclude_none=True) if value.videoCapabilities else None
+
+
+def video_weights(value):
+    return {'video_weights': value.videoWeights.model_dump(mode='json') if value.videoWeights else None,
+            'weights_supplied': 'videoWeights' in value.model_fields_set}
 
 
 logger = logging.getLogger(__name__)
@@ -518,7 +524,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                                  model_options=model_options(value), append_only=value.appendOnly,
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
                                  next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
-                                 storage=value.storage.model_dump() if value.storage is not None else None)
+                                 storage=value.storage.model_dump() if value.storage is not None else None, **video_weights(value))
 
     @app.post('/api/model-configs/connect-tool', response_model=ModelConfigPublic)
     async def connect_tool_model(value: ToolModelConnection):
@@ -551,16 +557,22 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
             auth_mode=value.authMode, proxy_mode=value.proxyMode)}
 
     @app.post('/api/model-configs/connections')
-    def save_connection(value: ConnectionSaveRequest):
-        return catalog.save_connection(
-            [{'kind': entry.kind, 'protocol': entry.protocol, 'modelIds': entry.modelIds,
-              'modelOptions': model_options(entry)} for entry in value.entries],
-            value.url, value.apiKey.get_secret_value(), connection_type=value.connectionType,
-            auth_mode=value.authMode, proxy_mode=value.proxyMode,
-            capability_auto_check=value.capabilityAutoCheck,
-            provider_id=str(value.providerId) if value.providerId else None,
-            request_id=str(value.requestId) if value.requestId else None,
-            previous_request_id=str(value.previousRequestId) if value.previousRequestId else None)
+    def save_connection(value: ConnectionSaveRequest, request: Request):
+        try:
+            receipt = catalog.save_connection(
+                [{'kind': entry.kind, 'protocol': entry.protocol, 'modelIds': entry.modelIds,
+                  'modelOptions': model_options(entry)} for entry in value.entries],
+                value.url, value.apiKey.get_secret_value(), connection_type=value.connectionType,
+                auth_mode=value.authMode, proxy_mode=value.proxyMode,
+                capability_auto_check=value.capabilityAutoCheck,
+                provider_id=str(value.providerId) if value.providerId else None,
+                request_id=str(value.requestId) if value.requestId else None,
+                previous_request_id=str(value.previousRequestId) if value.previousRequestId else None)
+        except ProjectError as error:
+            if error.code == 'connection_entries_rejected':
+                error.details = {**error.details, 'rejected': localized_rejections(request, error.details['rejected'])}
+            raise
+        return {**receipt, 'rejected': localized_rejections(request, receipt['rejected'])}
 
     @app.post('/api/model-configs/test-agent')
     async def test_agent_model(value: AgentModelTest):
@@ -578,7 +590,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                             inputs_supplied='videoInputs' in value.model_fields_set,
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            **video_weights(value))
 
     @app.post('/api/model-configs/capabilities')
     async def model_capabilities(value: ModelCapabilityRequest):
@@ -587,6 +600,11 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                                                   connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode,
                                                   proxy_mode=value.proxyMode, video_adapter=value.videoAdapter)
         return {'videoCapabilities': capabilities}
+
+    @app.post('/api/model-configs/h3-weights')
+    def h3_weight_preset(value: H3WeightsRequest):
+        return connection_weight_preset(value.model_dump(exclude={'videoWeights'}),
+                                        value.videoWeights.model_dump(mode='json') if value.videoWeights else None)
 
     @app.patch("/api/model-configs/{config_id}", response_model=ModelConfigPublic)
     def update_model_config(config_id: UUID, value: ModelConfigInput):
@@ -597,7 +615,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                             inputs_supplied='videoInputs' in value.model_fields_set,
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            **video_weights(value))
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)
     def delete_model_config(config_id: UUID):

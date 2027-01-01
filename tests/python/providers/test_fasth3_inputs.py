@@ -338,6 +338,12 @@ def check_dual_h3_frame_slots_bind_actual_multipart(slots, indices, configured=F
         config.update(videoAdapter='h3', modelId='Pika-Labs/Pika-H3-Flex',
                       videoInputs=dict(source='service', interface='auto', sampling='default',
                                        modes=['first', 'last', 'pair']))
+    if single:
+        from opendirector.application.creation.creation_generation import CreationGeneration
+        spec = SimpleNamespace(kind='video', parameters=VideoParameters(videoMode='first_frame', durationSeconds=4))
+        records = {image['id']: dict(image, width=512, height=512) for image in images.values()}
+        task['parameters'] = CreationGeneration._parameters(None, spec, config, task, records)
+        assert isinstance(task['parameters']['seed'], int)
     if configured:
         config.update(videoAdapter='fasth3', videoInputs=dict(source='service', interface='auto',
                       sampling='eight', modes=['first']))
@@ -368,6 +374,9 @@ def check_dual_h3_frame_slots_bind_actual_multipart(slots, indices, configured=F
                 checked = generation_capability_parameters(config, 'video', task['parameters'],
                     video_mode='first_frame', has_images=True, frame_indices=indices)
                 assert checked['task'] == 'fl2va'
+                if single:
+                    assert 'seed' not in checked
+                    assert 'seed' not in fields
                 assert checked.get('frame_indices') == (None if single else tuple(indices))
                 assert 'num_inference_steps' not in checked
                 assert 'num_inference_steps' not in fields

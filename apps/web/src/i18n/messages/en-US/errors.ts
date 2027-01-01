@@ -285,6 +285,10 @@ export const errors = {
   "errors.backend.toolSelectionFile": "tool-selection.png",
   "errors.backend.paletteSourceTitle": "Palette source",
   "errors.backend.referenceFallback": "Reference",
+  "errors.h3Weights.number": "Steps must be a whole number from 1 to {steps}; shifts must be above 0 and at most {shift}; scales 0–{scale}.",
+  "errors.h3Weights.adapter": "Each LoRA adapter needs both a name and a server file path.",
+  "errors.h3Weights.adapterLength": "A LoRA adapter name can have at most {name} characters and its file path at most {path}.",
+  "errors.h3Weights.taskPartition": "The declared H3 tasks are outside the selected partition. Change the partition or the tasks.",
   "errors.videoCapabilities.durationFormat":
     "Enter whole seconds or ranges, for example 4-10,15.",
   "errors.videoCapabilities.durationRange":

@@ -1,7 +1,8 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
-import { ApiError, errorMessage } from "../../backend/api.ts";
+import { errorMessage } from "../../backend/api.ts";
 import {
   MODEL_KINDS,
+  rejectedEntryCodes,
   type BackendModels,
   type ConnectionKind,
   type ConnectionSaveReceipt,
@@ -56,6 +57,7 @@ export type ConnectionSaveAttempt = {
   receipt: ConnectionSaveReceipt;
 };
 export type ConnectionFormState = {
+  saveRequests?: ReadonlyMap<string, { signature: string; request: ConnectionSaveRequest }>;
   receipts: ConnectionSaveAttempt[];
   pending: Partial<Record<ConnectionKind, string>>;
   draft?: ConnectionDraft;
@@ -107,6 +109,13 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   bailian_speech_reference: "models.connection.rejectReason.bailianSpeechReference",
   model_storage_invalid: "models.connection.rejectReason.invalidInput",
   model_storage_incomplete: "models.connection.rejectReason.invalidInput",
+  h3_partition_conflict: "models.connection.rejectReason.h3Partition",
+  h3_weights_invalid: "models.connection.rejectReason.h3Weights",
+  h3_weights_connection: "models.connection.rejectReason.h3Weights",
+  h3_weights_fasth3_sampling: "models.connection.rejectReason.h3Weights",
+  h3_weights_fasth3_family: "models.connection.rejectReason.h3Weights",
+  h3_weights_task_partition: "models.connection.rejectReason.h3Weights",
+  h3_weights_single_model: "models.connection.rejectReason.h3Weights",
   not_found: "models.connection.rejectReason.notFound",
   request_failed: "models.connection.rejectReason.requestFailed",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
@@ -320,7 +329,7 @@ export function ModelConnectionForm({
     initialState?.pending ?? {},
   );
   const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
-  const saveRequests = useRef(new Map<string, { signature: string; request: ConnectionSaveRequest }>());
+  const saveRequests = useRef(new Map(initialState?.saveRequests));
   const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
   const retrying = new Set<ConnectionKind>([
@@ -367,6 +376,7 @@ export function ModelConnectionForm({
   ): ConnectionFormState => ({
     receipts: nextReceipts,
     pending: nextPending,
+    saveRequests: new Map(saveRequests.current),
     draft: { url, apiKey, authMode, connectionType, proxyMode, capabilityAutoCheck },
     kinds: kindDrafts(kinds),
   });
@@ -648,7 +658,7 @@ export function ModelConnectionForm({
               ...draft,
               providerId: previous?.providerId || undefined,
               requestId: crypto.randomUUID(),
-              previousRequestId: submitted?.request.requestId,
+              previousRequestId: previous?.providerId ? undefined : submitted?.request.requestId,
             };
         saveRequests.current.set(target, { signature, request });
         try {
@@ -665,11 +675,9 @@ export function ModelConnectionForm({
         } catch (problem) {
           failure = failure || errorMessage(problem);
           if (previous) saved.push({ url: target, receipt: previous });
-          const code = problem instanceof ApiError
-            && problem.code === "connection_entries_rejected"
-            ? problem.code
-            : "request_failed";
-          for (const entry of entries) nextPending[entry.kind] = code;
+          const codes = rejectedEntryCodes(problem);
+          for (const entry of entries)
+            nextPending[entry.kind] = codes ? codes[entry.kind] ?? "connection_entries_rejected" : "request_failed";
         }
       }
       setReceipts(saved);

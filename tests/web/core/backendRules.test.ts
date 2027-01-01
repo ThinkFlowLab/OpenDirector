@@ -140,6 +140,22 @@ import { sameJsonValue } from "../../../apps/web/src/backend/sameJsonValue.ts";
     ...patch,
   });
 
+  test("native H3 continuation keeps the cached source separate from enabled uploads", () => {
+    const clip = media("video"), image = media("image");
+    const settings = video({ videoMode: "continuation" });
+    const model = (modes: NonNullable<ModelConfig["inputRules"]["videoInputs"]>["modes"]): ModelConfig => ({
+      ...h3,
+      inputRules: {
+        ...h3.inputRules, maxImages: 1, videoModes: ["continuation"],
+        videoInputs: { source: "manual", interface: "h3", sampling: "default", modes },
+      },
+    });
+    const firstOnly = model(["first", "continuation"]);
+    assert.equal(backendBlocker(settings, [clip], [firstOnly]), null);
+    assert.match(backendBlocker(settings, [clip, image], [firstOnly])!, /未启用此类参考素材/);
+    assert.equal(backendBlocker(settings, [clip, image], [model(["image", "continuation"])]), null);
+  });
+
   test("Muse clears frame selections and checks source videos and guides by mode", () => {
     const muse = { ...config("video", {
       profile: "higgsfield-muse-video-2.0", allowedKinds: ["text", "video", "image", "audio"],

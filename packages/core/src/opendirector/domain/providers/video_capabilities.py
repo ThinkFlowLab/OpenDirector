@@ -18,6 +18,12 @@ H3_STANDARD_VIDEO_SECONDS = (4, 15)
 FASTH3_LONG_VIDEO_MAX_SECONDS = 30
 
 
+def h3_task(mode, *, has_images=False, has_audio=False, has_videos=False, has_guides=False):
+    if mode in {'reference', 'continuation'}:
+        return 'ref2va' if has_images or has_audio or has_videos or has_guides else 't2va'
+    return 'fl2va' if has_images else 't2va'
+
+
 class VideoOutput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     resolution: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,23}$', description='Requested output resolution.')
@@ -243,6 +249,11 @@ def check_video_config(kind, protocol, adapter, capabilities, model_id=None):
         if any(item.get('width') is None and item['resolution'] not in derived for item in capabilities['outputs']):
             raise ProjectError('该适配方式需要为每个输出规格填写像素宽高（H3 的 480P、768P 可按档位推算）。')
     return capabilities
+
+
+def validate_reference_media(modes, media):
+    if any(kind != 'text' and kind not in modes for kind in media):
+        raise ProjectError('This reference type is disabled for this model.', 422, code='video_input_media')
 
 
 def validate_video_duration(config, seconds, resolution=None):

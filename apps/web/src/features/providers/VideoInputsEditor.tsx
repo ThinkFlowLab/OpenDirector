@@ -39,7 +39,7 @@ export function VideoInputsEditor({ id, options, recommendation, disabled, chang
   const legacy = plan?.source === "existing";
   const h3 = Boolean(options.videoAdapter && options.videoAdapter !== "auto" && options.videoAdapter !== "standard");
   const selected = options.videoAdapter === "standard" ? "standard" :
-    h3 && plan?.interface !== "auto" ? "h3" : "auto";
+    h3 && plan?.interface !== "auto" ? options.videoAdapter : "auto";
   const labels: Record<VideoInput, string> = {
     text: t("models.video.text"), image: t("models.video.image"), video: t("models.video.video"),
     audio: t("models.video.audio"), first: t("models.video.first"), last: t("models.video.last"),
@@ -75,15 +75,17 @@ export function VideoInputsEditor({ id, options, recommendation, disabled, chang
     const source = options.videoInputs;
     const flags = recommendation?.flags ??
       (source?.source === "service" ? Object.fromEntries(source.modes.map(key => [key, true])) : {});
-    const choice = type === "standard" || type === "h3" ? type : "auto";
+    const choice = type === "standard" || type === "h3" || type === "minimax_h3" || type === "fasth3" ? type : "auto";
     const next = recommendVideo(id, flags, choice);
-    if (choice === "h3" && h3 && source) {
+    if (choice !== "auto" && choice === options.videoAdapter && source) {
       change({ videoAdapter: options.videoAdapter, videoInputs: {...source, interface: "h3"} });
       return;
     }
     if (source?.source === "manual" && next.videoInputs && choice !== "auto") {
       next.videoInputs.source = "manual";
-      next.videoInputs.modes = source.modes;
+      next.videoInputs.modes = choice === "minimax_h3"
+        ? source.modes.filter(key => nativeInputs.includes(key))
+        : source.modes;
     }
     change(next);
   };
@@ -93,6 +95,9 @@ export function VideoInputsEditor({ id, options, recommendation, disabled, chang
       <select aria-label={t("models.video.interface")} value={selected} onChange={e=>choose(e.target.value)}>
         <option value="auto">{t("models.video.auto")}{selected === "auto" && h3 && " · " + t("models.video.h3")}</option>
         <option value="h3">{t("models.video.h3")}</option>
+        <option value="minimax_h3">{t("models.service.adapterMiniMaxH3")}</option>
+        <option value="fasth3">{t("models.service.adapterFastH3")}</option>
+        {selected === "fasth3_dual" && <option value="fasth3_dual">{t("models.service.adapterFastH3Dual")}</option>}
         <option value="standard">{t("models.video.standard")}</option>
       </select>
     </div>
