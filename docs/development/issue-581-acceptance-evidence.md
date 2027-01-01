@@ -58,7 +58,8 @@ tool receipt and asset reference (user turn in
 [test_assistant_conversations.py](../../tests/python/agent/test_assistant_conversations.py);
 continuation/execution segments in
 [test_agent_decisions_api.py](../../tests/python/agent/test_agent_decisions_api.py)), and real
-NativeRuntime dispatch in [test_native_runtime.py](../../tests/python/agent/test_native_runtime.py).
+NativeRuntime command dispatch of a resumed continuation segment in
+[test_native_runtime.py](../../tests/python/agent/test_native_runtime.py).
 Storage regressions cover append-only summary checkpoints, transactional projection
 save/replace/remove/reopen, missing-projection lazy load (including a large archive) followed by
 transactional publish on save, rejected-save path leaving no projection behind, locked publication

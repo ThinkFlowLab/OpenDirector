@@ -256,6 +256,54 @@ print(json.dumps({'type':'assistant','session_id':'fixture-session',
 
 
 
+def test_claude_resumes_continuation_segment_via_real_command(tmp_path, monkeypatch):
+    log = tmp_path / 'prompts.jsonl'
+    marker = tmp_path / 'first-turn.txt'
+    script = python_cli(tmp_path / 'claude segment fixture', f'''import json,sys
+from pathlib import Path
+prompt = sys.stdin.read()
+with Path({str(log)!r}).open('a', encoding='utf-8') as stream:
+ stream.write(json.dumps({{'argv': sys.argv[1:], 'prompt': prompt}}) + '\\n')
+marker = Path({str(marker)!r})
+if marker.exists():
+ assert sys.argv[sys.argv.index('--resume') + 1] == 'fixture-session'
+else:
+ assert '--resume' not in sys.argv
+ marker.write_text('1')
+print(json.dumps({{'type':'assistant','session_id':'fixture-session',
+ 'message':{{'content':[{{'type':'text','text':'completed'}}]}}}}),flush=True)
+''')
+    monkeypatch.setattr(native, 'executable', lambda _: str(script))
+    directory = tmp_path / 'project'
+    directory.mkdir()
+    common = dict(runtime='claude', project_id=uuid4(), session=str(uuid4()),
+        conversation_id=uuid4(), directory=directory, config=None, selected_skills=[], skills=[])
+    user = {'id': 'a', 'role': 'user', 'content': 'first user', 'status': 'complete'}
+    reply = {'id': 'a-reply', 'role': 'assistant', 'content': 'completed', 'status': 'complete'}
+    first_fp, _ = session_fingerprints([user], common['conversation_id'])
+    second_fp, resume_fp = session_fingerprints([user, reply], common['conversation_id'], segment=True)
+
+    async def closed(): pass
+
+    async def exercise():
+        for messages, session_fp, resume in (
+            ([{'role': 'user', 'content': 'first user'}], first_fp, None),
+            ([{'role': 'user', 'content': 'segment input'}], second_fp, resume_fp),
+        ):
+            run = RunContext(**common, turn_id=uuid4(), messages=messages,
+                             session_fingerprint=session_fp, resume_fingerprint=resume)
+            events = [event async for event in native.NativeRuntime().stream(
+                run, SimpleNamespace(close=closed))]
+            assert events == [{'type': 'delta', 'text': 'completed'}]
+
+    asyncio.run(exercise())
+    calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    assert '--resume' not in calls[0]['argv']
+    assert '--resume' in calls[1]['argv']
+    assert json.loads(calls[1]['prompt'].splitlines()[-1]) == [
+        {'role': 'user', 'content': 'segment input'}]
+
+
 def test_session_fingerprints_validate_full_history_and_segments():
     conversation_id = uuid4()
     user_a = {'id': 'a', 'role': 'user', 'content': 'A'}
