@@ -106,6 +106,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         # (path, head) -> Event. Concurrent cold history reads coalesce instead of
         # parsing the same commit chain in parallel and starving the GIL.
         self._history_inflight = {}
+        self._facts_inflight = {}
         # (project id, head) -> True after that head's ancestry was proved.
         # A failed attempt is absent so the next open can try again.
         self._warmed = OrderedDict()

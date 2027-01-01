@@ -688,21 +688,31 @@ def check_listing_and_counts_load_history_once_and_recheck_changed_files(project
         return original(*args)
     monkeypatch.setattr(store, '_history_facts', read)
     monkeypatch.setattr(store, '_history', lambda *_: pytest.fail('version queries must not replay full snapshots'))
+    # With the persisted v3 history sidecar, node_versions and version_counts
+    # serve media bindings without walking historical commit files.
     listing = history.node_versions(pid, node.id)
-    assert len(calls) == 1
+    assert calls == []
     assert all(row['available'] for row in listing['versions'])
-    calls.clear()
     history.version_counts(pid)
-    assert len(calls) == 1
+    assert calls == []
     # A warm verification cache cannot hide replacement or missing media.
     path = project_dir(store, pid) / first.path
     path.write_bytes(b'changed')
-    calls.clear()
     listing = history.node_versions(pid, node.id)
-    assert len(calls) == 1
+    assert calls == []
     assert not next(row for row in listing['versions'] if row['asset'].id == first.id)['available']
     path.unlink()
     assert not next(row for row in history.node_versions(pid, node.id)['versions'] if row['asset'].id == first.id)['available']
+    # Without the sidecar, version queries fall back cleanly to compact history facts.
+    from opendirector.infrastructure.creation_commit_log import HISTORY_INDEX_NAME
+    (project_dir(store, pid) / HISTORY_INDEX_NAME).unlink()
+    cold = CreationProjects(LocalProjects(store.local.repository))
+    cold_calls = []
+    cold_original = cold._history_facts
+    monkeypatch.setattr(cold, '_history_facts', lambda *args: (cold_calls.append(1), cold_original(*args))[1])
+    monkeypatch.setattr(cold, '_history', lambda *_: pytest.fail('version queries must not replay full snapshots'))
+    assert CreationHistory(cold).version_counts(pid)['counts'][str(node.id)] == 2
+    assert cold_calls == [1]
 
 
 # Creation workflow

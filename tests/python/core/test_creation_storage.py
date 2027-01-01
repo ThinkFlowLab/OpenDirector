@@ -1478,10 +1478,11 @@ def test_history_sidecar_tracks_commits_renames_and_rejections(projects):
     index_path = project_dir(projects, created.projectId) / HISTORY_INDEX_NAME
     payload = history_index_payload(index_path)
     assert payload['format'] == 'opendirector-history-index'
-    assert payload['version'] == 2
+    assert payload['version'] == 3
     assert payload['projectId'] == str(created.projectId)
     assert payload['name'] == 'Example' and payload['head'] == str(created.commandId)
     assert [entry['commandId'] for entry in payload['records']] == [str(created.commandId)]
+    assert 'mediaBindings' in payload['records'][0]
     renamed = rename(created, 'Renamed')
     assert projects.execute(renamed).status == 'applied'
     payload = history_index_payload(index_path)
@@ -1767,6 +1768,7 @@ def test_commit_reads_keep_their_original_basis_during_online_rename(tmp_path_fa
 
 def check_commit_reads_keep_their_original_basis_during_online_rename(projects, monkeypatch, read):
     created = create(projects)
+    drop_history_index(projects, created.projectId)
     moved = rename(created)
     history = projects._history
     scanned = []
@@ -1839,10 +1841,10 @@ def check_caught_up_changes_joins_the_open_warm(projects, monkeypatch):
     cold = restarted(projects)
     started, release, waited = threading.Event(), threading.Event(), threading.Event()
     calls = []
-    original = cold._history
+    original = cold._rebuild_history_index_streaming
     real_await = cold._await_warm
 
-    def blocking_history(path, manifest):
+    def blocking_warm(path, manifest):
         calls.append(threading.current_thread().name)
         started.set()
         assert release.wait(5)
@@ -1854,7 +1856,7 @@ def check_caught_up_changes_joins_the_open_warm(projects, monkeypatch):
         waited.set()
         return real_await(project_id, head, timeout)
 
-    monkeypatch.setattr(cold, '_history', blocking_history)
+    monkeypatch.setattr(cold, '_rebuild_history_index_streaming', blocking_warm)
     monkeypatch.setattr(cold, '_await_warm', await_warm)
     session = str(uuid4())
     opened = cold.open(created.projectId, session)
@@ -1897,7 +1899,7 @@ def check_failed_warm_is_retried_and_a_start_failure_does_not_stick(projects, mo
     cold = restarted(projects)
     head = str(cold.head(created.projectId))
     key = (str(created.projectId), head)
-    original = cold._history
+    original = cold._rebuild_history_index_streaming
     calls = []
 
     def flaky(path, manifest):
@@ -1906,7 +1908,7 @@ def check_failed_warm_is_retried_and_a_start_failure_does_not_stick(projects, mo
             raise ProjectError('transient', 409, code='storage_unavailable')
         return original(path, manifest)
 
-    monkeypatch.setattr(cold, '_history', flaky)
+    monkeypatch.setattr(cold, '_rebuild_history_index_streaming', flaky)
     session = str(uuid4())
     cold.open(created.projectId, session)
 
@@ -1982,15 +1984,15 @@ def check_autosave_racing_the_warm_joins_it_instead_of_replaying_in_parallel(pro
     cold = restarted(projects)
     started, release = threading.Event(), threading.Event()
     replay_after_release = []
-    original_history = cold._history
+    original_warm = cold._rebuild_history_index_streaming
 
-    def blocking_history(path, manifest):
+    def blocking_warm(path, manifest):
         replay_after_release.append(release.is_set())
         started.set()
         assert release.wait(5)
-        return original_history(path, manifest)
+        return original_warm(path, manifest)
 
-    monkeypatch.setattr(cold, '_history', blocking_history)
+    monkeypatch.setattr(cold, '_rebuild_history_index_streaming', blocking_warm)
     session = str(uuid4())
     cold.open(created.projectId, session)
     assert started.wait(5)  # The background validation is in flight and blocked.

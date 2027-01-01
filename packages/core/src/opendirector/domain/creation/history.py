@@ -19,6 +19,7 @@ class HistoryIndexEntry:
     target_command_id: UUID | None
     visible: bool
     undo_assets: tuple[UUID, ...]
+    media_bindings: tuple[tuple[UUID, UUID | None, UUID | None], ...] = ()
 
 
 def owned_assets(snapshot):
