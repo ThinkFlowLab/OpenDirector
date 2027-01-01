@@ -164,7 +164,11 @@ Fake Pi harness receipt:
   frozen pricing; contradictory self-reported flags, tampered or all-zero costs, and alternate
   raw-trace payload keys (for example `raw_trace`) are rejected. Provider receipts include the
   synthetic calibration reply text for this independent recomputation and remain local evidence
-  rather than committed raw-trace artifacts.
+  rather than committed raw-trace artifacts. Provider mode requires an explicit `--raw-out`
+  local file for the full receipt; stdout emits only a sanitized summary with every `replyText`
+  removed, the raw receipt's validation moved to `rawValidation`, plus `export.kind=sanitized`
+  and the raw receipt's `rawReceiptSha256`. The sanitized summary is deliberately rejected by
+  `--validate`; validate the local raw receipt instead.
 - Default mode is `off` and unknown modes fail closed to `off`; off emits no local compaction
   events while still reading and updating prior summaries in the legacy #581 format. In off mode
   an existing summary keeps its prior unfinished-job snapshot line and ignores newly running

@@ -150,6 +150,28 @@ def _canonical(receipt: dict) -> bytes:
     return (json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
+def _without_reply_text(value):
+    if isinstance(value, dict):
+        return {key: _without_reply_text(item) for key, item in value.items()
+                if key != 'replyText'}
+    if isinstance(value, list):
+        return [_without_reply_text(item) for item in value]
+    return value
+
+
+def sanitized_provider_summary(receipt: dict, payload: bytes) -> dict:
+    summary = _without_reply_text(receipt)
+    validation = summary.pop('validation', None)
+    if validation is not None:
+        summary['rawValidation'] = validation
+    summary['export'] = {
+        'kind': 'sanitized',
+        'omitted': ['replyText'],
+        'rawReceiptSha256': 'sha256:' + sha256(payload).hexdigest(),
+    }
+    return summary
+
+
 def _json_digest(value) -> str:
     encoded = json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), default=str,
@@ -1733,6 +1755,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.mode == 'provider':
         if not args.approval_id or args.provider_config is None:
             parser.error('--approval-id and --provider-config are required in provider mode')
+        if args.raw_out is None:
+            parser.error('--raw-out is required in provider mode')
         try:
             provider_config = json.loads(args.provider_config.read_text(encoding='utf-8'))
         except (OSError, ValueError) as error:
@@ -1745,7 +1769,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.raw_out is not None:
         args.raw_out.parent.mkdir(parents=True, exist_ok=True)
         args.raw_out.write_bytes(payload)
-    sys.stdout.buffer.write(payload)
+    if args.mode == 'provider':
+        sys.stdout.buffer.write(_canonical(sanitized_provider_summary(receipt, payload)))
+    else:
+        sys.stdout.buffer.write(payload)
     return 0 if not errors else 1
 
 

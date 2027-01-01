@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -624,9 +625,60 @@ def test_provider_cli_requires_approval_and_config(tmp_path):
     result = _cli(script_path, '--mode', 'provider')
     assert result.returncode == 2
     assert '--approval-id' in result.stderr
+    missing_raw = _cli(script_path, '--mode', 'provider', '--approval-id', 'approved',
+                       '--provider-config', str(tmp_path / 'provider.json'))
+    assert missing_raw.returncode == 2
+    assert '--raw-out' in missing_raw.stderr
     missing = _cli(script_path, '--mode', 'provider', '--approval-id', 'approved',
-                   '--provider-config', str(tmp_path / 'missing.json'))
+                   '--provider-config', str(tmp_path / 'missing.json'),
+                   '--raw-out', str(tmp_path / 'raw.json'))
     assert missing.returncode == 2
+
+
+def test_provider_cli_keeps_reply_text_local_and_prints_sanitized_summary(
+        script, monkeypatch, tmp_path):
+    receipt = _receipt(script)
+    receipt['validation'] = {'valid': True, 'errors': []}
+    reply = receipt['runs'][0]['turns'][0]['replyText']
+    baseline_reply = receipt['baselineRuns'][0]['turns'][0]['replyText']
+    config_path = tmp_path / 'provider.json'
+    config_path.write_text(json.dumps({'runtime': 'default'}), encoding='utf-8')
+    raw_path = tmp_path / 'raw.json'
+    monkeypatch.setattr(
+        script, 'run_provider_benchmark',
+        lambda provider_config, approval_id: (json.loads(json.dumps(receipt)), []))
+
+    class Output:
+        def __init__(self):
+            self.buffer = io.BytesIO()
+
+    output = Output()
+    monkeypatch.setattr(script.sys, 'stdout', output)
+    assert script.main([
+        '--mode', 'provider', '--approval-id', 'approved',
+        '--provider-config', str(config_path), '--raw-out', str(raw_path),
+    ]) == 0
+    raw = json.loads(raw_path.read_text(encoding='utf-8'))
+    assert raw['runs'][0]['turns'][0]['replyText'] == reply
+    stdout = output.buffer.getvalue().decode('utf-8')
+    assert reply not in stdout
+    assert baseline_reply not in stdout
+    summary = json.loads(stdout)
+    def has_reply_text(value):
+        if isinstance(value, dict):
+            return 'replyText' in value or any(has_reply_text(item) for item in value.values())
+        if isinstance(value, list):
+            return any(has_reply_text(item) for item in value)
+        return False
+    assert not has_reply_text(summary)
+    assert 'validation' not in summary
+    assert summary['rawValidation'] == {'valid': True, 'errors': []}
+    assert summary['export'] == {
+        'kind': 'sanitized',
+        'omitted': ['replyText'],
+        'rawReceiptSha256': 'sha256:' + script.sha256(raw_path.read_bytes()).hexdigest(),
+    }
+    assert 'provider_unexpected_field' in script.validate_receipt(summary)
 
 
 def test_usage_validator_requires_exact_components_and_ordering(script):
