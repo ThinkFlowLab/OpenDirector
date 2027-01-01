@@ -1578,6 +1578,7 @@ def _file_has_audio_stream(ffmpeg_bin: str, path: Path) -> bool:
     try:
         proc = subprocess.run(
             [ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=8,
@@ -1595,6 +1596,7 @@ def _probe_audio_duration(ffmpeg_bin: str, path: Path) -> float | None:
     try:
         proc = subprocess.run(
             [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration:format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=8,

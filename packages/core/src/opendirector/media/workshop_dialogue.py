@@ -79,7 +79,7 @@ def speech_intervals(clip, duration):
         ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-i', str(clip),
          '-map', '0:a:0?', '-vn', '-sn', '-dn', '-ac', '1', '-ar', str(sample_rate),
          '-af', 'aresample=async=1:first_pts=0', '-t', str(duration), '-f', 's16le', 'pipe:1'],
-        capture_output=True, timeout=30,
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
     )
     if decoded.returncode and b'does not contain any stream' in decoded.stderr:
         return []

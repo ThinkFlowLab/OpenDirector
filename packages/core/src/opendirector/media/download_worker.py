@@ -46,6 +46,13 @@ def confine(yt_dlp):
         program = Path(str(args[0] if isinstance(args, (list, tuple)) else args)).stem.lower()
         if program not in LOCAL_PROGRAMS:
             raise OSError(f'{BLOCKED_PROGRAM}: {program}')
+        if program == 'ffmpeg' and isinstance(args, (list, tuple)) and '-nostdin' not in args[1:]:
+            args = [args[0], '-nostdin', *args[1:]]
+        if len(rest) > 2:
+            if rest[2] is None:
+                rest = (*rest[:2], subprocess.DEVNULL, *rest[3:])
+        elif kwargs.get('stdin') is None:
+            kwargs['stdin'] = subprocess.DEVNULL
         popen(self, args, *rest, **kwargs)
 
     def no_external_download(self, filename, info_dict):

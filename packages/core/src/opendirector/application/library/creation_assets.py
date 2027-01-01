@@ -633,7 +633,7 @@ class CreationAssets:
                             with source.open('wb') as destination:
                                 shutil.copyfileobj(stream, destination, length=CHUNK_BYTES)
                             subprocess.run([*command[:5], '-i', str(source), *command[5:], str(output)],
-                                capture_output=True, check=True, timeout=30)
+                                stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30)
                 except (OSError, subprocess.SubprocessError) as error:
                     raise ProjectError('无法生成素材预览。', 422) from error
             elif asset.kind == 'text':
@@ -757,7 +757,7 @@ class CreationAssets:
             '-frames:v', '1',
         ]
 
-        def render(protocol, source, encoder_options, stdin=None):
+        def render(protocol, source, encoder_options, stdin=subprocess.DEVNULL):
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise TimeoutError

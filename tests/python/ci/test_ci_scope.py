@@ -355,6 +355,16 @@ def test_workflow_wires_every_heavy_lane_to_successful_static_scope():
     windows = jobs['windows-cli']
     assert windows['runs-on'] == 'windows-latest'
     assert any('pytest tests/python/desktop/test_launcher.py' in step.get('run', '') for step in windows['steps'])
+    media_install = next(step for step in windows['steps']
+                         if step.get('name') == 'Install verified FFmpeg for Windows media regression')
+    assert ('powershell -NoProfile -ExecutionPolicy Bypass -File '
+            'apps/desktop/scripts/ffmpeg-win/fetch.ps1 $media -Arch x64') in media_install['run']
+    assert "if ($LASTEXITCODE -ne 0) { throw 'FFmpeg fetch failed' }" in media_install['run']
+    assert "ffmpeg.exe') -version" in media_install['run'] and "ffprobe.exe') -version" in media_install['run']
+    assert '$env:GITHUB_PATH' in media_install['run']
+    media_test = next(step for step in windows['steps']
+                      if 'tests/python/media_tools/test_media_stdin.py' in step.get('run', ''))
+    assert windows['steps'].index(media_install) < windows['steps'].index(media_test)
     for case in ('test_windows_moss_engine.py::test_shutdown_interrupts_stalled_comfy_download',
                  'test_local_models.py::test_host_exit_waits_for_comfy_install_and_prevents_late_registration',
                  'test_deepseek_runtime.py::test_install_dsh_while_welcome_is_open',
