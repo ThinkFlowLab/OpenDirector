@@ -238,12 +238,59 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
     installingButton: "Installing…",
     close: "Close",
   };
+  const progressCopy = zh ? {
+    extractingPhase: "正在解压运行环境",
+    extractingRecent: "最近进展：运行包已下载",
+    weightsPhase: "正在下载模型权重",
+    weightsRecent: "最近进展：已下载 512.0 MiB / 1.00 GiB（50%）",
+    stall: /2:3\d 没有新进展/,
+    registrationError: "模型已启动，但未能加入模型列表，请展开本地模型日志检查原因后重试。",
+  } : {
+    extractingPhase: "Extracting the runtime environment",
+    extractingRecent: "Latest progress: Runtime package downloaded",
+    weightsPhase: "Downloading model weights",
+    weightsRecent: "Latest progress: 512.0 MiB downloaded of 1.00 GiB (50%)",
+    stall: /No new progress for 2:3\d/,
+    registrationError: "The model started but could not be registered in the model list. Expand the local model log and retry.",
+  };
   const blockerId = "cw-local-install-blocker";
   const h3 = page.locator(".cw-local-dialog");
   const license = h3.locator(".cw-local-license input");
   const download = h3.locator(".cw-local-dialog-actions .cw-settings-button-primary");
   const reason = h3.locator("#" + blockerId);
+  const assertVisibleFooter = async (state) => {
+    const geometry = await h3.evaluate((dialog) => {
+      const rect = (element) => {
+        if (!element) return null;
+        const bounds = element.getBoundingClientRect();
+        return { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right };
+      };
+      const body = dialog.querySelector(".cw-local-dialog-body");
+      return {
+        viewport: { top: 0, bottom: innerHeight, left: 0, right: innerWidth },
+        dialog: rect(dialog),
+        footer: rect(dialog.querySelector(".cw-local-install-footer")),
+        license: rect(dialog.querySelector(".cw-local-license")),
+        action: rect(dialog.querySelector(".cw-local-dialog-actions .cw-settings-button-primary")),
+        blocker: rect(dialog.querySelector("#cw-local-install-blocker")),
+        bodyOverflow: body ? getComputedStyle(body).overflowY : null,
+      };
+    });
+    const inside = (box, outer) => box && outer &&
+      box.top >= outer.top - 0.5 && box.bottom <= outer.bottom + 0.5 &&
+      box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5;
+    assert.ok(geometry.footer, `${state}: install footer exists`);
+    assert.ok(inside(geometry.footer, geometry.dialog), `${state}: footer fits dialog`);
+    assert.ok(inside(geometry.footer, geometry.viewport), `${state}: footer fits viewport`);
+    assert.ok(inside(geometry.license, geometry.footer), `${state}: license visible in footer`);
+    assert.ok(inside(geometry.action, geometry.footer), `${state}: primary action visible in footer`);
+    if (geometry.blocker) {
+      assert.ok(inside(geometry.blocker, geometry.footer), `${state}: blocker visible in footer`);
+    }
+    assert.equal(geometry.bodyOverflow, "auto");
+  };
   const snap = async (state) => {
+    await assertVisibleFooter(state);
     if (!evidence) return;
     await page.screenshot({ path: `${evidence}/h3-blocker-${state}-${locale}-page.png` });
     await h3.screenshot({ path: `${evidence}/h3-blocker-${state}-${locale}-dialog.png` });
@@ -302,14 +349,33 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   const h3Recipe = "**/api/local-models/recipes/comfyui-h3-lite";
   const actions = `${h3Recipe}/actions`;
   const capabilities = ["t2v", "i2v", "flf2v", "r2v"];
+  const h3Progress = (state, now) => {
+    if (state === "weights") {
+      return {
+        step: "weights", phase: "downloading_weights", milestone: "downloading_weights",
+        artifact: "MiniMax-H3/model.safetensors",
+        downloaded: 536870912, total: 1073741824, percent: 50,
+        phaseStartedAt: now - 5000, lastProgressAt: now - 1000,
+      };
+    }
+    return {
+      step: "source", phase: "extracting_environment", milestone: "package_downloaded",
+      artifact: "ComfyUI_windows_portable_nvidia.7z",
+      phaseStartedAt: now - (state === "stalled" ? 190000 : 45000),
+      lastProgressAt: now - (state === "stalled" ? 150000 : 3000),
+    };
+  };
   await page.route(`${h3Recipe}/setup`, async (route) => {
     const response = await route.fetch();
     const value = await response.json();
-    if (phase === "installing") {
-      value.status.install = { running: true, error: null, progress: { step: "weights", percent: 42 } };
-    } else if (phase === "installed") {
+    if (phase === "installed") {
       value.status.installed = true;
       value.status.capabilities = Object.fromEntries(capabilities.map(id => [id, true]));
+      value.status.install = { running: false, error: null, progress: null };
+    } else if (phase !== "idle") {
+      value.status.install = phase === "failed"
+        ? { running: false, error: "local_model_register", progress: null }
+        : { running: true, error: null, progress: h3Progress(phase, Date.now()) };
     }
     await route.fulfill({ response, json: value });
   });
@@ -320,7 +386,7 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
       return;
     }
     await release.promise;
-    phase = "installing";
+    phase = "extracting";
     await route.fulfill({ json: { deployment: {
       id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "downloading", installed: false,
     } } });
@@ -338,8 +404,35 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   await page.waitForFunction(({ expected }) =>
     document.querySelector(".cw-local-dialog-actions .cw-settings-button-primary")?.innerText.trim() === expected,
   { expected: copy.installingButton });
+  await h3.getByText(progressCopy.extractingPhase, { exact: true }).waitFor();
+  await h3.getByText(progressCopy.extractingRecent, { exact: true }).waitFor();
+  assert.equal(await h3.locator(".cw-local-stall").count(), 0);
+  await h3.getByText(/Elapsed 0:|已用时 0:/).waitFor();
   await snap("installing");
+  phase = "stalled";
+  const stall = h3.locator(".cw-local-stall");
+  await stall.waitFor({ timeout: 7000 });
+  assert.match(await stall.innerText(), progressCopy.stall);
+  assert.equal(await h3.locator(".od-log-view").count(), 0);
+  await snap("h3-stalled");
+  phase = "weights";
+  await h3.getByText(progressCopy.weightsPhase, { exact: true }).waitFor({ timeout: 7000 });
+  await h3.getByText(progressCopy.weightsRecent, { exact: true }).waitFor({ timeout: 7000 });
+  assert.equal(await h3.locator(".cw-local-stall").count(), 0);
+  await h3.locator(".cw-local-operation progress").waitFor();
+  await snap("h3-weights");
+  phase = "failed";
+  await h3.getByRole("alert").filter({ hasText: progressCopy.registrationError }).waitFor({ timeout: 7000 });
+  assert.equal(await h3.locator(".cw-local-progress").count(), 0);
+  await snap("h3-failed");
   phase = "installed";
+  await h3.getByRole("button", { name: copy.close, exact: true }).click();
+  await h3.waitFor({ state: "detached" });
+  await page.locator(".cw-local-card").filter({ hasText: "MiniMax H3 Lite" })
+    .getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
+  const reopenedAbilities = h3.locator(".cw-local-ability input");
+  await reopenedAbilities.first().waitFor();
+  for (let index = 0; index < 4; index += 1) await reopenedAbilities.nth(index).check();
   const remove = h3.getByRole("button", { name: zh ? "卸载所选能力" : "Uninstall selected", exact: true });
   await remove.waitFor();
   const installed = h3.locator(".cw-local-ability-state.is-installed");
@@ -734,12 +827,29 @@ try {
     await page.route(snapshotUrl, async (route) => {
       const response = await route.fetch();
       const json = await response.json();
-      const progress = setupPhase === "start" ? { phase: "launching_process" }
-        : setupPhase === "weights" ? { step: "weights", phase: "downloading_weights", completedBytes: 3, totalBytes: 5 }
-        : { phase: "downloading_package", percent: 25, completedBytes: 1048576, totalBytes: 4194304,
-          artifact: "torch-2.13.0.whl", bytesPerSecond: 1048576, sourceHost: "mirror.test", fileHost: "cdn.test" };
-      json.deployments.push({ id: recipeId, recipeId, state: setupPhase === "start" ? "starting" : "downloading",
-        installed: false, accelerated: false, progress });
+      const now = Date.now();
+      const failures = {
+        "fail-runtime": ["local_model_runtime", zh ? "推理环境准备失败，请展开本地模型日志检查后重试。" : "The inference environment could not be prepared. Expand the local model log and retry."],
+        "fail-start": ["local_model_start", zh ? "模型启动失败，请展开本地模型日志检查环境、端口和 CUDA 输出后重试。" : "The model failed to start. Expand the local model log to check the environment, port and CUDA output, then retry."],
+        "fail-register": ["local_model_register", zh ? "模型已启动，但未能加入模型列表，请展开本地模型日志检查原因后重试。" : "The model started but could not be registered in the model list. Expand the local model log and retry."],
+      };
+      if (setupPhase in failures) {
+        const [errorCode] = failures[setupPhase];
+        json.deployments.push({ id: recipeId, recipeId, state: "failed", installed: false, accelerated: false, errorCode, failureStage: errorCode });
+      } else {
+        const progress = setupPhase === "start"
+          ? { phase: "launching_process", milestone: "launching_process", phaseStartedAt: now - 3000, lastProgressAt: now - 1000 }
+          : setupPhase === "extract"
+            ? { phase: "extracting_environment", milestone: "package_downloaded", phaseStartedAt: now - 190000, lastProgressAt: now - 150000 }
+            : setupPhase === "weights"
+              ? { step: "weights", phase: "downloading_weights", milestone: "downloading_weights", completedBytes: 3, totalBytes: 5, phaseStartedAt: now - 190000, lastProgressAt: now - 1000 }
+              : { phase: "downloading_package", milestone: "downloading_package", percent: 25, completedBytes: 1048576, totalBytes: 4194304,
+                artifact: "torch-2.13.0.whl", bytesPerSecond: 1048576, sourceHost: "mirror.test", fileHost: "cdn.test",
+                phaseStartedAt: now - 4000, lastProgressAt: now - 1000 };
+        const state = setupPhase === "start" ? "starting" : setupPhase === "extract" ? "preparing" : "downloading";
+        json.deployments.push({ id: recipeId, recipeId, state,
+          installed: false, accelerated: false, progress });
+      }
       await route.fulfill({ response, json });
     });
     await page.route(actionUrl, (route) => route.fulfill({ json: {} }));
@@ -753,13 +863,31 @@ try {
     assert.equal(await packageWave.evaluate(el => getComputedStyle(el, "::after").animationName), "cw-local-scan");
     assert.equal(await dialog.locator(".cw-local-operation").getByRole("progressbar").count(), 1);
     await dialog.getByText(zh ? "正在下载依赖包" : "Downloading a package", { exact: true }).waitFor();
+    const recentLine = dialog.locator(".cw-local-recent");
+    await dialog.getByText(zh ? "最近进展：正在下载运行包" : "Latest progress: Downloading the runtime package", { exact: true }).waitFor();
+    assert.equal(await recentLine.getAttribute("role"), "status");
+    assert.equal(await recentLine.getAttribute("aria-live"), "polite");
+    await dialog.getByText(zh ? /已用时 0:0/ : /Elapsed 0:0/).waitFor();
+    assert.equal(await dialog.locator(".cw-local-stall").count(), 0);
     await dialog.getByText(zh ? "下载源：mirror.test" : "Download source: mirror.test").waitFor();
     await dialog.getByText(zh ? "文件主机：cdn.test" : "File host: cdn.test").waitFor();
     await dialog.getByText("torch-2.13.0.whl", { exact: true }).waitFor();
     await dialog.getByText("1.00 MiB / 4.00 MiB", { exact: true }).waitFor();
     if (evidence) await dialog.screenshot({ path: evidence + "/package-" + locale + ".png" });
+    setupPhase = "extract";
+    await dialog.getByText(zh ? "正在解压运行环境" : "Extracting the runtime environment", { exact: true }).waitFor();
+    await dialog.getByText(zh ? "最近进展：运行包已下载" : "Latest progress: Runtime package downloaded", { exact: true }).waitFor();
+    const stall = dialog.locator(".cw-local-stall");
+    await stall.waitFor();
+    assert.match(await stall.innerText(), zh ? /没有新进展.*日志.*网络.*磁盘空间.*CUDA/ : /No new progress.*log.*network.*disk.*CUDA/i);
+    assert.equal(await dialog.locator(".od-log-view").count(), 0);
+    assert.equal(await dialog.getByRole("button", { name: zh ? "安装详情" : "Installation details", exact: true }).count(), 1);
+    assert.equal(await currentStage.innerText(), zh ? "环境与依赖" : "Environment and dependencies");
     setupPhase = "weights";
     await dialog.getByText(zh ? "全部权重 60%" : "All weights 60%").waitFor();
+    assert.match(await dialog.locator(".cw-local-recent").innerText(),
+      zh ? /已下载 3 B \/ 5 B（60%）/ : /3 B downloaded of 5 B \(60%\)/);
+    assert.equal(await dialog.locator(".cw-local-stall").count(), 0);
     assert.equal(await currentStage.innerText(), zh ? "模型权重" : "Model weights");
     setupPhase = "start";
     await dialog.getByText(zh ? "整体部署 · 第 3/3 阶段" : "Overall setup · Stage 3 of 3").waitFor();
@@ -773,10 +901,32 @@ try {
     await windowsMoss.locator(".cw-local-operation progress").waitFor();
     await windowsMoss.locator(".cw-local-wave").waitFor();
     await windowsMoss.getByText(zh ? "当前文件 25%" : "Current file 25%", { exact: true }).waitFor();
+    await windowsMoss.getByText(zh ? "最近进展：正在下载运行包" : "Latest progress: Downloading the runtime package", { exact: true }).waitFor();
+    assert.match(await windowsMoss.innerText(), zh ? /已用时 0:0/ : /Elapsed 0:0/);
     assert.equal(await windowsMoss.locator(":scope > progress").count(), 0);
     assert.equal(await windowsMoss.locator(".cw-local-operation-artifact").count(), 0);
     if (evidence) await windowsMoss.screenshot({ path: evidence + "/card-" + locale + ".png" });
     assert.equal(await windowsMoss.getByRole("button", cancelSetup).count(), 0);
+    const failureCopy = {
+      "fail-runtime": zh ? "推理环境准备失败，请展开本地模型日志检查后重试。" : "The inference environment could not be prepared. Expand the local model log and retry.",
+      "fail-start": zh ? "模型启动失败，请展开本地模型日志检查环境、端口和 CUDA 输出后重试。" : "The model failed to start. Expand the local model log to check the environment, port and CUDA output, then retry.",
+      "fail-register": zh ? "模型已启动，但未能加入模型列表，请展开本地模型日志检查原因后重试。" : "The model started but could not be registered in the model list. Expand the local model log and retry.",
+    };
+    for (const phase of ["fail-runtime", "fail-start", "fail-register"]) {
+      setupPhase = phase;
+      await page.locator(".cw-library-reload").click();
+      await windowsMoss.getByText(failureCopy[phase], { exact: true }).waitFor();
+      for (const other of Object.values(failureCopy)) {
+        if (other !== failureCopy[phase])
+          assert.equal(await windowsMoss.getByText(other, { exact: true }).count(), 0);
+      }
+    }
+    assert.equal(new Set(Object.values(failureCopy)).size, 3);
+    await windowsMoss.getByRole("button", { name: zh ? "查看详情" : "Details", exact: true }).click();
+    await dialog.locator(".od-log-view").waitFor();
+    await dialog.getByText(zh ? "技术详情" : "Technical details", { exact: true }).waitFor();
+    await dialog.locator(".cw-local-back").click();
+    await windowsMoss.waitFor();
     await page.unroute(snapshotUrl);
     await page.unroute(actionUrl);
     const mac = await fetch(base + "/api/local-model-test/mac", { method: "POST", headers });

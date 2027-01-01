@@ -243,6 +243,7 @@ class Running:
     port: int
     started_at: int
     token: str = ''
+    reused: bool | None = None
 
 
 class Supervisor:
@@ -508,13 +509,40 @@ class Supervisor:
             self._require_open(generation)
             raise ComfyUIError('local_model_busy') from None
 
+    def _abort_start(self, generation: int, process: subprocess.Popen) -> None:
+        self._generation = max(self._generation, generation + 1)
+        try:
+            if process.poll() is None:
+                _terminate(process.pid)
+                process.wait(timeout=_remaining(30))
+        except (OSError, subprocess.TimeoutExpired):
+            logger.warning('Unable to confirm aborted ComfyUI process exit', exc_info=True)
+            return
+        except Exception:
+            logger.exception('Unable to abort ComfyUI start')
+            return
+        self._terminated_pids.add(process.pid)
+        try:
+            if self._process is process:
+                self._forget()
+        except Exception:
+            logger.exception('Unable to clean up aborted ComfyUI start')
+
     def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs, generation: int) -> Running:
         if not self.installer.status().installed:
             raise ComfyUIError('local_h3_not_installed')
         current = self.running()
         if current and self.healthy(current.port):
+            current.reused = True
             with self.while_open(generation):
                 return current
+        with self._lifecycle:
+            process = self._process
+            if process is not None:
+                if process.poll() is None:
+                    raise ComfyUIError('local_model_busy')
+                self._terminated_pids.add(process.pid)
+                self._forget()
         self.layout.ensure()
         token = secrets.token_urlsafe(32)
         self._write_auth_node()
@@ -523,7 +551,7 @@ class Supervisor:
             is_healthy, is_ours = self._probe_port(port)
             if is_healthy and is_ours:
                 pid = _pid_on_port(port)
-                adopted = Running(pid, port, 0)
+                adopted = Running(pid, port, 0, reused=True)
                 with self.while_open(generation):
                     with suppress(OSError):
                         self._write_state(adopted)
@@ -570,6 +598,11 @@ class Supervisor:
             self._process = process
             self._job = _guard_child(process)
             self._watch_exit(process)
+            try:
+                self.installer.record_phase('waiting_service', milestone='process_launched')
+            except Exception:
+                self._abort_start(generation, process)
+                raise
         started = int(time.time())
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -581,8 +614,13 @@ class Supervisor:
                 if process.poll() is not None:
                     raise ComfyUIError('local_h3_start', detail=self.log_tail())
                 if ready:
-                    running = Running(process.pid, port, started, token)
-                    self._write_state(running)
+                    try:
+                        self.installer.record_phase('checking_service', milestone='service_ready')
+                        running = Running(process.pid, port, started, token)
+                        self._write_state(running)
+                    except Exception:
+                        self._abort_start(generation, process)
+                        raise
                     return running
             self.installer.cancel.wait(min(1.0, deadline - time.monotonic()))
         with self.while_open(generation):

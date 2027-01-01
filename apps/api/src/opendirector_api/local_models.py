@@ -166,7 +166,7 @@ def local_model_routes(service: LocalModels, engines: LocalEngines, *images: Com
 
         def read_setup():
             status = engine.manager.status()
-            status['install'] = {'running': engine.installing, 'error': engine.failure, 'progress': engine.progress()}
+            status['install'] = {'running': engine.installing, 'error': engine.failure_code(), 'progress': engine.progress()}
             return {'catalog': engine.manager.catalog(), 'status': status}
 
         try:

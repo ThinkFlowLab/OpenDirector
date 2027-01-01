@@ -9,6 +9,7 @@ and the finished file is checked against the pinned SHA-256.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -198,6 +199,8 @@ def _fetch_range(client: httpx.Client | DownloadClient, url: str, start: int, en
                     raise OSError(f'short range body: {written} != {expected}')
                 return written
         except (httpx.HTTPError, OSError) as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                raise
             last_error = error
             delay = min(2 ** attempt, 10)
             if cancel is None:
