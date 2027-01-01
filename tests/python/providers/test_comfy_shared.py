@@ -749,7 +749,7 @@ def test_windows_shutdown_shares_one_deadline_for_kill_wait_and_enumeration(mana
         def communicate(*, timeout):
             spend(timeout=timeout)
             return b'[]', None
-        return SimpleNamespace(communicate=communicate)
+        return SimpleNamespace(communicate=communicate, returncode=0)
 
     monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}, getpid=lambda: 1234))
     monkeypatch.setattr(supervisor, 'time', SimpleNamespace(monotonic=lambda: clock.now))
@@ -819,3 +819,194 @@ def test_runtime_enumeration_failure_is_not_an_empty_deployment(managed_comfy, m
     assert managed_comfy.supervisor.runtime_pids() is None
     with pytest.raises(ComfyUIError):
         managed_comfy.shutdown()
+
+
+@pytest.mark.parametrize('target', ['windows', 'runtime'])
+def test_process_enumeration_timeout_logs_distinguishable_diagnostic(tmp_path, monkeypatch, caplog, target):
+    killed = []
+
+    class Stalled:
+        def communicate(self, *, timeout):
+            raise supervisor.subprocess.TimeoutExpired(['powershell'], timeout)
+
+        def kill(self):
+            killed.append(True)
+
+    monkeypatch.setattr(supervisor.subprocess, 'Popen', lambda *args, **kwargs: Stalled())
+    if target == 'windows':
+        monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}))
+        call = lambda: Supervisor._windows_pids(' C:\\root ', ' main.py ')
+    else:
+        call = MossManager(tmp_path).supervisor.runtime_pids
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert call() is None
+    assert killed
+    assert any('timed out' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize('target', ['windows', 'runtime'])
+def test_process_enumeration_invalid_json_logs_distinguishable_diagnostic(tmp_path, monkeypatch, caplog, target):
+    monkeypatch.setattr(supervisor, '_command_output', lambda *args, **kwargs: 'not-json')
+    if target == 'windows':
+        monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}))
+        call = lambda: Supervisor._windows_pids(' C:\\root ', ' main.py ')
+    else:
+        monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}))
+        call = MossManager(tmp_path).supervisor.runtime_pids
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert call() is None
+    assert any('invalid JSON' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize('failure', ['start_oserror', 'communicate_oserror', 'nonzero'])
+def test_process_enumeration_command_failure_logs_distinguishable_diagnostic(monkeypatch, caplog, failure):
+    class Failed:
+        returncode = 3
+
+        def communicate(self, *, timeout):
+            if failure == 'communicate_oserror':
+                raise OSError('broken pipe')
+            return b'not-json', None
+
+        def kill(self):
+            pass
+
+    def launch(*args, **kwargs):
+        if failure == 'start_oserror':
+            raise OSError('missing executable')
+        return Failed()
+
+    monkeypatch.setattr(supervisor.subprocess, 'Popen', launch)
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}))
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert Supervisor._windows_pids(' C:\\root ', ' main.py ') is None
+    messages = [record.getMessage() for record in caplog.records]
+    if failure == 'start_oserror':
+        assert any('failed to start' in message for message in messages)
+    elif failure == 'communicate_oserror':
+        assert any('failed: broken pipe' in message for message in messages)
+    else:
+        assert any('exited with code 3' in message for message in messages)
+
+
+@pytest.mark.parametrize('payload', ['{"pids": [1]}', '[0]', '[true]', '[1, "2"]'])
+def test_process_enumeration_invalid_shape_logs_distinguishable_diagnostic(monkeypatch, caplog, payload):
+    monkeypatch.setattr(supervisor, '_command_output', lambda *args, **kwargs: payload)
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}))
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert Supervisor._windows_pids(' C:\\root ', ' main.py ') is None
+    assert any('unexpected data' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize('action', ['stop_all', 'shutdown'])
+@pytest.mark.parametrize('failure', ['timeout', 'invalid_json'])
+def test_runtime_enumeration_failure_is_fail_closed_with_distinguishable_diagnostic(
+        managed_comfy, monkeypatch, caplog, action, failure):
+    runtime = managed_comfy.supervisor
+    monkeypatch.delattr(runtime, 'runtime_pids')
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}, getpid=lambda: 99999))
+    if failure == 'timeout':
+        class Stalled:
+            def communicate(self, *, timeout):
+                raise supervisor.subprocess.TimeoutExpired(['powershell'], timeout)
+
+            def kill(self):
+                pass
+
+        monkeypatch.setattr(supervisor.subprocess, 'Popen', lambda *args, **kwargs: Stalled())
+        expected = 'timed out'
+    else:
+        monkeypatch.setattr(supervisor, '_command_output', lambda *args, **kwargs: 'not-json')
+        expected = 'invalid JSON'
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        with pytest.raises(ComfyUIError) as failed:
+            runtime.stop_all() if action == 'stop_all' else managed_comfy.shutdown()
+    assert failed.value.code == 'local_model_busy'
+    assert any(expected in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize(('code', 'output', 'expected', 'warns'), [
+    (0, b'4242\n', [4242], False),
+    (1, b'', [], False),
+    (2, b'', None, True),
+    (2, b'4242\n', None, True),
+])
+def test_pids_in_handles_pgrep_exit_codes(tmp_path, monkeypatch, caplog, code, output, expected, warns):
+    class Finished:
+        returncode = code
+
+        def communicate(self, *, timeout):
+            return output, None
+
+    monkeypatch.setattr(supervisor.subprocess, 'Popen', lambda *args, **kwargs: Finished())
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='posix'))
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert Supervisor.pids_in(tmp_path) == expected
+    messages = [record.getMessage() for record in caplog.records]
+    if warns:
+        assert any(f'exited with code {code}' in message for message in messages)
+    else:
+        assert not messages
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'start_oserror', 'communicate_oserror'])
+def test_pids_in_returns_none_on_process_command_failure(tmp_path, monkeypatch, caplog, failure):
+    class Stalled:
+        def communicate(self, *, timeout):
+            if failure == 'communicate_oserror':
+                raise OSError('broken pipe')
+            raise supervisor.subprocess.TimeoutExpired(['pgrep'], timeout)
+
+        def kill(self):
+            pass
+
+    def launch(*args, **kwargs):
+        if failure == 'start_oserror':
+            raise OSError('missing executable')
+        return Stalled()
+
+    monkeypatch.setattr(supervisor.subprocess, 'Popen', launch)
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='posix', environ={}, getpid=lambda: 99999))
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        assert Supervisor.pids_in(tmp_path) is None
+    messages = [record.getMessage() for record in caplog.records]
+    if failure == 'timeout':
+        assert any('timed out' in message for message in messages)
+    elif failure == 'start_oserror':
+        assert any('failed to start' in message for message in messages)
+    else:
+        assert any('failed: broken pipe' in message for message in messages)
+
+
+def test_relocate_blocks_unknown_process_enumeration_without_moving_files(tmp_path, monkeypatch, caplog):
+    source_root = tmp_path / 'h3'
+    target_root = tmp_path / 'h3-moved'
+    target_root.mkdir()
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    h3_lite.save_root(source_root)
+    manager = H3LiteManager()
+    manager.layout.ensure()
+    sentinel = source_root / 'sentinel.txt'
+    sentinel.write_text('move-me', encoding='utf-8')
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [])
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='posix', environ={}, getpid=lambda: 99999))
+
+    class Failed:
+        returncode = 2
+
+        def communicate(self, *, timeout):
+            return b'', None
+
+    monkeypatch.setattr(supervisor.subprocess, 'Popen', lambda *args, **kwargs: Failed())
+    with caplog.at_level('WARNING', logger='opendirector.local_comfyui.supervisor'):
+        with pytest.raises(ComfyUIError) as blocked:
+            manager.relocate(str(target_root))
+    assert blocked.value.code == 'local_model_busy'
+    assert sentinel.read_text(encoding='utf-8') == 'move-me'
+    assert h3_lite.saved_root() == source_root
+    assert list(target_root.iterdir()) == []
+    assert any('exited with code 2' in record.getMessage() for record in caplog.records)
