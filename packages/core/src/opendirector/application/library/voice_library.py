@@ -10,7 +10,7 @@ from urllib.parse import quote, urlencode, urljoin, urlsplit
 import httpx
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, VOICE_MESSAGES, connection_matches, is_local_breeze, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
+from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, VOICE_MESSAGES, connection_matches, is_local_breeze, missing_voice_choice, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
 from opendirector.domain.providers.zhipu_speech import ZHIPU_CLONE_MODEL, ZHIPU_CLONE_PREVIEW_TEXT, ZHIPU_PRESET_VOICES
 from opendirector.integrations.http_settings import auth_headers, public_target_sync, trust_environment
 from opendirector.integrations.volcengine import endpoint
@@ -494,11 +494,11 @@ class VoiceLibrary:
                 raise voice_error('voice_connection_changed', 409)
         if capabilities is None:
             return
+        if missing_voice_choice(capabilities, voice_id) or (selection and not voice_id):
+            raise voice_error('voice_reference_required')
         if not selection and not capabilities['requiresReferenceAudio'] and capabilities['supportsUploadedVoices']:
             if not voice_id or not capabilities['requiresTranscript'] or (voice_id == 'default' and is_local_breeze(config)):
                 return
-        if not voice_id: raise voice_error('voice_reference_required')
-        if voice_id == 'default' and capabilities['requiresReferenceAudio']: raise voice_error('voice_reference_required')
         if capabilities['provider'] == 'seed' and self._seed_voice_known_locally(voice_id, selection):
             return
         record, _ = self._find(config, capabilities, voice_id)

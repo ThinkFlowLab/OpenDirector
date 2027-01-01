@@ -49,6 +49,14 @@ def effective_speech_voice(config, voice):
     return voice or ('default' if config.get('connectionType') == 'self_hosted' else 'alloy')
 
 
+def missing_voice_choice(library, voice_id):
+    if not library:
+        return False
+    if library.get('requiresReferenceAudio'):
+        return not voice_id or voice_id == 'default'
+    return not voice_id and not library.get('supportsUploadedVoices', True)
+
+
 def voice_error(code, status=422):
     return ProjectError(VOICE_MESSAGES[code], status, code=code)
 
