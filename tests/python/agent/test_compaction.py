@@ -13,7 +13,7 @@ import pytest
 from opendirector.agent import compaction
 from opendirector.agent import context_selector
 from opendirector.agent import native
-from opendirector.agent.context import RunContext, context_digest, text_digest
+from opendirector.agent.context import RunContext, context_digest, session_fingerprints, text_digest
 from opendirector.agent.context_selector import SUMMARY_SECTIONS, select_context
 from opendirector.agent.model_gateway import ModelGateway
 from opendirector.agent.tools import runtime_instructions
@@ -1148,16 +1148,17 @@ def test_fingerprints_detect_rewrites_and_provider_changes():
     second = message('user', 'second', message_id='u2', runtime='pi', modelConfigId='m1',
                      model='a', runtimeModel='a')
     history = [first, message('assistant', 'one', message_id='a1'), second]
-    current, resume = compaction.session_fingerprints(history, 'conv-1')
+    current, resume = session_fingerprints(history, 'conv-1')
     assert current['conversationId'] == 'conv-1'
     assert current['lastUserMessageId'] == 'u2'
     assert current['turnCount'] == 2
     assert resume['lastUserMessageId'] == 'u1'
     assert resume['turnCount'] == 1
-    assert compaction.session_fingerprints(
-        history[:1], 'conv-1')[1] is None
+    empty_resume = session_fingerprints(history[:1], 'conv-1')[1]
+    assert empty_resume['lastUserMessageId'] is None
+    assert empty_resume['turnCount'] == 0
     edited = [dict(first, text='edited'), message('assistant', 'one', message_id='a1'), second]
-    assert compaction.session_fingerprints(edited, 'conv-1')[1] != resume
+    assert session_fingerprints(edited, 'conv-1')[1] != resume
     assert compaction.provider_change(history) is None
     switched = [first, message('assistant', 'one'), dict(second, runtime='claude')]
     assert compaction.provider_change(switched) == 'provider_changed'

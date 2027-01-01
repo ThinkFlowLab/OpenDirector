@@ -29,7 +29,7 @@ from opendirector.agent.context_selector import DEFAULT_RECENT_TURNS, select_con
 from opendirector.agent.conversations import DRAFT_DEFAULTS, ConversationIndex, conversation_summary, reused_ids, superseded_turn_ids
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.canvas_links import resolve_canvas_link, with_canvas_links
-from opendirector.agent.context import RunContext, RuntimeId
+from opendirector.agent.context import RunContext, RuntimeId, session_fingerprints
 from opendirector.agent.decisions import (
     DecisionAnswerSubmit,
     DecisionInvalidated,
@@ -2037,6 +2037,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     selection, context_fingerprint=context_fingerprint,
                     summary_message=summary_message)
 
+            session_fingerprint, resume_fingerprint = session_fingerprints(
+                history, chain.conversation_id, segment=segment_meta is not None)
             if selection.summary_changed and selection.summary and chain.conversation_id:
                 problem = compaction.summary_problem(selection.summary)
                 if problem:
@@ -2048,8 +2050,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     except Exception as failure:
                         logger.exception(f'agent.summary.write.failed project_id={project_id} turn_id={turn_id}')
                         drop_unpersisted_summary(failure)
-            session_fingerprint, resume_fingerprint = compaction.session_fingerprints(
-                history, chain.conversation_id)
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
@@ -2088,6 +2088,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 config_fingerprint=config_fingerprint_value,
                 memory_fingerprint=memory_fingerprint,
                 context_fingerprint=context_fingerprint,
+                session_fingerprint=session_fingerprint,
+                resume_fingerprint=resume_fingerprint,
                 context_summary=selection.summary_message,
                 context_state=selection.state_message,
                 image_capability=image_capability,
@@ -2104,8 +2106,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 rebuild_native_context=bool(
                     selection.rebuild or (non_queued and non_queued[-1]['id'] != reply_id)
                 ),
-                session_fingerprint=session_fingerprint,
-                resume_fingerprint=resume_fingerprint,
                 on_dispatched=mark_dispatched if check_dispatch else None,
             )
             if compaction.provider_change(history) is not None or any(

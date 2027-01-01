@@ -2806,6 +2806,67 @@ def test_native_session_reuse_with_model_preferences_across_turns(assistant, mon
     assert all('User model preferences' not in (message.get('text') or '') for message in messages)
 
 
+def test_native_session_rebuilds_after_unsaved_failed_turn(assistant, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    pid = base.rsplit('/', 1)[-1]
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (9, 9), 'navy').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'failed-ref.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': pid,
+        'payload': {'uploadHandle': handle, 'name': 'failed-ref.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset, = client.get(base).json()['assets']
+    cid = client.get(path).json()['conversationId']
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'resumed': saved['sessionId'] if saved else None,
+            'mode': saved.get('resumeMode') if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        if len(calls) == 2:
+            yield {'type': 'delta', 'text': 'B partial failure marker'}
+            yield {'type': 'tool', 'id': 'b-tool', 'name': 'read_project',
+                   'status': 'failed', 'error': 'B-tool-boom', 'errorCode': 'read_failed'}
+            raise RuntimeError('B stream failed')
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': f'reply {len(calls)}'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    first = send(client, path, cid, 'first turn')
+    assert frames(first)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    failed = client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'default',
+        'conversationId': cid, 'text': 'second turn', 'assets': [asset['id']]})
+    assert failed.status_code == 200, failed.text
+    failure_events = frames(failed)
+    assert failure_events[-1]['error'] is not None
+    assert failure_events[-1]['conversation']['messages'][-1]['status'] == 'interrupted'
+    third = send(client, path, cid, 'third turn')
+    assert frames(third)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert calls[0]['resumed'] is None
+    assert calls[1]['resumed'] == 'native-session'
+    assert calls[2]['resumed'] is None
+    assert calls[2]['mode'] is None
+    payload = '\n'.join(item['content'] for item in calls[2]['messages'])
+    assert 'second turn' in payload
+    assert 'B partial failure marker' in payload
+    assert '[status: interrupted]' in payload
+    assert '"status": "failed"' in payload
+    assert '"errorCode": "read_failed"' in payload
+    assert '"error": "B-tool-boom"' in payload
+    assert asset['id'] in payload
+
+
 def test_legacy_native_session_without_memory_fingerprint_is_not_resumed(assistant, monkeypatch, tmp_path):
     client, path, _ = assistant
     calls = []

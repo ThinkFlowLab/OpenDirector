@@ -509,50 +509,6 @@ def _canonical_hash(value: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _active_users(history: list[dict]) -> list[int]:
-    return [index for index, message in enumerate(history)
-            if isinstance(message, dict) and message.get('role') == 'user'
-            and message.get('status') not in {'queued', 'cancelled', 'streaming'}]
-
-
-def _fingerprint(history: list[dict], conversation_id) -> dict | None:
-    users = _active_users(history)
-    if not users:
-        return None
-    last_index = users[-1]
-    boundary = history[:last_index + 1]
-    last_user = history[last_index]
-    return {
-        'conversationId': str(conversation_id) if conversation_id is not None else None,
-        'lastUserMessageId': str(last_user.get('id')) if last_user.get('id') is not None else None,
-        'turnCount': len(users),
-        'historyHash': _canonical_hash(boundary),
-    }
-
-
-def session_fingerprints(history: list[dict], conversation_id) -> tuple[dict | None, dict | None]:
-    current = _fingerprint(history, conversation_id)
-    users = _active_users(history)
-    if len(users) < 2 or current is None:
-        return current, None
-    previous_boundary = history[:users[-2] + 1]
-    previous_user = history[users[-2]]
-    previous_users = [message for message in previous_boundary
-                      if isinstance(message, dict) and message.get('role') == 'user'
-                      and message.get('status') not in {'queued', 'cancelled', 'streaming'}]
-    previous = {
-        'conversationId': current['conversationId'],
-        'lastUserMessageId': str(previous_user.get('id')) if previous_user.get('id') is not None else None,
-        'turnCount': len(previous_users),
-        'historyHash': _canonical_hash(previous_boundary),
-    }
-    return current, previous
-
-
-def history_fingerprint(history: list[dict], conversation_id) -> dict | None:
-    return _fingerprint(history, conversation_id)
-
-
 def _turn_profile(history: list[dict], user_index: int) -> dict:
     user = history[user_index]
     profile = {key: user.get(key) for key in ('runtime', 'modelConfigId', 'model', 'runtimeModel')}

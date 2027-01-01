@@ -23,7 +23,7 @@ from opendirector.agent import context as context_module
 from opendirector.agent import native
 from opendirector.agent.skills import skills
 from opendirector.agent.runtime import AgentRuntimes
-from opendirector.agent.context import RunContext, context_digest
+from opendirector.agent.context import RunContext, context_digest, session_fingerprints
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -256,6 +256,88 @@ print(json.dumps({'type':'assistant','session_id':'fixture-session',
 
 
 
+def test_claude_resumes_continuation_segment_via_real_command(tmp_path, monkeypatch):
+    log = tmp_path / 'prompts.jsonl'
+    marker = tmp_path / 'first-turn.txt'
+    script = python_cli(tmp_path / 'claude segment fixture', f'''import json,sys
+from pathlib import Path
+prompt = sys.stdin.read()
+with Path({str(log)!r}).open('a', encoding='utf-8') as stream:
+ stream.write(json.dumps({{'argv': sys.argv[1:], 'prompt': prompt}}) + '\\n')
+marker = Path({str(marker)!r})
+if marker.exists():
+ assert sys.argv[sys.argv.index('--resume') + 1] == 'fixture-session'
+else:
+ assert '--resume' not in sys.argv
+ marker.write_text('1')
+print(json.dumps({{'type':'assistant','session_id':'fixture-session',
+ 'message':{{'content':[{{'type':'text','text':'completed'}}]}}}}),flush=True)
+''')
+    monkeypatch.setattr(native, 'executable', lambda _: str(script))
+    directory = tmp_path / 'project'
+    directory.mkdir()
+    common = dict(runtime='claude', project_id=uuid4(), session=str(uuid4()),
+        conversation_id=uuid4(), directory=directory, config=None, selected_skills=[], skills=[])
+    user = {'id': 'a', 'role': 'user', 'content': 'first user', 'status': 'complete'}
+    reply = {'id': 'a-reply', 'role': 'assistant', 'content': 'completed', 'status': 'complete'}
+    first_fp, _ = session_fingerprints([user], common['conversation_id'])
+    second_fp, resume_fp = session_fingerprints([user, reply], common['conversation_id'], segment=True)
+    summary = 'Rolling summary checkpoint: segment summary'
+
+    async def closed(): pass
+
+    async def exercise():
+        for messages, summary_message, session_fp, resume in (
+            ([{'role': 'user', 'content': 'first user'}], None, first_fp, None),
+            ([{'role': 'system', 'content': 'OLD HISTORY MUST NOT BE DISPATCHED'},
+              {'role': 'system', 'content': summary},
+              {'role': 'user', 'content': 'segment input'}], summary, second_fp, resume_fp),
+        ):
+            run = RunContext(**common, turn_id=uuid4(), messages=messages,
+                             context_summary=summary_message,
+                             session_fingerprint=session_fp, resume_fingerprint=resume)
+            events = [event async for event in native.NativeRuntime().stream(
+                run, SimpleNamespace(close=closed))]
+            assert events == [{'type': 'delta', 'text': 'completed'}]
+
+    asyncio.run(exercise())
+    calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    assert '--resume' not in calls[0]['argv']
+    assert '--resume' in calls[1]['argv']
+    assert json.loads(calls[1]['prompt'].splitlines()[-1]) == [
+        {'role': 'system', 'content': summary},
+        {'role': 'user', 'content': 'segment input'},
+    ]
+    assert 'OLD HISTORY MUST NOT BE DISPATCHED' not in calls[1]['prompt']
+
+
+def test_session_fingerprints_validate_full_history_and_segments():
+    conversation_id = uuid4()
+    user_a = {'id': 'a', 'role': 'user', 'content': 'A'}
+    assistant_a = {'id': 'a-reply', 'role': 'assistant', 'content': 'A reply', 'status': 'complete'}
+    segment_failed = {'id': 'segment', 'role': 'assistant', 'content': 'failed',
+                      'status': 'interrupted', 'segmentKind': 'continuation'}
+    segment_complete = {'id': 'segment-ok', 'role': 'assistant', 'content': 'ok',
+                        'status': 'complete', 'segmentKind': 'continuation'}
+    user_b = {'id': 'b', 'role': 'user', 'content': 'B'}
+    user_c = {'id': 'c', 'role': 'user', 'content': 'C'}
+    saved_a, _ = session_fingerprints([user_a], conversation_id)
+    _, resume_segment = session_fingerprints([user_a, assistant_a], conversation_id, segment=True)
+    _, resume_user = session_fingerprints([user_a, assistant_a, user_b], conversation_id)
+    saved_segment, _ = session_fingerprints([user_a, assistant_a], conversation_id, segment=True)
+    _, resume_segment_failed = session_fingerprints(
+        [user_a, assistant_a, segment_failed], conversation_id, segment=True)
+    _, resume_after_failed_segment = session_fingerprints(
+        [user_a, assistant_a, segment_failed, user_c], conversation_id)
+    _, resume_after_completed_segment = session_fingerprints(
+        [user_a, assistant_a, segment_complete, user_c], conversation_id)
+    assert resume_segment == saved_a
+    assert resume_user == saved_a
+    assert resume_segment_failed != saved_a
+    assert resume_after_failed_segment != saved_a
+    assert resume_after_completed_segment == saved_segment
+
+
 def test_claude_resume_dispatches_summary_delta_with_latest_turn(tmp_path, monkeypatch):
     log = tmp_path / 'prompts.jsonl'
     script = python_cli(tmp_path / 'claude delta fixture', f'''import json,sys
@@ -272,15 +354,33 @@ print(json.dumps({{'type':'assistant','session_id':'fixture-session',
     common = dict(runtime='claude', project_id=uuid4(), session=str(uuid4()),
         conversation_id=uuid4(), directory=directory, config=None, selected_skills=[], skills=[])
     summary = 'Rolling summary checkpoint: summary of earlier turns'
+    first_fingerprint = {
+        'conversationId': str(common['conversation_id']),
+        'lastUserMessageId': 'first-user',
+        'turnCount': 1,
+        'messageCount': 1,
+        'historyHash': 'sha256:' + '1' * 64,
+    }
+    second_fingerprint = {
+        'conversationId': str(common['conversation_id']),
+        'lastUserMessageId': 'second-user',
+        'turnCount': 2,
+        'messageCount': 2,
+        'historyHash': 'sha256:' + '2' * 64,
+    }
     async def closed(): pass
     async def exercise():
-        for messages, summary_message in (
-            ([{'role': 'user', 'content': 'OLD HISTORY MUST NOT BE DISPATCHED'}], None),
+        for messages, summary_message, session_fingerprint, resume_fingerprint in (
+            ([{'role': 'user', 'content': 'OLD HISTORY MUST NOT BE DISPATCHED'}], None,
+             first_fingerprint, None),
             ([{'role': 'system', 'content': summary},
-              {'role': 'user', 'content': 'second request'}], summary),
+              {'role': 'user', 'content': 'second request'}], summary,
+             second_fingerprint, first_fingerprint),
         ):
             run = RunContext(**common, turn_id=uuid4(), messages=messages,
-                             context_summary=summary_message, context_state=None)
+                             context_summary=summary_message, context_state=None,
+                             session_fingerprint=session_fingerprint,
+                             resume_fingerprint=resume_fingerprint)
             gateway = SimpleNamespace(close=closed)
             events = [event async for event in native.NativeRuntime().stream(run, gateway)]
             assert events == [{'type': 'delta', 'text': 'completed'}]
