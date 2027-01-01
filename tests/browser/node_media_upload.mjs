@@ -163,6 +163,44 @@ try {
   );
   assert.deepEqual(errors, []);
 
+  const uploadNew = (file) => async () => {
+    const newChooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Upload local asset", exact: true }).click();
+    await (await newChooser).setFiles(file);
+  };
+  for (const [label, create] of [
+    ["an image upload", uploadNew({ ...replacement, name: "new-upload.png" })],
+    ["a text upload", uploadNew({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("A short note") })],
+    ["an empty text node", () => page.getByRole("button", { name: "Add Text", exact: true }).click()],
+  ]) {
+    const readItems = async () =>
+      (await (await fetch(`${base}/api/creation/projects/${project.id}`, { headers })).json()).canvasItems;
+    const known = new Set((await readItems()).map((entry) => entry.id));
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    let created;
+    await page.route(commands, async (route) => {
+      const response = await route.fetch();
+      created = (await readItems()).find((entry) => !known.has(entry.id));
+      if (created) await held;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    await create();
+    for (let attempt = 0; attempt < 120 && !created; attempt += 1) await page.waitForTimeout(100);
+    assert.ok(created, `${label} must save a new node`);
+    await page.reload({ waitUntil: "commit" });
+    release();
+    await page.waitForFunction(() => {
+      const workspace = document.querySelector(".cw-workspace");
+      return workspace?.getAttribute("aria-busy") === "false" && !workspace.inert;
+    });
+    await page.unroute(commands);
+    await page.locator(`.react-flow__node[data-id="${created.id}"]`).waitFor();
+    assert.equal(await page.locator("dialog.cw-conflicts").count(), 0,
+      `reloading before ${label} is acknowledged must not report a conflict with the same node`);
+  }
+  assert.deepEqual(errors, []);
+
   const failing = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 900 } });
   await failing.addInitScript(() => {
     try { localStorage.setItem("opendirector.modelSetup.v1", "dismissed"); } catch {}
