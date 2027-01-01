@@ -6,6 +6,7 @@ import {
   renameItem,
   withMediaSuffix,
 } from "../../../apps/web/src/features/library/libraryClient.ts";
+import { writeTextName } from "../../../apps/web/src/backend/creationClient.ts";
 import { invalidateCached } from "../../../apps/web/src/backend/requestCache.ts";
 import { canvasSources } from "../../../apps/web/src/backend/canvasSources.ts";
 import { listWorkspaceProjects } from "../../../apps/web/src/backend/workspace.ts";
@@ -191,6 +192,18 @@ import { getNodeGenerationSettings } from "../../../apps/web/src/features/canvas
       assert.equal(withMediaSuffix("素材", undefined), "素材");
       assert.equal(withMediaSuffix("素材", "application/octet-stream"), "素材");
     }
+  });
+
+  test("written text preserves shared text extensions and normalizes other names", () => {
+    for (const name of [
+      "notes.txt",
+      "notes.md",
+      "notes.markdown",
+      "lines.srt",
+      "LINES.SRT",
+    ])
+      assert.equal(writeTextName(name), name);
+    assert.equal(writeTextName("notes"), "notes.md");
   });
 }
 
