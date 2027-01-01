@@ -16,7 +16,7 @@ def replace_file_atomic(source: Path, target: Path) -> None:
 
 
 
-def rename_path(source: Path, target: Path) -> None:
+def rename_path(source: Path, target: Path, *, allow_fallback: bool = True) -> None:
     system = platform.system()
     if system == "Windows":
         try:
@@ -47,7 +47,7 @@ def rename_path(source: Path, target: Path) -> None:
         error = ctypes.get_errno()
         if error == errno.EEXIST:
             raise ProjectError("目标目录已存在，未覆盖任何文件。", 409)
-        if error in {errno.ENOSYS, errno.EINVAL, errno.ENOTSUP}:
+        if allow_fallback and error in {errno.ENOSYS, errno.EINVAL, errno.ENOTSUP}:
             _rename_without_flags(source, target)
             return
         raise OSError(error, os.strerror(error), str(target))

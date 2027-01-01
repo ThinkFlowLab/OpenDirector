@@ -3,10 +3,14 @@
 from fractions import Fraction
 import json
 import math
+import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from threading import Event
+import time
 
 from opendirector.domain.projects import ProjectError
 
@@ -24,20 +28,52 @@ def probe(data: bytes, suffix: str, kind: str, *, include_codecs=False, include_
         return probe_file(file, kind, include_codecs=include_codecs, include_container=include_container)
 
 
-def _packet_duration(file: Path) -> float:
+def media_output(args, *, cancel: Event | None, stderr=subprocess.DEVNULL):
+    if cancel is None:
+        return subprocess.check_output(args, stderr=stderr, timeout=15)
+    if cancel.is_set():
+        raise InterruptedError('media_cancelled')
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=stderr, start_new_session=os.name == "posix") as process:
+        deadline = time.monotonic() + 15
+        try:
+            while not cancel.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, 15)
+                try:
+                    output, _ = process.communicate(timeout=min(remaining, 0.1))
+                except subprocess.TimeoutExpired:
+                    continue
+                if process.returncode:
+                    raise subprocess.CalledProcessError(process.returncode, args)
+                return output
+            raise InterruptedError('media_cancelled')
+        finally:
+            if process.returncode is None:
+                try:
+                    if os.name == "posix":
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+
+
+def _packet_duration(file: Path, cancel) -> float:
     """Derive duration from demuxed packet timestamps.
 
     MediaRecorder WebM is written as a live stream and often has no duration in
     its container or stream headers. The packets still carry timestamps, so use
     the last packet end as a bounded fallback instead of rejecting valid media.
     """
-    process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+    report = media_output(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
         "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(file)],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True)
-    if len(process.stdout) > 8 * 1024 * 1024:
+        cancel=cancel)
+    if len(report) > 8 * 1024 * 1024:
         raise ValueError()
     end = last = None
-    for line in process.stdout.decode("utf-8", "replace").splitlines():
+    for line in report.decode("utf-8", "replace").splitlines():
         values = line.split(",")
         try:
             pts = float(values[0])
@@ -58,17 +94,18 @@ def _packet_duration(file: Path) -> float:
     return last + 0.001 if last is not None else 0
 
 
-def probe_file(file: Path, kind: str, *, include_container=False, include_codecs=False, verify_packets=False):
+def probe_file(file: Path, kind: str, *, include_container=False, include_codecs=False, verify_packets=False,
+               cancel: Event | None = None):
     """Inspect an existing staged file without copying it into memory."""
     require_ffprobe()
     try:
         options = ["-count_packets"] if verify_packets else []
-        process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", *options,
-            "-show_streams", "-show_format", "-of", "json", str(file)], stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT if verify_packets else subprocess.DEVNULL, timeout=15, check=True)
-        if len(process.stdout) > 1024 * 1024:
+        report = media_output(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", *options,
+            "-show_streams", "-show_format", "-of", "json", str(file)], cancel=cancel,
+            stderr=subprocess.STDOUT if verify_packets else subprocess.DEVNULL)
+        if len(report) > 1024 * 1024:
             raise ValueError()
-        value = json.loads(process.stdout)
+        value = json.loads(report)
         stream = next(item for item in value["streams"] if item["codec_type"] == kind)
         if verify_packets:
             packets = int(stream.get("nb_read_packets", 0))
@@ -76,7 +113,7 @@ def probe_file(file: Path, kind: str, *, include_container=False, include_codecs
                 raise ValueError()
         duration = float(value.get("format", {}).get("duration") or stream.get("duration") or 0)
         if not math.isfinite(duration) or duration <= 0:
-            duration = _packet_duration(file)
+            duration = _packet_duration(file, cancel)
         if not math.isfinite(duration) or duration <= 0:
             raise ValueError()
         common = {"kind": kind, "durationMs": round(duration * 1000)}
