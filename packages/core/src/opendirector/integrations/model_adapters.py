@@ -422,9 +422,18 @@ class MinimaxSpeech(ModelAdapter):
 
     async def speech(self, config, request: SpeechRequest, *, result_ready=None) -> MediaResult:
         validate_minimax_speech_input(request.text, request.voice)
+        from opendirector.domain.creation.generation import SpeechDelivery
+        from opendirector.domain.providers.minimax_speech import minimax_speech_emotions
+        delivery = SpeechDelivery.model_validate(request.delivery) if request.delivery is not None else None
+        if delivery and delivery.emotion is not None and delivery.emotion not in minimax_speech_emotions(config['modelId']):
+            raise ProjectError('当前模型不支持所选情绪，请重新选择。', 422, code='speech_emotion_unsupported')
         payload = {'model': config['modelId'], 'text': request.text, 'stream': False,
                    'voice_setting': {'voice_id': request.voice}, 'audio_setting': {'format': 'mp3'},
                    'output_format': 'url'}
+        if delivery:
+            payload['voice_setting'].update(speed=delivery.speed, pitch=delivery.pitch, vol=delivery.volume)
+            if delivery.emotion is not None:
+                payload['voice_setting']['emotion'] = delivery.emotion
 
         async def submit():
             secrets = (config.get('apiKey', ''),)

@@ -32,6 +32,8 @@ from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    "speech_delivery_unsupported": "This model does not support these delivery controls. Choose another model or use service defaults.",
+    "speech_emotion_unsupported": "This model does not support the selected emotion. Choose another emotion.",
     'folder_changed': 'Folder selection changed. Restart and try again.',
     'folder_switching': 'The folder changed or is switching. Refresh the page and try again.',
     'folder_busy': 'Finish active tasks, stop local models and close other editing windows before switching folders.',
@@ -42,6 +44,7 @@ ENGLISH_BY_CODE = {
     'canvas_archive_cancelled': 'The archive operation was cancelled.',
     'canvas_archive_space': 'Not enough disk space to complete the archive operation.',
     "context_budget_exceeded": "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
+    "context_budget_overhead_exceeded": "Runtime instructions and reserved context already use the request budget. Increase the request budget (OPENDIRECTOR_CONTEXT_BUDGET_BYTES), then retry.",
     "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
     "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",

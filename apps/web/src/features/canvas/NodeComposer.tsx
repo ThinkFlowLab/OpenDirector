@@ -1,5 +1,6 @@
 import { ToolModelSetup, type ToolSetup } from "../providers/ToolModelSetup";
 import { availabilitySummary } from "../providers/availabilityPresentation.ts";
+import { MiniMaxSpeechFields } from "./MiniMaxSpeechFields.tsx";
 import { VoiceLibrary } from "../library/VoiceLibrary";
 import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "../providers/modelDescriptions";
@@ -118,6 +119,7 @@ import { inheritedSubjectVoice } from "./subjectSpeechVoice.ts";
 
 export interface NodeComposerProps {
   speechSubjects?: readonly CanvasNode[];
+  onSetSubjectDelivery?: (id: string, delivery: import("../../contracts/generated.ts").SpeechDelivery | undefined) => void;
   onSetSubjectVoice?: (id: string, voice: import("../../contracts/generated.ts").SubjectSpeechVoice | undefined) => void;
   selectedNode: CanvasNode | null;
   projectId: string;
@@ -225,6 +227,7 @@ export function NodeComposer({
   selectedNode,
   speechSubjects = [],
   onSetSubjectVoice,
+  onSetSubjectDelivery,
   projectId,
   focusRequest = null,
   promptFocusBlocked = false,
@@ -1548,6 +1551,16 @@ export function NodeComposer({
           {generatingDraft && <> · {t("generation.klingDraft.charge")}</>}
         </p>
       )}
+            {mode === "audio" && config ? (
+              <MiniMaxSpeechFields key={`minimax-${speechSubject?.id ?? "none"}`}
+                reading={reading}
+                settings={settings} updateSettings={updateSettings} subject={speechSubject?.data.subject}
+                disabled={running || optimizing} subjectLocked={Boolean(speechSubject?.locked)}
+                emotions={config.inputRules.speechEmotions ?? []}
+                onSaveDefault={speechSubject && onSetSubjectDelivery
+                  ? (value) => onSetSubjectDelivery(speechSubject.id, value) : undefined} />
+            ) : null}
+
       <div className="cw-composer-footer">
         <div className="cw-composer-options">
           {!serviceModels.length && onConfigureModel ? (
@@ -1916,6 +1929,9 @@ export function NodeComposer({
                     const inherited = inheritedSubjectVoice(binding, config);
                     updateSettings({
                       speechSubjectId: id || undefined,
+                      speechDelivery: (settings.speechDeliveryMode ?? "inherit") === "inherit"
+                        ? speechSubjects.find((subject) => subject.id === id)?.data.subject?.defaultSpeechDelivery
+                        : settings.speechDelivery,
                       ...(inherited ?? (settings.speechSubjectId
                         ? { voiceName: undefined, voiceSelection: undefined }
                         : {})),
