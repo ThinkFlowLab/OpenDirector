@@ -33,7 +33,7 @@ test("one command is one row that keeps every request", () => {
   assert.equal(rest.length, 0);
   assert.deepEqual(row!.calls, calls);
   assert.equal(toolLabel(row!), UPDATE);
-  assert.equal(toolCounts([row!]).complete, 1);
+  assert.equal(toolCounts([row!], false).complete, 1);
   assert.deepEqual(row!.calls!.slice(0, 2).map((item) => requestLabel(item)), ["object.get", "asset.writeText"]);
   assert.equal(requestLabel(call("a", UPDATE)), UPDATE);
 });
@@ -71,10 +71,10 @@ test("a polled wait shows its last outcome", () => {
     arguments: { type: "job.status" }, waitOutcome: { kind: "job.status", settled, satisfied: settled },
   });
   const [waiting] = commandRows([poll(false), poll(false)]);
-  assert.equal(toolDisplayStatus(waiting!), "unsettled");
+  assert.equal(toolDisplayStatus(waiting!, true), "unsettled");
   const [settled, ...rest] = commandRows([poll(false), poll(true)]);
   assert.equal(rest.length, 0);
-  assert.equal(toolDisplayStatus(settled!), "complete");
+  assert.equal(toolDisplayStatus(settled!, true), "complete");
   assert.equal(toolLabel(settled!), "opendirector job wait job.status");
 });
 
@@ -273,7 +273,7 @@ test("a wait whose jobs did not all succeed fails like the command does", () => 
     arguments: { type: "job.status" }, waitOutcome: { kind: "job.status", settled, satisfied: settled, statuses },
     result: JSON.stringify({ jobs: [{ id: "00000000-0000-4000-8000-00000000000a", statuses }] }, null, 2),
   });
-  const shown = (...calls: ChatTool[]) => toolDisplayStatus(commandRows(calls)[0]!);
+  const shown = (...calls: ChatTool[]) => toolDisplayStatus(commandRows(calls)[0]!, true);
   for (const state of ["failed", "cancelled", "interrupted"]) {
     assert.equal(shown(wait({ queued: 1 }, false), wait({ succeeded: 1, [state]: 1 })), "failed", state);
   }

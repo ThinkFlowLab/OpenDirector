@@ -54,15 +54,16 @@ function ToolData({ tool, t }: { tool: ChatTool; t: Translate }) {
   );
 }
 
-function ToolActivity({ tool, label, t, open, onOpenChange, renderTool }: {
+function ToolActivity({ tool, label, streaming, t, open, onOpenChange, renderTool }: {
   tool: CommandRow;
   label: string;
+  streaming: boolean;
   t: Translate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   renderTool: (tool: CommandRow, label?: string) => ReactNode;
 }) {
-  const status = toolDisplayStatus(tool);
+  const status = toolDisplayStatus(tool, streaming);
   const statusClass = status === "jobsRunning" ? "jobs-running" : status;
   return (
     <details
@@ -320,6 +321,7 @@ export const AssistantReply = memo(function AssistantReply({
       key={requestKey(tool)}
       tool={tool}
       label={label}
+      streaming={streaming}
       t={t}
       open={disclosure.isOpen(`tool:${requestKey(tool)}`)}
       onOpenChange={(open) => disclosure.set(`tool:${requestKey(tool)}`, open)}
