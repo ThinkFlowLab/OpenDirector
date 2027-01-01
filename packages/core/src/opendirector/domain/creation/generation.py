@@ -21,6 +21,7 @@ from opendirector.domain.rule_facts import (
 )
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
 from .assets import AssetRef, MediaMetadata
+from .audio_performance import AudioPerformance, validate_audio_performance
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
 from .harness_sources import HARNESS_PROTOCOL
 from .models import ImageQuality, ModelConfigPublic, ModelSnapshot, VideoMode
@@ -86,6 +87,8 @@ class SeedanceOptions(Contract):
 
 
 class VideoParameters(Contract):
+    audioPerformance: AudioPerformance | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Approved dialogue driving whole-shot performance; requires a declared frozen-audio endpoint.")
     seedance: SeedanceOptions | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Volcano Ark Seedance 2.6 only. Use reference mode for explicit reference, edit or extend.')
     h3Segment: H3Segment | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -426,6 +429,8 @@ class InputSnapshot(Contract):
 
 class VideoExecution(Contract):
     """Resolved adapter parameters, distinct from user intent and source layout."""
+    audioPerformance: AudioPerformance | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Performance directions frozen at job acceptance; assets are fixed in the input snapshot.")
     kind: Literal['video'] = Field(description='Business object or media type.')
     durationSeconds: Annotated[float, Field(strict=True, ge=1, le=60)] | None = Field(default=None, description='Duration in seconds.')
     size: str | None = Field(default=None, pattern=r'^\d+x\d+$', description='Effective video dimensions sent to the provider.')
@@ -698,6 +703,12 @@ def validate_keyframes(spec, rules, keyframes, *, has_reference):
 def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, references: tuple[ResolvedReference, ...] = (),
                         *, submitting: bool = False):
     """Pure shared validation; it never submits, uploads or changes a project."""
+    if spec.kind == 'video' and spec.parameters.audioPerformance is not None:
+        validate_audio_performance(spec.parameters.audioPerformance, references,
+            supported=model.protocol == 'vllm_omni' and model.videoAdapter in {'h3', 'fasth3', 'minimax_h3'}
+                and bool(model.inputRules.videoCapabilities and model.inputRules.videoCapabilities.lockedAudio),
+            mode=spec.parameters.videoMode, generate_audio=spec.parameters.generateAudio,
+            auto_duration=spec.parameters.autoDuration)
     if spec.kind == 'audio' and spec.parameters.speechDelivery is not None:
         delivery = spec.parameters.speechDelivery
         if (spec.parameters.creationType != 'audio' or spec.parameters.mode != 'tts'

@@ -25,6 +25,12 @@ from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    'audio_performance_unsupported': 'This service does not declare frozen-audio support. Configure the Pika frozen-audio endpoint; ordinary audio references are not equivalent.',
+    'audio_performance_mode': 'Use reference mode, keep audio enabled and turn off automatic duration for dialogue-driven performance.',
+    'audio_performance_directions': 'Identify the visible speaker and provide whole-shot performance directions.',
+    'audio_performance_inputs': 'Connect exactly one source shot and one approved dialogue asset. Confirm again after changing either source.',
+    'audio_performance_duration': 'Use matching 4–15 second video and dialogue. Adjust timing explicitly; inputs will not be silently trimmed or retimed.',
+    'audio_performance_grid': 'The source duration does not match the frozen-audio frame grid. Explicitly align the source shot and dialogue first.',
     "speech_delivery_unsupported": "This model does not support these delivery controls. Choose another model or use service defaults.",
     "speech_emotion_unsupported": "This model does not support the selected emotion. Choose another emotion.",
     'folder_changed': 'Folder selection changed. Restart and try again.',

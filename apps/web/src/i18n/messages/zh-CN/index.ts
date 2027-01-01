@@ -1,3 +1,4 @@
+import { audioPerformance } from "./audioPerformance.ts";
 import { speechDelivery } from "./speechDelivery.ts";
 import { updates } from "./updates.ts";
 import { workspaceModes } from "./workspaceModes.ts";
@@ -30,6 +31,7 @@ import { tools } from "./tools.ts";
 
 /** Canonical copy. Every other locale must provide the same keys. */
 export const zhCN = {
+  ...audioPerformance,
   ...speechDelivery,
   ...localModels,
   ...workshop,

@@ -11,6 +11,7 @@
       "tests/python/agent/test_memory_safety_gates.py",
       "tests/python/canvas/test_local_h3.py",
       "tests/python/canvas/test_opendev_magi.py",
+      "tests/python/creation/test_audio_performance.py",
       "tests/python/creation/test_canvas_text_cli_http.py",
       "tests/python/creation/test_character_workshop.py",
       "tests/python/creation/test_creation_generation_service.py",

@@ -12,7 +12,7 @@ const groups = {
     "voiceName", "voiceSelection", "targetLanguage", "sourceLanguage", "generateSubtitles",
     "videoUrl", "lyrics", "scoreMode", "durationFromReference", "speechSubjectId",
     "speechDeliveryMode", "speechDelivery"],
-  video_references: ["videoMode", "references", "frameRoles", "referenceIds", "referenceMediaUrls",
+  video_references: ["audioPerformance", "videoMode", "references", "frameRoles", "referenceIds", "referenceMediaUrls",
     "firstFrameNodeId", "lastFrameNodeId", "pinnedFrames", "frameSlotsInitialized",
     "videoAutoDuration", "videoOutputFormat", "dynamicRange", "returnLastFrame"],
   geometry_hierarchy: ["parentId", "position", "extent", "width", "height", "autoLayout"],

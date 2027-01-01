@@ -60,6 +60,7 @@ export interface Viewport extends Point {
 }
 
 export interface GenerationSettings {
+  audioPerformance?: import("../../contracts/generated.ts").AudioPerformance;
   mode: "image" | "video" | "audio";
   model: string;
   aspectRatio: string;

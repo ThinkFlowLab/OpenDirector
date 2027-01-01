@@ -386,6 +386,13 @@ class CreationGeneration(GenerationRuntime):
             if params['resolution'] == '480P':
                 params['connectionId'] = draft_connection(config)
             return params
+        if spec.kind == 'video' and spec.parameters.audioPerformance is not None:
+            from opendirector.domain.creation.audio_performance import performance_frame_count
+            source = records[str(spec.parameters.audioPerformance.sourceAssetId)]
+            return dict(audio_performance=spec.parameters.audioPerformance.model_dump(mode='json'),
+                        duration=source['durationMs'] / 1000, seed=intent.get('seed', 1),
+                        num_frames=performance_frame_count(source['durationMs'] / 1000), fps=24,
+                        size='832x480', resolution='480P', num_inference_steps=8, generate_audio=True)
         if spec.kind == 'text':
             params.update(thinking=intent['thinking'], max_tokens=intent['maxTokens'])
         if spec.kind == 'image':
@@ -600,6 +607,11 @@ class CreationGeneration(GenerationRuntime):
                         generateAudio=parameters['audio'])
         if parameters.get('duration') == -1:
             parameters = {k: v for k, v in parameters.items() if k != 'duration'}
+        if parameters.get('audio_performance') is not None:
+            return dict(kind=kind, audioPerformance=parameters['audio_performance'],
+                        durationSeconds=parameters['duration'], size=parameters['size'], resolution='480P',
+                        numFrames=parameters['num_frames'], fps=parameters['fps'],
+                        numInferenceSteps=8, seed=parameters['seed'], generateAudio=True)
         mapping = {'durationSeconds': 'duration', 'size': 'size', 'resolution': 'resolution', 'fps': 'fps',
             'numFrames': 'num_frames', 'numInferenceSteps': 'num_inference_steps', 'guidanceScale': 'guidance_scale',
             'seed': 'seed', 'watermark': 'watermark', 'generateAudio': 'generate_audio'}

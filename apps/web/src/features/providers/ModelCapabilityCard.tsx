@@ -111,7 +111,7 @@ export function ModelCapabilityCard({
             connection.protocol,
           )
         : null;
-      onChange({ videoCapabilities: capabilities, videoAdapter: nextAdapter });
+      onChange({ videoCapabilities: capabilities ? { ...capabilities, ...(next.lockedAudio ? { lockedAudio: true } : {}) } : null, videoAdapter: nextAdapter });
       setError("");
       onValidity("");
     } catch (failure) {
@@ -301,6 +301,11 @@ export function ModelCapabilityCard({
                 {t("models.service.readService")}
               </button>
             </div>
+            {omni && ["h3", "fasth3", "minimax_h3"].includes(adapter) && <label>
+              <input type="checkbox" checked={draft.lockedAudio ?? false}
+                onChange={event => updateDraft({ ...draft, custom: true, lockedAudio: event.target.checked })} />
+              {t("audioPerformance.serviceCapability")}
+            </label>}
             <VideoCapabilitiesEditor
               value={draft}
               adapter={adapter}

@@ -145,6 +145,18 @@ class VllmOmniGeneration:
         return {'profile': prepared['rules']['profile'], 'references': prepared['manifest']}
 
     def form(self, config, task, prepared):
+        if task['parameters'].get('audio_performance') is not None:
+            from opendirector.domain.creation.audio_performance import AudioPerformance, performance_prompt
+            performance = AudioPerformance.model_validate(task['parameters']['audio_performance'])
+            video, = references(self.store, task['projectId'], [str(performance.sourceAssetId)])
+            audio, = references(self.store, task['projectId'], [str(performance.dialogueAssetId)])
+            fields = {'model': config['modelId'], 'prompt': performance_prompt(performance, task['prompt']),
+                      'request_id': task['id'], 'seed': str(task['parameters']['seed']),
+                      'size': '832x480', 'num_inference_steps': '8',
+                      'num_frames': str(task['parameters']['num_frames'])}
+            files = [('input_references', ('source.mp4', video[0], video[1]['type'])),
+                     ('frozen_audio', ('dialogue.wav', audio[0], audio[1]['type']))]
+            return fields, files
         mode = task.get('videoMode', 'first_frame')
         if (prepared.get('rules') or {}).get('profile') == 'fasth3-omni':
             values, extra = fasth3_generation_fields(task['parameters'], plan=config.get('videoInputs'),
