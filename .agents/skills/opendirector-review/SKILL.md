@@ -337,8 +337,8 @@ remaining action when there is one.
 English. Short enough to post in the room or chat. For preliminary GitHub
 Reviews, use the exact full-SHA first line specified above. For final reviews,
 the first line is the verdict, tip short SHA (at least 7 hex digits), and
-`Fixes` / `Refs` numbers. Then findings, then `Ran:` and `Not run:`. If requested,
-append the advisory score after the test record. On PASS, the last line
+`Fixes` / `Refs` numbers. Then findings, then `Ran:` and `Not run:`. Only for a separate unpublished-candidate qualification, append the requested
+advisory score after the test record. Do not score formal verdicts or comments. On PASS, the last line
 names the Coordinator. Use "no actionable findings" only on PASS.
 
 ```text
