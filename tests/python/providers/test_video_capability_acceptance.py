@@ -695,7 +695,8 @@ def check_custom_contract_reaches_generic_wire_without_fasth3_sampling_fields(tm
             fields = {part.get_param('name', header='content-disposition'): part.get_content() for part in parts.iter_parts()}
             assert fields['seconds'] == '7'
             assert fields['size'] == '1280x720'
-            assert not {'extra_params', 'num_frames', 'fps', 'guidance_scale', 'num_inference_steps'} & fields.keys()
+            assert json.loads(fields['extra_params']) == {'task': 't2va'}
+            assert not {'num_frames', 'fps', 'guidance_scale', 'num_inference_steps'} & fields.keys()
             posts.append(request)
             return httpx.Response(200, json={'id': 'one-job'})
         return httpx.Response(200, content=b'video') if request.url.path.endswith('/content') else httpx.Response(200, json={'id': 'one-job', 'status': 'completed'})
@@ -704,6 +705,34 @@ def check_custom_contract_reaches_generic_wire_without_fasth3_sampling_fields(tm
         provider = GenerationProviders(store, httpx.MockTransport(handle), poll_interval=0)
         assert await provider.generate(config, task, submitted) == ('mp4', b'video')
         assert await provider.generate(config, {**task, 'externalTaskId': 'one-job'}, submitted) == ('mp4', b'video')
+    asyncio.run(run())
+    assert len(posts) == 1
+
+
+def test_generic_wire_names_the_first_frame_task_of_an_uploaded_reference(tmp_path):
+    project = new_project(tmp_path)
+    configs = ModelConfigs(tmp_path)
+    public = configs.save('video', 'http://model.test/v1', 'custom-video', 'test-secret',
+        connection_type='self_hosted', auth_mode='bearer', video_adapter='standard', video_capabilities=CAPS)
+    runner = CreationGeneration(project[0], configs)
+    frame = upload(project[0], project[1], project[2], 'frame.png', png((640, 480)))
+    task, _, config = prepared(runner, project, public, prompt='山间日出', references=(frame,), roles=('first_frame',),
+        parameters=dict(videoMode='first_frame', resolution='720P', durationSeconds=7))
+    posts = []
+    def handle(request):
+        if request.method == 'POST':
+            parts = BytesParser(policy=default).parsebytes(('Content-Type: ' + request.headers['content-type'] + '\r\n\r\n').encode() + request.content)
+            fields = {part.get_param('name', header='content-disposition'): part.get_content() for part in parts.iter_parts()}
+            uploads = [part.get_filename() for part in parts.iter_parts() if part.get_filename()]
+            assert json.loads(fields['extra_params']) == {'task': 'fl2va'}
+            assert uploads == ['frame.png']
+            posts.append(request)
+            return httpx.Response(200, json={'id': 'one-job'})
+        return httpx.Response(200, content=b'video') if request.url.path.endswith('/content') else httpx.Response(200, json={'id': 'one-job', 'status': 'completed'})
+    async def run():
+        async def submitted(value): assert value == 'one-job'
+        provider = GenerationProviders(runner.store, httpx.MockTransport(handle), poll_interval=0)
+        assert await provider.generate(config, task, submitted) == ('mp4', b'video')
     asyncio.run(run())
     assert len(posts) == 1
 
