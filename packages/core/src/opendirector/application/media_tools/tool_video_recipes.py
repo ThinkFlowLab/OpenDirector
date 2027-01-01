@@ -410,7 +410,8 @@ async def audio_separation(ctx: ToolContext):
         outputs.append(Output('audio', audio, 'mp3', AUDIO_MODES[mode]))
         if mode == 'all' and source.kind == 'video':
             # Splitting a clip yields both halves: its soundtrack and the silent picture.
-            outputs.append(Output('video', await blocking(media.without_audio, path, work.path / 'silent.mp4'), 'mp4', '无声视频'))
+            video, suffix = await blocking(media.silent_video, path, work.path / 'silent')
+            outputs.append(Output('video', video, suffix, '无声视频'))
     return outputs
 
 async def video_upscale(ctx: ToolContext):
