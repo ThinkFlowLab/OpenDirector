@@ -249,6 +249,8 @@ export const models = {
   "models.connection.rejectReason.bailianSpeechText": "阿里云百炼语音合成文本为空或超过 600 个字符",
   "models.connection.rejectReason.bailianSpeechVoice": "阿里云百炼音色名称无效",
   "models.connection.rejectReason.bailianSpeechReference": "阿里云百炼语音合成不支持参考素材",
+  "models.connection.rejectReason.h3Partition": "连到这个地址的另一个原版 H3 连接声明了不同的 H3 分区",
+  "models.connection.rejectReason.h3Weights": "H3 权重声明未通过校验",
   "models.services.empty": "暂无服务配置",
   "models.services.support":
     "支持服务商 API 和自部署的 vLLM / vLLM-Omni 服务。",
@@ -430,4 +432,9 @@ export const models = {
   "models.service.happywanPrimeDescription": "优速版 · 最高 4K，可选 HDR，2–45 秒。支持标准版全部模式",
   "models.service.happywanSummary": "文生视频、首尾帧、全模态参考、视频编辑和续写。",
   "models.service.happywanReferences": "最多 50 张图片、10 段视频和 10 段音频。可保存生成视频的尾帧。",
+  "models.weights.label.base": "服务端权重",
+  "models.weights.label.steps": {
+    one: "{count} 步",
+    other: "{count} 步",
+  },
 } as const;

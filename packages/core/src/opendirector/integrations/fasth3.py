@@ -10,10 +10,13 @@ from opendirector.domain.providers.video_capabilities import FASTH3_LONG_VIDEO_M
 def generation_fields(parameters, *, frame_indices=None, continue_from=None, continue_size=None,
                       plan=None, text_only=False, unified=False, first_frame=False):
     """Prepare the same FastH3 fields for capability checks and HTTP submission."""
-    from opendirector.integrations.vllm_omni import FPS, video_frame_parameters
+    from opendirector.integrations.vllm_omni import FPS, video_frame_parameters, weight_fields
     if unified and first_frame:
         from opendirector.integrations.vllm_omni import generation_fields as native_fields
-        return native_fields(parameters, 'first_frame', has_images=True)
+        frame = {key: value for key, value in parameters.items() if key not in {'seed', 'h3Weights'}}
+        fields, extra = native_fields(frame, 'first_frame', has_images=True)
+        weight_fields(parameters.get('h3Weights'), fields, extra, profile='fasth3-omni')
+        return fields, extra
     fields = {}
     duration = None
     if any(key in parameters for key in ('duration', 'seconds', 'num_frames')):
@@ -55,6 +58,7 @@ def generation_fields(parameters, *, frame_indices=None, continue_from=None, con
         else:
             fields['num_inference_steps'] = 8
             extra.pop('sampler', None)
+    weight_fields(parameters.get('h3Weights'), fields, extra, profile='fasth3-omni')
     return fields, extra
 
 

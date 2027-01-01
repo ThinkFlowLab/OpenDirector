@@ -86,10 +86,10 @@ vLLM-Omni 已经让每一种 H3 权重都能使用这四项能力（vllm-project
 
 ### 4.5 采样约定与 LoRA
 
-Pika、LightX2V Turbo、PAI Acc 都要求每个请求带 `lora` 字段，并使用各自固定的步数和流偏移。OpenDirector 现在不发 `lora`，部署时只能在中间加一层转发来补。
+按请求选择 Pika Flex Turbo、LightX2V Turbo 或 PAI Acc 时，每个请求都带 `lora` 字段和对应的采样参数。固定加载 Pika H3 Flex 六步权重的服务使用启动时的适配器。请求填写 6 步、视频流偏移 12 和音频流偏移 3，省略 `lora` 和 `sampler`。
 
-- 在模型配置上增加可选的采样约定：`steps`、`guidanceScale`、`flowShift`、`lora`（名称、服务端路径、强度）。`fasth3` 这条请求路径读取它们，而不是写死 8 步。
-- 更好的来源是服务自己声明。OpenDirector 已经会查询 `/v1/omni/capabilities`，当前 vLLM-Omni 对它返回 404。等服务端提供该接口后，能力、分区和采样约定都应从那里读取，手工配置只作兜底。
+- 模型配置上的可选声明 `videoWeights`：分区、可用任务、`lora`（名称、服务端路径、强度）、步数、流偏移、音频流偏移和采样器。原版 H3 根据声明和加载方式发送适用的字段。FastH3 仅支持普通 LoRA。旧版多素材参考与首尾帧模式默认分别为 8 步和 20 步，选择服务默认采样时不发送步数。字段和服务端前提见 [H3 LoRA 指南](../guides/h3-lora.zh-CN.md)。
+- 更好的来源是服务自己声明。OpenDirector 已经会查询 `/v1/omni/capabilities`，vLLM-Omni 在提供能力发现（vllm-project/vllm-omni#10102）之前对它返回 404；提供该接口的服务会声明各任务档案是否支持，包括 `--task-type` 排除的任务，但不列出已加载的 LoRA 及其采样约定。因此 LoRA 和采样字段仍需手工声明；分区由服务声明和手工声明共同把关，服务未发布分区时手工声明作为兜底。
 
 ## 5. 互斥规则
 
@@ -103,13 +103,14 @@ Pika、LightX2V Turbo、PAI Acc 都要求每个请求带 `lora` 字段，并使�
 
 已实现：
 
+- **采样约定与 LoRA（4.5）**：连接声明 `videoWeights` 后，原版 H3 根据声明和加载方式发送适用的 `lora`、`num_inference_steps`、`flow_shift`、`audio_flow_shift` 和 `sampler` 字段。FastH3 只支持普通 LoRA。任务受理时固定声明，派发时检查任务限制，恢复和自动采用时核对权重标识。
 - **潜空间接续（4.1）**：`fasth3-omni` 档案声明 `continuation`；请求发送 `continue_from` 并沿用来源画幅，不上传源视频；服务端已无缓存时给出专门的说明。
 - **局部重绘（4.2）**：`FastH3VideoEdit` 适配器为 `fasth3-omni` 提供 `video.edit`，按 Ref2VA 发请求。框选重绘跑两遍，第二遍以第一遍结果的最后一帧作参考图，让修改尽量从片头就出现（多数情况有效，并不可靠，见 4.2）。请求附带的参考图已计入三个编辑工具的准入检查。
 - **指定帧（4.4）**：引用新增角色 `keyframe` 和字段 `frameTimeMs`，输入规则新增 `maxKeyframes`（两个 H3 档案均为 8）；画布设置为 `pinnedFrames`；两条 H3 请求路径都发送 `timeline_guides`。目前只在素材参考模式下提供；规格没有时长时拒绝关键帧，因为时间点无从比较。
 
 未实现：
 
-- **采样约定与 LoRA（4.5）**：OpenDirector 的请求仍固定 8 步、不带 `lora`；现在由随应用启动的视频转发层按模型名补上步数、流偏移和 `lora`（见[视频转发层指南](../guides/video-gateway.zh-CN.md)）。模型配置里直接填写采样约定仍未实现。
+- **采样约定与 LoRA（4.5）**：设置界面还不能填写 `videoWeights`，目前通过模型设置 API 声明；之前的部署也可以继续用视频转发层按模型名补上这些字段（见[视频转发层指南](../guides/video-gateway.zh-CN.md)）。
 - **结构控制的类型（4.3）**：仍固定为深度。用现有的「视频抠像」「深度动捕」「蒙版合成」可以做出只有人物的深度视频，实测比姿态骨架更贴合动作，所以姿态的优先级可以降低。
 - **原版 H3 的结构控制**、**首帧模式下的指定帧**、**用关键帧统一首尾帧**。
 - 复制节点时 `pinnedFrames` 会改指向副本里的图片，图片不在副本里的时间被丢弃；删除或断开图片时同样丢弃。导入画布归档时是否保留未验证；重新从工程加载时按后端引用恢复。

@@ -8,6 +8,7 @@ from filelock import FileLock, Timeout
 
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.model_connection import frozen_model_changed
 from opendirector.ports.gateway import gateway
 from opendirector.ports.execution import provider_slot
 from opendirector.integrations.model_adapters import adapter_for
@@ -160,7 +161,7 @@ class ToolTaskLifecycle:
         if frozen is None:
             raise ProjectError('原任务缺少模型执行依据，无法核对远端状态。', 409)
         config = self.configs.resolve(frozen['id'], frozen['kind'])
-        if any(config.get(key) != frozen.get(key) for key in ('id', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter')):
+        if frozen_model_changed(config, frozen):
             raise ProjectError('原任务模型连接已变化，无法核对远端状态。', 409)
         return {**frozen, 'apiKey': config.get('apiKey', '')}
 

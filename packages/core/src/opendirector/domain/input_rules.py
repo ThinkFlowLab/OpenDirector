@@ -5,6 +5,7 @@ from opendirector.domain.rule_facts import (AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYT
     REFERENCE_CONTENT_PARTS, SEED_AUDIO_MODEL_PREFIX)
 from opendirector.domain.providers.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
 from .providers import bailian, happywan, openrouter
+from .providers.h3_weights import served_tasks, tasks_for_mode
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
 from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech, minimax_speech_emotions
@@ -369,6 +370,10 @@ def model_input_rules(config):
                      maxVideos=3 if 'video' in modes else int('control' in modes),
                      maxAudios=3 if 'audio' in modes else 0)
     if config['kind'] == 'video':
+        if rules['profile'] == 'vllm-omni-h3' and config.get('videoWeights'):
+            served = served_tasks(config['videoWeights'])
+            rules['videoModes'] = [mode for mode in rules['videoModes']
+                                   if tasks_for_mode(mode, rules.get('videoInputs')) & served]
         rules.setdefault('generateAudioOptions', [True, False] if config.get('protocol') in {'volcengine', 'bigmodel_video', 'higgsfield_open'} else [True])
     if config['kind'] == 'image' and rules['profile'] != 'vllm-omni-segmentation':
         from .media.image_output import image_outputs
