@@ -2130,14 +2130,11 @@ export function isSamePendingPlaceIdentity(
 export function mergePendingPlaceOperations(
   items: readonly DramaPendingPlaceOperation[],
 ): DramaPendingPlaceOperation[] {
-  const merged: DramaPendingPlaceOperation[] = [];
+  let merged: DramaPendingPlaceOperation[] = [];
   for (const item of items) {
-    const idx = merged.findIndex((existing) =>
-      isSamePendingPlaceIdentity(existing, item),
+    merged = merged.filter(
+      (existing) => !isSamePendingPlaceIdentity(existing, item),
     );
-    if (idx >= 0) {
-      merged.splice(idx, 1);
-    }
     merged.push(item);
   }
   return merged;
@@ -2164,7 +2161,9 @@ export function readPendingPlaceOperations(
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (Array.isArray(parsed)) {
-      return parsed.filter(isValidPendingPlaceOperation);
+      return mergePendingPlaceOperations(
+        parsed.filter(isValidPendingPlaceOperation),
+      );
     }
     return isValidPendingPlaceOperation(parsed) ? [parsed] : [];
   } catch {
@@ -2195,14 +2194,13 @@ export function writePendingPlaceOperation(
 ): boolean {
   try {
     const current = readPendingPlaceOperations(projectId);
-    const existing = current.filter(
-      (item) => !isSamePendingPlaceIdentity(item, op),
+    const next = mergePendingPlaceOperations([...current, op]);
+    const matchesExisting = current.some((item) =>
+      isSamePendingPlaceIdentity(item, op),
     );
-    const isReplacement = existing.length < current.length;
-    if (!isReplacement && existing.length >= MAX_PENDING_PLACE_OPERATIONS) {
+    if (!matchesExisting && next.length > MAX_PENDING_PLACE_OPERATIONS) {
       return false;
     }
-    const next = [...existing, op];
     sessionStorage.setItem(pendingPlaceKey(projectId), JSON.stringify(next));
     const verified = readPendingPlaceOperation(projectId, op.storyboardKey);
     return Boolean(
