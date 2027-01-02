@@ -415,6 +415,11 @@ Updates and resizes require the `canvas_item` revision returned by `show`. Recei
 使用 `group configure-assembly --file assembly.json` 保存分组、目标时间线、成片节点和各段保留区间，再用 `pipeline start` 启动分组。Pipeline 复用输入未变化的片段，组装已采用的结果，并保留时间线的原声音轨。使用回执的 `pipelineExecutionId` 调用 `query pipeline.execution.get --object-id EXECUTION_ID`，重开项目后可继续查看执行记录。
 
 Use `group configure-assembly --file assembly.json` to save the group, target timeline, output node, and kept frame ranges. Start the group with `pipeline start`. The Pipeline reuses segments with unchanged inputs, assembles adopted outputs, and preserves the timeline soundtrack. Read the durable execution with `query pipeline.execution.get --object-id EXECUTION_ID` and the `pipelineExecutionId` from the start receipt.
+
+执行开始时确定步骤之间的依赖关系。运行中删除的跟随参考不再使用。新增或改接的来源若不在该步骤原先的依赖中，就读取当时选用的结果。要按新连线安排先后顺序，请重新运行流水线。对于仍在跟随的原有依赖，Pipeline 使用本次执行中上游步骤生成的结果。即使运行中修改了上游节点或改选了其他结果，下游仍使用本次生成的结果。下游输出与当前输入不匹配时只保留为候选。上游步骤命中缓存时，如果在下游提交前改选结果，下游会跟随新选择。
+
+The Pipeline fixes the execution order and dependencies at start. Removed references are ignored. A new or redirected reference outside the original dependencies uses the current selection. Run a new Pipeline to schedule the updated links. For an original dependency still followed at submission, the Pipeline uses the result the upstream step generated in this execution, even if you edit that node or select a different result while it runs. A downstream output that no longer matches its current inputs stays a candidate. If the upstream step used the cache, the downstream step follows any new selection you make before it submits.
+
 ## 在 Agent 命令中使用聊天引用
 
 在 Agent 会话中，`project show` 按消息中的顺序返回 `turnReferences`。选择画布节点时，每项记录节点 ID 和提交时选中的 `AssetRef`。直接上传到聊天的文件只携带 `AssetRef`。创建生成节点时，可重复传入 `--turn-reference` 来固定引用版本。视频裁切需要画布视频节点，会发布一个新节点并在编辑快照中保存来源和裁切时间。

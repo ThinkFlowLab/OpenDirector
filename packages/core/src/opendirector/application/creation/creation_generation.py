@@ -39,7 +39,7 @@ from opendirector.domain.creation.harness_sources import (
 )
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
-from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.creation.validation import ContractError, upstream_results
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
@@ -767,6 +767,7 @@ class CreationGeneration(GenerationRuntime):
         wrap_provider_validate: bool = False,
         resolved_inputs=None,
         run_prepare_inputs: bool = True,
+        upstream=None,
     ):
         if resolved_inputs is None:
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
@@ -781,7 +782,7 @@ class CreationGeneration(GenerationRuntime):
             elif config['protocol'] == HARNESS_PROTOCOL:
                 raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
             public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
-            effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules)
+            effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules, upstream=upstream)
             effective_spec = execution_spec(effective_spec, resolved, public.inputRules)
         else:
             config, public, effective_spec, resolved = resolved_inputs
@@ -920,20 +921,21 @@ class CreationGeneration(GenerationRuntime):
             return self.pipelines.media_scope(command)
         raise ProjectError('无效的任务命令。', 400, code='invalid_input')
 
-    def media_scope(self, command, *, snapshot=None, retained=()):
+    def media_scope(self, command, *, snapshot=None, retained=(), upstream_jobs=()):
         snapshot = snapshot or self.projects.snapshot(command.projectId)
         if command.payload.sourceDraftJobId:
             return None
-        return self.spec_media_scope(snapshot, command.payload.specId, retained=retained)
+        return self.spec_media_scope(snapshot, command.payload.specId, retained=retained,
+                                     upstream=upstream_results(snapshot, command.payload.specId, upstream_jobs))
 
-    def spec_media_scope(self, snapshot, spec_id, *, retained=(), excluded_ids=frozenset()):
+    def spec_media_scope(self, snapshot, spec_id, *, retained=(), excluded_ids=frozenset(), upstream=None):
         spec = next((s for s in snapshot.generationSpecs if s.id == spec_id), None)
         if not spec or not spec.modelConfigId:
             return None
         config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
                                       require_running=True)
         public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
-        resolved = resolved_inputs(snapshot, spec.id, public.inputRules, excluded_ids=excluded_ids)
+        resolved = resolved_inputs(snapshot, spec.id, public.inputRules, excluded_ids=excluded_ids, upstream=upstream)
         return self._media_scope(snapshot, config, resolved, spec=spec, retained=retained)
 
     def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple, *, active_harness=None, harness_model=None) -> dict:
@@ -1196,7 +1198,7 @@ class CreationGeneration(GenerationRuntime):
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
     def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                active_harness=None, pipeline_source=None, retained_media=None):
+                active_harness=None, pipeline_source=None, retained_media=None, upstream_jobs=()):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -1230,7 +1232,9 @@ class CreationGeneration(GenerationRuntime):
             try:
                 voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio', require_running=True)
                 public = ModelConfigPublic.from_service(voice_config, input_rules(voice_config))
-                prepared_spec, references = current_generation_inputs(initial, voice_spec, public.inputRules)
+                prepared_spec, references = current_generation_inputs(
+                    initial, voice_spec, public.inputRules,
+                    upstream=upstream_results(initial, command.payload.specId, upstream_jobs))
                 validate_generation(prepared_spec, public, references)
                 self.voices.validate_selection(voice_config, prepared_spec.parameters.voice, prepared_spec.parameters.voiceSelection)
             except (ValueError, ProjectError) as error:
@@ -1284,6 +1288,7 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
+            upstream = upstream_results(before, command.payload.specId, upstream_jobs)
             for slot in range(count):
                 config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
                     intermediate,
@@ -1308,6 +1313,7 @@ class CreationGeneration(GenerationRuntime):
                     check_availability=capability_identity is not None,
                     wrap_provider_validate=False,
                     run_prepare_inputs=run_prepare_inputs,
+                    upstream=upstream,
                 )
                 job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
                 if job.inputSnapshot.model.protocol == HARNESS_PROTOCOL:
@@ -1324,7 +1330,7 @@ class CreationGeneration(GenerationRuntime):
         if (initial.references or retained_media) and not command.payload.sourceDraftJobId:
             retained = retained_media['inputs'] if retained_media else ()
             try:
-                scope = self.media_scope(command, snapshot=initial, retained=retained)
+                scope = self.media_scope(command, snapshot=initial, retained=retained, upstream_jobs=upstream_jobs)
             except (ContractError, ValueError):
                 scope = None
             except ProjectError as error:
@@ -1338,7 +1344,8 @@ class CreationGeneration(GenerationRuntime):
                 if source in {'agent', 'ui'}:
                     self.projects.verify_session(command.projectId, session)
                 def same_config():
-                    return scope == self.media_scope(command, snapshot=initial, retained=retained)
+                    return scope == self.media_scope(command, snapshot=initial, retained=retained,
+                                                     upstream_jobs=upstream_jobs)
                 return self.media_inputs.freeze(
                     initial, scope, command, session, accept, same_config, source,
                     preflight=lambda state: accept(state, run_prepare_inputs=False),
@@ -1346,10 +1353,10 @@ class CreationGeneration(GenerationRuntime):
         return self.projects.commit(command, accept, session=session, source=source)
 
     async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                      active_harness=None, pipeline_source=None, retained_media=None):
+                      active_harness=None, pipeline_source=None, retained_media=None, upstream_jobs=()):
         options = dict(session=session, source=source, agent_origin=agent_origin,
                        consent_job_id=consent_job_id, active_harness=active_harness,
-                       pipeline_source=pipeline_source, retained_media=retained_media)
+                       pipeline_source=pipeline_source, retained_media=retained_media, upstream_jobs=upstream_jobs)
         try:
             return await self._execute(command, **options)
         except ProjectError as error:
@@ -1370,7 +1377,7 @@ class CreationGeneration(GenerationRuntime):
         return await self._execute(command, **options)
 
     async def _execute(self, command, *, session, source, agent_origin, consent_job_id,
-                       active_harness, pipeline_source, retained_media):
+                       active_harness, pipeline_source, retained_media, upstream_jobs):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -1411,7 +1418,7 @@ class CreationGeneration(GenerationRuntime):
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
                 consent_job_id=consent_job_id, active_harness=active_harness,
-                pipeline_source=pipeline_source,
+                pipeline_source=pipeline_source, upstream_jobs=upstream_jobs,
                 **({'retained_media': retained_media} if retained_media else {})))
 
             async def finish():
