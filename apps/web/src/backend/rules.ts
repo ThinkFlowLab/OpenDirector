@@ -146,8 +146,10 @@ export type ServiceModelConfig = ModelConfig & {
   protocol: Exclude<ModelConfig["protocol"], "harness_cli">;
 };
 
+export type PrecheckNode = CanvasNode & { pinnedReferenceId?: string };
+
 export interface BackendReference {
-  node: CanvasNode;
+  node: PrecheckNode;
   role: "reference" | "firstFrame" | "lastFrame" | "continuation" | "control" | "keyframe";
   seconds?: number;
 }
@@ -393,10 +395,10 @@ export function backendReferenceIssue(
 /** First-frame mode submits only the chosen frame; other modes use every usable input. */
 export function backendReferences(
   settings: GenerationSettings,
-  incoming: readonly CanvasNode[],
+  incoming: readonly PrecheckNode[],
   config: ModelConfig,
 ): BackendReference[] {
-  const usable = incoming
+  const usable: PrecheckNode[] = incoming
     .filter((node) => !backendReferenceIssue(node, settings, config))
     .flatMap((node) =>
       node.type === "subject"
@@ -410,21 +412,35 @@ export function backendReferences(
         : [node],
     );
   if (settings.mode === "video" && settings.videoMode === "first-last") {
-    const frame = usable.find(
-      (node) =>
-        node.id === settings.firstFrameNodeId && node.data.kind === "image",
+    const matchesFrame = (
+      node: PrecheckNode,
+      nodeId: string | undefined,
+      referenceId: string | undefined,
+    ) =>
+      node.data.kind === "image" &&
+      ((Boolean(nodeId) && !node.pinnedReferenceId && node.id === nodeId) ||
+        (Boolean(referenceId) &&
+          !nodeId &&
+          node.pinnedReferenceId === referenceId));
+    const first = usable.find((node) =>
+      matchesFrame(
+        node,
+        settings.firstFrameNodeId,
+        settings.firstFrameReferenceId,
+      ),
     );
+    const last = config.inputRules.frameRoles?.includes("last_frame")
+      ? usable.find((node) =>
+          matchesFrame(
+            node,
+            settings.lastFrameNodeId,
+            settings.lastFrameReferenceId,
+          ),
+        )
+      : undefined;
     return [
-      ...(frame ? [{ node: frame, role: "firstFrame" as const }] : []),
-      ...(config.inputRules.frameRoles?.includes("last_frame")
-        ? usable
-            .filter(
-              (node) =>
-                node.id === settings.lastFrameNodeId &&
-                node.data.kind === "image",
-            )
-            .map((node) => ({ node, role: "lastFrame" as const }))
-        : []),
+      ...(first ? [{ node: first, role: "firstFrame" as const }] : []),
+      ...(last ? [{ node: last, role: "lastFrame" as const }] : []),
       ...usable
         .filter((node) => node.data.kind === "text")
         .map((node) => ({ node, role: "reference" as const })),
@@ -483,11 +499,17 @@ export function canvasReferenceRole(
   settings:
     | Pick<
         GenerationSettings,
-        "videoMode" | "firstFrameNodeId" | "lastFrameNodeId" | "pinnedFrames"
+        | "videoMode"
+        | "firstFrameNodeId"
+        | "lastFrameNodeId"
+        | "firstFrameReferenceId"
+        | "lastFrameReferenceId"
+        | "pinnedFrames"
       >
     | undefined,
   sourceKind: string | undefined,
   ref: {
+    id?: string;
     binding: string;
     role?: string | null;
     source: { id?: string } | { assetId: string };
@@ -501,25 +523,20 @@ export function canvasReferenceRole(
   if (settings?.videoMode === "control" && sourceKind === "video") {
     return "control";
   }
-  if (
-    settings?.videoMode === "first-last" &&
-    ((ref.binding === "follow_current" &&
-      sourceId === settings.firstFrameNodeId) ||
-      (ref.binding === "pinned" &&
-        ref.role === "first_frame" &&
-        !settings.firstFrameNodeId))
-  ) {
-    return "first_frame";
-  }
-  if (
-    settings?.videoMode === "first-last" &&
-    ((ref.binding === "follow_current" &&
-      sourceId === settings.lastFrameNodeId) ||
-      (ref.binding === "pinned" &&
-        ref.role === "last_frame" &&
-        !settings.lastFrameNodeId))
-  ) {
-    return "last_frame";
+  if (settings?.videoMode !== "first-last") return "reference";
+  for (const [role, node, reference] of [
+    ["first_frame", settings.firstFrameNodeId, settings.firstFrameReferenceId],
+    ["last_frame", settings.lastFrameNodeId, settings.lastFrameReferenceId],
+  ] as const) {
+    if (
+      ref.binding === "follow_current"
+        ? sourceId !== undefined && sourceId === node
+        : ref.binding === "pinned" &&
+          ref.id !== undefined &&
+          ref.id === reference &&
+          !node
+    )
+      return role;
   }
   return "reference";
 }
@@ -598,7 +615,17 @@ export function happywan4K(settings: { resolution?: string }, config?: ModelConf
 }
 
 export function backendAspectRatios(
-  settings: Pick<GenerationSettings, "mode" | "videoMode"> & Partial<Pick<GenerationSettings, "resolution" | "firstFrameNodeId" | "lastFrameNodeId">>,
+  settings: Pick<GenerationSettings, "mode" | "videoMode"> &
+    Partial<
+      Pick<
+        GenerationSettings,
+        | "resolution"
+        | "firstFrameNodeId"
+        | "lastFrameNodeId"
+        | "firstFrameReferenceId"
+        | "lastFrameReferenceId"
+      >
+    >,
   config?: ModelConfig,
   hasFrame = false,
 ): string[] {
@@ -627,15 +654,17 @@ export function serviceGenerationSettings(
   config: ModelConfig,
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
+  pinned: readonly CanvasNode[] = [],
 ): GenerationSettings {
+  const allIncoming = pinned.length ? [...incoming, ...pinned] : incoming;
   let next =
     settings.mode === "video"
-      ? serviceVideoSettings(settings, config, incoming, modelChanged)
+      ? serviceVideoSettings(settings, config, allIncoming, modelChanged)
       : { ...settings };
   if (next.mode !== "audio") {
     const ratios = backendAspectRatios(next, config);
     if (!ratios.includes(next.aspectRatio)) next.aspectRatio = "auto";
-    const resolutions = backendResolutions(next, config, incoming);
+    const resolutions = backendResolutions(next, config, allIncoming);
     if (
       (modelChanged && next.mode === "image") ||
       !resolutions.includes(next.resolution)
@@ -696,7 +725,9 @@ export function serviceVideoSettings(
   config: ModelConfig,
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
+  pinned: readonly CanvasNode[] = [],
 ): GenerationSettings {
+  const allIncoming = pinned.length ? [...incoming, ...pinned] : incoming;
   let next = normalizeVideoFrameMode({ ...settings }, config.inputRules);
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged && config.protocol !== "sandai_magi") next.referenceMediaUrls = undefined;
@@ -728,7 +759,7 @@ export function serviceVideoSettings(
     next.aspectRatio = "auto";
     if (next.videoMode === "edit") next.videoAutoDuration = true;
   }
-  const resolutions = backendResolutions(next, config, incoming);
+  const resolutions = backendResolutions(next, config, allIncoming);
   if (modelChanged || !resolutions.includes(next.resolution)) {
     const preferred =
       caps?.defaultResolution === "auto" ? "auto" : caps?.defaultResolution;
@@ -742,7 +773,7 @@ export function serviceVideoSettings(
   const fourK = happywan4K(next, config);
   if (!fourK) next.dynamicRange = undefined;
   if (fourK) next.videoOutputFormat = undefined;
-  return normalizeFrameRatio(next, config.inputRules, incoming.some((node) => node.data.kind === "image"));
+  return normalizeFrameRatio(next, config.inputRules, allIncoming.some((node) => node.data.kind === "image"));
 }
 
 /**
@@ -752,7 +783,7 @@ export function serviceVideoSettings(
  */
 export function hasImplicitTextPrompt(
   settings: GenerationSettings,
-  sources: readonly CanvasNode[],
+  sources: readonly PrecheckNode[],
   config: ModelConfig,
 ) {
   return (
@@ -767,7 +798,7 @@ export function backendBlocker(
   settings: GenerationSettings,
   incoming: readonly CanvasNode[],
   models: readonly ModelConfig[],
-  pinned: readonly CanvasNode[] = [],
+  pinned: readonly PrecheckNode[] = [],
 ): string | null {
   const frameLimit = frameImageLimitIssue(settings, incoming);
   if (frameLimit) return frameLimit;
@@ -799,8 +830,11 @@ export function backendBlocker(
   const references = backendReferences(settings, [...incoming, ...pinned], config);
   if (
     config.protocol === "runninghub" &&
-    !settings.firstFrameNodeId && !settings.lastFrameNodeId &&
-    incoming.some((node) => node.data.kind === "image")
+    !settings.firstFrameNodeId &&
+    !settings.firstFrameReferenceId &&
+    !settings.lastFrameNodeId &&
+    !settings.lastFrameReferenceId &&
+    [...incoming, ...pinned].some((node) => node.data.kind === "image")
   ) return tNow("generation.runninghub.chooseFrame");
   const connectedVideo = references.some(
     (ref) => ref.node.data.kind === "video",
@@ -822,8 +856,13 @@ export function backendBlocker(
   )
     return tNow("errors.rules.outputVideoSource");
   if (config.protocol === "sandai_magi") {
-    if (settings.videoMode === "first-last" && (settings.referenceMediaUrls?.length ||
-        (settings.lastFrameNodeId && !settings.firstFrameNodeId))) return tNow("generation.magiLinks.frames");
+    if (
+      settings.videoMode === "first-last" &&
+      (settings.referenceMediaUrls?.length ||
+        ((settings.lastFrameNodeId || settings.lastFrameReferenceId) &&
+          !(settings.firstFrameNodeId || settings.firstFrameReferenceId)))
+    )
+      return tNow("generation.magiLinks.frames");
     const { maxImages, maxVideos, maxAudios } = config.inputRules;
     for (const [kind, limit] of [["image", maxImages], ["video", maxVideos], ["audio", maxAudios]] as const) {
       const local = new Set(references.filter((ref) => ref.node.data.kind === kind)
@@ -979,7 +1018,7 @@ export function backendBlocker(
       return tNow("errors.rules.duration");
     if (
       rules.outputResolutions &&
-      !backendResolutions(settings, config, incoming).includes(
+      !backendResolutions(settings, config, [...incoming, ...pinned]).includes(
         settings.resolution,
       )
     )
@@ -1006,15 +1045,18 @@ export function backendBlocker(
           (!references.some((item) => item.role === "firstFrame") ||
            !references.some((item) => item.role === "lastFrame")))
         return tNow("generation.mode.dualHint");
-      if (settings.lastFrameNodeId && !rules.frameRoles?.includes("last_frame"))
+      if (
+        (settings.lastFrameNodeId || settings.lastFrameReferenceId) &&
+        !rules.frameRoles?.includes("last_frame")
+      )
         return tNow("errors.rules.lastFrame");
       if (
-        settings.lastFrameNodeId &&
+        (settings.lastFrameNodeId || settings.lastFrameReferenceId) &&
         !references.some((item) => item.role === "lastFrame")
       )
         return tNow("errors.rules.lastFrameMissing");
       if (
-        settings.firstFrameNodeId &&
+        (settings.firstFrameNodeId || settings.firstFrameReferenceId) &&
         !references.some((item) => item.role === "firstFrame")
       )
         return tNow("errors.rules.firstFrameMissing");

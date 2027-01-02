@@ -22692,6 +22692,41 @@
         "title": "VideoExecution",
         "type": "object"
       },
+      "VideoFrameSlots": {
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit first-frame reference ID preserved while videoMode is not first_frame.",
+            "title": "First"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit last-frame reference ID preserved while videoMode is not first_frame.",
+            "title": "Last"
+          }
+        },
+        "title": "VideoFrameSlots",
+        "type": "object"
+      },
       "VideoGenerationSpec": {
         "additionalProperties": false,
         "properties": {
@@ -23097,6 +23132,18 @@
             "maxItems": 20,
             "title": "Referencemediaurls",
             "type": "array"
+          },
+          "frameSlots": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoFrameSlots"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit first/last frame reference IDs preserved across non-first_frame modes."
           }
         },
         "title": "VideoParameters",
@@ -48833,6 +48880,41 @@
         "title": "VideoExecution",
         "type": "object"
       },
+      "VideoFrameSlots": {
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit first-frame reference ID preserved while videoMode is not first_frame.",
+            "title": "First"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit last-frame reference ID preserved while videoMode is not first_frame.",
+            "title": "Last"
+          }
+        },
+        "title": "VideoFrameSlots",
+        "type": "object"
+      },
       "VideoGenerationSpec": {
         "additionalProperties": false,
         "properties": {
@@ -49246,6 +49328,18 @@
             "maxItems": 20,
             "title": "Referencemediaurls",
             "type": "array"
+          },
+          "frameSlots": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoFrameSlots"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit first/last frame reference IDs preserved across non-first_frame modes."
           }
         },
         "required": [

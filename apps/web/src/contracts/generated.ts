@@ -2390,6 +2390,11 @@ export interface VideoExecutionInput extends ContractInput {
   readonly generateAudio?: boolean | null;
 }
 
+export interface VideoFrameSlotsInput extends ContractInput {
+  readonly first?: string | null;
+  readonly last?: string | null;
+}
+
 export interface VideoGenerationSpecInput extends GenerationSpecBaseInput {
   readonly prompt?: string;
   readonly promptContent?: ReadonlyArray<VideoPromptTextInput | PromptReferenceInput> | null;
@@ -2426,6 +2431,7 @@ export interface VideoParametersInput extends ContractInput {
   readonly aspectRatio?: string | null;
   readonly resolution?: string;
   readonly referenceMediaUrls?: ReadonlyArray<VideoReferenceUrlInput>;
+  readonly frameSlots?: VideoFrameSlotsInput | null;
 }
 
 export interface VideoPromptTextInput extends PromptTextInput {
@@ -5035,6 +5041,11 @@ export interface VideoExecution extends Contract {
   readonly generateAudio: boolean | null;
 }
 
+export interface VideoFrameSlots extends Contract {
+  readonly first?: string | null;
+  readonly last?: string | null;
+}
+
 export interface VideoGenerationSpec extends GenerationSpecBase {
   readonly prompt: string;
   readonly promptContent: ReadonlyArray<VideoPromptText | PromptReference> | null;
@@ -5071,6 +5082,7 @@ export interface VideoParameters extends Contract {
   readonly aspectRatio: string | null;
   readonly resolution: string;
   readonly referenceMediaUrls?: ReadonlyArray<VideoReferenceUrl>;
+  readonly frameSlots?: VideoFrameSlots | null;
 }
 
 export interface VideoPromptText extends PromptText {

@@ -831,6 +831,9 @@ export class CreationProjection {
     const currentReferenceById = new Map(
       currentReferences.map((ref) => [ref.id, ref]),
     );
+    const itemKinds = new Map(
+      snapshot.canvasItems.map((entry) => [entry.id, entry.kind]),
+    );
     document.nodes = await Promise.all(
       snapshot.canvasItems.map(async (item) => {
         const node = {
@@ -1089,8 +1092,7 @@ export class CreationProjection {
             const frames = currentReferences.filter(
               (ref) =>
                 ref.targetSpecId === spec.id &&
-                (ref.role === "first_frame" || ref.role === "last_frame") &&
-                ref.binding === "follow_current",
+                (ref.role === "first_frame" || ref.role === "last_frame"),
             );
             for (const frame of frames)
               if (frame.binding === "follow_current")
@@ -1099,6 +1101,46 @@ export class CreationProjection {
                     ? "lastFrameNodeId"
                     : "firstFrameNodeId"
                 ] = frame.source.id;
+            for (const frame of frames) {
+              const [nodeField, referenceField] =
+                frame.role === "last_frame"
+                  ? (["lastFrameNodeId", "lastFrameReferenceId"] as const)
+                  : (["firstFrameNodeId", "firstFrameReferenceId"] as const);
+              if (
+                frame.binding === "pinned" &&
+                !node.data.settings[nodeField] &&
+                !node.data.settings[referenceField]
+              )
+                node.data.settings[referenceField] = frame.id;
+            }
+            if (spec.parameters.videoMode !== "first_frame" && spec.parameters.frameSlots) {
+              const specRefs = new Map(
+                currentReferences
+                  .filter((ref) => ref.targetSpecId === spec.id)
+                  .map((ref) => [ref.id, ref]),
+              );
+              for (const [slotKey, nodeField, referenceField] of [
+                ["first", "firstFrameNodeId", "firstFrameReferenceId"],
+                ["last", "lastFrameNodeId", "lastFrameReferenceId"],
+              ] as const) {
+                const savedRefId = spec.parameters.frameSlots[slotKey];
+                if (
+                  !savedRefId ||
+                  node.data.settings[nodeField] ||
+                  node.data.settings[referenceField]
+                )
+                  continue;
+                const ref = specRefs.get(savedRefId);
+                if (!ref) continue;
+                if (
+                  ref.binding === "follow_current" &&
+                  itemKinds.get(ref.source.id) === "image"
+                )
+                  node.data.settings[nodeField] = ref.source.id;
+                else if (ref.binding === "pinned" && ref.source.kind === "image")
+                  node.data.settings[referenceField] = ref.id;
+              }
+            }
             const pinned = currentReferences.flatMap((ref) =>
               ref.targetSpecId === spec.id &&
               ref.role === "keyframe" &&
@@ -1271,6 +1313,7 @@ export class CreationProjection {
   private specInput(
     node: CanvasNode,
     current?: GenerationSpec,
+    references: ProjectSnapshot["references"] = [],
   ): GenerationSpecInput {
     const id = current?.id ?? this.pendingSpecIds.get(node.id) ?? crypto.randomUUID();
     // Preserve the batch payload when an unacknowledged draft save is retried.
@@ -1369,14 +1412,60 @@ export class CreationProjection {
       }
       case "video": {
         const settings = node.data.settings;
+        const videoMode =
+          settings?.videoMode === "first-last"
+            ? "first_frame"
+            : (settings?.videoMode ?? "reference");
+        let frameSlots: { first?: string; last?: string } | undefined;
+        if (videoMode !== "first_frame" && settings) {
+          const active = references.filter(
+            (ref) => ref.active && ref.targetSpecId === id,
+          );
+          const promptPinned = new Set(
+            (node.data.promptContent ?? []).flatMap((part) =>
+              part.type === "reference" &&
+              part.binding === "asset" &&
+              part.referenceId
+                ? [part.referenceId]
+                : [],
+            ),
+          );
+          const resolveSlot = (nodeId?: string, referenceId?: string) => {
+            if (nodeId) {
+              return active.find(
+                (ref) =>
+                  ref.binding === "follow_current" && ref.source.id === nodeId,
+              )?.id;
+            }
+            if (referenceId) {
+              const existing = active.find(
+                (ref) => ref.binding === "pinned" && ref.id === referenceId,
+              );
+              if (existing) return existing.id;
+              if (promptPinned.has(referenceId)) return referenceId;
+            }
+            return undefined;
+          };
+          const first = resolveSlot(
+            settings.firstFrameNodeId,
+            settings.firstFrameReferenceId,
+          );
+          const last = resolveSlot(
+            settings.lastFrameNodeId,
+            settings.lastFrameReferenceId,
+          );
+          if (first || last) {
+            frameSlots = {
+              ...(first ? { first } : {}),
+              ...(last ? { last } : {}),
+            };
+          }
+        }
         return {
           ...common,
           kind: "video",
           parameters: {
-            videoMode:
-              settings?.videoMode === "first-last"
-                ? "first_frame"
-                : (settings?.videoMode ?? "reference"),
+            videoMode,
             durationSeconds: settings?.videoAutoDuration
               ? null
               : (settings?.durationSeconds ?? null),
@@ -1393,6 +1482,7 @@ export class CreationProjection {
             ...(settings?.referenceMediaUrls?.length
               ? { referenceMediaUrls: settings.referenceMediaUrls }
               : {}),
+            ...(frameSlots ? { frameSlots } : {}),
             resolution:
               settings?.resolution === "auto"
                 ? "auto"
@@ -2018,7 +2108,7 @@ export class CreationProjection {
             cloneGeneration
           ) {
             const spec = {
-              ...this.specInput(node, current),
+              ...this.specInput(node, current, basis.references),
               ...(cloneGeneration ? { purpose: "generation" as const } : {}),
             };
             specs.set(node.id, spec.id);
@@ -2030,7 +2120,7 @@ export class CreationProjection {
             else if (
               !same(
                 spec,
-                this.specInput(old ?? node, current),
+                this.specInput(old ?? node, current, basis.references),
               )
             ) {
               expect("generation_spec", current);

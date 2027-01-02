@@ -6,7 +6,7 @@ import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "../providers/modelDescriptions";
 import { SearchableSelect } from "./SearchableSelect";
 import { providerLabel } from "../providers/providerPresets";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { assetSource } from "../../backend/assetSource.ts";
 import {
@@ -107,8 +107,16 @@ import type { GenerationJob } from "./generationHistory.ts";
 import {
   frameImageLimitIssue,
   frameImageLimitMessage,
-  frameSelection,
+  fillConnectedFrames,
+  fillPinnedFrames,
+  frameSlotPatch,
+  frameSlotValue,
+  modelFrameCapabilities,
+  PINNED_FRAME_PREFIX,
+  pinnedFrameCandidates,
+  swapFramePatch,
 } from "./frameReferences.ts";
+import { creationClient } from "../../backend/creationClient.ts";
 import { composerReferenceVisibility } from "./composerReferenceVisibility.ts";
 import {
   promptOptimizationNoticeKeys,
@@ -338,6 +346,43 @@ export function NodeComposer({
   useEffect(() => {
     setPanel(null);
   }, [selectedNode?.id, settingsDisabled]);
+  const pinnedFrames = pinnedFrameCandidates(selectedNode?.data.promptContent, [
+    ...(referenceControls?.pinned ?? []),
+    ...(referenceControls?.assets ?? []),
+  ]);
+  const pinnedAssetIds = useMemo(
+    () => [...new Set(pinnedFrames.map((frame) => frame.assetId))].sort(),
+    [pinnedFrames.map((frame) => frame.assetId).slice().sort().join("\0")],
+  );
+  const [pinnedPreviews, setPinnedPreviews] = useState<Record<string, string>>(
+    {},
+  );
+  useEffect(() => {
+    let active = true;
+    if (!projectId) {
+      setPinnedPreviews({});
+      return;
+    }
+    const client = creationClient(projectId);
+    void Promise.all(
+      pinnedAssetIds.map(async (id) => {
+        try {
+          return [id, await client.mediaUrl(id)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((values) => {
+      if (active)
+        setPinnedPreviews(
+          Object.fromEntries(values.filter((value) => value !== null)),
+        );
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectId, pinnedAssetIds]);
+
   useEffect(() => {
     setPresetHint(null);
   }, [selectedNode?.id, presetHintEnabled]);
@@ -656,8 +701,9 @@ export function NodeComposer({
     ),
   );
   const model = backend ? undefined : generationModel(settings);
+  const effectiveIncomingNodes = [...incomingNodes, ...(pinnedPrecheck ?? [])];
   const resolutions = backend
-    ? backendResolutions(settings, config, incomingNodes)
+    ? backendResolutions(settings, config, effectiveIncomingNodes)
     : (model?.resolutions ?? []);
   const muse = isMuseVideo(config);
   const firstLast = !muse && mode === "video" && settings.videoMode === "first-last";
@@ -669,6 +715,7 @@ export function NodeComposer({
   ) === "480P";
   const frameRatio = supportsDraft && firstLast && Boolean(
     settings.firstFrameNodeId || settings.lastFrameNodeId ||
+    settings.firstFrameReferenceId || settings.lastFrameReferenceId ||
     pinnedPrecheck?.some((node) => node.data.kind === "image"),
   );
   const displayedRatio = frameRatio ? "auto" : settings.aspectRatio;
@@ -846,18 +893,31 @@ export function NodeComposer({
     const selected = serviceGenerationSettings(
       { ...settings, model: modelLabel(service), modelConfigId: service.id },
       service,
-      incomingNodes,
+      effectiveIncomingNodes,
       true,
     );
     updateSettings(selected);
   };
   const updateSettings = (patch: Partial<ComposerSettings>) => {
     if (handoffPending || pendingOptimization.current) return;
-    const next = changeGenerationSettings(settings, patch);
+    let next = changeGenerationSettings(settings, patch);
+    if (
+      mode === "video" &&
+      next.videoMode === "first-last" &&
+      settings.videoMode !== "first-last"
+    ) {
+      const capabilities = modelFrameCapabilities(backendModels);
+      next = fillPinnedFrames(
+        fillConnectedFrames(next, frameCandidates, capabilities),
+        pinnedFrames,
+        capabilities,
+      );
+    }
+
     const target = backendModel(next, backendModels);
     const changed: Partial<CanvasNodeData> = {
       settings: target
-        ? serviceGenerationSettings(next, target, incomingNodes)
+        ? serviceGenerationSettings(next, target, effectiveIncomingNodes)
         : next,
     };
     if (
@@ -1007,42 +1067,59 @@ export function NodeComposer({
           >
             {(
               [
-                ["firstFrameNodeId", t("generation.frame.first")],
-                ["lastFrameNodeId", t("generation.frame.last")],
+                ["first", t("generation.frame.first")],
+                ["last", t("generation.frame.last")],
               ] as const
-            ).map(([field, label], index) => {
-              const id = settings[field];
-              const node = frameCandidates.find((item) => item.id === id);
+            ).map(([slot, label], index) => {
+              const field = slot === "first" ? "firstFrameNodeId" : "lastFrameNodeId";
+              const value = frameSlotValue(settings, slot);
+              const pinned = value.startsWith(PINNED_FRAME_PREFIX)
+                ? pinnedFrames.find(
+                    (frame) =>
+                      PINNED_FRAME_PREFIX + frame.referenceId === value,
+                  )
+                : undefined;
+              const node = pinned
+                ? undefined
+                : frameCandidates.find((item) => item.id === value);
+              const src = pinned
+                ? pinnedPreviews[pinned.assetId]
+                : node?.data.assetState !== "missing"
+                  ? node?.data.src
+                  : undefined;
+              const title = pinned?.name ?? node?.data.title;
               const blocked =
                 backend &&
-                field === "lastFrameNodeId" &&
+                slot === "last" &&
                 !config?.inputRules.frameRoles?.includes("last_frame");
-              if (inputs && !inputs.includes("pair") && !inputs.includes(index ? "last" : "first") && !id) return null;
-              if (single && blocked && !id) return null;
-              const frameDisabled = preview || running || (blocked && !id);
+              if (inputs && !inputs.includes("pair") && !inputs.includes(index ? "last" : "first") && !value) return null;
+              if (single && blocked && !value) return null;
+              const frameDisabled = preview || running || (blocked && !value);
               const unavailable = Boolean(
-                id && (!node?.data.src || node.data.assetState === "missing"),
+                value &&
+                  (pinned
+                    ? false
+                    : !node?.data.src || node.data.assetState === "missing"),
               );
               const offCanvas =
-                !!id &&
+                !!value &&
+                !pinned &&
                 !!referenceControls &&
                 !referenceControls.visibleNodes.some(
-                  (source) => source.id === id,
+                  (source) => source.id === value,
                 );
               return (
                 <div
-                  key={field}
+                  key={slot}
                   className={`cw-frame-slot${index === 1 ? " cw-frame-last" : ""}${unavailable ? " cw-frame-unavailable" : ""}${frameDisabled ? " cw-frame-disabled" : ""}${offCanvas ? " is-off-canvas" : ""}`}
-                  title={
-                    offCanvas ? t("generation.frame.offCanvas") : undefined
-                  }
+                  title={offCanvas ? t("generation.frame.offCanvas") : undefined}
                 >
                   <span className="cw-frame-thumbnail">
-                    {node?.data.src && node.data.assetState !== "missing" ? (
+                    {src ? (
                       <AssetMedia
                         as="img"
-                        src={node.data.src}
-                        alt={`${label}：${node.data.title}`}
+                        src={src}
+                        alt={`${label}：${title}`}
                         draggable={false}
                       />
                     ) : (
@@ -1051,17 +1128,17 @@ export function NodeComposer({
                   </span>
                   <select
                     aria-label={t("generation.frame.select", { label })}
-                    value={id ?? ""}
+                    value={value}
                     disabled={frameDisabled}
                     title={
                       blocked
                         ? t("generation.frame.onlyFirst")
                         : unavailable
                           ? t("generation.frame.sourceUnavailable", { label })
-                          : node
+                          : title
                             ? t("generation.frame.chooseImageTitle", {
                                 label,
-                                title: node.data.title,
+                                title,
                               })
                             : t("generation.frame.chooseImage", { label })
                     }
@@ -1069,14 +1146,12 @@ export function NodeComposer({
                       const option = projectFrames.find((item) => item.id === event.target.value);
                       if (option) return mentions.current?.addFrame(option, field);
                       if (event.target.value === "__add_reference__") return onPickReference(field);
-                      updateSettings(frameSelection(settings, field, event.target.value || undefined, config?.protocol));
+                      updateSettings(frameSlotPatch(slot, event.target.value, settings, config?.protocol));
                     }}
                   >
                     <option value="">{t("generation.frame.noUse", { label })}</option>
-                    {id && !node && (
-                      <option value={id}>
-                        {t("generation.frame.missingOriginal")}
-                      </option>
+                    {value && !node && !pinned && (
+                      <option value={value}>{t("generation.frame.missingOriginal")}</option>
                     )}
                     {frameCandidates.map((item) => (
                       <option
@@ -1103,6 +1178,16 @@ export function NodeComposer({
                         ))}
                       </optgroup>
                     )}
+                    {pinnedFrames.map((frame) => (
+                      <option
+                        key={frame.referenceId}
+                        value={PINNED_FRAME_PREFIX + frame.referenceId}
+                        disabled={blocked}
+                      >
+                        {frame.name}
+                        {t("generation.frame.pinnedTag")}
+                      </option>
+                    ))}
                     <option value="__add_reference__" disabled={blocked}>
                       {t("generation.frame.addImage")}
                     </option>
@@ -1116,25 +1201,24 @@ export function NodeComposer({
               aria-label={t("generation.frame.swap")}
               label={t("generation.frame.swapHint")}
               disabled={
-                preview || running ||
-                !settings.firstFrameNodeId ||
-                !settings.lastFrameNodeId ||
-                [settings.firstFrameNodeId, settings.lastFrameNodeId].some(
-                  (id) =>
-                    !frameCandidates.some(
-                      (node) =>
-                        node.id === id &&
-                        node.data.src &&
-                        node.data.assetState !== "missing",
-                    ),
-                )
-              }
-              onClick={() =>
-                updateSettings({
-                  firstFrameNodeId: settings.lastFrameNodeId,
-                  lastFrameNodeId: settings.firstFrameNodeId,
+                preview ||
+                running ||
+                (["first", "last"] as const).some((slot) => {
+                  const value = frameSlotValue(settings, slot);
+                  return value.startsWith(PINNED_FRAME_PREFIX)
+                    ? !pinnedFrames.some(
+                        (frame) =>
+                          PINNED_FRAME_PREFIX + frame.referenceId === value,
+                      )
+                    : !frameCandidates.some(
+                        (node) =>
+                          node.id === value &&
+                          node.data.src &&
+                          node.data.assetState !== "missing",
+                      );
                 })
               }
+              onClick={() => updateSettings(swapFramePatch(settings))}
             >
               <CanvasIcon name="swapHorizontal" size={16} />
             </TooltipButton>}

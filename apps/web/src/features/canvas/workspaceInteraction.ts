@@ -6,6 +6,7 @@ import {
   backendVideoMode,
   serviceVoice,
   type ModelConfig,
+  type PrecheckNode,
 } from "../../backend/rules.ts";
 import { tNow } from "../../i18n/messages.ts";
 import { assistantReferences } from "../assistant/assistantReferences.ts";
@@ -273,35 +274,57 @@ export function pinnedPrecheckNodes(input: {
   node: CanvasNode;
   incoming: readonly CanvasNode[];
   assets: readonly SubmissionAsset[];
-}): CanvasNode[] {
+}): PrecheckNode[] {
+  const settings = input.node.data.settings;
+  const frameRefIds = new Set(
+    settings?.mode === "video" && settings.videoMode === "first-last"
+      ? [settings.firstFrameReferenceId, settings.lastFrameReferenceId].filter(
+          (id): id is string => Boolean(id),
+        )
+      : [],
+  );
   const used = new Set(input.incoming.flatMap(precheckSourceKeys));
-  const extras: CanvasNode[] = [];
+  const extras: PrecheckNode[] = [];
   for (const part of input.node.data.promptContent ?? []) {
     if (part.type !== "reference" || part.binding !== "asset") continue;
     const asset = input.assets.find((item) => item.id === part.assetId);
     const kind = asset?.kind;
     if (!kind || !["text", "image", "video", "audio"].includes(kind)) continue;
+    const isFrameSlot = Boolean(part.referenceId && frameRefIds.has(part.referenceId));
     const keys = [
+      ...(part.referenceId ? [`ref:${part.referenceId}`] : []),
       `asset:${part.assetId}`,
       ...(part.fingerprint ? [`fp:${part.fingerprint}`] : []),
     ];
-    if (keys.some((key) => used.has(key))) continue;
-    const extra = createNode(
-      kind as "text" | "image" | "video" | "audio",
-      { x: 0, y: 0 },
-      {
-        title: part.name,
-        backendAssetId: part.assetId,
-        ...(kind === "text"
-          ? { text: part.name || " " }
-          : {
-              src: `pinned-asset:${part.assetId}`,
-              assetState: "ready" as const,
-            }),
-        ...(typeof asset.size === "number" ? { byteSize: asset.size } : {}),
-      },
-    );
-    for (const key of [...precheckSourceKeys(extra), ...keys]) used.add(key);
+    if (
+      isFrameSlot
+        ? Boolean(part.referenceId && used.has(`ref:${part.referenceId}`))
+        : keys.some((key) => used.has(key))
+    )
+      continue;
+    const extra: PrecheckNode = {
+      ...createNode(
+        kind as "text" | "image" | "video" | "audio",
+        { x: 0, y: 0 },
+        {
+          title: part.name,
+          backendAssetId: part.assetId,
+          ...(kind === "text"
+            ? { text: part.name || " " }
+            : {
+                src: `pinned-asset:${part.assetId}`,
+                assetState: "ready" as const,
+              }),
+          ...(typeof asset.size === "number" ? { byteSize: asset.size } : {}),
+        },
+      ),
+      ...(part.referenceId ? { pinnedReferenceId: part.referenceId } : {}),
+    };
+    if (isFrameSlot) {
+      if (part.referenceId) used.add(`ref:${part.referenceId}`);
+    } else {
+      for (const key of [...precheckSourceKeys(extra), ...keys]) used.add(key);
+    }
     extras.push(extra);
   }
   return extras;
@@ -388,7 +411,12 @@ export function serviceGenerationPlan(input: {
   const blocked = backendBlocker(checkedSettings, input.incoming, input.models, pinned);
   if (blocked || !config)
     return { status: "blocked", message: blocked };
-  const references = backendReferences(settings, input.incoming, config);
+  const allReferences = backendReferences(
+    settings,
+    [...input.incoming, ...pinned],
+    config,
+  );
+  const references = allReferences.filter((ref) => !ref.node.pinnedReferenceId);
   const request: GenerationRequest = {
     documentId: input.document.id,
     documentTitle: input.document.title,
@@ -398,7 +426,7 @@ export function serviceGenerationPlan(input: {
     kind: settings.mode,
     prompt: settings.prompt,
     title: input.node.data.title,
-    videoMode: backendVideoMode(settings, references, config),
+    videoMode: backendVideoMode(settings, allReferences, config),
     durationSeconds: config.inputRules.videoCapabilities
       ? settings.durationSeconds
       : undefined,
@@ -422,7 +450,11 @@ export function serviceGenerationPlan(input: {
           (settings.mode === "video" &&
             settings.videoMode === "first-last" &&
             item.kind === "image" &&
-            references.some((ref) => ref.role === "firstFrame")),
+            !allReferences.some(
+              (ref) =>
+                ref.node.pinnedReferenceId &&
+                ref.node.pinnedReferenceId === item.referenceId,
+            )),
       })),
     ],
   };

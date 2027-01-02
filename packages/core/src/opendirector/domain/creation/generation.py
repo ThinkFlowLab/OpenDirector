@@ -85,6 +85,19 @@ class SeedanceOptions(Contract):
     expiresAfter: int = Field(default=172800, strict=True, ge=3600, le=259200, description='Remote task lifetime in seconds.')
 
 
+class VideoFrameSlots(Contract):
+    first: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Explicit first-frame reference ID preserved while videoMode is not first_frame.')
+    last: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Explicit last-frame reference ID preserved while videoMode is not first_frame.')
+
+    @model_validator(mode='after')
+    def has_slot(self):
+        if self.first is None and self.last is None:
+            raise ValueError('frameSlots requires first or last reference ID.')
+        return self
+
+
 class VideoParameters(Contract):
     seedance: SeedanceOptions | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Volcano Ark Seedance 2.6 only. Use reference mode for explicit reference, edit or extend.')
@@ -105,6 +118,8 @@ class VideoParameters(Contract):
     referenceMediaUrls: tuple[VideoReferenceUrl, ...] = Field(
         default=(), max_length=sum(opendev_magi.REFERENCE_LIMITS.values()), exclude_if=lambda value: not value,
         description='Sand AI and OpenDev MAGI-2 remote references, in the order supplied.')
+    frameSlots: VideoFrameSlots | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Explicit first/last frame reference IDs preserved across non-first_frame modes.')
 
 
 # Music models count audio frames at 25 per second, between 200 and 9000 frames.

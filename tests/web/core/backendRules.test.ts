@@ -16,6 +16,7 @@ import {
 } from "../../../apps/web/src/features/canvas/dataBoundary.ts";
 import {
   backendBlocker,
+  backendResolutions,
   backendReferenceIssue,
   backendReferences,
   backendVideoMode,
@@ -173,6 +174,31 @@ import { sameJsonValue } from "../../../apps/web/src/backend/sameJsonValue.ts";
     assert.equal(backendBlocker(extend, [...videos, image, audio], [muse]), null);
     assert.ok(backendBlocker(extend, [image, audio], [muse]));
     assert.ok(backendBlocker(extend, [...videos, media("video")], [muse]));
+  });
+
+test("Backend Rules — pinned image reference keeps composer, serviceGenerationSettings, and admission resolutions aligned", () => {
+    const seedance = config("video", {
+      profile: "seedance-2.0",
+      videoModes: ["first_frame", "reference"],
+      frameRoles: ["first_frame", "last_frame"],
+      outputResolutions: ["480P", "720P", "1080P", "4K"],
+      referenceImageResolutions: ["480P", "720P", "4K"],
+    });
+    const pinnedImage = media("image");
+    const settings = {
+      ...video({ videoMode: "reference", resolution: "1080P", prompt: "test" }),
+      modelConfigId: seedance.id,
+    };
+    const offered = backendResolutions(settings, seedance, [pinnedImage]);
+    assert.deepEqual(offered, ["auto", "480P", "720P", "4K"]);
+    assert.ok(!offered.includes("1080P"));
+    assert.ok(backendBlocker(settings, [], [seedance], [pinnedImage]));
+    const normalizedCombined = serviceGenerationSettings(settings, seedance, [pinnedImage]);
+    assert.equal(normalizedCombined.resolution, "auto");
+    assert.equal(backendBlocker(normalizedCombined, [], [seedance], [pinnedImage]), null);
+    const normalizedPinnedArg = serviceGenerationSettings(settings, seedance, [], false, [pinnedImage]);
+    assert.equal(normalizedPinnedArg.resolution, "auto");
+    assert.equal(backendBlocker(normalizedPinnedArg, [], [seedance], [pinnedImage]), null);
   });
 
   test("Backend Rules — MAGI-2 keeps ordinary image references, optional media prompts and native clip budgets", () => {
@@ -955,13 +981,51 @@ import { sameJsonValue } from "../../../apps/web/src/backend/sameJsonValue.ts";
         }),
         "first_frame",
       );
+      const pinned = {
+        id: "pinned-ref",
+        binding: "pinned",
+        role: "last_frame",
+        source: { assetId: "asset" },
+      };
       assert.equal(
         canvasReferenceRole(
-          { videoMode: "first-last" },
+          { videoMode: "first-last", lastFrameReferenceId: "pinned-ref" },
           "image",
-          { binding: "pinned", role: "last_frame", source: { assetId: "asset" } },
+          pinned,
         ),
         "last_frame",
+      );
+      assert.equal(
+        canvasReferenceRole({ videoMode: "first-last" }, "image", pinned),
+        "reference",
+      );
+      assert.equal(
+        canvasReferenceRole(
+          { videoMode: "first-last", firstFrameReferenceId: "pinned-ref" },
+          "image",
+          pinned,
+        ),
+        "first_frame",
+      );
+      assert.equal(
+        canvasReferenceRole(
+          {
+            videoMode: "first-last",
+            firstFrameNodeId: "first",
+            firstFrameReferenceId: "pinned-ref",
+          },
+          "image",
+          pinned,
+        ),
+        "reference",
+      );
+      assert.equal(
+        canvasReferenceRole(
+          { videoMode: "reference", firstFrameReferenceId: "pinned-ref" },
+          "image",
+          pinned,
+        ),
+        "reference",
       );
       assert.equal(
         canvasReferenceRole(settings, "text", {

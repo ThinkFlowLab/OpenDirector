@@ -1402,3 +1402,104 @@ def test_grouped_generation_requires_coordinate_space_and_reopens(tmp_path_facto
             assert item.parentId == group_id
             assert item.binding.objectRef.id == spec_id
             assert next(spec for spec in reopened.generationSpecs if spec.id == spec_id).kind == kind
+
+
+def test_pinned_frame_slots_persist_across_reference_mode_and_match_resolved_inputs(project):
+    from types import SimpleNamespace
+    from pydantic import ValidationError
+    from opendirector.domain.creation.generation import VideoFrameSlots
+    with pytest.raises(ValidationError):
+        VideoFrameSlots()
+    pair_rules = SimpleNamespace(
+        profile='generic',
+        frameRoles=('first_frame', 'last_frame'),
+        allowedKinds=('text', 'image', 'video', 'audio'),
+        maxImages=4,
+        maxVideos=1,
+        maxAudios=1,
+    )
+    store, pid, session = project
+    _, asset_a = image_material(project, title='frame-a')
+    _, asset_b = image_material(project, title='frame-b')
+    spec_id, item_id = uuid4(), uuid4()
+    ref_a, ref_b = uuid4(), uuid4()
+    created = send(store, pid, 'canvas.createGeneration', session=session,
+        spec=dict(id=spec_id, projectId=pid, kind='video', purpose='generation', prompt='Animate frames',
+            parameters=dict(durationSeconds=5, videoMode='first_frame')),
+        item=dict(id=item_id, projectId=pid, kind='video',
+            binding=dict(role='generation', objectRef=dict(id=spec_id))),
+        references=[
+            dict(id=ref_a, projectId=pid, targetSpecId=spec_id, order=0, role='first_frame',
+                binding='pinned', source=asset_ref(asset_a)),
+            dict(id=ref_b, projectId=pid, targetSpecId=spec_id, order=1, role='last_frame',
+                binding='pinned', source=asset_ref(asset_b)),
+        ])
+    assert created.status == 'applied', created.issues
+    snap = store.snapshot(pid)
+    spec = next(s for s in snap.generationSpecs if s.id == spec_id)
+    assert 'frameSlots' not in spec.parameters.model_dump(mode='json')
+    assert [(r.referenceId, r.asset.assetId, r.role, r.transmission) for r in resolved_inputs(snap, spec_id, pair_rules)] == [
+        (ref_a, asset_a.id, 'first_frame', 'content'),
+        (ref_b, asset_b.id, 'last_frame', 'content'),
+    ]
+
+    refs = {r.id: r for r in snap.references if r.targetSpecId == spec_id}
+    to_ref = send(store, pid, 'creation.batch', session=session,
+        versions=[ver('generation_spec', spec), ver('reference', refs[ref_a]), ver('reference', refs[ref_b])],
+        operations=[
+            dict(type='generationSpec.update', payload=dict(spec=spec.model_copy(update=dict(
+                parameters=spec.parameters.model_copy(update=dict(
+                    videoMode='reference',
+                    frameSlots=VideoFrameSlots(first=ref_b, last=ref_a),
+                )),
+            )).model_dump(mode='json'))),
+            dict(type='reference.update', payload=dict(reference=refs[ref_a].model_copy(update=dict(role='reference')).model_dump(mode='json'))),
+            dict(type='reference.update', payload=dict(reference=refs[ref_b].model_copy(update=dict(role='reference')).model_dump(mode='json'))),
+        ])
+    assert to_ref.status == 'applied', to_ref.issues
+
+    reloaded = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    reloaded_spec = next(s for s in reloaded.generationSpecs if s.id == spec_id)
+    assert reloaded_spec.parameters.videoMode == 'reference'
+    assert reloaded_spec.parameters.frameSlots is not None
+    assert (reloaded_spec.parameters.frameSlots.first, reloaded_spec.parameters.frameSlots.last) == (ref_b, ref_a)
+
+    reloaded_refs = {r.id: r for r in reloaded.references if r.targetSpecId == spec_id}
+    back = send(store, pid, 'creation.batch', session=session,
+        versions=[ver('generation_spec', reloaded_spec), ver('reference', reloaded_refs[ref_a]), ver('reference', reloaded_refs[ref_b])],
+        operations=[
+            dict(type='generationSpec.update', payload=dict(spec=reloaded_spec.model_copy(update=dict(
+                parameters=reloaded_spec.parameters.model_copy(update=dict(
+                    videoMode='first_frame',
+                    frameSlots=None,
+                )),
+            )).model_dump(mode='json'))),
+            dict(type='reference.update', payload=dict(reference=reloaded_refs[ref_a].model_copy(update=dict(role='last_frame')).model_dump(mode='json'))),
+            dict(type='reference.update', payload=dict(reference=reloaded_refs[ref_b].model_copy(update=dict(role='first_frame')).model_dump(mode='json'))),
+        ])
+    assert back.status == 'applied', back.issues
+
+    restored_snap = store.snapshot(pid)
+    restored_spec = next(s for s in restored_snap.generationSpecs if s.id == spec_id)
+    assert restored_spec.parameters.frameSlots is None
+    assert 'frameSlots' not in restored_spec.parameters.model_dump(mode='json')
+    ui_resolved = [(r.asset.assetId, r.role, r.transmission) for r in resolved_inputs(restored_snap, spec_id, pair_rules)]
+
+    agent_spec_id, agent_item_id = uuid4(), uuid4()
+    agent_created = send(store, pid, 'canvas.createGeneration', session=session,
+        spec=dict(id=agent_spec_id, projectId=pid, kind='video', purpose='generation', prompt='Animate frames',
+            parameters=dict(durationSeconds=5, videoMode='first_frame')),
+        item=dict(id=agent_item_id, projectId=pid, kind='video',
+            binding=dict(role='generation', objectRef=dict(id=agent_spec_id))),
+        references=[
+            dict(id=uuid4(), projectId=pid, targetSpecId=agent_spec_id, order=0, role='last_frame',
+                binding='pinned', source=asset_ref(asset_a)),
+            dict(id=uuid4(), projectId=pid, targetSpecId=agent_spec_id, order=1, role='first_frame',
+                binding='pinned', source=asset_ref(asset_b)),
+        ])
+    assert agent_created.status == 'applied', agent_created.issues
+    agent_resolved = [(r.asset.assetId, r.role, r.transmission) for r in resolved_inputs(store.snapshot(pid), agent_spec_id, pair_rules)]
+    assert ui_resolved == agent_resolved == [
+        (asset_a.id, 'last_frame', 'content'),
+        (asset_b.id, 'first_frame', 'content'),
+    ]

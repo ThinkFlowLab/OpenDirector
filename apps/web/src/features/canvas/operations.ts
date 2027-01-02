@@ -463,9 +463,8 @@ export function pasteFragment(
     ),
   );
   ordered = ordered.map((node) => {
-    if (!node.data.promptContent) return node;
     const pinned = new Map<string, string>();
-    const content = node.data.promptContent.map((part) => {
+    const content = node.data.promptContent?.map((part) => {
       if (part.type !== "reference") return part;
       if (part.binding === "asset") {
         const key = part.referenceId ?? `${part.assetId}:${part.fingerprint}`;
@@ -497,9 +496,31 @@ export function pasteFragment(
         referenceId: edge.id,
       };
     });
+    let settings = node.data.settings;
+    if (
+      settings &&
+      (settings.firstFrameReferenceId || settings.lastFrameReferenceId)
+    ) {
+      settings = { ...settings };
+      for (const field of [
+        "firstFrameReferenceId",
+        "lastFrameReferenceId",
+      ] as const) {
+        const original = settings[field];
+        if (!original) continue;
+        const mapped = pinned.get(original);
+        if (mapped) settings[field] = mapped;
+        else delete settings[field];
+      }
+    }
+    if (!content && settings === node.data.settings) return node;
     return {
       ...node,
-      data: { ...node.data, ...generationContentPatch(content) },
+      data: {
+        ...node.data,
+        ...(content ? generationContentPatch(content) : {}),
+        ...(settings !== node.data.settings ? { settings } : {}),
+      },
     };
   });
   let next = {
