@@ -1478,7 +1478,7 @@ def test_history_sidecar_tracks_commits_renames_and_rejections(projects):
     index_path = project_dir(projects, created.projectId) / HISTORY_INDEX_NAME
     payload = history_index_payload(index_path)
     assert payload['format'] == 'opendirector-history-index'
-    assert payload['version'] == 2
+    assert payload['version'] == 4
     assert payload['projectId'] == str(created.projectId)
     assert payload['name'] == 'Example' and payload['head'] == str(created.commandId)
     assert [entry['commandId'] for entry in payload['records']] == [str(created.commandId)]

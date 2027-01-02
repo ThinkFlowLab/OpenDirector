@@ -12,9 +12,14 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import get_args
 from uuid import UUID
 
-from opendirector.domain.creation.history import HistoryIndexEntry, snapshot_history_contributions, undo_asset_ids
+from opendirector.domain.creation.generation import ResultFeedbackCode
+from opendirector.domain.creation.history import (
+    HistoryIndexEntry, ResultFeedbackOperation, result_feedback_operations,
+    snapshot_history_contributions, undo_asset_ids,
+)
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_records import CommitRecord, Manifest
 from opendirector.infrastructure.directories import directory
@@ -37,17 +42,58 @@ WARM_CONCURRENCY = 2
 WARM_ATTEMPTS = 64
 HISTORY_INDEX_NAME = '.opendirector-history-index.jsonl'
 HISTORY_INDEX_FORMAT = 'opendirector-history-index'
-HISTORY_INDEX_VERSION = 2
+HISTORY_INDEX_VERSION = 4
 HISTORY_INDEX_MAX_BYTES = 16 * 1024 * 1024
 HISTORY_INDEX_CACHE_ENTRIES = 16
 HISTORY_SIGNATURE_ENTRIES = 16
 HEX_DIGITS = frozenset('0123456789abcdef')
 EVENT_SOURCES = {'ui', 'agent', 'background', 'external'}
+RESULT_FEEDBACK_COMMANDS = frozenset({'result.select', 'result.reject'})
+RESULT_FEEDBACK_CODES = frozenset(get_args(ResultFeedbackCode))
 HISTORY_INDEX_LINE_FIELDS = {'format', 'version', 'projectId', 'name', 'head', 'entry', 'historical', 'pins', 'checksum'}
 HISTORY_ENTRY_FIELDS = {
     'commandId', 'previousHead', 'cursor', 'commandType', 'source', 'targetCommandId',
-    'visible', 'undoAssets', 'signature', 'content',
+    'visible', 'undoAssets', 'signature', 'content', 'resultFeedback',
 }
+
+
+def _result_feedback_index_items(operations):
+    items = []
+    for operation in operations:
+        item = {'type': operation.type, 'specId': str(operation.spec_id), 'resultId': str(operation.result_id)}
+        if operation.reason_code is not None:
+            reason = {'code': operation.reason_code}
+            if operation.reason_detail is not None:
+                reason['detail'] = operation.reason_detail
+            item['reason'] = reason
+        items.append(item)
+    return items
+
+
+def _parse_result_feedback_index_items(value):
+    if not isinstance(value, list):
+        raise ValueError('Invalid result feedback index')
+    rows = []
+    for item in value:
+        if (not isinstance(item, dict) or not {'type', 'specId', 'resultId'} <= set(item)
+                or set(item) - {'type', 'specId', 'resultId', 'reason'}
+                or item['type'] not in RESULT_FEEDBACK_COMMANDS):
+            raise ValueError('Invalid result feedback index')
+        reason = item.get('reason')
+        code = detail = None
+        if reason is not None:
+            if (not isinstance(reason, dict) or not {'code'} <= set(reason)
+                    or set(reason) - {'code', 'detail'}
+                    or reason['code'] not in RESULT_FEEDBACK_CODES):
+                raise ValueError('Invalid result feedback reason')
+            code = reason['code']
+            if 'detail' in reason:
+                detail = reason['detail']
+                if not isinstance(detail, str) or not 1 <= len(detail) <= 2000:
+                    raise ValueError('Invalid result feedback detail')
+        rows.append(ResultFeedbackOperation(
+            item['type'], _canonical_uuid(item['specId']), _canonical_uuid(item['resultId']), code, detail))
+    return tuple(rows)
 
 
 def _history_index_checksum(value):
@@ -78,6 +124,7 @@ def _history_index_entry(record, prior_snapshot, signature, content):
         'undoAssets': [str(asset_id) for asset_id in undo_asset_ids(record.command, record.snapshot, prior_snapshot)],
         'signature': list(signature),
         'content': content,
+        'resultFeedback': _result_feedback_index_items(result_feedback_operations(record.command, prior_snapshot)),
     }
 
 
@@ -558,7 +605,7 @@ class CommitLog:
         if cached is not None:
             try:
                 matches = (self._cached_history_index_matches(path, manifest, head_record, cached) if recheck
-                           else self._history_index_identity_matches(cached, manifest, head_record))
+                           else self._history_index_identity_matches(path, cached, manifest, head_record))
             except (OSError, ProjectError, ValueError, TypeError, KeyError):
                 matches = False
             if matches:
@@ -633,6 +680,7 @@ class CommitLog:
                     return None
                 entry = HistoryIndexEntry(
                     command_id, previous_head, cursor, command_type, source, target, visible, undo_assets,
+                    _parse_result_feedback_index_items(raw_item['resultFeedback']),
                 )
                 if previous_entry is None:
                     if previous_head is not None or command_type != 'project.create' or cursor != 1:
@@ -667,7 +715,7 @@ class CommitLog:
                 previous_entry = entry
                 name = line_name
                 checksum = line_checksum
-            if name != manifest.name or not self._history_index_head_matches(head_record, entries[-1]):
+            if name != manifest.name or not self._history_index_head_matches(path, head_record, entries[-1]):
                 return None
             commits = directory(child(path, 'commits'))
             for raw_item, entry in zip(raw_entries, entries):
@@ -695,26 +743,33 @@ class CommitLog:
         except (ValueError, TypeError, KeyError, ProjectError, OSError, RecursionError, AttributeError):
             return None
 
-    def _history_index_identity_matches(self, cached, manifest, head_record):
+    def _history_index_identity_matches(self, path, cached, manifest, head_record):
         return (cached.project_id == manifest.id and cached.name == manifest.name
                 and cached.head == manifest.head and bool(cached.entries)
                 and bool(cached.raw_records)
-                and self._history_index_head_matches(head_record, cached.entries[0]))
+                and self._history_index_head_matches(path, head_record, cached.entries[0]))
 
-    @staticmethod
-    def _history_index_head_matches(head_record, entry):
+    def _history_index_head_matches(self, path, head_record, entry):
         target = getattr(head_record.command.payload, 'targetCommandId', None)
+        operations = (head_record.command.payload.operations
+                      if head_record.command.type == 'creation.batch' else (head_record.command,))
+        before = None
+        if any(operation.type in RESULT_FEEDBACK_COMMANDS for operation in operations):
+            if head_record.previousHead is None:
+                return False
+            before = self._record(path, head_record.previousHead).snapshot
         return (entry.command_id == head_record.command.commandId
                 and entry.previous_head == head_record.previousHead
                 and entry.cursor == head_record.snapshot.eventCursor
                 and entry.command_type == head_record.command.type
                 and entry.source == (head_record.event.source if head_record.event is not None else None)
                 and entry.target_command_id == target
-                and entry.visible == (head_record.history_entry() is not None))
+                and entry.visible == (head_record.history_entry() is not None)
+                and entry.feedback == result_feedback_operations(head_record.command, before))
 
     def _cached_history_index_matches(self, path, manifest, head_record, cached):
         if (cached.project_id != manifest.id or cached.name != manifest.name or cached.head != manifest.head
-                or not cached.entries or not self._history_index_head_matches(head_record, cached.entries[0])):
+                or not cached.entries or not self._history_index_head_matches(path, head_record, cached.entries[0])):
             return False
         commits = directory(child(path, 'commits'))
         for raw_item, entry in zip(cached.raw_records, cached.entries):
@@ -785,6 +840,7 @@ class CommitLog:
                     record.command.type, record.event.source if record.event is not None else None,
                     target, record.history_entry() is not None,
                     tuple(UUID(item) for item in entry['undoAssets']),
+                    result_feedback_operations(record.command, prior_snapshot),
                 ))
                 raw_entries.append(entry)
                 command_ids.add(record.command.commandId)
@@ -851,6 +907,7 @@ class CommitLog:
                         record.event.source if record.event is not None else None, target,
                         record.history_entry() is not None,
                         tuple(UUID(item) for item in entry['undoAssets']),
+                        result_feedback_operations(record.command),
                     ),), (entry,), frozenset((record.command.commandId,)), line['checksum'],
                     (line['checksum'], time.monotonic_ns()),
                 ))
@@ -867,7 +924,7 @@ class CommitLog:
                     cached = self._history_index_cache.get(key)
                     if cached is not None:
                         self._history_index_cache.move_to_end(key)
-                if cached is not None and self._history_index_identity_matches(cached, prior_manifest, previous):
+                if cached is not None and self._history_index_identity_matches(path, cached, prior_manifest, previous):
                     loaded_at = time.monotonic_ns()
                     prior = HistoryIndex(
                         cached.project_id, cached.name, cached.head, cached.historical, cached.pins,
@@ -915,6 +972,7 @@ class CommitLog:
                 record.command.type, record.event.source if record.event is not None else None,
                 target, record.history_entry() is not None,
                 tuple(UUID(item) for item in entry['undoAssets']),
+                result_feedback_operations(record.command, previous.snapshot),
             )
             historical = set(prior.historical) | set(contributions)
             pins = {asset: set(refs) for asset, refs in prior.pins.items()}
