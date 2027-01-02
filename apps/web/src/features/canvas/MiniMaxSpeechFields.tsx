@@ -127,8 +127,9 @@ export function MiniMaxSpeechFields({ settings, updateSettings, subject, subject
     </label>
     {mode !== "none" && <Controls value={current} emotions={emotions} scope={t("speechDelivery.lineScope")}
       disabled={mode !== "override"} onChange={(speechDelivery) => updateSettings({ speechDelivery })} />}
-    {reading && mode !== "none" && onChooseLine &&
-      <LineChoices line={settings.prompt} emotion={current.emotion && emotions.includes(current.emotion) ? current.emotion : null}
+    {reading && onChooseLine &&
+      <LineChoices line={settings.prompt}
+        emotion={mode !== "none" && current.emotion && emotions.includes(current.emotion) ? current.emotion : null}
         apply={onChooseLine} />}
     {mode !== "none" && current.emotion && !emotions.includes(current.emotion) &&
       <p role="status">{t("speechDelivery.emotionUnsupported")}</p>}
