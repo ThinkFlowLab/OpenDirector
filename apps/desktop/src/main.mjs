@@ -34,6 +34,15 @@ let preferredLegacyProject;
 let managingCommand = false;
 let exporting = false;
 let quitting = false;
+// The proxied canvas change stream stays open on the Host until it is aborted.
+// Quitting on macOS was reported to leave it open until the Host's 15 s
+// graceful-shutdown timeout (#791), so the confirmed quit paths abort the
+// stream themselves before waiting for the Host to stop.
+let projectSubscription;
+function abortProjectSubscription() {
+  projectSubscription?.abort();
+  projectSubscription = undefined;
+}
 let quitPending = false;
 let locale = localeFor(app.getLocale());
 const text = () => messages[locale];
@@ -327,7 +336,6 @@ async function start() {
     callback(renderer && (permission === 'fullscreen' ?
       ownedURL(details.requestingUrl) : permissionGranted(permission, details.requestingUrl)));
   });
-  let projectSubscription;
   ownedSession.protocol.handle('opendirector', request => proxyRequest(request, host, async (url, options) => {
     const pathname = new URL(url).pathname;
     if (options.method === 'GET' && /^\/api\/creation\/projects\/[^/]+\/subscribe$/.test(pathname)) {
@@ -352,7 +360,7 @@ async function start() {
       contextIsolation: true, sandbox: true, webSecurity: true },
   });
   window.on('closed', () => {
-    projectSubscription?.abort();
+    abortProjectSubscription();
     window = undefined;
   });
   if (process.platform === 'win32') window.setMenuBarVisibility(false);
@@ -430,6 +438,7 @@ async function start() {
       }
       quitting = true;
       destroyMainWindow();
+      abortProjectSubscription();
       app.emit('activate');
       app.emit('second-instance');
       result.reactivationDuringShutdown = true;
@@ -442,6 +451,7 @@ async function start() {
       console.error(error);
       quitting = true;
       destroyMainWindow();
+      abortProjectSubscription();
       await host.stop();
       app.exit(1);
     }
@@ -463,6 +473,7 @@ async function fatal(error) {
   if (quitting) return;
   log.write(`Host failure: ${error.message}\n`);
   migration?.destroy();
+  abortProjectSubscription();
   await host?.stop();
   if (process.argv.includes('--smoke')) { app.exit(1); return; }
   await dialog.showMessageBox({ type: 'error', message: text().startup, detail: `${error.message}\n${logFile}`, buttons: [text().close] });
@@ -490,6 +501,7 @@ app.on('before-quit', event => {
       quitting = true;
       migration?.destroy();
       destroyMainWindow();
+      abortProjectSubscription();
       await host?.stop();
       app.quit();
     } finally { quitPending = false; }
