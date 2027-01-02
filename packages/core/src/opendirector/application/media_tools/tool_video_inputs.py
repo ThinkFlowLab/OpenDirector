@@ -2,7 +2,7 @@
 from opendirector.integrations.model_adapters import VllmOmniVideo
 from opendirector.integrations.vllm_omni import capability_parameters
 
-from .tool_video_recipes import redraw_intervals, reshoot_window
+from .tool_video_recipes import redraw_intervals, redraw_seconds, reshoot_window
 
 
 def video_execution(tool, parameters, source, *, adapter, capability):
@@ -15,6 +15,6 @@ def video_execution(tool, parameters, source, *, adapter, capability):
     duration = source['durationMs'] / 1000
     window = reshoot_window(parameters) if tool == 'video-partial-reshoot' else None
     pieces = redraw_intervals(duration, 4.0, float(adapter.MAX_SECONDS), window)
-    requests = [capability_parameters(*adapter.edit_parameters(last - first, source['width'], source['height']))
+    requests = [capability_parameters(*adapter.edit_parameters(redraw_seconds(first, last, window), source['width'], source['height']))
                 for first, last in pieces]
     return {'pieces': pieces, 'requests': requests}

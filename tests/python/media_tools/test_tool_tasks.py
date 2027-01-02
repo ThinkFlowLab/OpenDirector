@@ -472,6 +472,46 @@ def test_h3_edit_masks_follow_its_frame_and_audio_grids():
 
 
 @pytest.mark.merge
+@pytest.mark.parametrize('start_ms, end_ms, first_frame, stop_frame', [
+    (200, 700, 5, 17),
+    (1510, 2510, 36, 60),
+    (1600, 2600, 36, 60),
+])
+def test_partial_reshoot_keeps_frame_boundaries_at_decimal_offsets(project, start_ms, end_ms, first_frame, stop_frame):
+    store, project_id, session = project
+    configs = configure(store, H3)
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(5))
+    bodies = []
+    task = run(store, configs, httpx.MockTransport(edit_server(bodies)), project_id, session,
+               {'tool': 'video-partial-reshoot', 'sourceAssetIds': [source],
+                'parameters': {'prompt': 'Rain', 'startMs': start_ms, 'endMs': end_ms}})
+
+    assert task['status'] == 'succeeded', task['error']
+    assert len(bodies) == 1
+    assert mask_part(bodies[0], 'num_frames') == task['videoExecution']['requests'][0]['num_frames']
+    picture = mask_part(bodies[0], 'video_noise_mask')
+    assert [i for i, frame in enumerate(picture) if frame == [[1.0]]] == list(range(first_frame, stop_frame))
+
+
+def test_partial_reshoot_checks_both_duration_limits_at_millisecond_offsets():
+    from opendirector.application.media_tools.tool_video_inputs import video_execution
+    from opendirector.integrations.model_adapters import FastH3VideoEdit
+
+    def plan(start_ms, end_ms):
+        return video_execution('video-partial-reshoot', {'startMs': start_ms, 'endMs': end_ms},
+                               {'width': 360, 'height': 640, 'durationMs': 18000},
+                               adapter=FastH3VideoEdit(), capability='video.edit')
+
+    assert plan(12.3, 512.3)['pieces'] == [(0, 4)]
+    assert plan(0.3, 500.3)['pieces'] == [(0, 4)]
+    assert plan(1010, 16010)['pieces'][0] == pytest.approx((1.01, 16.01))
+    with pytest.raises(ProjectError, match='至少 0.5 秒'):
+        plan(12.3, 512.299)
+    with pytest.raises(ProjectError, match='最多重绘 15 秒'):
+        plan(1010, 16011)
+
+
+@pytest.mark.merge
 def test_partial_reshoot_redraws_only_its_window(project):
     store, project_id, session = project
     configs = configure(store, H3)

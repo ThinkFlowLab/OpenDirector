@@ -19,15 +19,21 @@ def _source_video(ctx: ToolContext) -> Source:
     return ctx.sources[0]
 
 
+def redraw_seconds(first, last, window):
+    seconds = last - first
+    return round(seconds, 9) if window else seconds
+
+
 def redraw_intervals(duration, low, high, window=None):
     """Plan every model call before acceptance; execution uses the same intervals."""
     if duration < low:
         raise ProjectError(f'视频至少需要 {low:g} 秒。', 422)
     if window:
         start, end = window
-        if end - start > high:
+        span = redraw_seconds(start, end, window)
+        if span > high:
             raise ProjectError(f'一次最多重绘 {high:g} 秒，请缩短区间。', 422)
-        length = min(duration, max(low, min(high, end - start + 2)))
+        length = min(duration, max(low, min(high, span + 2)))
         first = min(max(0.0, (start + end - length) / 2), duration - length)
         return [(first, first + length)]
     count = math.ceil(duration / high)
@@ -42,10 +48,10 @@ def reshoot_window(parameters):
             raise ProjectError(f'参数 {key} 无效。', 422)
         if value < 0:
             raise ProjectError(f'参数 {key} 超出范围。', 422)
-        values.append(value / 1000)
-    if values[1] - values[0] < 0.5:
+        values.append(value)
+    if round(values[1] - values[0], 6) < 500:
         raise ProjectError('重拍区间至少 0.5 秒。', 422)
-    return tuple(values)
+    return values[0] / 1000, values[1] / 1000
 
 async def _redraw_pieces(ctx: ToolContext, source: Source, prompt: str, picture, sound, *, window=None):
     """Redraw a clip within the model's per-request length: the whole clip in even pieces, or only
@@ -62,11 +68,13 @@ async def _redraw_pieces(ctx: ToolContext, source: Source, prompt: str, picture,
             await ctx.progress(f'正在重绘（{index + 1}/{len(pieces)}）' if len(pieces) > 1 else '正在重绘')
             clip = await blocking(media.conform, path, work.path / f'in-{index}.mp4', width=info['width'], height=info['height'],
                                            fps=info['fps'], start=first, end=last)
-            local = (lambda mask: mask and EditMask(mask.level, mask.region, None if mask.start is None else mask.start - first,
-                                                    None if mask.end is None else mask.end - first))
-            drawn = await ctx.redraw(clip.read_bytes(), last - first, info['width'], info['height'], prompt, local(picture), local(sound))
+            seconds = redraw_seconds(first, last, window)
+            local = (lambda mask: mask and EditMask(mask.level, mask.region,
+                                                    None if mask.start is None else redraw_seconds(first, mask.start, window),
+                                                    None if mask.end is None else redraw_seconds(first, mask.end, window)))
+            drawn = await ctx.redraw(clip.read_bytes(), seconds, info['width'], info['height'], prompt, local(picture), local(sound))
             done.append(await blocking(media.conform, work.write(f'drawn-{index}.mp4', drawn), work.path / f'out-{index}.mp4',
-                                                width=info['width'], height=info['height'], fps=info['fps'], end=last - first))
+                                                width=info['width'], height=info['height'], fps=info['fps'], end=seconds))
         await ctx.progress('正在合成结果')
         if window:
             return await blocking(media.splice, work, path, pieces[0][0], pieces[0][1], done[0])
