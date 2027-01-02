@@ -5,7 +5,7 @@ import type { GenerationSettings, SubjectData } from "../providers/model.ts";
 import { dialogueChoices } from "./dialogueChoices.ts";
 
 function LineChoices({ line, emotion, apply }: {
-  line: string; emotion: NonNullable<SpeechDelivery["emotion"]>; apply: (text: string) => boolean;
+  line: string; emotion: SpeechDelivery["emotion"]; apply: (text: string) => boolean;
 }) {
   const t = useT();
   const [choice, setChoice] = useState<{ source: string; applied: string } | null>(null);
@@ -15,6 +15,7 @@ function LineChoices({ line, emotion, apply }: {
     if (choice && line !== choice.applied) setChoice(null);
     setStale(false);
   }, [line, choice]);
+  if (!emotion) return null;
   const options = dialogueChoices(source, emotion);
   if (!options.length) return null;
   const choose = (text: string) => {
@@ -126,8 +127,9 @@ export function MiniMaxSpeechFields({ settings, updateSettings, subject, subject
     </label>
     {mode !== "none" && <Controls value={current} emotions={emotions} scope={t("speechDelivery.lineScope")}
       disabled={mode !== "override"} onChange={(speechDelivery) => updateSettings({ speechDelivery })} />}
-    {reading && mode !== "none" && current.emotion && emotions.includes(current.emotion) && onChooseLine &&
-      <LineChoices line={settings.prompt} emotion={current.emotion} apply={onChooseLine} />}
+    {reading && mode !== "none" && onChooseLine &&
+      <LineChoices line={settings.prompt} emotion={current.emotion && emotions.includes(current.emotion) ? current.emotion : null}
+        apply={onChooseLine} />}
     {mode !== "none" && current.emotion && !emotions.includes(current.emotion) &&
       <p role="status">{t("speechDelivery.emotionUnsupported")}</p>}
     {emotions.length === 0 && <p role="status">{t("speechDelivery.controlsUnsupported")}</p>}

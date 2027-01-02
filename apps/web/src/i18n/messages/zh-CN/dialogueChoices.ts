@@ -1,6 +1,5 @@
 import type { SpeechDelivery } from "../../../contracts/generated.ts";
 
-// The language follows the spoken text, independently of the editor locale.
 export function chineseChoices(text: string, emotion: NonNullable<SpeechDelivery["emotion"]>) {
   const stem = text.replace(/[。.!！…]+$/u, "");
   const question = /[?？]$/.test(text);

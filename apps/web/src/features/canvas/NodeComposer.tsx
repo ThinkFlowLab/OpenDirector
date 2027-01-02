@@ -1554,7 +1554,8 @@ export function NodeComposer({
             {mode === "audio" && config ? (
               <MiniMaxSpeechFields key={`minimax-${selectedNode.id}-${speechSubject?.id ?? "none"}`}
                 reading={reading}
-                onChooseLine={!implicitTextPrompt && !settingsDisabled ? (line) => {
+                onChooseLine={!implicitTextPrompt && !settingsDisabled &&
+                  !generationContent(selectedNode, incomingNodes).some(part => part.type !== "text") ? (line) => {
                   const editor = mentions.current;
                   const content = editor?.promptContent();
                   if (!editor || !content || content.some(part => part.type !== "text") ||

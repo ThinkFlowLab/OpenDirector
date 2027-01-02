@@ -24,3 +24,12 @@ test("skip empty text, multi-speaker lines, cues, quotes and markup", () => {
     assert.deepEqual(dialogueChoices(text, "angry"), []);
   }
 });
+
+test("reject speaker labels and inline performance cues but keep contractions and times", () => {
+  for (const line of ["Alice: *whisper* Don't move.", "Alice: Don't move.", "Alice：别动", "Please *whisper* here.",
+      "别动，＊低声＊别动", "We _need_ this.", "Try `again`.", "I ~~won~~ lost."]) {
+    assert.deepEqual(dialogueChoices(line, "surprised"), []);
+  }
+  assert.equal(dialogueChoices("Don't move.", "surprised").length, 3);
+  assert.equal(dialogueChoices("Meet me at 12:30.", "calm").length, 3);
+});

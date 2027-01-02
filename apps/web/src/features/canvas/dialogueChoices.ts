@@ -5,10 +5,10 @@ import { englishChoices } from "../../i18n/messages/en-US/dialogueChoices.ts";
 
 type Emotion = NonNullable<SpeechDelivery["emotion"]>;
 
-// Keep multi-line dialogue, quoted speech, cues and markup intact.
 export function dialogueChoices(line: string, emotion: Emotion) {
   const text = line.trim();
-  if (!text || /[\r\n<>\[\]【】“”「」『』()（）{}"]/u.test(line)) return [];
+  if (!text || /[*_`~＊＿]/u.test(line) || /[\r\n<>\[\]【】“”「」『』()（）{}"]/u.test(line)) return [];
+  if (/^[^:：]{1,64}[:：](?![0-9])/u.test(text)) return [];
   const stem = text.replace(/[。.!！…?？]+$/u, "");
   if (!stem || /[。！？!?]|\.\s/u.test(stem)) return [];
   if (/\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text))
