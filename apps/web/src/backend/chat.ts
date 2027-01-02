@@ -44,7 +44,7 @@ export interface RuntimeInfo {
   supportsAsk?: boolean;
 }
 export interface ChatSkill {
-  source?: "builtin" | "workspace" | "project";
+  source?: "builtin" | "user" | "workspace" | "project";
   name: string;
   description: string;
 }

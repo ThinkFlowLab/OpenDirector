@@ -38,7 +38,8 @@ def test_public_catalog_and_content(skill):
     assert result['scripts'] == []
     assert result['resources'] == ['references/中文.md', 'scripts/helper.py', 'scripts/template.jinja']
     assert present(rows, 'example', 'references/中文.md') == {
-        'name': 'example', 'path': 'references/中文.md', 'content': '工作流'}
+        'name': 'example', 'path': 'references/中文.md', 'content': '工作流',
+        'digest': 'sha256:c71d0bca46eb0d78ca37dfddc72fde24393e653377e9a7168498ab3206dd5165'}
     for invalid, code in [([], 'skill_not_found'), (rows * 2, 'skill_ambiguous')]:
         with pytest.raises(ProjectError) as caught:
             present(invalid, 'example')
@@ -53,6 +54,28 @@ def test_digest_covers_helper_and_template_across_copies(skill, tmp_path):
         (copy / path).write_text('changed')
         assert present(catalog(copy), 'example')['digest'] != digest
         shutil.copyfile(skill / path, copy / path)
+
+
+def test_inline_present_matches_filesystem_digest_with_non_presentable_resource(skill):
+    (skill / 'assets').mkdir()
+    (skill / 'assets/poster.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+    rows = catalog(skill)
+    legacy = present(rows, 'example')
+    inline = {
+        'name': 'example', 'description': '用例', 'source': 'project',
+        'document': 'Instructions',
+        'resources': [
+            {'path': 'references/中文.md', 'data': '工作流'.encode('utf-8')},
+            {'path': 'scripts/helper.py', 'data': b'print(42)'},
+            {'path': 'scripts/template.jinja', 'data': b'{{ name }}'},
+            {'path': 'assets/poster.png', 'data': b'\x89PNG\r\n\x1a\n'},
+        ],
+    }
+    projected = present([inline], 'example')
+    assert projected['digest'] == legacy['digest']
+    assert projected['instructions'] == legacy['instructions']
+    assert projected['resources'] == legacy['resources']
+    assert projected['scripts'] == legacy['scripts']
 
 
 def test_block_aliases_and_non_resources(skill, tmp_path):

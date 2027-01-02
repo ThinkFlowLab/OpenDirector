@@ -16,6 +16,7 @@ from uuid import UUID, uuid5
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from opendirector.agent.skill_resources import present as present_skills
+from opendirector.agent.skill_snapshot import materialize_skill_entry
 from opendirector.agent.decisions import AskUserInput, CompleteStepInput, DecisionStore, UpdatePlanInput, tool_task_receipt
 from pydantic_core import to_jsonable_python
 from opendirector.agent.canvas_links import canvas_link_guide, canvas_link_rule
@@ -683,10 +684,20 @@ class AgentTools:
             )
         if name == 'skill_content':
             query = TypeAdapter(dict[str, str]).validate_python(arguments, strict=True)
+            wanted = query.get('name')
             snapshots = {root.name: root for root in reversed(roots)}
-            catalog = [dict(item, filePath=str(snapshots[item['name']] / 'SKILL.md'))
-                       for item in skill_catalog or () if item['name'] in snapshots]
-            return await asyncio.to_thread(present_skills, catalog, query.get('name'), query.get('path'))
+            catalog = []
+            for item in skill_catalog or ():
+                if 'document' in item and 'resources' in item:
+                    catalog.append(item)
+                elif item['name'] in snapshots:
+                    catalog.append(dict(item, filePath=str(snapshots[item['name']] / 'SKILL.md')))
+                elif item.get('_snapshotDirectory') and item.get('contentDigest'):
+                    if wanted is None:
+                        catalog.append(item)
+                    elif item.get('name') == wanted:
+                        catalog.append(await asyncio.to_thread(materialize_skill_entry, item))
+            return await asyncio.to_thread(present_skills, catalog, wanted, query.get('path'))
         if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:

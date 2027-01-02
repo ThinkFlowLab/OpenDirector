@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from opendirector import installation
+from opendirector.application.library import skill_library
 from opendirector.application.library.skill_library import SkillLibrary
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.library_skills import (
@@ -107,6 +108,24 @@ def import_doc(client, content: str | bytes, operation_id: str | None = None, **
     if isinstance(content, bytes):
         payload['encoding'] = 'base64'
     return client.post('/api/library/skills/import', json=payload)
+
+
+def test_readonly_skill_bound_skips_oversized_resource_trees(env, monkeypatch):
+    project_id, directory, _ = make_project(env.tmp)
+    project_skills = directory / '.opendirector' / 'skills'
+    write_skill(project_skills, 'fits', **{'references/a.md': 'ok'})
+    write_skill(project_skills, 'too-many', **{
+        'references/a.md': 'a', 'references/b.md': 'b', 'references/c.md': 'c'})
+    write_skill(project_skills, 'too-big', **{'assets/big.json': 'x' * 2048})
+    monkeypatch.setattr(skill_library, 'SKILL_MAX_READONLY_RESOURCES', 2)
+    monkeypatch.setattr(skill_library, 'SKILL_MAX_READONLY_BYTES', 1024)
+    response = env.client.get('/api/library/skills', params={'projectId': str(project_id)})
+    assert response.status_code == 200, response.text
+    assert [row['name'] for row in response.json()['items']] == ['fits']
+    detail = env.client.get('/api/library/skills',
+                            params={'search': 'too-big', 'projectId': str(project_id)})
+    assert detail.status_code == 200
+    assert detail.json()['items'] == []
 
 
 def test_three_layers_precedence_and_no_external_tools(env, monkeypatch):

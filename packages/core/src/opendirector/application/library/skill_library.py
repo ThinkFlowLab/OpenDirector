@@ -69,6 +69,8 @@ _DIRECTORY_IGNORE = {'__pycache__', 'node_modules'}
 _ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')
 READONLY_CACHE_LIMIT = 256
 READONLY_SNAPSHOT_ATTEMPTS = 3
+SKILL_MAX_READONLY_RESOURCES = 512
+SKILL_MAX_READONLY_BYTES = 16 * 1024 * 1024
 
 
 class _InvalidDocument(ValueError):
@@ -603,14 +605,14 @@ def _collect_readonly_root(root: Path):
                 if entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    info = entry.stat(follow_symlinks=False)
+                    info = os.lstat(entry.path)
                     if not stat.S_ISDIR(info.st_mode):
                         continue
                     relative = prefix + name
                     dir_entries.append((relative, entry.path, info))
                     stack.append((entry.path, relative + '/'))
                 elif entry.is_file(follow_symlinks=False):
-                    info = entry.stat(follow_symlinks=False)
+                    info = os.lstat(entry.path)
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         continue
                     file_entries.append((prefix + name, entry.path, info))
@@ -668,6 +670,10 @@ def _build_readonly_snapshots(root: Path, file_entries, dir_entries):
     skills = []
     for owner in sorted(skill_dirs, key=str):
         files = sorted(group_files[owner], key=lambda item: item[0])
+        resources = [info for rel, _, info in files if rel != 'SKILL.md']
+        if (len(resources) > SKILL_MAX_READONLY_RESOURCES
+                or sum(info.st_size for info in resources) > SKILL_MAX_READONLY_BYTES):
+            continue
         files_sig = tuple((rel, _stat_values(info)) for rel, _, info in files)
         dirs_sig = tuple(sorted(group_dirs[owner], key=lambda item: item[0]))
         skills.append((skill_dirs[owner], files, (files_sig, dirs_sig)))
@@ -1154,6 +1160,8 @@ class SkillLibrary:
         file_refs = tuple((rel, Path(abs_path)) for rel, abs_path, _ in sorted_files)
         meta = None
         try:
+            if skill_info.st_size > SKILL_MAX_DOCUMENT_BYTES:
+                raise _InvalidDocument('SKILL.md exceeds the size limit')
             document = _normalize_text(Path(skill_path_text).read_bytes())
             document_bytes = document.encode('utf-8')
             metadata, _, _ = _parse_metadata(document, require_body=False)
@@ -1194,6 +1202,8 @@ class SkillLibrary:
             raw_files: dict[str, bytes] = {}
             for rel, path in files:
                 raw_files[rel] = path.read_bytes()
+            if len(raw_files['SKILL.md']) > SKILL_MAX_DOCUMENT_BYTES:
+                raise _InvalidDocument('SKILL.md exceeds the size limit')
             document = _normalize_text(raw_files['SKILL.md'])
             document_bytes = document.encode('utf-8')
             metadata, _, normalized = _parse_metadata(document, require_body=False)
@@ -1451,6 +1461,108 @@ class SkillLibrary:
             if item is not None:
                 raise ProjectError('内置或工程技能为只读，不能更新或删除。', 409, code='skill_read_only')
         raise ProjectError('找不到该技能。', 404, code='skill_not_found')
+
+    def _readonly_content(self, meta: _ReadOnlyMeta) -> _SkillContent:
+        item = self._materialize_readonly(meta)
+        return _SkillContent(
+            id=item.id, source=item.source, layer=item.layer, state='active',
+            metadata=item.metadata, version=1, created_at=item.created_at,
+            document=item.document, document_bytes=item.document_bytes,
+            resources=item.resources, fingerprint=item.fingerprint,
+            project_id=item.project_id, read_only=True, versions=(1,),
+        )
+
+    def _snapshot_roots(self, project_id) -> list[tuple[Path, str, str, str | None]]:
+        roots = [(self._builtin_root(), 'builtin', 'builtin', None)]
+        if project_id is not None:
+            roots.extend(self._project_layer_roots(project_id))
+        else:
+            roots.extend(self._all_project_layer_roots())
+        unique = []
+        seen = set()
+        for root, source, layer, pid in roots:
+            key = (str(root), source, layer, pid)
+            if key not in seen:
+                seen.add(key)
+                unique.append((root, source, layer, pid))
+        return unique
+
+    def iter_snapshot_contents(self, project_id, requests):
+        index = self.store.read()
+        roots = self._snapshot_roots(project_id)
+        readonly = None
+
+        def scan_readonly():
+            nonlocal readonly
+            found = {}
+            for root, source, layer, pid in roots:
+                for meta in self._scan_readonly(root, source, layer, pid):
+                    found.setdefault(meta.id, meta)
+            readonly = found
+
+        for request in requests:
+            skill_id = request['skillId']
+            version = request['version']
+            fingerprint = request['fingerprint']
+            if skill_id.version == 5:
+                if readonly is None:
+                    try:
+                        scan_readonly()
+                    except ProjectError as error:
+                        yield None, error
+                        continue
+                meta = readonly.get(skill_id)
+                if meta is None:
+                    yield None, ProjectError('找不到该技能。', 404, code='skill_not_found')
+                    continue
+                if version != 1:
+                    yield None, ProjectError('找不到该技能版本。', 404, code='skill_version_not_found')
+                    continue
+                attempts = READONLY_SNAPSHOT_ATTEMPTS
+                content = None
+                error = None
+                while True:
+                    try:
+                        content = self._readonly_content(meta)
+                        break
+                    except _ReadOnlySnapshotChanged:
+                        attempts -= 1
+                        if attempts <= 0:
+                            error = _source_stale()
+                            break
+                        try:
+                            scan_readonly()
+                        except ProjectError as failure:
+                            error = failure
+                            break
+                        meta = readonly.get(skill_id)
+                        if meta is None:
+                            error = ProjectError('找不到该技能。', 404, code='skill_not_found')
+                            break
+                if content is None:
+                    yield None, error
+                else:
+                    yield content, None
+                continue
+            entry = index.entries.get(skill_id)
+            if entry is None:
+                yield None, ProjectError('找不到该技能。', 404, code='skill_not_found')
+                continue
+            if entry.state != 'active':
+                yield None, ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+                continue
+            latest = entry.versions[-1] if entry.versions else None
+            if (latest is None or latest.version != version
+                    or latest.documentFingerprint != fingerprint):
+                yield None, ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+                continue
+            try:
+                content = self._resolve_content(index, skill_id, version, project_id=project_id,
+                                                allow_deleted=False)
+            except ProjectError as error:
+                yield None, error
+                continue
+            yield content, None
 
     def _resolve_content(self, index: SkillIndex, skill_id: UUID, version: int | None,
                          project_id, *, allow_deleted: bool) -> _SkillContent:

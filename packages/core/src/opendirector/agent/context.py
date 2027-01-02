@@ -124,7 +124,8 @@ class RunContext:
     runtime_root: Path | None = None
     thinking: str = 'auto'
     runtime_model: str | None = None
-    skills: list[dict[str, str]] = field(default_factory=list)
+    skills: list[dict] = field(default_factory=list)
+    skill_reads: list[dict] = field(default_factory=list)
     mode: Literal['auto', 'ask'] = 'auto'
     task_id: UUID | None = None
     task_stage: str = 'running'
@@ -166,7 +167,13 @@ class RunContext:
             entry = next((item for item in self.skills or ()
                           if isinstance(item, Mapping) and str(item.get('name')) == name), None)
             fingerprint = None
-            if entry and entry.get('filePath'):
+            if entry:
+                for key in ('documentFingerprint', 'digest'):
+                    value = entry.get(key)
+                    if isinstance(value, str) and value:
+                        fingerprint = value
+                        break
+            if fingerprint is None and entry and entry.get('filePath'):
                 try:
                     fingerprint = 'sha256:' + sha256(Path(str(entry['filePath'])).read_bytes()).hexdigest()
                 except OSError:
