@@ -18,6 +18,7 @@ import {
   currentReferences,
   referencePart,
   referenceIds,
+  referenceName,
   referenceIsOffCanvas,
   fingerprintMatches,
   validContent,
@@ -271,7 +272,7 @@ export function ChatReferenceEditor({
               asset.id === part.assetId &&
               asset.referenceId === part.referenceId,
           ) ?? latest.current.assets.find((asset) => asset.id === part.assetId);
-        const displayName = assetDisplayName(asset?.nodeTitle || part.name);
+        const displayName = assetDisplayName(referenceName(part, asset));
         const label = chip.querySelector<HTMLElement>(
           ".cw-chat-reference-label",
         );
