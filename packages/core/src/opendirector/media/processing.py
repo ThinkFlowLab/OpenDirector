@@ -27,6 +27,15 @@ logger = logging.getLogger(__name__)
 
 # Images ---------------------------------------------------------------------
 
+def display_image_size(data) -> tuple[int, int]:
+    try:
+        with Image.open(data) as image:
+            width, height = image.size
+            return (height, width) if image.getexif().get(274) in {5, 6, 7, 8} else (width, height)
+    except (OSError, ValueError, EOFError, Image.DecompressionBombError):
+        raise ProjectError('无法读取图片素材。', 422, code='image_decode') from None
+
+
 def open_image(data) -> Image.Image:
     try:
         image = Image.open(data if hasattr(data, 'read') else io.BytesIO(data))

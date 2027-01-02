@@ -13,7 +13,7 @@ from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, NonN
 from .segment_run import SegmentRunPlan
 from .canvas import GroupAssembly, CanvasItem
 from .contract_messages import contract_error, contract_text, kebab
-from .editors import EditorDocument, TimelineDocument
+from .editors import EditorDocument, ImageCropOptions, TimelineDocument
 from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import VIDEO_PROMPT_MAX_LENGTH
 from .generation import GenerationSpec, Job, ResultFeedbackCode, ResultFeedbackReason, VideoPromptPart, Reference
@@ -247,6 +247,21 @@ class CanvasMaterialize(Contract):
     itemId: UUID = Field(description='Canvas item ID.')
     asset: AssetRef = Field(description='Immutable asset version.')
     discardGenerationDraft: bool = Field(default=False, description='Whether material replacement discards the generation draft.')
+
+
+class ImageCrop(Contract):
+    sourceItemId: UUID = Field(description='Canvas image node to edit.')
+    source: AssetRef = Field(description='Current immutable image version on the node.',
+        examples=[{'assetId': '00000000-0000-0000-0000-000000000000', 'revision': 1,
+                   'fingerprint': 'sha256:' + '0' * 64, 'kind': 'image'}])
+    options: ImageCropOptions = Field(description='Crop, rotation, flip and color settings.')
+    reuseCrop: bool = Field(default=False, description='Reuse the attached crop document source when adjusting an existing crop.')
+
+    @model_validator(mode='after')
+    def image_source(self):
+        if self.source.kind != 'image':
+            raise ValueError('Image crop requires an image source')
+        return self
 
 
 class VideoTrim(Contract):
@@ -532,6 +547,8 @@ class CommandBase(Contract):
             required = [('canvas_item', payload.itemId), ('asset', payload.asset.assetId), ('editor_document', payload.editorId)]
             if self.type == 'timeline.publishRender' and payload.expectedOutputRevision is not None:
                 required.append(('canvas_item', payload.outputId))
+        elif self.type == 'image.crop':
+            required = [('canvas_item', payload.sourceItemId), ('asset', payload.source.assetId)]
         elif self.type in {'canvas.update', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit', 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'canvas.applyVersion'}:
             required = [('canvas_item', payload.itemId)]
         elif self.type in {'group.configureAssembly', 'group.assemble'}:
@@ -607,6 +624,7 @@ _COMMANDS = (
     ('CanvasHideCommand', 'canvas.hide', CanvasHide, 'Remove a canvas item; preserves project contents. Remove all visible items to clear the canvas.'),
     ('CanvasMaterializeCommand', 'canvas.materialize', CanvasMaterialize, 'Bind an asset to an empty or material canvas item.'),
     ('CanvasApplyEditCommand', 'canvas.applyEdit', CanvasApplyEdit, 'Apply an editor result to a canvas item.'),
+    ('ImageCropCommand', 'image.crop', ImageCrop, 'Render a crop of a canvas image and apply the editable result to that node.'),
     ('VideoTrimCommand', 'video.trim', VideoTrim, 'Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot.'),
     ('CanvasPublishMediaCommand', 'canvas.publishMedia', CanvasPublishMedia, 'Publish edited media outputs with their editor snapshot.'),
     ('TimelineCreateCommand', 'timeline.create', TimelineCreate, 'Create an editable timeline and its visible canvas node in one command.'),

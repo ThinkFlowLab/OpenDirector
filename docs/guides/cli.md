@@ -429,6 +429,23 @@ opendirector video trim --turn-reference VIDEO_REFERENCE_ID --start 1.2 --end 1.
 Inside an Agent turn, `project show` returns `turnReferences` in message order. A selection from the canvas carries its source node ID and the `AssetRef` captured at submission. A file uploaded directly to chat carries only an `AssetRef`. Repeat `--turn-reference` on `canvas create-generation` to pin selected versions. `video trim` requires a video canvas node and publishes a new node with an edit snapshot recording its source and time range.
 
 
+## 图片裁剪 / Crop an image
+
+`image crop` applies a server-rendered crop to an existing canvas image. Supply the
+current asset reference and expected versions of the canvas item and asset.
+To adjust an attached crop against its original image, set `reuseCrop` and
+include the crop editor document's expected version. The operation preserves
+the source and records the editable crop and output provenance. It does not
+require a browser or a client-uploaded PNG.
+
+`image crop` 在服务端裁剪并应用到现有画布图片。传入当前素材引用及节点、素材的预期版本。
+如需基于原图调整已关联的裁剪，设置 `reuseCrop`，并提供裁剪文档的预期版本。
+操作保留来源、可编辑参数与产物血缘，无需浏览器上传 PNG。
+
+Use `opendirector image crop --help-field payload.options` to inspect crop
+settings. The `--file` command document accepts `payload.sourceItemId`,
+`payload.source`, `payload.options` and `expectedVersions`.
+
 ## 下载原始素材
 
 从 `project show` 获取素材 ID 和版本，用 `asset download` 将指定版本的原始字节写入新文件。下载无需编辑租约，与项目登记分开。Agent Shell 使用当前项目，输出路径须位于本轮执行目录内。

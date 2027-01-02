@@ -432,6 +432,7 @@ export function EditorHost({
           initialTab={editorMode === "layers" ? "layers" : "crop"}
           initialLayers={editing.data.layers}
           embedSourcesOnApply={false}
+          hostedCrop={editorSession.current?.canRenderCrop}
           onClose={handleClose}
           onApply={(src, layers, crop) =>
             commitEditorData({

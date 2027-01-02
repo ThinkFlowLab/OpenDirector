@@ -30,6 +30,7 @@ from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.voices import connection_matches, voice_incompatibility
+from opendirector.media.processing import Workspace, display_image_size
 from opendirector.ports.gateway import gateway
 from opendirector.ports.execution import live_snapshot
 
@@ -413,7 +414,7 @@ class CreationCanvas:
             if render_key:
                 self.projects.media_bindings.renders.release(key=render_key)
 
-    def apply(self, before, command, *, source='ui', preferred_image_model=None, assignment_models=None):
+    def apply(self, before, command, *, source='ui', preferred_image_model=None, assignment_models=None, staged=frozenset()):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
@@ -426,7 +427,7 @@ class CreationCanvas:
                 if operation.payload.itemId in published:
                     raise ContractError('invalid_input', '一次提交只能对同一节点应用一次编辑。')
                 published.add(operation.payload.itemId)
-                self._apply_edit(data, operation.payload, before, command)
+                self._apply_edit(data, operation.payload, before, command, staged=staged)
         previous_specs = {str(spec.id): spec.model_dump(mode='json') for spec in before.generationSpecs}
         for spec in data['generationSpecs']:
             previous = previous_specs.get(spec['id'])
@@ -515,7 +516,7 @@ class CreationCanvas:
                 self._available(actual)
         return result
 
-    def _apply_edit(self, data, payload, before, command):
+    def _apply_edit(self, data, payload, before, command, *, staged=frozenset()):
         item = self._editable(data, payload.itemId)
         if item['kind'] != 'image' or item['binding']['role'] not in {'material', 'generation'}:
             raise ContractError('role_restricted', '图片编辑只能应用到已有图片内容。', payload.itemId)
@@ -537,7 +538,12 @@ class CreationCanvas:
             source_asset = self.assets._reference(snapshot, doc.data.source)
             if not source_asset.metadata.width or not source_asset.metadata.height:
                 raise ContractError('invalid_input', '裁剪来源缺少实际图片尺寸。', source_asset.id)
-            if doc.data.options.output_size(source_asset.metadata.width, source_asset.metadata.height) != (doc.data.width, doc.data.height):
+            with Workspace() as workspace:
+                path = workspace.path / 'source'
+                self.assets.copy_input(snapshot, source_asset, path)
+                with path.open('rb') as stream:
+                    size = display_image_size(stream)
+            if doc.data.options.output_size(*size) != (doc.data.width, doc.data.height):
                 raise ContractError('invalid_input', '裁剪参数与输出尺寸不一致。', doc.id)
 
         expected = {(v.objectType, v.id): v.revision for v in command.expectedVersions}
@@ -559,7 +565,8 @@ class CreationCanvas:
             sources[ref.assetId] = ref
         for ref in sources.values():
             self._available(self.assets._reference(snapshot, ref))
-        self.assets.require_managed_output(snapshot, output)
+        if output.id not in staged:
+            self.assets.require_managed_output(snapshot, output)
         revision = 1 if old_doc is None else old_doc.revision + (old_doc != doc)
         asset = self._get(data, 'asset', output.id)
         asset['provenance'] = dict(source='edited', editorDocumentId=str(doc.id),

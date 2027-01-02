@@ -126,7 +126,15 @@ try {
   await page.getByRole("button", { name: "Rotate 90°" }).click();
   await page.getByRole("combobox", { name: "Crop ratio" }).selectOption("4:3");
   await page.getByRole("slider", { name: /Brightness/ }).press("End");
-  await apply();
+  await page.evaluate(() => {
+    window.__cropToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = () => { throw new Error("Host crop must not export a browser PNG"); };
+  });
+  try {
+    await apply();
+  } finally {
+    await page.evaluate(() => { HTMLCanvasElement.prototype.toDataURL = window.__cropToDataURL; });
+  }
   snapshot = await until((s) =>
     s.editorDocuments.some((d) => d.kind === "image_crop"),
   );
@@ -161,6 +169,8 @@ try {
   await saved();
   const revised = snapshot.editorDocuments.find((d) => d.id === doc.id);
   assert.deepEqual([revised.data.width, revised.data.height], [180, 320]);
+  const resized = snapshot.canvasItems.find((i) => i.id === original.id);
+  assert.ok(resized.height > resized.width);
   assert.equal(revised.data.source.assetId, originalAsset);
   const editedOriginal = structuredClone(
     snapshot.canvasItems.find((i) => i.id === original.id),
