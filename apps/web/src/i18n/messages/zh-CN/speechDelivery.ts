@@ -27,4 +27,8 @@ export const speechDelivery = {
   "speechDelivery.calm": "中性",
   "speechDelivery.fluent": "生动",
   "speechDelivery.whisper": "低语",
+  "speechDelivery.alternatives": "{emotion} · 换个说法",
+  "speechDelivery.localChoices": "本地建议，点选后只替换这句台词。",
+  "speechDelivery.originalLine": "原句",
+  "speechDelivery.refreshLine": "台词已变化，请重新打开这句再试。",
 } as const;

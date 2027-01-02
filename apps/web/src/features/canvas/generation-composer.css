@@ -953,3 +953,34 @@
 .cw-speech-controls-advanced { grid-column: 1 / -1; }
 .cw-speech-controls input[type="range"] { width: 100%; }
 .cw-speech-controls-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.cw-speech-delivery:has(.cw-line-choices) {
+  box-sizing: border-box;
+  margin-block-end: 6px;
+}
+.cw-speech-delivery:has(.cw-line-choices[open]) {
+  display: block;
+  max-height: min(32vh, 214px);
+  overflow-y: auto;
+}
+.cw-composer:has(.cw-line-choices[open]) .cw-composer-body {
+  flex: 1 1 64px;
+}
+.cw-line-choices summary { cursor: pointer; font-weight: 600; }
+.cw-line-choices button {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-color, #555);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.cw-line-choices button:hover,
+.cw-line-choices button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 9%, transparent); }
+.cw-line-choices strong { margin-inline-end: 8px; }

@@ -27,4 +27,8 @@ export const speechDelivery = {
   "speechDelivery.calm": "Neutral",
   "speechDelivery.fluent": "Expressive",
   "speechDelivery.whisper": "Whisper",
+  "speechDelivery.alternatives": "{emotion} · Line alternatives",
+  "speechDelivery.localChoices": "Local suggestions. Select a line to replace the text only.",
+  "speechDelivery.originalLine": "Original",
+  "speechDelivery.refreshLine": "The text changed. Reopen the line and try again.",
 } as const;
