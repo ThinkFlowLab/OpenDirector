@@ -91,6 +91,7 @@ const KNOWN_LANES = new Set(["gate", "extended", ...FIXTURE_LANES, "production",
 const welcomeExempt = new Set([
   "assistant_activity.mjs",
   "assistant_wait_outcome.mjs",
+  "assistant_reference_overflow.mjs",
   "bilingual_defaults.mjs",
   "canvas_clipboard_order.mjs",
   "codex_failure_guidance.mjs",

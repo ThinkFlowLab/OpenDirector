@@ -17,6 +17,7 @@ const workflows = [
   { name: "assistant activity", script: "tests/browser/agent/assistant_activity.mjs" },
   { name: "assistant Harness selection", script: "tests/browser/agent/assistant_harness_selection.mjs" },
   { name: "assistant wait outcome", script: "tests/browser/agent/assistant_wait_outcome.mjs" },
+  { name: "assistant reference overflow", script: "tests/browser/agent/assistant_reference_overflow.mjs" },
   {
     name: "generation reference",
     script: "tests/browser/canvas/canvas_generation_reference.mjs",

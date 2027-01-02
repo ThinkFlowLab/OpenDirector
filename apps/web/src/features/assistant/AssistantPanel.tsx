@@ -27,6 +27,7 @@ import "./assistant-experience.css";
 import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
 import { AssistantReply } from "./AssistantReply";
+import { SentUserMessageParts } from "./SentUserMessageParts.tsx";
 import { canvasMarker } from "./canvasLinks.ts";
 import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "../canvas/replyHeading.ts";
 
@@ -87,18 +88,6 @@ import { AssetMedia } from "../library/useAssetMedia.tsx";
 type ScriptTask = "adapt" | "review";
 
 const UNUSABLE_RUNTIME = new Set(["not_installed", "needs_login", "needs_configuration", "unsupported_version"]);
-
-function kindOf(asset: ChatAsset) {
-  return asset.type.startsWith("image/")
-    ? "image"
-    : asset.type.startsWith("video/")
-      ? "video"
-      : asset.type.startsWith("audio/")
-        ? "audio"
-        : chatDocumentFormat(asset.name)
-          ? "file"
-          : "text";
-}
 
 function submittedJobs(message: ChatMessage) {
   return (message.inheritedJobs ?? []).filter((job) => job.jobId);
@@ -893,39 +882,12 @@ export function AssistantPanel({
                 />
               ) : message.role === "user" &&
                 (message.content || message.assets?.length) ? (
-                referenceContent(
-                  message.text,
-                  (message.assets ?? []).map((asset) => asset.id),
-                  message.assets ?? [],
-                  message.content,
-                  t,
-                ).map((part, index) =>
-                  part.type === "text" ? (
-                    masked ? maskSecrets(part.text) : part.text
-                  ) : part.type === "skill" ? (
-                    <span key={index} className="cw-chat-skill-token">/{part.name}</span>
-                  ) : (
-                    <span
-                      key={index}
-                      className="cw-chat-reference"
-                      data-preview-asset={part.assetId}
-                    >
-                      {assetPreviews[part.assetId] ? (
-                        <img src={assetPreviews[part.assetId]} alt="" />
-                      ) : (
-                        <CanvasIcon
-                          name={kindOf(
-                            message.assets?.find(
-                              (asset) => asset.id === part.assetId,
-                            ) ?? ({ type: "text/plain" } as ChatAsset),
-                          )}
-                          size={18}
-                        />
-                      )}
-                      <span>{part.name}</span>
-                    </span>
-                  ),
-                )
+                <SentUserMessageParts
+                  message={message}
+                  masked={masked}
+                  assetPreviews={assetPreviews}
+                  t={t}
+                />
               ) : (
                 (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
