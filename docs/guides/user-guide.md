@@ -277,6 +277,8 @@ For MiniMax speech models, **Speech delivery controls** offers emotion (or autom
 
 The emotion list follows the selected MiniMax model: `fluent` is available on 2.6/2.8, and `whisper` only on 2.6. Directions in free text are not guessed or inserted into the spoken words. Project commands use `defaultSpeechDelivery` on the character and `speechDeliveryMode` (`inherit`, `override`, `none`) plus `speechDelivery` (`emotion`, `speed`, `pitch`, `volume`) on the line. Tasks freeze the controls actually submitted in their execution record.
 
+For a single Chinese or English line with an explicit supported emotion, expand **Line alternatives**. Compare three local suggestions with the original. Only clicking a suggestion edits the text. Restore the original before leaving the editor. Changing emotion alone keeps the wording. Review the wording before generating speech.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.

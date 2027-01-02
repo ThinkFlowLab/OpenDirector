@@ -1552,8 +1552,16 @@ export function NodeComposer({
         </p>
       )}
             {mode === "audio" && config ? (
-              <MiniMaxSpeechFields key={`minimax-${speechSubject?.id ?? "none"}`}
+              <MiniMaxSpeechFields key={`minimax-${selectedNode.id}-${speechSubject?.id ?? "none"}`}
                 reading={reading}
+                onChooseLine={!implicitTextPrompt && !settingsDisabled &&
+                  !generationContent(selectedNode, incomingNodes).some(part => part.type !== "text") ? (line) => {
+                  const editor = mentions.current;
+                  const content = editor?.promptContent();
+                  if (!editor || !content || content.some(part => part.type !== "text") ||
+                      promptText(content) !== settings.prompt) return false;
+                  return editor.replacePrompt([{ type: "text", text: line }]);
+                } : undefined}
                 settings={settings} updateSettings={updateSettings} subject={speechSubject?.data.subject}
                 disabled={running || optimizing} subjectLocked={Boolean(speechSubject?.locked)}
                 emotions={config.inputRules.speechEmotions ?? []}

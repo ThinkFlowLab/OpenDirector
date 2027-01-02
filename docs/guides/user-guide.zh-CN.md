@@ -277,6 +277,8 @@ Agent 通过 `voice_list`、`voice_create`、`voice_delete` 使用同一套校�
 
 情绪选项按 MiniMax 型号显示：生动（`fluent`）适用于 2.6/2.8，低语（`whisper`）仅适用于 2.6。自由文字说明不会被自动猜成情绪，也不会加入台词。项目命令使用角色的 `defaultSpeechDelivery`，以及对白的 `speechDeliveryMode`（`inherit`、`override`、`none`）和 `speechDelivery`（`emotion`、`speed`、`pitch`、`volume`）。任务执行记录会保留实际提交的控制值。
 
+中英文单句选定具体情绪后，可展开「换个说法」，对比原句和三条本地建议。切换情绪会保留原文，点选建议才会替换台词。离开编辑器前可点「原句」恢复。生成语音前请核对措辞。
+
 ## 查看和处理生成任务
 
 打开右上角“生成历史”，查看任务进度、结果和失败原因。

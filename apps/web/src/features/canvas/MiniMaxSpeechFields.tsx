@@ -2,6 +2,41 @@ import { useEffect, useState } from "react";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import type { SpeechDelivery } from "../../contracts/generated.ts";
 import type { GenerationSettings, SubjectData } from "../providers/model.ts";
+import { dialogueChoices } from "./dialogueChoices.ts";
+
+function LineChoices({ line, emotion, apply }: {
+  line: string; emotion: SpeechDelivery["emotion"]; apply: (text: string) => boolean;
+}) {
+  const t = useT();
+  const [choice, setChoice] = useState<{ source: string; applied: string } | null>(null);
+  const [stale, setStale] = useState(false);
+  const source = choice?.applied === line ? choice.source : line;
+  useEffect(() => {
+    if (choice && line !== choice.applied) setChoice(null);
+    setStale(false);
+  }, [line, choice]);
+  if (!emotion) return null;
+  const options = dialogueChoices(source, emotion);
+  if (!options.length) return null;
+  const choose = (text: string) => {
+    if (!apply(text)) { setStale(true); return; }
+    setChoice({ source, applied: text });
+  };
+  return <details className="cw-line-choices" onToggle={event => {
+    const panel = event.currentTarget;
+    const fields = panel.closest("fieldset");
+    if (panel.open && fields) fields.scrollTop += panel.getBoundingClientRect().top - fields.getBoundingClientRect().top - 24;
+  }}>
+    <summary>{t("speechDelivery.alternatives", { emotion: t(emotionKeys[emotion]) })}</summary>
+    <small>{t("speechDelivery.localChoices")}</small>
+    {[source, ...options].map((text, i) =>
+      <button key={text} type="button" aria-pressed={line === text} disabled={line === text}
+        onClick={() => choose(text)}>
+        {i === 0 && <strong>{t("speechDelivery.originalLine")}</strong>}{text}
+      </button>)}
+    {stale && <p role="status">{t("speechDelivery.refreshLine")}</p>}
+  </details>;
+}
 
 const defaults: SpeechDelivery = { emotion: null, speed: 1, pitch: 0, volume: 1 };
 const emotionKeys = {
@@ -49,11 +84,12 @@ function Controls({ value, emotions, scope, disabled, onChange }: {
 }
 
 export function MiniMaxSpeechFields({ settings, updateSettings, subject, subjectLocked, disabled,
-  emotions, onSaveDefault, reading = true }: {
+  emotions, onSaveDefault, onChooseLine, reading = true }: {
   settings: GenerationSettings; updateSettings: (patch: Partial<GenerationSettings>) => void;
   subject?: SubjectData; subjectLocked: boolean; disabled: boolean; emotions: readonly string[];
   onSaveDefault?: (value: SpeechDelivery | undefined) => void;
   reading?: boolean;
+  onChooseLine?: (line: string) => boolean;
 }) {
   const t = useT();
   const [draft, setDraft] = useState<SpeechDelivery | null>(null);
@@ -91,6 +127,10 @@ export function MiniMaxSpeechFields({ settings, updateSettings, subject, subject
     </label>
     {mode !== "none" && <Controls value={current} emotions={emotions} scope={t("speechDelivery.lineScope")}
       disabled={mode !== "override"} onChange={(speechDelivery) => updateSettings({ speechDelivery })} />}
+    {reading && onChooseLine &&
+      <LineChoices line={settings.prompt}
+        emotion={mode !== "none" && current.emotion && emotions.includes(current.emotion) ? current.emotion : null}
+        apply={onChooseLine} />}
     {mode !== "none" && current.emotion && !emotions.includes(current.emotion) &&
       <p role="status">{t("speechDelivery.emotionUnsupported")}</p>}
     {emotions.length === 0 && <p role="status">{t("speechDelivery.controlsUnsupported")}</p>}
