@@ -185,6 +185,7 @@ _LEASE_MUTATION_TOOLS = frozenset({
     'timeline_package_import',
     'audio_transcribe',
     'video_compress',
+    'video_upscale',
     'video_matting',
     'video_depth_capture',
     'video_mask_composite',

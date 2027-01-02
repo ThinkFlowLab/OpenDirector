@@ -168,6 +168,7 @@ export function NodeActionDock({
         ) : actionNode.type === "video" &&
           activeAction.tool !== "audio-transcribe" ? (
           <VideoActionEditor
+            modelSetupFor={modelSetupFor}
             key={activeAction.token}
             node={actionNode}
             tool={activeAction.tool}

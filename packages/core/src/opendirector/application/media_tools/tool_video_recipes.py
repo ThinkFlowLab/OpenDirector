@@ -6,6 +6,7 @@ from PIL import Image, ImageChops, ImageFilter
 
 from opendirector.application.media_tools.tool_context import Output, Source, ToolContext, ToolInputError
 from opendirector.domain.providers.capabilities import EditMask, Tracks
+from opendirector.domain.providers.capabilities import VIDEO_UPSCALE_SIZES
 from opendirector.domain.projects import ProjectError
 from opendirector.media import blockout
 from opendirector.media import processing as media
@@ -413,8 +414,26 @@ async def audio_separation(ctx: ToolContext):
             outputs.append(Output('video', await blocking(media.without_audio, path, work.path / 'silent.mp4'), 'mp4', '无声视频'))
     return outputs
 
+def upscale_settings(parameters):
+    mode = parameters.get('mode', 'local')
+    if mode == 'local':
+        return None
+    resolution = parameters.get('resolution', '2K')
+    if mode != 'ic' or not isinstance(resolution, str) or resolution not in VIDEO_UPSCALE_SIZES:
+        raise ProjectError('请选择有效的视频放大模式和分辨率。', 422, code='tool_video_upscale_options')
+    prompt = parameters.get('prompt')
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ProjectError('请描述视频中的场景。', 422, code='tool_video_upscale_prompt')
+    return resolution, prompt.strip()
+
 async def video_upscale(ctx: ToolContext):
     source = _source_video(ctx)
+    settings = upscale_settings(ctx.parameters)
+    if settings is not None:
+        resolution, prompt = settings
+        await ctx.progress('正在放大视频')
+        data = await ctx.upscale(source.data, prompt, VIDEO_UPSCALE_SIZES[resolution])
+        return [Output('video', data, 'mp4', resolution)]
     edge = {'2K': 2560, '4K': 3840}[ctx.choice('resolution', ('2K', '4K'), '4K')]
     await ctx.progress('正在放大视频')
     with media.Workspace() as work:

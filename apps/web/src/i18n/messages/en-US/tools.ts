@@ -281,6 +281,12 @@ export const tools = {
     "Drag the box or its corners around the area to redraw; everything outside keeps its picture and sound.",
   "tools.videoEditor.subtitle.hint":
     "The box covers the lower subtitle band by default; drag it to the actual subtitle position. Sound is unchanged.",
+  "tools.videoEditor.upscale.mode": "Upscale method",
+  "tools.videoEditor.upscale.local": "Local upscale",
+  "tools.videoEditor.upscale.ic": "Regenerate IC",
+  "tools.videoEditor.upscale.promptLabel": "Scene description",
+  "tools.videoEditor.upscale.promptPlaceholder": "Describe the scene in the source video…",
+  "tools.videoEditor.upscale.icHint": "The IC service uses a 1344×768 input canvas and processes 124 frames at 24 fps.",
   "tools.videoEditor.upscale.resolution": "Output resolution",
   "tools.videoEditor.depth.resolution": "Output resolution",
   "tools.videoEditor.structureReference.resolution": "Output resolution",

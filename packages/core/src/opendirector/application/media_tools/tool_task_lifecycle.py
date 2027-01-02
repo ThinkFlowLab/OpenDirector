@@ -126,7 +126,7 @@ class ToolTaskLifecycle:
                     return None
                 calls = current.get('modelCalls', [])
                 call = dict(id=str(uuid5(UUID(task_id), f'model-call-{len(calls)}')), capability=capability,
-                            kind='video' if capability in {'video.generate', 'video.first_frame', 'video.edit'} else 'request',
+                            kind='video' if capability in {'video.generate', 'video.first_frame', 'video.edit', 'video.upscale'} else 'request',
                             state='submitting', externalTaskId=None, cancellation='not_requested')
                 self._change(project_id, task_id, {'modelCalls': [*calls, call]})
                 return call

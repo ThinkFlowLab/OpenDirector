@@ -113,7 +113,7 @@ export function initialVideoActionParameters(
     case "video-compress":
       return { preset: "balanced" };
     case "video-upscale":
-      return { resolution: "4K" };
+      return { mode: "local", resolution: "4K" };
     case "video-depth-capture":
       return { resolution: "480P" };
     case "video-structure-reference":
@@ -146,7 +146,7 @@ export function videoActionInputError(
   const options: Partial<
     Record<CanvasToolId, { key: string; values: readonly (string | number)[] }>
   > = {
-    "video-upscale": { key: "resolution", values: ["2K", "4K"] },
+    "video-upscale": { key: "resolution", values: parameters.mode === "ic" ? ["1080P", "2K", "4K"] : ["2K", "4K"] },
     "video-depth-capture": { key: "resolution", values: ["480P", "720P"] },
     "video-structure-reference": {
       key: "resolution",
@@ -186,7 +186,7 @@ export function videoActionInputError(
   )
     return tNow("errors.videoAction.duration");
   if (
-    (tool === "video-edit" || tool === "video-partial-reshoot") &&
+    (tool === "video-edit" || tool === "video-partial-reshoot" || (tool === "video-upscale" && parameters.mode === "ic")) &&
     (typeof parameters.prompt !== "string" || !parameters.prompt.trim())
   )
     return tNow("errors.videoAction.prompt");
