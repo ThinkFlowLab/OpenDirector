@@ -72,6 +72,10 @@ import {
   sameStagedPendingReferences,
   unreferencedPendingItems,
 } from "../canvas/pendingCanvasReferences.ts";
+import {
+  composerEditorLocked,
+  pendingConfirmStillValid,
+} from "./composerConfirm.ts";
 import { assetOptionId, referenceCandidates } from "../canvas/referenceCandidates.ts";
 import { type MentionOption } from "../canvas/referenceMentions";
 import { useAssistantChat } from "./useAssistantChat";
@@ -291,15 +295,19 @@ export function AssistantPanel({
   const answerScope = activeExpandedDecision
     ? `${documentId}:${activeExpandedDecision.taskId}:${activeExpandedDecision.requestId}`
     : null;
+  const editorLocked = composerEditorLocked({
+    readOnly,
+    browsing,
+    loaded: chat.loaded,
+    sending: chat.sending,
+    started: chat.started,
+    submittingDecision: Boolean(answerScope) && chat.submittingDecision,
+  });
   const locked =
-    readOnly ||
+    editorLocked ||
     !!chat.draftConflict ||
-    browsing ||
-    !chat.loaded ||
     chat.adding ||
-    checkingReferences ||
-    (Boolean(answerScope) && chat.submittingDecision) ||
-    (chat.sending && !chat.started);
+    checkingReferences;
   const canStage = (firstEdit && chat.loaded || chat.staging) && !chat.draftConflict &&
     !browsing && !chat.adding && !checkingReferences && !answerScope;
   const latestReply = displayed.messages.at(-1);
@@ -442,24 +450,28 @@ export function AssistantPanel({
     const abort = new AbortController();
     confirming.current = abort;
     const unchanged = () =>
-      !abort.signal.aborted &&
-      latest.current.open &&
       !latest.current.answerScope &&
-      pendingReferences.isCurrent(batch.id) &&
-      latest.current.value.draft === before.draft &&
-      latest.current.value.draftContent === before.draftContent &&
-      !(task === "adapt" && scriptSource && latest.current.lockedIds.has(scriptSource.nodeId)) &&
-      sameStagedPendingReferences(
-        latest.current.selectedNodes,
-        task ? new Set() : referencedNodeIds,
-        items,
-      );
+      pendingConfirmStillValid({
+        aborted: abort.signal.aborted,
+        open: latest.current.open,
+        isCurrentBatch: pendingReferences.isCurrent(batch.id),
+        adaptLocked: !!(
+          task === "adapt" &&
+          scriptSource &&
+          latest.current.lockedIds.has(scriptSource.nodeId)
+        ),
+        sameStaged: sameStagedPendingReferences(
+          latest.current.selectedNodes,
+          task ? new Set() : referencedNodeIds,
+          items,
+        ),
+      });
     try {
       pendingReferenceInsertion("", 0, items);
       setCheckingReferences(true);
       chat.setError("");
       if (!(await onPrepareReferences()) || !unchanged()) return;
-      const insert = (assets: ReferenceAsset[]) => {
+      const insert = async (assets: ReferenceAsset[]) => {
         if (!unchanged()) return false;
         const source = assets[0];
         const refresh = task && source && before.draftContent?.some(part =>
@@ -476,8 +488,14 @@ export function AssistantPanel({
             item => item.source === "builtin" && item.name === "screenplay",
           ) ? "screenplay" : undefined;
         const added = batch.items.length || refresh ? assets : [];
+        try {
+          await editor.current?.whenNotComposing?.(abort.signal);
+        } catch {
+          return false;
+        }
+        if (!unchanged()) return false;
         if (!editor.current?.insert(added, { start: end, end }, !instruction || !!refresh,
-          instruction ? { text: instruction, skill, refresh } : undefined))
+          instruction ? { text: instruction, skill, refresh } : undefined, true))
           return false;
         pendingReferences.consume(batch.id);
         return true;
@@ -662,7 +680,7 @@ export function AssistantPanel({
     : undefined;
 
   const submitComposer = () => {
-    if (locked) return;
+    if (confirming.current || locked) return;
     nearBottom.current = true;
     if (activeExpandedDecision && activeQuestion) {
       if (locked || chat.changing || !typedAnswerText) return;
@@ -1229,7 +1247,10 @@ export function AssistantPanel({
               <button
                 type="button"
                 aria-label={t(stagedCount ? "assistant.panel.pendingCancel" : "common.close")}
-                onClick={pendingReferences.cancel}
+                onClick={() => {
+                  confirming.current?.abort();
+                  pendingReferences.cancel();
+                }}
               >
                 <CanvasIcon name="close" size={14} />
               </button>
@@ -1247,7 +1268,7 @@ export function AssistantPanel({
             previews={assetPreviews}
             options={mentionOptions}
             referencesDisabled={!open || referenceDisabled}
-            disabled={locked && !canStage}
+            disabled={(editorLocked || !!chat.draftConflict) && !canStage}
             onChoose={chooseMention}
             onPasteReference={answerScope ? undefined : async (part, signal) => {
               if (part.binding === "asset") {
