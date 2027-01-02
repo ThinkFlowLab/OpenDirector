@@ -25,6 +25,8 @@ from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    "speech_delivery_unsupported": "This model does not support these delivery controls. Choose another model or use service defaults.",
+    "speech_emotion_unsupported": "This model does not support the selected emotion. Choose another emotion.",
     'folder_changed': 'Folder selection changed. Restart and try again.',
     'folder_switching': 'The folder changed or is switching. Refresh the page and try again.',
     'folder_busy': 'Finish active tasks, stop local models and close other editing windows before switching folders.',
@@ -35,6 +37,7 @@ ENGLISH_BY_CODE = {
     'canvas_archive_cancelled': 'The archive operation was cancelled.',
     'canvas_archive_space': 'Not enough disk space to complete the archive operation.',
     "context_budget_exceeded": "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
+    "context_budget_overhead_exceeded": "Runtime instructions and reserved context already use the request budget. Increase the request budget (OPENDIRECTOR_CONTEXT_BUDGET_BYTES), then retry.",
     "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
     "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",
@@ -273,6 +276,10 @@ ENGLISH_BY_CODE = {
     'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
     'bailian_connection': 'Use the Model Studio compatible-mode Base URL with API Key authentication.',
     'bailian_model': 'Choose a Model Studio model that supports this modality.',
+    'qwen_edit_reference': 'Connect a previous result or another base image for consistent editing.',
+    'qwen_image_model': 'These settings require Qwen-Image 3.5.',
+    'qwen_image_ratio': 'Qwen-Image 3.5 requires an output aspect ratio between 1:8 and 8:1.',
+    'qwen_image_bounds': 'Use a valid reference image with sides up to 8000 pixels and an aspect ratio between 1:10 and 10:1.',
     'bailian_image_prompt': 'Enter a Model Studio image prompt of at most 8,000 characters.',
     'bailian_image_reference': 'Model Studio image generation accepts text prompts only. Remove reference images.',
     'bailian_speech_text': 'Enter Model Studio speech text of at most 600 characters.',
