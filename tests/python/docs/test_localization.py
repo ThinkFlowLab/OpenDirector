@@ -375,3 +375,23 @@ def test_library_index_errors_are_localized(code, chinese, english):
     assert message == english
     assert message != 'Project storage is busy. Try again shortly.'
     assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
+
+
+@pytest.mark.parametrize('status,code,chinese,english', [
+    (409, 'operation_rejected', '此视频取帧正在进行，请等待结果。',
+     'This frame capture is already running. Wait for its result.'),
+    (422, 'invalid_input', '取帧需要视频来源节点。',
+     'Select a video canvas node as the source for frame capture.'),
+    (422, 'invalid_input', '取帧时间超出来源视频时长。',
+     'Choose a frame capture time within the source video duration.'),
+    (422, 'invalid_input', '取帧时间超出来源视频画面时长。',
+     'Choose a frame capture time within the source video picture duration.'),
+    (422, 'invalid_input', '指定时间没有可解码的视频画面。',
+     'No video frame can be decoded at the requested time. Choose a different time.'),
+])
+def test_frame_capture_errors_in_api_and_cli(status, code, chinese, english):
+    from opendirector.domain.creation.contract_messages import contract_message
+
+    for language, expected in [('zh-CN', chinese), ('en-US', english), ('fr-FR,zh-CN;q=0.8', english), ('zh-TW,en-US;q=0.8', chinese)]:
+        assert localized_error(request(language), chinese=chinese, status=status, code=code) == expected
+        assert contract_message(code, language, chinese) == expected

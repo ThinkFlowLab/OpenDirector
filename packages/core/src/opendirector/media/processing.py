@@ -1,6 +1,7 @@
 """Local, model-free media steps that operations compose with model capabilities."""
 
 import io
+from bisect import bisect_right
 import json
 import logging
 import math
@@ -258,7 +259,7 @@ class Workspace:
 
 
 def video_info(path: Path) -> dict:
-    value = json.loads(_run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate',
+    value = json.loads(_run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration,start_time:stream=codec_type,width,height,r_frame_rate,duration,start_time',
                              '-of', 'json', str(path)], timeout=60))
     streams = value.get('streams', [])
     picture = next((item for item in streams if item.get('codec_type') == 'video'), None)
@@ -266,7 +267,13 @@ def video_info(path: Path) -> dict:
         raise ProjectError('素材中没有视频画面。', 422)
     numerator, _, denominator = (picture.get('r_frame_rate') or '24/1').partition('/')
     fps = float(numerator) / float(denominator or 1) if float(denominator or 1) else 24.0
-    return {'duration': float(value.get('format', {}).get('duration') or 0), 'width': int(picture['width']),
+    duration = float(value.get('format', {}).get('duration') or 0)
+    stream_duration = picture.get('duration')
+    format_start = float(value.get('format', {}).get('start_time', '0').replace('N/A', '0'))
+    stream_start = picture.get('start_time')
+    video_start = float(stream_start) - format_start if stream_start not in (None, 'N/A') else 0
+    video_end = video_start + float(stream_duration) if stream_duration not in (None, 'N/A') else duration
+    return {'duration': duration, 'videoEndSeconds': video_end, 'width': int(picture['width']),
             'height': int(picture['height']), 'fps': fps or 24.0,
             'hasAudio': any(item.get('codec_type') == 'audio' for item in streams)}
 
@@ -289,6 +296,34 @@ def extract_video_frames(data: bytes, frames: tuple[int, int]) -> tuple[bytes, .
 def frame_at(path: Path, seconds: float, out: Path) -> bytes:
     _run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{max(seconds, 0):.3f}', '-i', str(path), '-frames:v', '1', str(out)], timeout=120)
     return out.read_bytes()
+
+
+def displayed_frame_at(path: Path, seconds: float, out: Path) -> bytes:
+    def probe(interval=None):
+        window = ['-read_intervals', interval] if interval else []
+        value = json.loads(_run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', *window,
+            '-show_entries', 'format=start_time:frame=best_effort_timestamp_time',
+            '-of', 'json', str(path)], timeout=300))
+        start = float(value.get('format', {}).get('start_time', '0').replace('N/A', '0'))
+        return sorted({float(frame['best_effort_timestamp_time']) - start for frame in value.get('frames', [])
+                       if frame.get('best_effort_timestamp_time') not in (None, 'N/A')})
+
+    start = max(0, seconds - 2)
+    times = probe(f'{start:.6f}%{seconds + 2:.6f}')
+    if not times or not (times[0] <= seconds < times[-1]):
+        times = probe(f'{start:.6f}%')
+    if not times or times[0] > seconds:
+        times = probe()
+    index = bisect_right(times, seconds + 0.0000005) - 1
+    if index < 0:
+        raise FileNotFoundError(out)
+    moment = times[index]
+    if index:
+        moment = (times[index - 1] + moment) / 2
+    _run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{max(moment, 0):.6f}', '-i', str(path),
+          '-map', '0:v:0', '-frames:v', '1', str(out)], timeout=120)
+    return out.read_bytes()
+
 
 
 def last_frame_time(path: Path) -> float:

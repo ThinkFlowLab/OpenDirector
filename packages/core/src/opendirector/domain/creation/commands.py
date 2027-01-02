@@ -249,6 +249,23 @@ class CanvasMaterialize(Contract):
     discardGenerationDraft: bool = Field(default=False, description='Whether material replacement discards the generation draft.')
 
 
+class VideoCaptureFrame(Contract):
+    sourceItemId: UUID = Field(description='Stable canvas video node ID.')
+    source: AssetRef = Field(description='Exact video asset version observed on the source node.',
+        examples=[{'assetId': '00000000-0000-0000-0000-000000000000', 'revision': 1,
+                   'fingerprint': 'sha256:' + '0' * 64, 'kind': 'video'}])
+    positionSeconds: NonNegative = Field(description='Time in seconds from the start of the source video.')
+    name: str = Field(min_length=1, max_length=255, pattern=r'\S', description='Name of the new PNG asset and canvas node.', examples=['Frame.png'])
+
+    @model_validator(mode='after')
+    def video_source(self):
+        if self.source.kind != 'video':
+            raise ValueError('Frame capture requires a video source')
+        if not self.name.lower().endswith('.png'):
+            raise ValueError('Frame capture output name must end in .png')
+        return self
+
+
 class VideoTrim(Contract):
     sourceItemId: UUID = Field(description='Stable canvas video node ID from the plan or project snapshot.')
     source: AssetRef = Field(description='Exact video asset version observed on the source node when planning the trim.',
@@ -524,6 +541,8 @@ class CommandBase(Contract):
             required = [('project', self.projectId)]
         elif self.type in {'group.saveRunPlan', 'group.publishRun'}:
             required = [('canvas_item', payload.groupId)]
+        elif self.type == 'video.captureFrame':
+            required = [('canvas_item', payload.sourceItemId), ('asset', payload.source.assetId)]
         elif self.type == 'canvas.publishMedia':
             required = [('canvas_item', payload.itemId), *[('asset', o.asset.assetId) for o in payload.outputs]]
             if payload.sourceEditorId:
@@ -607,6 +626,7 @@ _COMMANDS = (
     ('CanvasHideCommand', 'canvas.hide', CanvasHide, 'Remove a canvas item; preserves project contents. Remove all visible items to clear the canvas.'),
     ('CanvasMaterializeCommand', 'canvas.materialize', CanvasMaterialize, 'Bind an asset to an empty or material canvas item.'),
     ('CanvasApplyEditCommand', 'canvas.applyEdit', CanvasApplyEdit, 'Apply an editor result to a canvas item.'),
+    ('VideoCaptureFrameCommand', 'video.captureFrame', VideoCaptureFrame, 'Extract a PNG frame from the exact source video version and publish a new image node with its edit snapshot.'),
     ('VideoTrimCommand', 'video.trim', VideoTrim, 'Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot.'),
     ('CanvasPublishMediaCommand', 'canvas.publishMedia', CanvasPublishMedia, 'Publish edited media outputs with their editor snapshot.'),
     ('TimelineCreateCommand', 'timeline.create', TimelineCreate, 'Create an editable timeline and its visible canvas node in one command.'),

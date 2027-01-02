@@ -334,8 +334,22 @@ def contract_error(code: str, **fields: str) -> PydanticCustomError:
     return PydanticCustomError(code, '{message}', {'message': contract_text(code, **fields), 'fields': fields})
 
 
+_FRAME_CAPTURE_MESSAGES = {
+    ('operation_rejected', '此视频取帧正在进行，请等待结果。'): 'This frame capture is already running. Wait for its result.',
+    ('invalid_input', '取帧需要视频来源节点。'): 'Select a video canvas node as the source for frame capture.',
+    ('invalid_input', '取帧时间超出来源视频时长。'): 'Choose a frame capture time within the source video duration.',
+    ('invalid_input', '取帧时间超出来源视频画面时长。'): 'Choose a frame capture time within the source video picture duration.',
+    ('invalid_input', '指定时间没有可解码的视频画面。'): 'No video frame can be decoded at the requested time. Choose a different time.',
+}
+
+
+
 def contract_message(code: str | None, language: str | None, message: str,
                      fields: dict[str, str] | None = None) -> str | None:
+    primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
+    frame_message = _FRAME_CAPTURE_MESSAGES.get((code, message))
+    if frame_message is not None:
+        return frame_message if primary and not primary.startswith('zh') else message
     if code not in CONTRACT_MESSAGES:
         return None
     if fields is None:
@@ -343,7 +357,6 @@ def contract_message(code: str | None, language: str | None, message: str,
         if match is None:
             return None
         fields = match.groupdict()
-    primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
     if primary and not primary.startswith('zh'):
         return message
     return CONTRACT_MESSAGES[code][0].format(**fields)
