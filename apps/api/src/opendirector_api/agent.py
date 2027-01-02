@@ -1713,6 +1713,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         observation_audit: list[dict] = []
         memory_context = None
         summary_ref: dict | None = None
+        memory_prepare_info = None
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
         stop_renewal = threading.Event()
@@ -1877,25 +1878,65 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 memory_store = None
                 try:
                     memory_store = MemoryStore(plan['directory'])
-                    memory_context = await asyncio.wait_for(
-                        asyncio.to_thread(
-                            agent_memory.prepare_memory_context,
-                            memory_store,
-                            memory_mode_value,
-                            references=references,
-                            assets=assets,
-                            conversation_id=chain.conversation_id,
-                            turn_id=turn_id,
-                            config_fingerprint=config_fingerprint_value,
-                            project_id=project_id,
-                        ),
+                    prepared = await agent_memory.prepare_memory_context_async(
+                        agent_memory.prepare_memory_context,
+                        memory_store,
+                        memory_mode_value,
                         timeout=agent_memory.PREPARE_TIMEOUT_SECONDS,
+                        fields={'project_id': project_id, 'turn_id': turn_id},
+                        references=references,
+                        assets=assets,
+                        conversation_id=chain.conversation_id,
+                        turn_id=turn_id,
+                        config_fingerprint=config_fingerprint_value,
+                        project_id=project_id,
                     )
-                except TimeoutError:
-                    logger.warning(f'agent.memory.context.timeout project_id={project_id} turn_id={turn_id}')
-                    memory_context = agent_memory.MemoryContext('', 0, None, {})
+                    metrics = prepared.metrics or {}
+                    memory_prepare_info = {
+                        'outcome': prepared.outcome,
+                        'waitedMs': prepared.waited_ms,
+                        'workerWallMs': prepared.wall_ms,
+                        'workerCpuMs': prepared.cpu_ms,
+                        'activeWorkers': prepared.active_workers,
+                        'maxWorkers': metrics.get('maxWorkers'),
+                        'completedCount': metrics.get('completed'),
+                        'failedCount': metrics.get('failed'),
+                        'timeoutCount': metrics.get('timeoutCount'),
+                        'rejectedCount': metrics.get('rejectedCount'),
+                        'cancelledCount': metrics.get('cancelledCount'),
+                        'backgroundFinished': metrics.get('backgroundFinished'),
+                        'backgroundWallMsTotal': metrics.get('backgroundWallMsTotal'),
+                        'backgroundWallMsMax': metrics.get('backgroundWallMsMax'),
+                        'backgroundWorkerCpuMsTotal': metrics.get('backgroundWorkerCpuMsTotal'),
+                        'backgroundWorkerCpuMsMax': metrics.get('backgroundWorkerCpuMsMax'),
+                        'memoryHighWaterBytes': metrics.get('memoryHighWaterBytes'),
+                    }
+                    if prepared.outcome == 'completed':
+                        memory_context = prepared.context
+                    else:
+                        if prepared.outcome == 'timeout':
+                            logger.warning(
+                                'agent.memory.context.timeout project_id=%s turn_id=%s '
+                                'active_workers=%s timeout_count=%s',
+                                project_id, turn_id, prepared.active_workers,
+                                metrics.get('timeoutCount'),
+                            )
+                        elif prepared.outcome == 'rejected':
+                            logger.warning(
+                                'agent.memory.context.rejected project_id=%s turn_id=%s '
+                                'active_workers=%s max_workers=%s rejected_count=%s',
+                                project_id, turn_id, prepared.active_workers,
+                                metrics.get('maxWorkers'), metrics.get('rejectedCount'),
+                            )
+                        else:
+                            logger.error(
+                                'agent.memory.context.failed project_id=%s turn_id=%s error=%r',
+                                project_id, turn_id, prepared.error, exc_info=prepared.error,
+                            )
+                        memory_context = agent_memory.MemoryContext('', 0, None, {})
                 except Exception:
                     logger.exception(f'agent.memory.context.failed project_id={project_id} turn_id={turn_id}')
+                    memory_prepare_info = {'outcome': 'failed'}
                     memory_context = agent_memory.MemoryContext('', 0, None, {})
                 memory_event = memory_context.event
                 if memory_event and memory_event.get('type') == 'shadow_envelope':
@@ -2123,9 +2164,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         attachment_plan=attachment_plan,
                         budget=budget_stats,
                     )
+                    details = {}
+                    if budget_stats:
+                        details['contextBudget'] = budget_stats
+                    if memory_prepare_info is not None:
+                        details['memoryPrepare'] = memory_prepare_info
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3),
-                                            details=({'contextBudget': budget_stats} if budget_stats else None),
+                                            details=details or None,
                                             audit=audit)
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
