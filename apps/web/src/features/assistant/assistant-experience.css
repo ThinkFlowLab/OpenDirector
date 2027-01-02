@@ -47,6 +47,10 @@
   border-top: 1px solid var(--chat-border);
 }
 .cw-chat-result-actions button { padding: 6px; border-radius: 6px; }
+.cw-chat-result-actions select,
+.cw-chat-result-actions input { min-width: 0; padding: 5px 6px; font-size: 12px; }
+.cw-chat-result-feedback input { flex: 1 1 140px; }
+.cw-chat-result-reason { margin: 0; padding: 6px 10px; font-size: 12px; color: var(--chat-muted); }
 .cw-chat-result button:hover:enabled { background: var(--chat-hover); }
 .cw-chat-result button:focus-visible { outline-offset: -2px; }
 .cw-chat-result p[role="alert"] { margin: 0; padding: 6px 12px; }

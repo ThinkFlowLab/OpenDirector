@@ -919,6 +919,22 @@ class ResultFeedbackResult(Contract):
     results: tuple[ResultFeedbackEntry, ...] = Field(default=(), description='Per-result feedback details including job, result and asset identities.')
 
 
+class TurnResultFeedbackSummary(Contract):
+    decision: Literal['adopted', 'rejected'] = Field(description='Effective turn-level terminal decision.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Reason for the latest effective decision; omitted when that decision has no reason.')
+    specId: UUID = Field(description='Generation configuration of the deciding result.')
+    jobId: UUID = Field(description='Generation job of the deciding result.')
+    resultId: UUID = Field(description='Deciding result ID.')
+
+
+class TurnResultFeedback(Contract):
+    turnId: UUID = Field(description='Assistant turn whose jobs produced the results.')
+    summary: TurnResultFeedbackSummary | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Derived terminal decision for the turn, omitted when no result has an effective decision.')
+    results: tuple[ResultFeedbackEntry, ...] = Field(default=(), description='Effective feedback rows for results produced by the turn jobs.')
+
+
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
                   CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
                   PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery | ResultFeedbackQuery, Field(discriminator='type')]

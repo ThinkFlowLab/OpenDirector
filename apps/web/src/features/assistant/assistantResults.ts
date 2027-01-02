@@ -1,13 +1,17 @@
 import { displayedAssetId, visibleItems } from "../../backend/creationClient.ts";
 import type { ChatMessage } from "../../backend/chat.ts";
-import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
+import type { Asset, ProjectSnapshot, ResultFeedbackReason, ResultVersion } from "../../contracts/generated.ts";
 
 export interface AssistantResult {
   assetId: string;
   asset: Asset | null;
   name?: string;
+  specId: string | null;
   resultId: string | null;
-  status: "current" | "candidate" | "historical" | "asset";
+  role: ResultVersion["role"] | null;
+  decision: "adopted" | "rejected" | null;
+  reason: ResultFeedbackReason | null;
+  status: "current" | "candidate" | "rejected" | "historical" | "asset";
   /** A canvas item displaying this exact asset, including a hidden item. */
   itemId: string | null;
 }
@@ -55,11 +59,34 @@ export function assistantResultsByTurn(snapshot: ProjectSnapshot | undefined) {
     const itemId = origin && displayedByItem.get(origin) === assetId
       ? origin : itemForAsset.get(assetId);
     const current = adopted.get(result.specId) === result.id;
+    const feedback = result.feedback;
+    let status: AssistantResult["status"];
+    let decision: AssistantResult["decision"] = null;
+    let reason: ResultFeedbackReason | null = null;
+    if (current) {
+      status = "current";
+      decision = "adopted";
+      if (feedback?.decision === "adopted") reason = feedback.reason ?? null;
+    } else if (feedback?.decision === "rejected") {
+      status = "rejected";
+      decision = "rejected";
+      reason = feedback.reason ?? null;
+    } else if (feedback?.decision === "adopted") {
+      status = "historical";
+      decision = "adopted";
+      reason = feedback.reason ?? null;
+    } else {
+      status = job.adopted ? "historical" : "candidate";
+    }
     add(job.agentRunId, {
       assetId,
+      specId: result.specId,
       resultId: result.id,
       asset: available ? asset : null,
-      status: current ? "current" : job.adopted ? "historical" : "candidate",
+      status,
+      role: result.role,
+      decision,
+      reason,
       itemId: available ? itemId ?? null : null,
     });
   }
@@ -67,11 +94,35 @@ export function assistantResultsByTurn(snapshot: ProjectSnapshot | undefined) {
     const { source, agentRunId } = asset.provenance;
     if (source !== "agent_written" || !agentRunId) continue;
     add(agentRunId, {
-      assetId: asset.id, resultId: null, asset, status: "asset",
+      assetId: asset.id, specId: null, resultId: null, asset, status: "asset",
+      role: null, decision: null, reason: null,
       itemId: itemForAsset.get(asset.id) ?? null,
     });
   }
   return turns;
+}
+
+export function withResultReasons(
+  turns: Map<string, AssistantResult[]>,
+  reasons: ReadonlyMap<string, ResultFeedbackReason | null>,
+) {
+  if (!reasons.size) return turns;
+  let updated: Map<string, AssistantResult[]> | null = null;
+  for (const [turnId, cards] of turns) {
+    let changed = false;
+    const nextCards = cards.map((card) => {
+      if (!card.resultId || !reasons.has(card.resultId)) return card;
+      const reason = reasons.get(card.resultId) ?? null;
+      if (card.reason?.code === reason?.code && card.reason?.detail === reason?.detail) return card;
+      changed = true;
+      return { ...card, reason };
+    });
+    if (changed) {
+      if (!updated) updated = new Map(turns);
+      updated.set(turnId, nextCards);
+    }
+  }
+  return updated ?? turns;
 }
 
 /** Restore the identity of a deleted direct publication once project changes
@@ -93,7 +144,10 @@ export function withPublishedAssistantResults(
       const at = byId.get(id);
       if (at !== undefined && cards[at].asset?.fingerprint === fingerprint) continue;
       if (merged === cards) merged = [...cards];
-      const missing: AssistantResult = { assetId: id, name, asset: null, resultId: null, itemId: null, status: "asset" };
+      const missing: AssistantResult = {
+        assetId: id, name, asset: null, specId: null, resultId: null, itemId: null,
+        role: null, decision: null, reason: null, status: "asset",
+      };
       if (at === undefined) merged.push(missing);
       else merged[at] = missing;
     }

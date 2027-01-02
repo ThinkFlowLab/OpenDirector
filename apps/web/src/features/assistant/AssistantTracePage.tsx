@@ -9,6 +9,9 @@ import { initialTurn, runtimeName, traceRuntime, traceSources, type Conversation
 
 import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
 import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
+import { readTurnFeedback } from "./traceFeedback.ts";
+import { resultFeedbackReasonLabel } from "./resultFeedback.ts";
+import type { TurnResultFeedback } from "../../contracts/generated.ts";
 import { EMPTY_TURN_AUDIT, hasTurnAudit, readTurnAudit, type TurnAudit } from "./traceAudit.ts";
 import TraceAudit from "./TraceAudit.tsx";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
@@ -227,6 +230,40 @@ function TraceJobs({ jobs }: { jobs: TurnJob[] }) {
   );
 }
 
+function TraceResultFeedback({ feedback }: { feedback: TurnResultFeedback }) {
+  const t = useT();
+  const decisionLabel = (decision: "adopted" | "rejected") =>
+    t(decision === "adopted" ? "trace.feedback.adopted" : "trace.feedback.rejected");
+  const tone = (decision: "adopted" | "rejected") =>
+    `is-job-${decision === "adopted" ? "succeeded" : "failed"}`;
+  return (
+    <section className="cw-trace-jobs cw-trace-feedback" aria-label={t("trace.feedback.title")}>
+      <h2>{t("trace.feedback.title")}</h2>
+      {feedback.summary && (
+        <div className="cw-trace-row cw-trace-feedback-summary" data-decision={feedback.summary.decision}>
+          <span className={`cw-trace-badge ${tone(feedback.summary.decision)}`}>
+            {decisionLabel(feedback.summary.decision)}
+          </span>
+          <span className="cw-trace-preview">
+            {t("trace.feedback.summary", { resultId: feedback.summary.resultId, jobId: feedback.summary.jobId })}
+            {` · ${resultFeedbackReasonLabel(feedback.summary.reason, t) ?? t("trace.feedback.noReason")}`}
+          </span>
+        </div>
+      )}
+      {feedback.results.map(row => (
+        <div key={row.resultId} className="cw-trace-row cw-trace-feedback-result" data-decision={row.decision}>
+          <span className={`cw-trace-badge ${tone(row.decision)}`}>{decisionLabel(row.decision)}</span>
+          <span className="cw-trace-preview">
+            <code>{row.resultId}</code>
+            {` · ${t("trace.feedback.job", { jobId: row.jobId })}`}
+            {` · ${resultFeedbackReasonLabel(row.reason, t) ?? t("trace.feedback.noReason")}`}
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function TurnTrace({ project, turn, runtime, traceEngine, live }: {
   project: string; turn: string; runtime: string; traceEngine?: "pi"; live: boolean;
 }) {
@@ -239,6 +276,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
   const [status, setStatus] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(live);
   const [jobs, setJobs] = useState<TurnJob[]>([]);
+  const [feedback, setFeedback] = useState<TurnResultFeedback | null>(null);
   const [audit, setAudit] = useState<TurnAudit>(EMPTY_TURN_AUDIT);
   const t = useT();
 
@@ -257,6 +295,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
     setStatus(null);
     setTraces([]);
     setJobs([]);
+    setFeedback(null);
     setAudit(EMPTY_TURN_AUDIT);
     let timer: number | undefined;
     let polling = live;
@@ -282,17 +321,22 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
           delay = 0;
           return;
         }
-        const [nextJobs, nextAudit] = await Promise.all([
+        const [nextJobs, nextAudit, nextFeedback] = await Promise.all([
           fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
             .then(readTurnJobs, () => null),
           fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/audit`, options)
             .then(readTurnAudit, () => null),
+          fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/result-feedback`, options)
+            .then(readTurnFeedback, () => null),
         ]);
         if (!controller.signal.aborted && nextJobs) {
           setJobs((previous) => JSON.stringify(previous) === JSON.stringify(nextJobs) ? previous : nextJobs);
         }
         if (!controller.signal.aborted && nextAudit) {
           setAudit((previous) => JSON.stringify(previous) === JSON.stringify(nextAudit) ? previous : nextAudit);
+        }
+        if (!controller.signal.aborted && nextFeedback) {
+          setFeedback((previous) => JSON.stringify(previous) === JSON.stringify(nextFeedback) ? previous : nextFeedback);
         }
       } finally {
         if (polling && !controller.signal.aborted) timer = window.setTimeout(refresh, delay);
@@ -332,6 +376,7 @@ function TurnTrace({ project, turn, runtime, traceEngine, live }: {
       )}
       {hasTurnAudit(audit) && <TraceAudit audit={audit} />}
       {jobs.length > 0 && <TraceJobs jobs={jobs} />}
+      {feedback && (feedback.summary || feedback.results.length > 0) && <TraceResultFeedback feedback={feedback} />}
     </>
   );
 }

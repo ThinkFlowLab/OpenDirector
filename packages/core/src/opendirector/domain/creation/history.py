@@ -1,12 +1,55 @@
 from dataclasses import dataclass
 from uuid import UUID
 
+from .generation import ResultFeedback
 from .project import asset_references
 
 EDITABLE = {'canvasItems', 'generationSpecs', 'references', 'editorDocuments', 'results'}
 UNDOABLE = {'canvas.createGeneration', 'timeline.create', 'creation.batch', 'canvas.show', 'canvas.hide', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.configure',
     'canvas.materialize', 'canvas.applyEdit', 'timeline.publishRender', 'canvas.publishMedia', 'canvas.applyVersion', 'canvas.exportVersion', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.update', 'generationSpec.restore',
     'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'result.select', 'result.reject', 'editor.save', 'generationSpec.setPrompt'}
+
+
+@dataclass(frozen=True, slots=True)
+class ResultFeedbackOperation:
+    type: str
+    spec_id: UUID
+    result_id: UUID
+    reason_code: str | None = None
+    reason_detail: str | None = None
+
+
+def result_feedback_operations(command, before=None):
+    operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+    specs = feedback = None
+    if before is not None:
+        specs = {spec.id: spec.currentResultId for spec in before.generationSpecs}
+        feedback = {result.id: result.feedback for result in before.results}
+    rows = []
+    for operation in operations:
+        if operation.type not in {'result.select', 'result.reject'}:
+            continue
+        reason = operation.payload.reason
+        spec_id, result_id = operation.payload.specId, operation.payload.resultId
+        if specs is not None:
+            current = specs.get(spec_id)
+            previous = feedback.get(result_id)
+            if operation.type == 'result.select':
+                next_current = result_id
+                next_feedback = (ResultFeedback(decision='adopted', reason=reason)
+                                 if reason is not None else previous)
+            else:
+                next_current = None if current == result_id else current
+                next_feedback = ResultFeedback(decision='rejected', reason=reason)
+            specs[spec_id] = next_current
+            feedback[result_id] = next_feedback
+            if next_current == current and next_feedback == previous:
+                continue
+        rows.append(ResultFeedbackOperation(
+            operation.type, spec_id, result_id,
+            reason.code if reason is not None else None,
+            reason.detail if reason is not None else None))
+    return tuple(rows)
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +62,7 @@ class HistoryIndexEntry:
     target_command_id: UUID | None
     visible: bool
     undo_assets: tuple[UUID, ...]
+    feedback: tuple[ResultFeedbackOperation, ...] = ()
 
 
 def owned_assets(snapshot):
