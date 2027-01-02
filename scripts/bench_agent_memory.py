@@ -12,13 +12,16 @@ processes, print both columns and fail on output digest mismatches.
     python scripts/bench_agent_memory.py --json --runs 7
     python scripts/bench_agent_memory.py --source . --compare-source ../od-base
 
-Each worker records median/p95/min/max in milliseconds, sample counts, OS load,
-errors, output verification checks and stable output digests. The hot render operation reuses a folded
-``MemoryIndex``; the cold render operation starts from raw records on every
-sample. No model or provider is called.
+Each worker records source provenance (Git commit and dirty status for a Git
+checkout, or a content digest for a non-Git archive tree), median/p95/min/max in
+milliseconds, sample counts, OS load, errors, output verification checks and
+stable output digests. The hot render operation reuses a folded ``MemoryIndex``;
+the cold render operation starts from raw records on every sample. No model or
+provider is called.
 """
 
 import argparse
+import asyncio
 import gc
 from hashlib import sha256
 from inspect import signature
@@ -30,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from uuid import UUID
@@ -177,7 +181,30 @@ def prepare_context(store, mode, assets):
     return agent_memory.prepare_memory_context(store, mode, **kwargs)
 
 
+ARCHIVE_EXCLUDED = {
+    '.git', 'node_modules', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache',
+}
+
+
+def git_root(source):
+    try:
+        completed = subprocess.run(
+            ['git', '-C', str(source), 'rev-parse', '--show-toplevel'],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if completed.returncode != 0 or not completed.stdout.strip():
+        return False
+    try:
+        return Path(completed.stdout.strip()).resolve() == Path(source).resolve()
+    except OSError:
+        return False
+
+
 def code_sha(source):
+    if not git_root(source):
+        return None
     try:
         completed = subprocess.run(
             ['git', '-C', str(source), 'rev-parse', 'HEAD'],
@@ -187,6 +214,238 @@ def code_sha(source):
         return None
     value = completed.stdout.strip()
     return value if completed.returncode == 0 and value else None
+
+
+def worktree_dirty(source):
+    if not git_root(source):
+        return None
+    try:
+        completed = subprocess.run(
+            ['git', '-C', str(source), 'status', '--porcelain'],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return bool(completed.stdout.strip())
+
+
+def source_digest(source):
+    root = Path(source).resolve()
+    digest = sha256()
+    try:
+        paths = sorted(
+            path for path in root.rglob('*')
+            if path.is_file() and not path.is_symlink()
+            and not any(part in ARCHIVE_EXCLUDED for part in path.relative_to(root).parts)
+        )
+        for path in paths:
+            relative = path.relative_to(root).as_posix()
+            digest.update(relative.encode('utf-8'))
+            digest.update(b'\0')
+            digest.update(path.read_bytes())
+            digest.update(b'\0')
+    except OSError:
+        return None
+    return 'sha256:' + digest.hexdigest()
+
+
+def source_provenance(source):
+    root = Path(source).resolve()
+    if git_root(root) or (root / '.git').exists():
+        return {
+            'sourceKind': 'git',
+            'codeSha': code_sha(root),
+            'worktreeDirty': worktree_dirty(root),
+            'sourceDigest': None,
+        }
+    return {
+        'sourceKind': 'archive',
+        'codeSha': None,
+        'worktreeDirty': None,
+        'sourceDigest': source_digest(root),
+    }
+
+
+def prepare_bounds_probe(root):
+    from opendirector.agent.memory_prepare import (
+        MAX_PREPARE_WORKERS,
+        MemoryPrepareRunner,
+        process_high_water_bytes,
+    )
+    assets = make_assets()
+    churn_id = UUID(int=999002)
+    churn_assets = {
+        **{key: dict(value) for key, value in assets.items()},
+        str(churn_id): {
+            'id': churn_id,
+            'revision': 1,
+            'fingerprint': 'sha256:' + 'e' * 64,
+            'kind': 'image',
+            'name': 'bounds-churn.png',
+            'metadata': {'mimeType': 'image/png'},
+        },
+    }
+    fixture_root = root / f'project-10k-bounds-{os.getpid()}'
+    shutil.copytree(root / 'project-10k-assets', fixture_root)
+    hot_root = root / 'project-10k'
+
+    def target():
+        return prepare_context(MemoryStore(fixture_root), 'auto', churn_assets)
+
+    def hot_target():
+        return prepare_context(MemoryStore(hot_root), 'auto', {})
+
+    async def wait_idle(runner):
+        for _ in range(1000):
+            if runner.snapshot()['activeWorkers'] == 0:
+                return
+            await asyncio.sleep(0.01)
+
+    async def hot():
+        runner = MemoryPrepareRunner(max_workers=MAX_PREPARE_WORKERS)
+        first = await runner.prepare(hot_target, timeout=agent_memory.PREPARE_TIMEOUT_SECONDS)
+        samples = []
+        outcomes = []
+        last = first
+        if first.outcome == 'completed':
+            for _ in range(20):
+                started = time.perf_counter()
+                result = await runner.prepare(hot_target, timeout=agent_memory.PREPARE_TIMEOUT_SECONDS)
+                samples.append((time.perf_counter() - started) * 1000)
+                outcomes.append(result.outcome)
+                last = result
+        await wait_idle(runner)
+        return runner, first, last, samples, outcomes
+
+    async def single():
+        runner = MemoryPrepareRunner(max_workers=MAX_PREPARE_WORKERS)
+        before = process_high_water_bytes()
+        result = await runner.prepare(target, timeout=agent_memory.PREPARE_TIMEOUT_SECONDS)
+        await wait_idle(runner)
+        snapshot = runner.snapshot()
+        snapshot['memoryHighWaterGrowthBytes'] = (
+            max(0, snapshot['memoryHighWaterBytes'] - before)
+            if snapshot['memoryHighWaterBytes'] is not None and before is not None else None
+        )
+        return result, snapshot
+
+    async def concurrent():
+        runner = MemoryPrepareRunner(max_workers=MAX_PREPARE_WORKERS)
+        before = process_high_water_bytes()
+        results = await asyncio.gather(*[
+            runner.prepare(target, timeout=agent_memory.PREPARE_TIMEOUT_SECONDS)
+            for _ in range(5)
+        ])
+        await wait_idle(runner)
+        snapshot = runner.snapshot()
+        snapshot['memoryHighWaterGrowthBytes'] = (
+            max(0, snapshot['memoryHighWaterBytes'] - before)
+            if snapshot['memoryHighWaterBytes'] is not None and before is not None else None
+        )
+        snapshot['outcomes'] = [result.outcome for result in results]
+        snapshot['rejectedImmediately'] = sum(1 for result in results if result.outcome == 'rejected')
+        return results, snapshot
+
+    async def forced():
+        timeout_gate = threading.Event()
+        timeout_entered = threading.Event()
+
+        def blocking_timeout():
+            timeout_entered.set()
+            timeout_gate.wait(2)
+            time.sleep(0.002)
+            return 'late'
+
+        timeout_runner = MemoryPrepareRunner(max_workers=MAX_PREPARE_WORKERS)
+        timeout_result = await timeout_runner.prepare(blocking_timeout, timeout=0.01)
+        for _ in range(200):
+            if timeout_entered.is_set():
+                break
+            await asyncio.sleep(0.005)
+        timeout_gate.set()
+        await wait_idle(timeout_runner)
+        timeout_snapshot = timeout_runner.snapshot()
+
+        reject_gate = threading.Event()
+        entered = 0
+        entered_lock = threading.Lock()
+
+        def blocking():
+            nonlocal entered
+            with entered_lock:
+                entered += 1
+            reject_gate.wait(2)
+            return 'held'
+
+        reject_runner = MemoryPrepareRunner(max_workers=MAX_PREPARE_WORKERS)
+        held_tasks = [
+            asyncio.create_task(reject_runner.prepare(blocking, timeout=5))
+            for _ in range(MAX_PREPARE_WORKERS)
+        ]
+        for _ in range(400):
+            if (
+                entered == MAX_PREPARE_WORKERS
+                and reject_runner.snapshot()['activeWorkers'] == MAX_PREPARE_WORKERS
+            ):
+                break
+            await asyncio.sleep(0.005)
+        rejected_results = [
+            await reject_runner.prepare(blocking, timeout=0.01)
+            for _ in range(3)
+        ]
+        reject_gate.set()
+        held_results = await asyncio.gather(*held_tasks)
+        await wait_idle(reject_runner)
+        reject_snapshot = reject_runner.snapshot()
+        reject_snapshot['outcomes'] = [result.outcome for result in held_results]
+        reject_snapshot['rejectedImmediately'] = sum(
+            1 for result in rejected_results if result.outcome == 'rejected'
+        )
+        return {
+            'timeout': {
+                **timeout_snapshot,
+                'outcome': timeout_result.outcome,
+                'waitedMs': timeout_result.waited_ms,
+            },
+            'rejection': reject_snapshot,
+        }
+
+    hot_runner, hot_first, hot_last, hot_samples, hot_outcomes = asyncio.run(hot())
+    baseline_high_water = process_high_water_bytes()
+    single_result, single_snapshot = asyncio.run(single())
+    concurrent_results, concurrent_snapshot = asyncio.run(concurrent())
+    forced_metrics = asyncio.run(forced())
+    combined_growth = (
+        max(0, concurrent_snapshot['memoryHighWaterBytes'] - baseline_high_water)
+        if concurrent_snapshot['memoryHighWaterBytes'] is not None and baseline_high_water is not None
+        else None
+    )
+    return {
+        'timeoutSeconds': agent_memory.PREPARE_TIMEOUT_SECONDS,
+        'maxWorkers': MAX_PREPARE_WORKERS,
+        'memoryHighWaterGrowthBytes': combined_growth,
+        'hot': {
+            **hot_runner.snapshot(),
+            'firstOutcome': hot_first.outcome,
+            'outcomes': hot_outcomes,
+            'samplesMs': [round(value, 4) for value in hot_samples],
+            'digest': _context_digest(hot_last.context) if hot_last.context is not None else None,
+        },
+        'single': {
+            **single_snapshot,
+            'outcome': single_result.outcome,
+            'waitedMs': single_result.waited_ms,
+            'workerWallMs': single_result.wall_ms,
+            'workerCpuMs': single_result.cpu_ms,
+        },
+        'concurrent': {
+            **concurrent_snapshot,
+            'maxWaitMs': round(max(result.waited_ms for result in concurrent_results), 3),
+        },
+        'forced': forced_metrics,
+    }
 
 
 def timed_call(operation):
@@ -295,7 +554,125 @@ def _context_matches(context, expected, *, shadow):
     )
 
 
-def worker_main(root):
+def handle_prepare_probe_error(error, role, fail):
+    if role == 'baseline':
+        return repr(error)
+    fail('prepare_bounds', f'probe unavailable: {error!r}')
+    return None
+
+
+def validate_prepare_bounds(prepare_metrics, expected_digest, record, fail):
+    hot = prepare_metrics['hot']
+    single = prepare_metrics['single']
+    concurrent = prepare_metrics['concurrent']
+    forced = prepare_metrics['forced']
+    max_workers = prepare_metrics['maxWorkers']
+    hot_summary = summarize(hot['samplesMs'])
+    record('prepare_runner_hot', hot['samplesMs'])
+    for name, value in (
+        ('prepare_single_timeout_waited', single['waitedMs']),
+        ('prepare_single_timeout_background_wall', single.get('backgroundWallMsMax')),
+        ('prepare_single_timeout_background_cpu', single.get('backgroundWorkerCpuMsMax')),
+        ('prepare_concurrent_max_waited', concurrent['maxWaitMs']),
+        ('prepare_concurrent_background_wall_total', concurrent.get('backgroundWallMsTotal')),
+        ('prepare_concurrent_background_cpu_total', concurrent.get('backgroundWorkerCpuMsTotal')),
+    ):
+        if value is not None:
+            record(name, [value])
+    forced_timeout = forced['timeout']
+    forced_rejection = forced['rejection']
+    if hot['firstOutcome'] != 'completed' or any(outcome != 'completed' for outcome in hot['outcomes']):
+        fail('prepare_bounds_hot', 'hot runner probe did not complete')
+        return False
+    if hot_summary['p95Ms'] > 30:
+        fail('prepare_bounds_hot', 'hot runner p95 exceeded 30 ms')
+        return False
+    if hot['digest'] != expected_digest:
+        fail('prepare_bounds_hot', 'hot runner context differs from prepare_auto_10k')
+        return False
+    if (
+        hot['timeoutCount'] != 0
+        or hot['rejectedCount'] != 0
+        or hot['failed'] != 0
+        or hot['activeWorkers'] != 0
+    ):
+        fail('prepare_bounds_hot', 'hot runner recorded timeout, rejection, failure, or active workers')
+        return False
+    if (
+        forced_timeout['outcome'] != 'timeout'
+        or forced_timeout['timeoutCount'] != 1
+        or forced_timeout['backgroundFinished'] != 1
+        or forced_timeout['failed'] != 0
+        or forced_timeout['activeWorkers'] != 0
+        or forced_timeout['backgroundWallMsMax'] <= 0
+    ):
+        fail('prepare_bounds_forced_timeout', 'forced timeout accounting mismatch')
+        return False
+    if (
+        forced_rejection['rejectedImmediately'] != 3
+        or forced_rejection['rejectedCount'] != 3
+        or forced_rejection['completed'] != max_workers
+        or forced_rejection['failed'] != 0
+        or forced_rejection['activeWorkers'] != 0
+        or forced_rejection['backgroundFinished'] != 0
+        or any(outcome != 'completed' for outcome in forced_rejection['outcomes'])
+    ):
+        fail('prepare_bounds_forced_rejection', 'forced rejection accounting mismatch')
+        return False
+    if single['outcome'] == 'failed':
+        fail('prepare_bounds_single', 'single render failed')
+        return False
+    if single['outcome'] == 'timeout' and (
+        single['timeoutCount'] != 1
+        or single['backgroundFinished'] != 1
+        or single['backgroundWallMsMax'] <= 0
+        or single['backgroundWorkerCpuMsMax'] <= 0
+    ):
+        fail('prepare_bounds_single', 'single timeout did not record one background completion')
+        return False
+    if single['outcome'] == 'completed' and (
+        single['timeoutCount'] != 0
+        or single['backgroundFinished'] != 0
+        or single['failed'] != 0
+    ):
+        fail('prepare_bounds_single', 'single completion accounting mismatch')
+        return False
+    if single['outcome'] not in {'completed', 'timeout'}:
+        fail('prepare_bounds_single', 'single probe returned unexpected outcome')
+        return False
+    if single['failed'] != 0:
+        fail('prepare_bounds_single', 'single probe recorded failed work')
+        return False
+    if single['activeWorkersPeak'] > 1 or single['maxWorkers'] != max_workers:
+        fail('prepare_bounds_single', 'single probe worker peak or slot count mismatch')
+        return False
+    if concurrent['maxWorkers'] != max_workers or concurrent['activeWorkersPeak'] > max_workers:
+        fail('prepare_bounds_concurrent', 'concurrent worker peak exceeded configured slots')
+        return False
+    if concurrent['backgroundFinished'] != concurrent['timeoutCount']:
+        fail('prepare_bounds_concurrent', 'concurrent background completion mismatch')
+        return False
+    if concurrent['timeoutCount'] > 0 and (
+        concurrent['backgroundWallMsMax'] <= 0 or concurrent['backgroundWorkerCpuMsMax'] <= 0
+    ):
+        fail('prepare_bounds_concurrent', 'concurrent timeouts missing background wall or CPU')
+        return False
+    if concurrent['failed'] != 0 or any(outcome == 'failed' for outcome in concurrent['outcomes']):
+        fail('prepare_bounds_concurrent', 'concurrent render failed')
+        return False
+    if concurrent['activeWorkers'] != 0 or single['activeWorkers'] != 0:
+        fail('prepare_bounds', 'workers still active after wait')
+        return False
+    if prepare_metrics['memoryHighWaterGrowthBytes'] is None:
+        fail('prepare_bounds_hwm', 'memory high-water measurement unavailable')
+        return False
+    if prepare_metrics['memoryHighWaterGrowthBytes'] > 192 * 1024 * 1024:
+        fail('prepare_bounds_hwm', 'memory high-water growth exceeded 192 MiB')
+        return False
+    return True
+
+
+def worker_main(root, role='candidate'):
     root = Path(root)
     root_10k = root / 'project-10k'
     root_10k_assets = root / 'project-10k-assets'
@@ -558,26 +935,55 @@ def worker_main(root):
     except Exception as error:
         fail('100_validation', repr(error))
 
+    prepare_metrics = None
+    prepare_probe_unavailable = None
+    try:
+        prepare_metrics = prepare_bounds_probe(root)
+    except ImportError as error:
+        prepare_probe_unavailable = handle_prepare_probe_error(error, role, fail)
+    except Exception as error:
+        fail('prepare_bounds', repr(error))
+    if prepare_metrics is not None and validate_prepare_bounds(
+        prepare_metrics, digests.get('prepare_auto_10k'), record, fail,
+    ):
+        checks['verified'] += 1
+    provenance = source_provenance(SOURCE)
+    if provenance['sourceKind'] == 'git':
+        if provenance['worktreeDirty'] is None:
+            fail('worktree_clean', 'could not determine git worktree status')
+        elif provenance['worktreeDirty']:
+            fail('worktree_clean', 'git worktree is dirty')
+        elif provenance['codeSha'] is None:
+            fail('source_provenance', 'could not determine git code SHA')
+    elif provenance['sourceDigest'] is None:
+        fail('source_provenance', 'could not determine non-git source digest')
     return {
-        'codeSha': code_sha(SOURCE),
+        'role': role,
+        'codeSha': provenance['codeSha'],
+        'worktreeDirty': provenance['worktreeDirty'],
+        'sourceKind': provenance['sourceKind'],
+        'sourceDigest': provenance['sourceDigest'],
+        'prepareProbeUnavailable': prepare_probe_unavailable,
         'rendererVersion': getattr(agent_memory, 'RENDERER_VERSION', None),
         'python': platform.python_version(),
         'loadAverage': list(os.getloadavg()),
         'nproc': os.cpu_count(),
         'operations': {name: summarize(values) for name, values in samples.items()},
         'digests': digests,
+        'prepareBounds': prepare_metrics,
         'checks': checks,
         'errors': errors,
     }
 
 
-def run_worker(root, source, out_path):
+def run_worker(root, source, out_path, role='candidate'):
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
         '--source', str(source),
         '--worker-root', str(root),
         '--worker-out', str(out_path),
+        '--worker-role', role,
     ]
     completed = subprocess.run(command, capture_output=True, text=True)
     if completed.returncode != 0:
@@ -615,11 +1021,57 @@ def merge_results(results):
     renderer_versions = sorted({
         result['rendererVersion'] for result in results if result.get('rendererVersion')
     })
+    dirty_values = [result.get('worktreeDirty') for result in results]
+    raw_kinds = [result.get('sourceKind') for result in results]
+    source_kinds = sorted({
+        result.get('sourceKind') for result in results if result.get('sourceKind')
+    })
+    source_digests = sorted({
+        result.get('sourceDigest') for result in results if result.get('sourceDigest')
+    })
+    roles = sorted({
+        result.get('role') for result in results if result.get('role')
+    })
+    provenance_errors = []
+    source_kind = source_kinds[0] if len(source_kinds) == 1 else (source_kinds or None)
+    if results:
+        if any(kind not in ('git', 'archive') for kind in raw_kinds):
+            provenance_errors.append('sourceKind missing or unknown across workers')
+        if len(set(raw_kinds)) != 1:
+            provenance_errors.append('sourceKind inconsistent across workers')
+        merged_kind = raw_kinds[0] if len(set(raw_kinds)) == 1 else None
+        if merged_kind == 'git':
+            if (any(not result.get('codeSha') for result in results)
+                    or len({result.get('codeSha') for result in results}) != 1):
+                provenance_errors.append('codeSha missing or inconsistent across workers')
+            if any(result.get('sourceDigest') is not None for result in results):
+                provenance_errors.append('archive sourceDigest set for git source')
+            if any(result.get('worktreeDirty') is not False for result in results):
+                provenance_errors.append('git worktreeDirty missing or dirty across workers')
+        elif merged_kind == 'archive':
+            if (any(not result.get('sourceDigest') for result in results)
+                    or len({result.get('sourceDigest') for result in results}) != 1):
+                provenance_errors.append('sourceDigest missing or inconsistent across workers')
+            if any(result.get('codeSha') is not None for result in results):
+                provenance_errors.append('codeSha set for archive source')
+            if any(result.get('worktreeDirty') is not None for result in results):
+                provenance_errors.append('archive worktreeDirty set across workers')
     return {
+        'roles': roles,
+        'sourceKind': source_kind,
+        'sourceDigest': (
+            source_digests[0] if len(source_digests) == 1
+            else (source_digests or None)
+        ),
         'codeSha': (
             code_shas[0] if len(code_shas) == 1
             else (code_shas or None)
         ),
+        'worktreeDirty': (
+            any(dirty_values) if dirty_values and all(value is not None for value in dirty_values)
+            else None
+        ),
+        'provenanceErrors': provenance_errors,
         'rendererVersion': (
             renderer_versions[0] if len(renderer_versions) == 1
             else (renderer_versions or None)
@@ -627,9 +1079,19 @@ def merge_results(results):
         'operations': operations,
         'digests': digests,
         'checks': {'errors': errors, 'verified': verified, 'digestErrors': digest_errors},
+        'prepareBounds': [
+            {'worker': index, **result['prepareBounds']}
+            for index, result in enumerate(results)
+            if result.get('prepareBounds') is not None
+        ],
         'workers': len(results),
         'digestErrors': digest_errors,
         'workerErrors': [message for result in results for message in result['errors']],
+        'prepareProbeUnavailable': [
+            result['prepareProbeUnavailable']
+            for result in results
+            if result.get('prepareProbeUnavailable')
+        ],
     }
 
 
@@ -660,6 +1122,8 @@ def result_errors(candidate, baseline, mismatches, expected_mismatches=()):
         + (baseline['checks']['errors'] if baseline else 0)
         + len(candidate.get('digestErrors', []))
         + (len(baseline.get('digestErrors', [])) if baseline else 0)
+        + len(candidate.get('provenanceErrors', []))
+        + (len(baseline.get('provenanceErrors', [])) if baseline else 0)
         + cross_side
     )
 
@@ -700,6 +1164,8 @@ def main():
     parser.add_argument('--typical', type=int, default=100)
     parser.add_argument('--worker-root', help=argparse.SUPPRESS)
     parser.add_argument('--worker-out', help=argparse.SUPPRESS)
+    parser.add_argument('--worker-role', choices=('candidate', 'baseline'), default='candidate',
+                        help=argparse.SUPPRESS)
     parser.add_argument('--fixture-root', help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -708,7 +1174,7 @@ def main():
         return
 
     if args.worker_root:
-        result = worker_main(args.worker_root)
+        result = worker_main(args.worker_root, args.worker_role)
         if args.worker_out:
             Path(args.worker_out).write_text(json.dumps(result), encoding='utf-8')
         else:
@@ -751,7 +1217,7 @@ def main():
                 order.reverse()
             for label, source, fixture_root in order:
                 out_path = root / f'worker-{label}-{run_index}.json'
-                worker_results[label].append(run_worker(fixture_root, source, out_path))
+                worker_results[label].append(run_worker(fixture_root, source, out_path, label))
         candidate = merge_results(worker_results['candidate'])
         baseline = merge_results(worker_results['baseline']) if baseline_source is not None else None
         mismatches = compare_output_digests(candidate, baseline)

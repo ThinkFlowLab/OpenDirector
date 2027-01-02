@@ -19,6 +19,11 @@ from uuid import UUID, uuid5
 from filelock import Timeout as FileLockTimeout
 
 from opendirector.agent.capabilities import turn_capability
+from opendirector.agent.memory_prepare import (
+    MAX_PREPARE_WORKERS as PREPARE_MAX_WORKERS,
+    memory_prepare_metrics,
+    prepare_memory_context_async,
+)
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.memory import (
     MEDIA_CARD_ROLES,
