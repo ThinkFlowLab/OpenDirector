@@ -39,6 +39,22 @@ import {
 import { serviceAudioSettings, backendBlocker, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 
 // Tool Tasks
+test("Video selection errors identify the missed box in both locales", () => {
+  const task: ToolTask = {
+    id: "task", tool: "video-edit", status: "failed", outputs: [],
+    phase: null, error: "Backend wording changed.",
+    errorDetails: { code: "tool_video_box_unsampled", params: { label: "2" } },
+  };
+  try {
+    setActiveLocale("en-US");
+    assert.match(toolTaskMessage(task)!, /Selection 2.*Move or enlarge/);
+    setActiveLocale("zh-CN");
+    assert.match(toolTaskMessage(task)!, /第 2 个选框.*移动或放大/);
+  } finally {
+    setActiveLocale("zh-CN");
+  }
+});
+
 test("Tool Tasks — structured matting failures survive changed backend wording in both locales", async () => {
   // structured matting failures survive changed backend wording in both locales
   {

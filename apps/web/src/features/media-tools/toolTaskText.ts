@@ -19,6 +19,7 @@ const CODE: Record<string, MessageKey> = {
   tool_concept_translation: "errors.tools.error.conceptTranslation",
   tool_depth_unreachable: "errors.tools.error.depthUnreachable",
   tool_no_video_match: "errors.tools.error.noVideoMatch",
+  tool_video_box_unsampled: "errors.tools.error.videoBoxUnsampled",
   tool_structure_reference_duration:
     "errors.tools.error.structureReferenceDuration",
   tool_structure_reference_frames:
