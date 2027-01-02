@@ -3,7 +3,7 @@
 Preparation includes UI and recovery fields. Only values actually transmitted
 may be checked against a service's request contract.
 """
-from opendirector.domain.input_rules import input_rules
+from opendirector.domain.input_rules import input_rules, video_adapter
 from opendirector.domain.rule_facts import MUSIC_SECONDS_INITIAL
 from opendirector.domain.voices import effective_speech_voice
 from opendirector.integrations.ark_parameters import normalize_ark_parameters
@@ -72,7 +72,7 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
         elif profile == 'fasth3-omni':
             from opendirector.integrations.fasth3 import generation_fields
             from opendirector.integrations.vllm_omni import timeline_guide_fields
-            unified = config.get('videoAdapter') == 'h3'
+            unified = video_adapter(config) == 'h3'
             first_frame = unified and video_mode == 'first_frame' and has_images and tuple(frame_indices or ()) in {(), (0,)}
             fields, extra = generation_fields(parameters, frame_indices=frame_indices, continue_size=continue_size,
                 unified=unified, first_frame=first_frame,
@@ -80,6 +80,10 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
             result = {**fields, **extra, **timeline_guide_fields(guide_frames)}
         else:
             result = {key: parameters[key] for key in ('size',) if key in parameters}
+            if video_adapter(config) == 'magi2' and (has_images or has_videos or has_audio):
+                result['first_frame'] = 0 if video_mode == 'first_frame' else False
+                if video_mode == 'reference':
+                    result['reference_groups'] = True
             if 'duration' in parameters:
                 result['seconds'] = parameters['duration']
     else:
@@ -90,6 +94,4 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
             result['width'], result['height'] = map(int, size.split('x'))
         except ValueError:
             pass
-    # Keep frame-index presence so an explicit refusal applies to that upload
-    # mode too. The remote declaration's parameter schema remains scalar-only.
     return {key: value for key, value in result.items() if type(value) in {str, int, float, bool} or key == 'frame_indices'}
