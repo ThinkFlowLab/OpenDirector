@@ -89,7 +89,7 @@ export async function loadServiceModels(
 ) {
   const { prerequisite } = connectionRequirements(value, saved);
   if (prerequisite) throw new Error(tNow(prerequisite));
-  return (await discoverModels(value, saved?.id)).models;
+  return discoverModels(value, saved?.id);
 }
 
 type InlineFields = {

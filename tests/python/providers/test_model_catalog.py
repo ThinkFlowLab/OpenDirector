@@ -97,7 +97,9 @@ def check_discover_reuses_saved_key_for_the_same_address_and_does_not_write(tmp_
     calls, read = _reader([{'id': 'model-a'}, {'id': 'model-b'}, {'id': 'model-a'}])
     monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', read)
     found = asyncio.run(ModelCatalog(configs).discover('agent', 'https://models.example/v1', '', '', saved['id']))
-    assert found == ['model-a', 'model-b']
+    assert found['models'] == ['model-a', 'model-b']
+    assert found['uncertain'] == ['model-a', 'model-b']
+    assert found['unsupported'] == []
     assert calls[0]['apiKey'] == 'test-secret'
     assert calls[0]['modelId'] == 'discovery'
     assert (tmp_path / '.opendirector' / 'models.json').read_bytes() == before
@@ -113,7 +115,7 @@ def check_discover_uses_typed_key_without_reading_saved_configuration(monkeypatc
     store = Store(AssertionError('saved configuration was read'))
     found = asyncio.run(ModelCatalog(store).discover(
         'agent', 'https://models.example/v1', 'draft', 'typed-secret', str(uuid4())))
-    assert found == ['only']
+    assert found['models'] == ['only']
     assert calls[0]['apiKey'] == 'typed-secret'
     assert store.calls == []
 
@@ -138,7 +140,7 @@ def check_discover_without_auth_does_not_read_a_saved_key(monkeypatch):
     found = asyncio.run(ModelCatalog(store).discover(
         'image', 'http://gpu.example/v1', 'sam', '', 'ignored', connection_type='self_hosted',
         protocol='vllm_omni_segmentation', auth_mode='none'))
-    assert found == ['sam']
+    assert found['models'] == ['sam']
     assert calls[0]['apiKey'] == ''
     assert calls[0]['authMode'] == 'none'
 
@@ -309,7 +311,8 @@ def check_discover_many_isolates_kind_failures_and_keeps_each_protocol(tmp_path,
     assert [item['kind'] for item in results] == ['agent', 'image', 'video']
     assert results[0]['models'] == []
     assert results[0]['error']['code'] == 'model_list_http_error'
-    assert results[1] == {'kind': 'image', 'protocol': 'openai', 'models': ['image-a', 'image-b'], 'error': None}
+    assert results[1] == {'kind': 'image', 'protocol': 'openai', 'models': ['image-a', 'image-b'],
+                         'uncertain': ['image-a', 'image-b'], 'unsupported': [], 'error': None}
     assert results[2]['protocol'] == 'minimax_video_v2' and results[2]['models']
     assert all(item['apiKey'] == 'typed-secret' for item in seen)
     assert not (tmp_path / '.opendirector' / 'models.json').exists()
@@ -346,7 +349,8 @@ def check_discover_many_route_serves_each_kind_and_rejects_more_than_five(tmp_pa
     assert [item['kind'] for item in results] == ['agent', 'image']
     assert results[0]['models'] == []
     assert results[0]['error']['code'] == 'model_list_http_error'
-    assert results[1] == {'kind': 'image', 'protocol': 'openai', 'models': ['image-a'], 'error': None}
+    assert results[1] == {'kind': 'image', 'protocol': 'openai', 'models': ['image-a'],
+                         'uncertain': ['image-a'], 'unsupported': [], 'error': None}
     too_many = api.post('/api/model-configs/discover-many', json={
         'url': 'https://models.example/v1', 'kinds': [{'kind': 'agent'}] * 6})
     assert too_many.status_code == 422
@@ -764,3 +768,48 @@ def check_http_admission_and_completed_job_preserve_video_input(tmp_path, monkey
         assert posts[0]['content'][1]['type'] == 'video_url'
         stored = json.dumps(snapshot)
         assert all(secret not in stored for secret in ('storage-ak', 'storage-sk', 'model-key', 'X-Tos-Signature'))
+
+
+def test_discovery_cache_scopes_evidence_by_credential(tmp_path, monkeypatch):
+    catalog = ModelCatalog(ModelConfigs(tmp_path))
+    url = 'https://models.example/v1'
+
+    async def read(config):
+        if config['apiKey'] == 'key-a':
+            return [{'id': 'shared-model', 'output_modalities': ['text']}]
+        return [{'id': 'shared-model', 'output_modalities': ['image']}]
+
+    monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', read)
+    asyncio.run(catalog.discover('image', url, '', 'key-a'))
+    asyncio.run(catalog.discover('image', url, '', 'key-b'))
+
+    with pytest.raises(ProjectError) as rejected:
+        catalog.save('image', url, 'shared-model', 'key-a')
+    assert rejected.value.code == 'model_kind_unsupported'
+
+    saved = catalog.save('image', url, 'shared-model', 'key-b')
+    assert saved['modelId'] == 'shared-model'
+
+
+def test_discovery_cache_replaces_stale_snapshot_on_rediscovery(tmp_path, monkeypatch):
+    catalog = ModelCatalog(ModelConfigs(tmp_path))
+    url = 'https://models.example/v1'
+    snapshots = iter([
+        [{'id': 'old-text-only', 'output_modalities': ['text']}, {'id': 'evolving-model', 'output_modalities': ['text']}],
+        [{'id': 'evolving-model', 'output_modalities': ['image']}],
+    ])
+
+    async def read(config):
+        return next(snapshots)
+
+    monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', read)
+    asyncio.run(catalog.discover('image', url, '', 'key-a'))
+    with pytest.raises(ProjectError) as first_error:
+        catalog.save('image', url, 'old-text-only', 'key-a')
+    assert first_error.value.code == 'model_kind_unsupported'
+
+    asyncio.run(catalog.discover('image', url, '', 'key-a'))
+    saved_removed = catalog.save('image', url, 'old-text-only', 'key-a')
+    saved_updated = catalog.save('image', url, 'evolving-model', 'key-a')
+    assert saved_removed['modelId'] == 'old-text-only'
+    assert saved_updated['modelId'] == 'evolving-model'

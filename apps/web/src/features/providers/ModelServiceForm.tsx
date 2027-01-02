@@ -13,6 +13,7 @@ import { errorMessage } from "../../backend/api.ts";
 import {
   MODEL_KINDS,
   detectVideoInputs,
+  normalizeModelDiscovery,
   readModelStorage,
   testAgentModel,
   type BackendModels,
@@ -143,6 +144,8 @@ export function ModelServiceForm({
   );
   const [modelIds, setModelIds] = useState<string[]>(selectedModels);
   const [manualModelIds, setManualModelIds] = useState<string[]>([]);
+  const [uncertainModels, setUncertainModels] = useState<string[]>([]);
+  const [unsupportedModels, setUnsupportedModels] = useState<string[]>([]);
   const [discoveredFor, setDiscoveredFor] = useState<string | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -369,6 +372,8 @@ export function ModelServiceForm({
       }
       setSelectionEdited(false);
       setLoaded(false);
+      setUncertainModels([]);
+      setUnsupportedModels([]);
       setDiscoveryError("");
     }
     setResults({});
@@ -385,11 +390,22 @@ export function ModelServiceForm({
     setDiscovering(true);
     setDiscoveryError("");
     try {
-      const models = mediaPresetModels
-        ? [...mediaPresetModels]
-        : videoOmni ? await detect() : await loadServiceModels(value, connection);
+      const discovered = normalizeModelDiscovery(
+        mediaPresetModels
+          ? { models: [...mediaPresetModels], uncertain: [], unsupported: [] }
+          : videoOmni ? { models: await detect(), uncertain: [], unsupported: [] }
+          : await loadServiceModels(value, connection),
+      );
       if (discoveryKeyRef.current !== targetKey) return;
+      const models = discovered.models;
       setModelIds(models);
+      setUncertainModels(discovered.uncertain);
+      setUnsupportedModels(discovered.unsupported);
+      if (discovered.unsupported.length) {
+        setSelectedModels((current) =>
+          current.filter((id) => !discovered.unsupported.includes(id)),
+        );
+      }
       setDiscoveredFor(mediaPresetModels ? null : targetKey);
       if (mediaPresetModels) {
         if (!connection && !selectionEdited) {
@@ -512,6 +528,8 @@ export function ModelServiceForm({
     setModelOptions({});
     setModelErrors({});
     setLoaded(false);
+    setUncertainModels([]);
+    setUnsupportedModels([]);
     setResults({});
     setDiscoveryError("");
     setError("");
@@ -561,6 +579,8 @@ export function ModelServiceForm({
     setManualModelIds([]);
     setDiscoveredFor(null);
     setLoaded(false);
+    setUncertainModels([]);
+    setUnsupportedModels([]);
     setDiscoveryError("");
     setModelOptions({});
     setModelErrors({});
@@ -912,6 +932,9 @@ export function ModelServiceForm({
           modelPlaceholder={t("models.service.modelPlaceholder")}
           available={currentModelIds}
           selected={selectedModels}
+          uncertain={uncertainModels}
+          unsupportedCount={unsupportedModels.length}
+          categoryLabel={t(MODEL_KINDS.find((item) => item.id === kind)!.labelKey)}
           loaded={loaded}
           loading={discovering}
           loadsPreset={Boolean(mediaPresetModels)}

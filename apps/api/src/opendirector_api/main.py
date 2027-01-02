@@ -538,10 +538,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
 
     @app.post('/api/model-configs/discover')
     async def discover_models(value: ModelDiscoveryRequest):
-        models = await catalog.discover(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(),
+        return await catalog.discover(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(),
                                         str(value.configId) if value.configId else None, connection_type=value.connectionType,
                                         protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode)
-        return {'models': models}
 
     @app.post('/api/model-configs/discover-many')
     async def discover_connection_models(value: ConnectionDiscoveryRequest):

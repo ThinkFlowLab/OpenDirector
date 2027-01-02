@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
+from opendirector.domain.model_kind_support import classify_service_models, reject_incompatible_models
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.chat_completions import ChatCompletions, chat_payload
 from opendirector.integrations.model_capabilities import read_service_models, read_video_capabilities
@@ -71,6 +72,32 @@ class ModelCatalog:
         self.configs = configs
         self.tester = tester or ChatCompletions()
         self.availability = availability or ModelAvailability(configs)
+        self.discovered = {}
+
+    @staticmethod
+    def _discovery_key(url, protocol, api_key=''):
+        return (url.strip().rstrip('/'), protocol, (api_key or '').strip())
+
+    def _remember(self, config, models):
+        key = self._discovery_key(config['url'], config['protocol'], config.get('apiKey', ''))
+        self.discovered[key] = {item['id']: item for item in models}
+
+    def _reject_incompatible(self, kind, url, model_ids, options, api_key='', config_id=None):
+        try:
+            fields = connection_fields(kind, options.get('connection_type', 'api'), options.get('protocol'),
+                                       options.get('auth_mode'), options.get('proxy_mode'))
+            protocol, auth_mode = fields['protocol'], fields['authMode']
+        except ProjectError:
+            protocol, auth_mode = options.get('protocol'), options.get('auth_mode')
+        effective_key = (api_key or '').strip()
+        if auth_mode == 'bearer' and not effective_key and config_id:
+            try:
+                existing = self.configs.resolve(config_id, kind)
+                effective_key = connection_key(url, effective_key, auth_mode, existing, require_key=False)
+            except ProjectError:
+                pass
+        records = self.discovered.get(self._discovery_key(url, protocol, effective_key), {})
+        reject_incompatible_models(kind, model_ids, {'url': url, 'protocol': protocol}, records)
 
     def list(self):
         return self.availability.catalog()
@@ -86,9 +113,11 @@ class ModelCatalog:
         return self.availability.model(config)
 
     def save(self, kind, url, model_id, api_key, config_id=None, **options):
+        self._reject_incompatible(kind, url, [model_id], options, api_key=api_key, config_id=config_id)
         return self.configs.save(kind, url, model_id, api_key, config_id, **options)
 
     def save_many(self, kind, url, model_ids, api_key, config_id=None, **options):
+        self._reject_incompatible(kind, url, model_ids, options, api_key=api_key, config_id=config_id)
         return self.configs.save_many(kind, url, model_ids, api_key, config_id, **options)
 
     def delete(self, config_id):
@@ -99,14 +128,14 @@ class ModelCatalog:
             self._discover_one(kind['kind'], url, api_key, connection_type=connection_type,
                                protocol=kind.get('protocol'), auth_mode=auth_mode, proxy_mode=proxy_mode)
             for kind in kinds))
-        return [{'kind': kind['kind'], 'protocol': outcome['protocol'], 'models': outcome['models'], 'error': outcome['error']}
-                for kind, outcome in zip(kinds, outcomes)]
+        return [{'kind': kind['kind'], **outcome} for kind, outcome in zip(kinds, outcomes)]
 
     async def _discover_one(self, kind, url, api_key, *, connection_type, protocol, auth_mode, proxy_mode):
         try:
             config = _draft(kind, url, 'discovery', api_key, connection_type, protocol, auth_mode, proxy_mode)
             models = await read_service_models(config)
-            return {'protocol': config['protocol'], 'models': list(dict.fromkeys(item['id'] for item in models)), 'error': None}
+            self._remember(config, models)
+            return {'protocol': config['protocol'], **classify_service_models(kind, models, config), 'error': None}
         except ProjectError as error:
             resolved = None
             try:
@@ -117,6 +146,11 @@ class ModelCatalog:
 
     def save_connection(self, entries, url, api_key, *, connection_type='api', auth_mode=None, proxy_mode=None,
                         capability_auto_check=None, provider_id=None, request_id=None, previous_request_id=None):
+        for entry in entries:
+            self._reject_incompatible(entry['kind'], url, entry['modelIds'],
+                                      {'connection_type': connection_type, 'protocol': entry.get('protocol'),
+                                       'auth_mode': auth_mode, 'proxy_mode': proxy_mode},
+                                      api_key=api_key)
         return self.configs.save_connection(url, api_key, entries, connection_type=connection_type,
                                             auth_mode=auth_mode, proxy_mode=proxy_mode,
                                             capability_auto_check=capability_auto_check, provider_id=provider_id,
@@ -219,7 +253,9 @@ class ModelCatalog:
                        auth_mode=None, proxy_mode=None):
         config = _draft(kind, url, model_id or 'discovery', api_key, connection_type, protocol, auth_mode, proxy_mode)
         config = await self._with_saved_key(config, config_id, kind, require_key=True, threaded=True)
-        return await _discover_ids(config)
+        models = await read_service_models(config)
+        self._remember(config, models)
+        return classify_service_models(kind, models, config)
 
     async def test_agent(self, url, model_id, api_key, config_id=None, *, connection_type='api', protocol=None,
                          auth_mode=None, proxy_mode=None, timeout=AGENT_TEST_TIMEOUT_SECONDS, capability_auto_check=None):

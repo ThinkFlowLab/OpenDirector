@@ -1,4 +1,4 @@
-﻿/* Service connections and model selection share the settings theme. */
+/* Service connections and model selection share the settings theme. */
 .cw-settings-body:has(.cw-model-settings) {
   display: flex;
   flex-direction: column;
@@ -433,6 +433,28 @@
 }
 .cw-model-option > label span {
   overflow-wrap: anywhere;
+}
+.cw-model-option-warning {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--settings-border);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--settings-muted);
+  cursor: help;
+}
+.cw-model-filter-note {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--settings-muted);
 }
 .cw-model-current {
   display: inline-flex;

@@ -12,6 +12,9 @@ export function ModelPicker({
   modelPlaceholder,
   available,
   selected,
+  uncertain = [],
+  unsupportedCount = 0,
+  categoryLabel,
   loaded,
   loading,
   loadsPreset,
@@ -32,6 +35,9 @@ export function ModelPicker({
   modelPlaceholder: string;
   available: string[];
   selected: string[];
+  uncertain?: string[];
+  unsupportedCount?: number;
+  categoryLabel?: string;
   loaded: boolean;
   loading: boolean;
   loadsPreset: boolean;
@@ -84,7 +90,9 @@ export function ModelPicker({
         { count: available.length },
       );
     } else {
-      status = t("generation.picker.noReturned");
+      status = unsupportedCount
+        ? t("generation.picker.noneCompatible", { kind: categoryLabel ?? "" })
+        : t("generation.picker.noReturned");
     }
   }
   const dense = compact && ids.length > 4;
@@ -243,6 +251,11 @@ export function ModelPicker({
           </div>
         </>
       )}
+      {loaded && unsupportedCount > 0 && available.length > 0 && (
+        <p className="cw-model-filter-note">
+          {t("generation.picker.filtered", { count: unsupportedCount, kind: categoryLabel ?? "" })}
+        </p>
+      )}
       <div className="cw-model-options" aria-busy={loading}>
         {loading && !ids.length ? (
           <div className="cw-model-empty-state">
@@ -255,7 +268,9 @@ export function ModelPicker({
             {!loaded && <strong>{t("generation.picker.noneAdded")}</strong>}
             <p>
               {loaded
-                ? t("generation.picker.manualHint")
+                ? (unsupportedCount
+                  ? t("generation.picker.noneCompatibleHint")
+                  : t("generation.picker.manualHint"))
                 : t("generation.picker.fetchHint")}
             </p>
           </div>
@@ -302,6 +317,15 @@ export function ModelPicker({
                 <ModelLogo modelId={id} />
                 <span title={id}>{id}{renderSummary?.(id)}</span>
               </label>
+              {uncertain.includes(id) && (
+                <span
+                  className="cw-model-option-warning"
+                  title={t("generation.picker.uncertain", { kind: categoryLabel ?? "" })}
+                  aria-label={t("generation.picker.uncertain", { kind: categoryLabel ?? "" })}
+                >
+                  ?
+                </span>
+              )}
               {onTest && (
                 <button
                   type="button"

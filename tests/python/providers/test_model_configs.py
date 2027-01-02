@@ -379,7 +379,7 @@ def check_discover_models_without_model_id_and_preserve_key(api, monkeypatch):
     response = client.post('/api/model-configs/discover', json=payload(
         modelId='', apiKey='', configId=saved['id']))
     assert response.status_code == 200
-    assert response.json() == {'models': ['model-a', 'model-b']}
+    assert response.json() == {'models': ['model-a', 'model-b'], 'uncertain': ['model-a', 'model-b'], 'unsupported': []}
     assert calls[0]['apiKey'] == 'test-secret'
     assert (store.state_dir / 'models.json').read_bytes() == before
     response = client.post('/api/model-configs/discover', json=payload(
@@ -406,7 +406,7 @@ def check_connection_routes_accept_omitted_and_null_protocol(api, monkeypatch, p
     extra = {} if protocol == "omitted" else {"protocol": None}
     discover = client.post('/api/model-configs/discover', json=payload(modelId='', **extra))
     assert discover.status_code == 200, discover.text
-    assert discover.json() == {'models': ['model-a']}
+    assert discover.json() == {'models': ['model-a'], 'uncertain': ['model-a'], 'unsupported': []}
     discover_many = client.post('/api/model-configs/discover-many', json={
         "url": "https://models.example/v1", "apiKey": "test-secret",
         "kinds": [{"kind": "agent", **extra}],
@@ -2073,3 +2073,34 @@ def test_batch_video_inputs_inherit_override_and_clear(api):
     assert saved["fast"]["videoInputs"]["sampling"] == "default"
     assert saved["inherited"]["videoInputs"] == {**default, "sampling": "default"}
     assert not saved["cleared"].get("videoInputs")
+
+
+def test_discover_and_save_filter_incompatible_image_models(api, monkeypatch):
+    client, _ = api
+
+    async def models(config):
+        assert config['kind'] == 'image'
+        return [{'id': 'MiniMax-M3.1-Flash'}, {'id': 'MiniMax-H3-Image'}, {'id': 'studio-xl'}]
+
+    monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', models)
+    response = client.post('/api/model-configs/discover', json=payload(
+        kind='image', url='https://api.minimax.cn/v1', modelId='', protocol='openai'))
+    assert response.status_code == 200
+    assert response.json() == {
+        'models': ['MiniMax-H3-Image', 'studio-xl'],
+        'uncertain': ['studio-xl'],
+        'unsupported': ['MiniMax-M3.1-Flash'],
+    }
+    refused = client.post('/api/model-configs', json=payload(
+        kind='image', url='https://api.minimax.cn/v1', modelId='MiniMax-M3.1-Flash', protocol='openai'))
+    assert refused.status_code == 422
+    assert refused.json()['code'] == 'model_kind_unsupported'
+    assert 'MiniMax-M3.1-Flash' in refused.json()['detail']
+    batch = client.post('/api/model-configs/batch', json=payload(
+        kind='image', url='https://api.minimax.cn/v1', modelId='unused',
+        modelIds=['MiniMax-M3.1-Flash', 'MiniMax-H3-Image'], protocol='openai'))
+    assert batch.status_code == 422
+    assert batch.json()['code'] == 'model_kind_unsupported'
+    saved = client.post('/api/model-configs', json=payload(
+        kind='image', url='https://api.minimax.cn/v1', modelId='MiniMax-H3-Image', protocol='openai'))
+    assert saved.status_code == 200, saved.text

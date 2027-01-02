@@ -518,6 +518,7 @@ ENGLISH_BY_CODE = {
     "canvas_run_layout_conflict": "Locked Run areas overlap. Unlock one of the groups and try again.",
     "canvas_run_layout_shared_object": "Two Runs use the same editable object. Copy the configuration or editor document and try again.",
     "storage_unavailable": "A stored file is missing or has changed. Restore the file and try again.",
+    "model_kind_unsupported": "This model does not support the selected category. Choose a compatible model, use the official preset, or add a supported model ID manually.",
     "source_unauthorized": "Access to the original was denied. Select the file again to grant access.",
     "source_offline": "The original is offline. Reconnect the drive or relink the file.",
     "source_unbound": "Relink the original file on this device.",
