@@ -660,8 +660,10 @@ export function useWorkspaceInteraction(
       interacting ||
       references.connecting ||
       spacePressed ||
-      pointerGesture.current.moved ||
       !selectionControls,
+    suppressed:
+      pointerGesture.current.moved ||
+      pointerGesture.current.cancelled,
     controlsKey: `${assistantOpen}:${assistantLayout.width}:${hasComposer}:${hasToolbar}:${composerExpanded}:${activeAction?.token ?? ""}:${activeAction?.tool === "outpaint" ? JSON.stringify(presentationBounds) : ""}`,
     previewSize: single?.type === "video" && !single.data.src
       ? `${single.width}x${single.height}`

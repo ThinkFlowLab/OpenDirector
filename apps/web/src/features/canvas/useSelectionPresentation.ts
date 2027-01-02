@@ -9,6 +9,8 @@ import { useReactFlow, useStore, useViewport } from "@xyflow/react";
 import type { Rect, Viewport } from "../providers/model";
 import {
   centeredViewport,
+  createSelectionPresentationState,
+  planSelectionPresentation,
   projectSelectionRect,
   selectionPlacement,
   selectionViewport,
@@ -56,6 +58,7 @@ export function useSelectionPresentation({
   panel,
   focusRequest,
   blocked,
+  suppressed = false,
   controlsKey,
   previewSize,
   preferredZoom,
@@ -72,6 +75,7 @@ export function useSelectionPresentation({
   panel: string | null;
   focusRequest: number;
   blocked: boolean;
+  suppressed?: boolean;
   controlsKey: string;
   previewSize?: string;
   /** Dedicated media editing may enlarge its source; ordinary selection preserves zoom. */
@@ -182,11 +186,9 @@ export function useSelectionPresentation({
     return () => observer.disconnect();
   }, [root, canvas, toolbar, composer, measurementKey, scaleComposer]);
 
-  const lastLayout = useRef("");
-  const lastPreview = useRef({ nodeId, previewSize });
-  const lastAssistantLayout = useRef(preserveViewportKey);
-  const preservedIntent = useRef<string | null>(null);
-  const origin = useRef<{ key: string; viewport: Viewport } | null>(null);
+  const presentationState = useRef(
+    createSelectionPresentationState(nodeId, previewSize, preserveViewportKey),
+  );
   const animation = useRef<symbol | null>(null);
   const stopPresentation = useCallback(() => {
     if (!animation.current) return;
@@ -209,60 +211,25 @@ export function useSelectionPresentation({
   };
   useLayoutEffect(() => stopPresentation, [stopPresentation]);
   useLayoutEffect(() => {
-    const intent = JSON.stringify([nodeId, focusRequest, panel]);
-    const layoutIntent = JSON.stringify([intent, workspaceSize.width, workspaceSize.height, previewSize]);
-    if (lastAssistantLayout.current !== preserveViewportKey) {
-      preservedIntent.current = layoutIntent;
-      lastAssistantLayout.current = preserveViewportKey;
-      origin.current = { key: intent, viewport: flow.getViewport() };
-    }
-    if (!bounds || blocked || obscured) stopPresentation();
-    // A new node must not be fitted using the previous node's generator height.
-    if (measurement.key !== measurementKey) return;
-    const key = JSON.stringify([
+    const plan = planSelectionPresentation(presentationState.current, {
+      bounds,
       nodeId,
+      panel,
       focusRequest,
+      blocked,
+      suppressed,
       controlsKey,
       previewSize,
+      preferredZoom,
+      preserveViewportKey,
+      workspaceSize,
       chrome,
       obscured,
-    ]);
-    if (key === lastLayout.current) return;
-    if (!bounds || blocked || obscured || chrome.safe.width === 0) return;
-    lastLayout.current = key;
-    const resized = lastPreview.current.nodeId === nodeId &&
-      !!previewSize && lastPreview.current.previewSize !== previewSize;
-    lastPreview.current = { nodeId, previewSize };
-    const current = flow.getViewport();
-    if (preservedIntent.current === layoutIntent) {
-      stopPresentation();
-      return;
-    }
-    preservedIntent.current = null;
-    if (origin.current?.key !== intent)
-      origin.current = {
-        key: intent,
-        viewport: preferredZoom
-          ? {
-              ...current,
-              zoom: preferredZoom,
-              x:
-                current.x +
-                (bounds.x + bounds.width / 2) * (current.zoom - preferredZoom),
-              y: current.y + bounds.y * (current.zoom - preferredZoom),
-            }
-          : current,
-      };
-    // Measurement may settle over several frames (wrapping and max-height). Fit
-    // from the same user viewport, otherwise each intermediate size only shrinks.
-    const next = selectionViewport(bounds, origin.current.viewport, chrome);
-    if (
-      Math.abs(next.x - current.x) > 0.5 ||
-      Math.abs(next.y - current.y) > 0.5 ||
-      Math.abs(next.zoom - current.zoom) > 0.0001
-    )
-      present(next, resized);
-    else stopPresentation();
+      measurementReady: measurement.key === measurementKey,
+      currentViewport: flow.getViewport(),
+    });
+    if (plan.type === "present") present(plan.viewport, plan.immediate);
+    else if (plan.type === "stop") stopPresentation();
     // bounds/viewport positions are deliberately not triggers: dragging and manual
     // navigation must never be undone by the presentation's automatic fitting.
   }, [
@@ -272,6 +239,7 @@ export function useSelectionPresentation({
     chrome,
     obscured,
     blocked,
+    suppressed,
     flow,
     measurement.key,
     measurementKey,
@@ -294,7 +262,7 @@ export function useSelectionPresentation({
   return {
     userNavigation: () => {
       stopPresentation();
-      origin.current = null;
+      presentationState.current.origin = null;
     },
     fitSelection: (maxZoom = 1.5) => {
       if (!bounds || obscured || !chrome.safe.width) return;
@@ -308,7 +276,7 @@ export function useSelectionPresentation({
         (bounds.x + bounds.width / 2) * maxZoom - (chrome.canvasOrigin?.x ?? 0);
       view.y = safe.y + safe.height / 2 -
         (bounds.y + bounds.height / 2) * maxZoom - (chrome.canvasOrigin?.y ?? 0);
-      origin.current = {
+      presentationState.current.origin = {
         key: JSON.stringify([nodeId, focusRequest, panel]),
         viewport: view,
       };

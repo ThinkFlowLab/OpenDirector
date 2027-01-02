@@ -133,8 +133,6 @@ export function selectionViewport(
     toolbar.width,
     composer.width * composerScale,
   );
-  // Zoom around the selected content, not the world origin, so a distant node
-  // does not slide sideways simply because its controls need more vertical space.
   const projected = projectSelectionRect(node, viewport, chrome.canvasOrigin);
   const screenCenter = projected.x + projected.width / 2;
   const center = clamp(
@@ -149,7 +147,6 @@ export function selectionViewport(
   );
   return {
     zoom,
-    // React Flow expects its translation relative to its own container.
     x: center - (node.x + node.width / 2) * zoom - (chrome.canvasOrigin?.x ?? 0),
     y: top - node.y * zoom - (chrome.canvasOrigin?.y ?? 0),
   };
@@ -235,4 +232,151 @@ export function selectionPlacement(
       projected.x + projected.width > safe.x &&
       projected.x < safe.x + safe.width,
   };
+}
+
+export type SelectionPresentationState = {
+  lastLayout: string;
+  lastPreview: { nodeId: string | undefined; previewSize: string | undefined };
+  lastAssistantLayout: string;
+  preservedIntent: string | null;
+  suppressedIntent: string | null;
+  origin: { key: string; viewport: Viewport } | null;
+};
+
+export type SelectionPresentationInput = {
+  bounds: Rect | null;
+  nodeId: string | undefined;
+  panel: string | null;
+  focusRequest: number;
+  blocked: boolean;
+  suppressed?: boolean;
+  controlsKey: string;
+  previewSize?: string;
+  preferredZoom?: number;
+  preserveViewportKey: string;
+  workspaceSize: ScreenSize;
+  chrome: SelectionChrome;
+  obscured: boolean;
+  measurementReady: boolean;
+  currentViewport: Viewport;
+};
+
+export type SelectionPresentationPlan =
+  | { type: "noop" }
+  | { type: "stop" }
+  | { type: "present"; viewport: Viewport; immediate: boolean };
+
+export function createSelectionPresentationState(
+  nodeId: string | undefined,
+  previewSize: string | undefined,
+  preserveViewportKey: string,
+): SelectionPresentationState {
+  return {
+    lastLayout: "",
+    lastPreview: { nodeId, previewSize },
+    lastAssistantLayout: preserveViewportKey,
+    preservedIntent: null,
+    suppressedIntent: null,
+    origin: null,
+  };
+}
+
+export function planSelectionPresentation(
+  state: SelectionPresentationState,
+  input: SelectionPresentationInput,
+): SelectionPresentationPlan {
+  const {
+    bounds,
+    nodeId,
+    panel,
+    focusRequest,
+    blocked,
+    suppressed = false,
+    controlsKey,
+    previewSize,
+    preferredZoom,
+    preserveViewportKey,
+    workspaceSize,
+    chrome,
+    obscured,
+    measurementReady,
+    currentViewport,
+  } = input;
+  const intent = JSON.stringify([nodeId, focusRequest, panel]);
+  const layoutIntent = JSON.stringify([
+    intent,
+    workspaceSize.width,
+    workspaceSize.height,
+    previewSize,
+  ]);
+  if (state.lastAssistantLayout !== preserveViewportKey) {
+    state.preservedIntent = layoutIntent;
+    state.lastAssistantLayout = preserveViewportKey;
+    state.origin = { key: intent, viewport: currentViewport };
+  }
+  if (!suppressed) state.suppressedIntent = null;
+  const shouldStop = !bounds || blocked || suppressed || obscured;
+  if (!measurementReady) return shouldStop ? { type: "stop" } : { type: "noop" };
+  if (
+    suppressed &&
+    !blocked &&
+    bounds &&
+    !obscured &&
+    chrome.safe.width > 0 &&
+    state.suppressedIntent === null
+  ) {
+    state.suppressedIntent = intent;
+  }
+  const key = JSON.stringify([
+    nodeId,
+    focusRequest,
+    controlsKey,
+    previewSize,
+    chrome,
+    obscured,
+  ]);
+  if (key === state.lastLayout) {
+    return shouldStop ? { type: "stop" } : { type: "noop" };
+  }
+  if (!bounds || blocked || obscured || chrome.safe.width === 0) {
+    return shouldStop ? { type: "stop" } : { type: "noop" };
+  }
+  state.lastLayout = key;
+  const resized =
+    state.lastPreview.nodeId === nodeId &&
+    Boolean(previewSize) &&
+    state.lastPreview.previewSize !== previewSize;
+  state.lastPreview = { nodeId, previewSize };
+  if (
+    (suppressed && state.suppressedIntent === intent) ||
+    state.preservedIntent === layoutIntent
+  ) {
+    return { type: "stop" };
+  }
+  state.preservedIntent = null;
+  if (state.origin?.key !== intent) {
+    state.origin = {
+      key: intent,
+      viewport: preferredZoom
+        ? {
+            ...currentViewport,
+            zoom: preferredZoom,
+            x:
+              currentViewport.x +
+              (bounds.x + bounds.width / 2) *
+                (currentViewport.zoom - preferredZoom),
+            y: currentViewport.y + bounds.y * (currentViewport.zoom - preferredZoom),
+          }
+        : currentViewport,
+    };
+  }
+  const next = selectionViewport(bounds, state.origin.viewport, chrome);
+  if (
+    Math.abs(next.x - currentViewport.x) > 0.5 ||
+    Math.abs(next.y - currentViewport.y) > 0.5 ||
+    Math.abs(next.zoom - currentViewport.zoom) > 0.0001
+  ) {
+    return { type: "present", viewport: next, immediate: resized };
+  }
+  return { type: "stop" };
 }
