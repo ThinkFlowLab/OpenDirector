@@ -117,7 +117,7 @@ def verdict(numbers):
     share = numbers['spawnShareOfTurn']
     if share is None or not numbers['turnSeconds']:
         return 'no turn recorded launch timing yet, so start-up cannot be ruled in or out'
-    if (numbers['startupCoverage'] or 0) < 1:
+    if numbers['decomposedCalls'] != numbers['calls']:
         return (f'inconclusive: launch timing covers {numbers["decomposedCalls"]} of {numbers["calls"]} calls, '
                 'so start-up cannot be ruled in or out; a call that never reaches the transport '
                 'still starts a process, and its start-up went unmeasured')

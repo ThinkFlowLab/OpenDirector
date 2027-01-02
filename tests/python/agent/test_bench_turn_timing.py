@@ -63,6 +63,15 @@ def test_calls_without_transport_timing_are_counted_but_not_decomposed():
     check_calls_without_launch_timing_make_the_transport_decision_inconclusive()
 
 
+def test_rounded_startup_coverage_cannot_hide_a_missing_call():
+    recorded = turn(2001.0, [(0.5, 0.25)] * 2001)
+    assert 'replace the CLI transport' in bench.verdict(bench.report([recorded]))
+    del recorded['calls'][-1]['spawn']
+    numbers = bench.report([recorded])
+    assert numbers['startupCoverage'] == 1.0
+    assert 'inconclusive: launch timing covers 2000 of 2001 calls' in bench.verdict(numbers)
+
+
 def check_calls_without_transport_timing_are_counted_but_not_decomposed():
     numbers = bench.report([{'summary': {'turnSeconds': 10.0}, 'calls': [
         {'id': 'deepseek:a', 'startedAt': 0.0, 'endedAt': 2.0}]}])
