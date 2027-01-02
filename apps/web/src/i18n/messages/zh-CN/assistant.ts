@@ -207,7 +207,9 @@ export const assistant = {
   "assistant.failure.cleanup":
     "无法确认 Agent CLI 进程树已退出，可能仍有进程在运行。请检查系统进程后再重试。",
   "assistant.failure.exit":
-    "Agent 命令行在本轮结束前退出：请检查其登录与配置，原始输出见本轮轨迹。",
+    "Agent 命令行在本轮结束前退出，原因未确定；诊断信息见本轮轨迹。",
+  "assistant.failure.modelBusy":
+    "所选模型当前繁忙，请换用其他模型或稍后重试。",
   "assistant.failure.output":
     "Agent 命令行返回了无法识别的内容，本轮没有回复：请检查其版本与本轮轨迹，或改用其他运行时。",
   "assistant.failure.budget":

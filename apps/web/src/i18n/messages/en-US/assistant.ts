@@ -206,7 +206,9 @@ export const assistant = {
   "assistant.failure.cleanup":
     "The Agent CLI process tree may still be running. Check system processes before retrying.",
   "assistant.failure.exit":
-    "The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn keeps its output in the trace.",
+    "The Agent CLI exited before this turn finished. The cause is unknown; check this turn's trace for diagnostic details.",
+  "assistant.failure.modelBusy":
+    "The selected model is busy. Choose another model or try again later.",
   "assistant.failure.output":
     "The Agent CLI returned output this app cannot read, so this turn has no reply. Check its version and this turn's trace, or choose another runtime.",
   "assistant.failure.budget":

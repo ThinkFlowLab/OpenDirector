@@ -110,7 +110,7 @@ async function waitForProject(path, matches) {
   throw new Error("Timed out waiting for persisted project state at " + path);
 }
 
-async function checkReference(path, item, text) {
+async function checkReference(path, item, text, holdReceipt = false, entry = "picker") {
   const asset = item.binding.role === "generation" ? item.binding.materialOverride : item.binding.objectRef;
   assert.equal(asset.kind, "text");
   const verify = async () => {
@@ -121,26 +121,93 @@ async function checkReference(path, item, text) {
     const ref = snapshot.references.find(r => r.active && r.source.id === item.id);
     assert.ok(ref, "Expected a persisted reference to the text node");
     assert.equal(ref.binding, "follow_current");
-    assert.ok(snapshot.generationSpecs.find(s => s.id === ref.targetSpecId)
+    if (entry === "picker") assert.ok(snapshot.generationSpecs.find(s => s.id === ref.targetSpecId)
       .promptContent.some(part => part.referenceId === ref.id));
     assert.equal(edges.find(edge => edge.referenceId === ref.id)?.state, "pending");
   };
   await page.locator('.cw-rail [data-node-kind="image"]').click();
+  if (entry === "drag") {
+    const layout = await waitForProject(path, project => project.canvasItems.some(item => item.kind === "image"));
+    await page.getByText("已保存到本机", { exact: true }).waitFor();
+    const session = await page.evaluate(() => sessionStorage.getItem("opendirector.session.v1"));
+    assert.ok(session);
+    const moved = await page.request.post(base + "/api/" + path + "/commands", {
+      headers: { ...headers, "X-OpenDirector-Session": session },
+      data: {
+        projectId: layout.project.id, commandId: crypto.randomUUID(), type: "canvas.move",
+        expectedVersions: layout.canvasItems.map(({ id, revision }) => ({ objectType: "canvas_item", id, revision })),
+        payload: { items: layout.canvasItems.map(node => ({ itemId: node.id,
+          position: { x: node.id === item.id ? 0 : 540, y: 0 } })) },
+      },
+    });
+    assert.ok(moved.ok(), await moved.text());
+    assert.equal((await moved.json()).status, "applied");
+    await page.reload();
+    await page.getByText("已保存到本机", { exact: true }).waitFor();
+  }
+  if (holdReceipt) await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.referenceReceiptHeld = false;
+    window.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/commands") && typeof init?.body === "string") {
+        const command = JSON.parse(init.body);
+        if (response.ok && command.type === "creation.batch" &&
+            command.payload.operations.some(operation => operation.type === "reference.add") &&
+            (await response.clone().json()).status === "applied") {
+          window.referenceReceiptHeld = true;
+          await new Promise(() => {});
+        }
+      }
+      return response;
+    };
+  });
   const prompt = page.getByRole("textbox", { name: "生成提示词", exact: true });
-  await prompt.fill("根据脚本绘制开场画面 @");
-  const picker = page.getByRole("dialog", { name: "引用项目资产" });
-  await picker.getByRole("option").first().click();
   const token = prompt.locator("[data-reference]");
-  assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
+  if (entry === "drag") {
+    await page.getByText("已保存到本机", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".cw-workspace").focus();
+    await page.keyboard.press("Shift+1");
+    await page.waitForTimeout(300);
+    await page.locator(`.react-flow__node[data-id="${item.id}"]`).hover();
+    const port = page.locator(`.cw-node-reference-port[data-reference-source="${item.id}"][data-side="right"]`);
+    await port.hover();
+    const target = await page.locator(".react-flow__node-image").boundingBox();
+    assert.ok(target);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
+    await page.mouse.up();
+  } else {
+    await prompt.fill("根据脚本绘制开场画面 @");
+    const picker = page.getByRole("dialog", { name: "引用项目资产" });
+    await picker.getByRole("option").first().click();
+    assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
+  }
   await waitForProject(path, project => project.references.some(r => r.active && r.source.id === item.id));
   await verify();
+  if (holdReceipt) {
+    await page.waitForFunction(() => window.referenceReceiptHeld === true);
+    if (entry === "drag") {
+      const savedEdge = await page.evaluate(project => {
+        const key = Object.keys(sessionStorage).find(key => key.startsWith("opendirector.canvasDraft.v2:") && key.endsWith(":" + project));
+        return key && JSON.parse(sessionStorage.getItem(key)).edges[0]?.after;
+      }, path.split("/").at(-1));
+      assert.equal(savedEdge.intent, undefined);
+      assert.equal(savedEdge.sourceHandle, "out");
+      assert.equal(savedEdge.targetHandle, "in");
+    }
+  }
   await page.reload();
   await page.locator(".react-flow__node-image").click();
-  assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
+  if (entry === "picker") assert.equal(JSON.parse(await token.getAttribute("data-reference")).nodeId, item.id);
+  await page.getByText("已保存到本机", { exact: true }).waitFor();
+  assert.equal(await page.locator(".cw-conflicts[open]").count(), 0);
+  assert.equal(await page.locator(".react-flow__edge").count(), 1);
   await verify();
 }
 
-async function checkTextWriteRecovery() {
+async function checkTextWriteRecovery(entry = "picker") {
   const writes = [];
   const intercept = async route => {
     const command = route.request().postDataJSON();
@@ -174,7 +241,7 @@ async function checkTextWriteRecovery() {
   assert.equal(saved.assets.length, 1);
   assert.equal(saved.canvasItems.length, 1);
   assert.equal(saved.canvasItems[0].binding.objectRef.assetId, partial.assets[0].id);
-  await checkReference(path, saved.canvasItems[0], brief);
+  await checkReference(path, saved.canvasItems[0], brief, true, entry);
   await page.locator(".cw-home").click();
   await input.waitFor();
 }
@@ -561,6 +628,7 @@ try {
   await checkReference(freshPath, (await read(freshPath)).canvasItems[0], brief);
   await page.locator(".cw-home").click();
   await checkTextWriteRecovery();
+  await checkTextWriteRecovery("drag");
   await checkLayout();
   await checkLostResponse("create");
   await checkLostResponse("draft");

@@ -182,6 +182,10 @@ English summary: `opendirector plan save` and `update_plan` share the save contr
 
 For a `workshop run` read without `--file`, use the global `--operation-id` to link a read step. Writes use an independent `operationId` in the request file. Neither ID may reuse a plan step ID for a write. Accepting an asynchronous action does not complete a step.
 
+Codex 明确报告模型容量不足或模型繁忙，且收到 `turn.failed` 或本轮异常退出时，保存 `agent_cli_model_busy`，提示换模型或稍后重试。单条 `error` 不结束轮次，重连后仍可成功；新轮次开始或本轮完成会清除暂存原因，明确的最终错误优先于先前的临时错误。只有退出码时保持原因未确定，不推断登录失效、额度耗尽或模型繁忙。失败事件与 stderr 保留脱敏后的分类线索，退出码保留在轨迹中；收到 `turn.failed` 后停止读取后续 stdout，留一秒等待 CLI 退出，超时则请求终止进程组，并在诊断中记录 `terminationReason: turn.failed`。随后最多等待一秒收集 stderr，避免子进程占用管道导致轮次无法结束；终止失败会向上传递清理错误。
+
+When Codex explicitly reports model capacity or model overload and the turn fails or the process exits abnormally, `agent_cli_model_busy` asks the user to choose another model or retry later. A lone `error` does not end the turn, so a reconnect can still succeed. Starting or completing a turn clears its pending cause; an explicit terminal error takes precedence over a transient error. An exit code alone leaves the cause unknown, without inferring rejected credentials, exhausted quota, or model capacity. The trace retains sanitized failure and stderr clues together with the exit code. After `turn.failed`, stdout reading stops and the CLI has one second to exit naturally; on timeout the host requests process-group termination and records `terminationReason: turn.failed` in the diagnostic. Stderr draining then has a separate one-second limit so an inherited pipe cannot block turn completion; termination errors propagate to the caller.
+
 ## 执行记录按命令合并
 
 一个 `opendirector` 命令会发送一到多个请求。CLI 进程在每个请求中附带同一个 `invocation.id` 和命令行指纹 `invocation.command`，服务端把它们保存为工具记录的 `invocationId` 和 `commandHash`，执行记录按 `invocationId` 每个命令显示一行。附带信息会让请求超过帧上限时省略。没有 `invocationId` 的旧会话逐条显示。

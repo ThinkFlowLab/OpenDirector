@@ -8,6 +8,7 @@ const BY_CODE: Record<string, MessageKey> = {
   dsh_workspace_denied: "assistant.failure.dsh.workspace",
   dsh_launch_denied: "assistant.failure.dsh.launch",
   dsh_sandbox_denied: "assistant.failure.dsh.sandbox",
+  agent_cli_model_busy: "assistant.failure.modelBusy",
   agent_cli_login: "assistant.failure.login",
   agent_cli_cleanup_failed: "assistant.failure.cleanup",
   agent_cli_exit: "assistant.failure.exit",
@@ -30,6 +31,7 @@ export function codexFailure(message?: Failure): MessageKey | undefined {
   switch (message.errorCode) {
     case "agent_cli_login": return "assistant.codex.login";
     case "agent_cli_configuration": return "assistant.codex.configuration";
+    case "agent_cli_model_busy": return "assistant.failure.modelBusy";
     case "agent_cli_model": return "assistant.codex.model";
     case "agent_cli_turn_failed": return "assistant.codex.failed";
     case "agent_cli_exit": return "assistant.codex.exit";

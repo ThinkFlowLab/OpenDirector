@@ -68,7 +68,11 @@ function canonicalNode(node: CanvasNode) {
     data: {
       ...node.data,
       ...(settings !== node.data.settings ? { settings: settings! } : {}),
-      promptContent: node.data.promptContent ?? [],
+      promptContent: (node.data.promptContent ?? []).map(part =>
+        part.type === "reference" && part.nodeId && part.binding !== "asset"
+          ? { type: part.type, assetId: part.assetId, nodeId: part.nodeId,
+              referenceId: part.referenceId, sourceRole: part.sourceRole, name: "", fingerprint: null }
+          : part),
       promptMentions: node.data.promptMentions ?? [],
     },
   } as CanvasNode;
@@ -82,6 +86,14 @@ function comparisonParts(node: CanvasNode) {
 function sameRecoveredNode(a?: CanvasNode, b?: CanvasNode) {
   if (!a || !b) return a === b;
   return sameCanvasNode(canonicalNode(a), canonicalNode(b));
+}
+
+function sameRecoveredEdge(a?: CanvasEdge, b?: CanvasEdge) {
+  const canonical = (edge?: CanvasEdge) => edge && (edge.intent ?? "generation_input") === "generation_input"
+    ? { ...edge, intent: "generation_input" as const, sourceHandle: undefined, targetHandle: undefined,
+        referenceBinding: edge.referenceBinding ?? "follow_current" as const }
+    : edge;
+  return sameCanvasEdge(canonical(a), canonical(b));
 }
 
 function parts(node: CanvasNode) {
@@ -180,7 +192,7 @@ function sameAssetMedia(local: CanvasNode, remote: CanvasNode) {
 }
 
 function sameEdges(left: CanvasEdge[], right: CanvasEdge[]) {
-  return left.length === right.length && left.every((edge, index) => sameCanvasEdge(edge, right[index]));
+  return left.length === right.length && left.every((edge, index) => sameRecoveredEdge(edge, right[index]));
 }
 
 function install(document: CanvasDocument, nodes: Map<string, CanvasNode>, edges: Map<string, CanvasEdge>) {
@@ -281,8 +293,8 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
   const oldEdges = byId(base.edges), localEdges = byId(local.edges);
   for (const id of new Set([...oldEdges.keys(), ...localEdges.keys()])) {
     const b = oldEdges.get(id), l = localEdges.get(id), r = edges.get(id);
-    if (coupled.has(id) || sameCanvasEdge(b, l) || sameCanvasEdge(l, r)) continue;
-    if (!sameCanvasEdge(b, r)) {
+    if (coupled.has(id) || sameRecoveredEdge(b, l) || sameRecoveredEdge(l, r)) continue;
+    if (!sameRecoveredEdge(b, r)) {
       const target = (l ?? b)!.target;
       if (!conflicts.has(target)) {
         const entry = conflict(target);

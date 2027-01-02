@@ -1,11 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
 import threading
-import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from filelock import Timeout
 import pytest
 
 from opendirector.domain.projects import ProjectError
@@ -987,27 +988,31 @@ def test_deleting_a_connection_during_a_save_cannot_resurrect_it(tmp_path, monke
     model_id = created['saved'][0]['id']
 
     writing = threading.Event()
-    deleted = []
-    original = ModelConfigs.save_many
+    contending = threading.Event()
+    original = ModelConfigs._write
 
-    def stalled_save(self, *args, **kwargs):
+    def stalled_write(self, *args, **kwargs):
         writing.set()
-        time.sleep(0.3)
+        assert contending.wait(timeout=5)
         return original(self, *args, **kwargs)
 
     def delete_connection():
-        writing.wait(timeout=5)
+        assert writing.wait(timeout=5)
+        try:
+            with pytest.raises(Timeout):
+                with configs.lock.acquire(timeout=0):
+                    pass
+        finally:
+            contending.set()
         configs.delete_service(model_id)
-        deleted.append(True)
 
-    monkeypatch.setattr(ModelConfigs, 'save_many', stalled_save)
-    deleting = threading.Thread(target=delete_connection)
-    deleting.start()
-    receipt = configs.save_connection('https://models.example/v1', 'test-secret',
-                                      [{'kind': 'agent', 'modelIds': ['chat-a']}],
-                                      provider_id=provider_id)
-    deleting.join(timeout=5)
-    assert deleted == [True]
+    monkeypatch.setattr(ModelConfigs, '_write', stalled_write)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        deleting = executor.submit(delete_connection)
+        receipt = configs.save_connection('https://models.example/v1', 'test-secret',
+                                          [{'kind': 'agent', 'modelIds': ['chat-a']}],
+                                          provider_id=provider_id)
+        deleting.result(timeout=5)
     assert [item['kind'] for item in receipt['saved']] == ['agent']
     assert configs.list() == []
 

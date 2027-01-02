@@ -362,7 +362,7 @@ def text_events(runtime: str, raw: dict) -> list[dict]:
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []
     if runtime == 'codex' and kind == 'turn.failed':
-        raise codex_failures.failure(raw.get('error'))
+        raise codex_failures.failure(codex_failures.event_error(raw))
     if kind == 'error' or cli_turn_failed(raw):
         raise ProjectError(f'{runtime} 运行失败，请检查登录、模型或原生轨迹。', 502)
     if runtime == 'opencode' and kind == 'text':
@@ -457,7 +457,7 @@ class NativeRuntime:
         pending = set()
         token = secrets.token_urlsafe(32)
         process = pump = stderr_task = waiting_guard = None
-        codex_turn_failed = False
+        codex_terminated = False
         with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
             reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'workbuddy', 'deepseek', 'pi', 'antigravity'}
             candidate_work = run.work_directory()
@@ -621,11 +621,16 @@ class NativeRuntime:
                         process.stdin.write(prompt.encode() + b'\n')
                     await process.stdin.drain()
                     process.stdin.close()
-                async def record_exit():
-                    await stderr_task
+                async def record_exit(*, bounded=False):
+                    if bounded:
+                        with suppress(TimeoutError):
+                            await asyncio.wait_for(stderr_task, 1)
+                    else:
+                        await stderr_task
                     diagnostic = ''.join(stderr_lines)[-8192:]
                     await queue.put({'native': {'type': 'diagnostic', 'stderr': diagnostic,
-                                                'exitCode': process.returncode}})
+                                                'exitCode': process.returncode,
+                                                **({'terminationReason': 'turn.failed'} if codex_terminated else {})}})
                     return diagnostic
                 terminated_for_waiting = False
                 async def finish_waiting():
@@ -639,11 +644,12 @@ class NativeRuntime:
 
                 waiting_guard = asyncio.create_task(finish_waiting()) if hasattr(gateway, 'waiting_event') else None
                 async def output():
-                    nonlocal terminated_for_waiting
+                    nonlocal terminated_for_waiting, codex_terminated
                     try:
                         reported_session = None
                         saw_completion_event = False
                         plain, parsed = None, False
+                        codex_error, codex_failed = None, False
                         if runtime == 'deepseek':
                             async def observe(raw):
                                 nonlocal terminated_for_waiting
@@ -683,6 +689,13 @@ class NativeRuntime:
                                         'stdout': diagnostic}})
                                     continue
                                 parsed = True
+                                if runtime == 'codex':
+                                    if raw['type'] in {'turn.started', 'turn.completed'}:
+                                        codex_error, codex_failed = None, False
+                                    elif raw['type'] in {'error', 'turn.failed'}:
+                                        if not codex_failed or raw['type'] == 'turn.failed':
+                                            codex_error = codex_failures.event_error(raw) or codex_error
+                                        codex_failed = codex_failed or raw['type'] == 'turn.failed'
                                 previous_session = reported_session
                                 if runtime == 'codex' and raw['type'] == 'thread.started':
                                     reported_session = raw.get('thread_id')
@@ -716,21 +729,36 @@ class NativeRuntime:
                                         or session_id and reported_session and reported_session != session_id):
                                     raise ProjectError('Harness 返回了不同的会话 ID。', 502)
                                 await queue.put({'native': raw})
+                                if codex_failed:
+                                    break
                                 if hasattr(gateway, 'attempted_after_waiting') and gateway.attempted_after_waiting.is_set():
                                     terminated_for_waiting = True
                                     await terminate(process, group=True)
                                     break
-                        exit_code = await process.wait()
-                        if not terminated_for_waiting and (exit_code or (runtime != 'deepseek' and not parsed)):
-                            stderr = await record_exit()
+                        if codex_failed:
+                            try:
+                                await asyncio.wait_for(process.wait(), 1)
+                            except TimeoutError:
+                                codex_terminated = True
+                                await terminate(process, group=True)
+                            exit_code = process.returncode
+                        else:
+                            exit_code = await process.wait()
+                        if not terminated_for_waiting and (exit_code or codex_failed or (runtime != 'deepseek' and not parsed)):
+                            stderr = await record_exit(bounded=codex_failed)
                             if runtime == 'codex':
-                                fallback = 'agent_cli_exit' if exit_code else 'agent_cli_output_invalid'
-                                raise codex_failures.failure(stderr + '\n' + (plain or ''), fallback)
+                                fallback = ('agent_cli_turn_failed' if codex_failed else
+                                            'agent_cli_exit' if exit_code else 'agent_cli_output_invalid')
+                                failure = codex_failures.failure(
+                                    codex_error if codex_failed or codex_failures.classify(codex_error)
+                                    else stderr + '\n' + (plain or ''), fallback)
+                                raise ProjectError(f'{failure} CLI 输出：exitCode={exit_code}',
+                                                   failure.status, code=failure.code)
                             if runtime == 'workbuddy' and any(workbuddy.auth_error(line)
                                     for line in (stderr + '\n' + (plain or '')).splitlines()):
                                 raise workbuddy.login_error()
                             if exit_code:
-                                raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
+                                raise ProjectError(f'{runtime} 进程退出（{process.returncode}），原因未确定，请查看本轮轨迹。'
                                                    f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
                             raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
                                                f'{cli_detail(plain, config, token)}', 502,
@@ -756,7 +784,10 @@ class NativeRuntime:
                         trace.write(json.dumps(stored, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
-                            codex_turn_failed = runtime == 'codex' and event['native'].get('type') == 'turn.failed'
+                            if runtime == 'codex' and event['native'].get('type') == 'turn.failed':
+                                check_cli_login(runtime, event['native'])
+                                await gateway.close()
+                                continue
                             if pending_login and event['native'].get('type') in {'result', 'error'}:
                                 raw = event['native']
                                 if workbuddy.login_failure(raw) or (cli_turn_failed(raw)
@@ -819,8 +850,6 @@ class NativeRuntime:
                     if runtime == 'deepseek' and pump and not pump.done():
                         pump.cancel()
                         await cli_transport.settle_tasks([pump])
-                    if codex_turn_failed and not pump.done():
-                        await asyncio.wait({pump}, timeout=0.25)
                 finally:
                     try:
                         await _close_process(process, pump, stderr_task, pending, primary)

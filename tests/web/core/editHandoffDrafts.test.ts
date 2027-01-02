@@ -983,3 +983,56 @@ test("when even marking the older backup fails, reload keeps both choices pendin
   assert.deepEqual(history.state, state);
   assert.ok(canvas.clearCanvasDraft(project));
 });
+
+test("a committed new reference survives reload before its save acknowledgement", () => {
+  const id = crypto.randomUUID();
+  const source = createNode("text");
+  const image = createNode("image");
+  const reference = { type: "reference" as const, assetId: `node:${source.id}`,
+    referenceId: "reference-1", sourceRole: "front", nodeId: source.id, name: "Script", fingerprint: "source-preview" };
+  const local = { ...image, data: { ...image.data, prompt: "@Script", promptContent: [reference] } };
+  const remote = { ...local, zIndex: 0, data: { ...local.data, promptContent: [{
+    type: "reference" as const, assetId: reference.assetId, nodeId: source.id,
+    referenceId: reference.referenceId, sourceRole: reference.sourceRole, name: "Script", fingerprint: null,
+  }] } };
+  const edge = { id: reference.referenceId, source: source.id, target: image.id, intent: "generation_input" as const };
+  const base = { ...document(id), nodes: [source] };
+  const draft = { ...base, nodes: [source, local], edges: [edge] };
+  const server = { ...base, nodes: [source, remote], edges: [{ ...edge, referenceBinding: "follow_current" as const }] };
+  try {
+    for (const localEdge of [edge, { ...edge, intent: undefined, sourceHandle: "out", targetHandle: "in" }]) {
+      assert.ok(writeCanvasDraft(id, { ...draft, edges: [localEdge] }, base));
+      const recovered = readCanvasDraft(server);
+      assert.deepEqual(recovered?.conflicts ?? [], []);
+      assert.deepEqual((recovered?.merged ?? server).nodes[1], remote);
+      assert.deepEqual((recovered?.merged ?? server).edges, server.edges);
+    }
+    for (const changed of [
+      { ...remote, locked: true },
+      { ...remote, data: { ...remote.data, promptContent: [{ ...reference, sourceRole: "back" }] } },
+      { ...remote, data: { ...remote.data, prompt: "Different instruction" } },
+      { ...remote, data: { ...remote.data, promptContent: [{ ...reference, nodeId: "another-source" }] } },
+      { ...remote, data: { ...remote.data, promptContent: [{ ...reference, referenceId: "another-reference" }] } },
+      { ...remote, data: { ...remote.data, promptContent: [{ ...reference, binding: "asset" as const, fingerprint: "pinned-version" }] } },
+    ]) {
+      assert.ok(writeCanvasDraft(id, draft, base));
+      assert.deepEqual(readCanvasDraft({ ...server, nodes: [source, changed] })?.conflicts.map(c => c.nodeId), [image.id]);
+    }
+    const pinned = { ...reference, binding: "asset" as const, assetId: "asset-1" };
+    assert.ok(writeCanvasDraft(id, { ...draft, nodes: [source,
+      { ...local, data: { ...local.data, promptContent: [pinned] } },
+    ] }, base));
+    assert.deepEqual(readCanvasDraft({ ...server, nodes: [source,
+      { ...remote, data: { ...remote.data, promptContent: [{ ...pinned, fingerprint: "another-version" }] } },
+    ] })?.conflicts.map(c => c.nodeId), [image.id]);
+    for (const changed of [
+      { ...server.edges[0], source: "another-source" },
+      { ...server.edges[0], referenceBinding: "pinned" as const },
+    ]) {
+      assert.ok(writeCanvasDraft(id, draft, base));
+      assert.deepEqual(readCanvasDraft({ ...server, edges: [changed] })?.conflicts.map(c => c.nodeId), [image.id]);
+    }
+  } finally {
+    clearCanvasDraft(id);
+  }
+});

@@ -20,6 +20,19 @@ def request(language: str):
     return SimpleNamespace(headers={"accept-language": language})
 
 
+def test_agent_model_capacity_error_is_localized_with_exit_diagnostics():
+    chinese = '所选模型当前繁忙，请换用其他模型或稍后重试。 CLI 输出：exitCode=-15'
+    assert localized_error(request('zh-CN'), chinese=chinese, status=502,
+                           code='agent_cli_model_busy') == chinese
+    assert localized_error(request('en-US'), chinese=chinese, status=502,
+                           code='agent_cli_model_busy') == (
+        'The selected model is busy. Choose another model or try again later. CLI output: exitCode=-15')
+    english = localized_error(request('en-US'), chinese='进程退出，原因未确定。', status=502,
+                              code='agent_cli_exit')
+    assert 'cause is unknown' in english
+    assert 'sign-in' not in english
+
+
 def test_harness_admission_error_keeps_reverification_in_both_languages():
     original = 'Harness 环境已变化，请在设置中重新验证。'
     issue = ContractError.from_error(ProjectError(original, 409, code='harness_settings_changed')).issue

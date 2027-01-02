@@ -1410,6 +1410,177 @@ def _plain_line_run(tmp_path, monkeypatch, source, config=None, runtime='opencod
     return asyncio.run(consume())
 
 
+CAPACITY_MESSAGE = 'Selected model is at capacity. Please try a different model.'
+
+
+def codex_error_script(events, ending='sys.exit(1)'):
+    return ('import json, os, signal, sys\n'
+            'sys.stdin.read()\n'
+            f'for event in {events!r}:\n'
+            ' print(json.dumps(event), flush=True)\n'
+            'print("native diagnostic", file=sys.stderr, flush=True)\n'
+            f'{ending}\n')
+
+
+@pytest.mark.parametrize('shape', ['both', 'error_only', 'failed_only', 'failed_empty'])
+@pytest.mark.parametrize('ending', ['sys.exit(1)', 'os.kill(os.getpid(), signal.SIGTERM)'])
+def test_codex_capacity_failure_keeps_reason_and_exit(tmp_path, monkeypatch, shape, ending):
+    events = []
+    if shape != 'failed_only':
+        events.append({'type': 'error', 'message': CAPACITY_MESSAGE})
+    if shape != 'error_only':
+        events.append({'type': 'turn.failed', 'error': {
+            'message': '' if shape == 'failed_empty' else CAPACITY_MESSAGE}})
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, codex_error_script(events, ending), runtime='codex')
+    assert caught.value.code == 'agent_cli_model_busy'
+    assert caught.value.status == 502
+    assert '所选模型当前繁忙，请换用其他模型或稍后重试。' in str(caught.value)
+    stored = [json.loads(line)['native'] for line in
+              next((tmp_path / 'agent-runs').glob('*.codex.jsonl')).read_text(encoding='utf-8').splitlines()]
+    assert [item['type'] for item in stored[:-1]] == [item['type'] for item in events]
+    assert 'agent_cli_model_busy' in json.dumps(stored[:-1])
+    assert CAPACITY_MESSAGE not in json.dumps(stored)
+    assert stored[-1]['type'] == 'diagnostic'
+    assert stored[-1]['exitCode'] != 0
+    if os.name != 'nt' and 'SIGTERM' in ending:
+        assert stored[-1]['exitCode'] == -15
+    assert stored[-1]['stderr'] == '[redacted]'
+
+
+@pytest.mark.parametrize('message', [CAPACITY_MESSAGE, 'Reconnecting...'])
+@pytest.mark.parametrize('completed', [False, True])
+def test_codex_recovers_after_error(tmp_path, monkeypatch, message, completed):
+    events = [{'type': 'error', 'message': message},
+              {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Recovered'}}]
+    if completed:
+        events.append({'type': 'turn.completed'})
+    result = _plain_line_run(tmp_path, monkeypatch, codex_error_script(events, 'sys.exit(0)'), runtime='codex')
+    assert [event['text'] for event in result if event['type'] == 'delta'] == ['Recovered']
+
+
+@pytest.mark.parametrize('message', ['Rate limit exceeded (429)', 'Usage limit reached',
+                                     'Unauthorized (401)', 'Reconnecting...', None])
+def test_codex_exit_does_not_guess_cause(tmp_path, monkeypatch, message):
+    events = [] if message is None else [{'type': 'error', 'message': message}]
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, codex_error_script(events), runtime='codex')
+    assert caught.value.code == 'agent_cli_exit'
+    assert '登录' not in str(caught.value)
+    assert '繁忙' not in str(caught.value)
+    assert '额度' not in str(caught.value)
+
+
+def test_codex_signal_without_output_keeps_unknown_cause(tmp_path, monkeypatch):
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch,
+                        codex_error_script([], 'os.kill(os.getpid(), signal.SIGTERM)'), runtime='codex')
+    assert caught.value.code == 'agent_cli_exit'
+    assert all(term not in str(caught.value) for term in ('登录', '额度', '繁忙'))
+
+
+def test_codex_transient_error_preserves_startup_diagnostic(tmp_path, monkeypatch):
+    source = codex_error_script([{'type': 'error', 'message': 'Reconnecting...'}]).replace(
+        'native diagnostic', 'Error loading config.toml: invalid key')
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source, runtime='codex')
+    assert caught.value.code == 'agent_cli_configuration'
+
+
+@pytest.mark.parametrize('boundary', ['turn.completed', 'turn.started'])
+def test_codex_old_capacity_error_is_not_reused(tmp_path, monkeypatch, boundary):
+    events = [{'type': 'error', 'message': CAPACITY_MESSAGE}, {'type': boundary}]
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, codex_error_script(events), runtime='codex')
+    assert caught.value.code == 'agent_cli_exit'
+
+
+@pytest.mark.parametrize('late_error', [False, True])
+def test_codex_terminal_failure_wins_over_transient_capacity(tmp_path, monkeypatch, late_error):
+    events = [{'type': 'error', 'message': CAPACITY_MESSAGE},
+              {'type': 'turn.failed', 'error': {'message': 'Usage limit reached'}}]
+    if late_error:
+        events.append({'type': 'error', 'message': CAPACITY_MESSAGE})
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, codex_error_script(events, 'sys.exit(0)'), runtime='codex')
+    assert caught.value.code == 'agent_cli_turn_failed'
+
+
+@pytest.mark.parametrize('error', [
+    {'error': {'message': CAPACITY_MESSAGE}},
+    {'message': 'The selected model is currently overloaded.'},
+])
+def test_codex_terminal_capacity_failure_with_zero_exit(tmp_path, monkeypatch, error):
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch,
+                        codex_error_script([{'type': 'turn.failed', **error}], 'sys.exit(0)'), runtime='codex')
+    assert caught.value.code == 'agent_cli_model_busy'
+
+
+def test_codex_terminal_failure_stops_a_cli_that_does_not_exit(tmp_path, monkeypatch):
+    source = codex_error_script([{'type': 'turn.failed', 'error': {'message': CAPACITY_MESSAGE}}],
+                                'import time; time.sleep(30)')
+    start = monotonic()
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source, runtime='codex')
+    assert caught.value.code == 'agent_cli_model_busy'
+    assert monotonic() - start < 15
+    stored = [json.loads(line)['native'] for line in
+              next((tmp_path / 'agent-runs').glob('*.codex.jsonl')).read_text(encoding='utf-8').splitlines()]
+    assert stored[-1]['terminationReason'] == 'turn.failed'
+    assert stored[-1]['exitCode'] != 0
+    assert stored[-1]['stderr'] == '[redacted]'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX inherited-pipe reproduction')
+@pytest.mark.parametrize('pipe', ['stdout', 'stderr'])
+def test_codex_terminal_failure_bounds_inherited_pipe(tmp_path, monkeypatch, pipe):
+    pid_file = tmp_path / 'child.pid'
+    source = codex_error_script([{'type': 'turn.failed', 'error': {'message': CAPACITY_MESSAGE}}],
+        'import subprocess, time\n'
+        f'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], '
+        f'{"stderr" if pipe == "stdout" else "stdout"}=subprocess.DEVNULL)\n'
+        f'open({str(pid_file)!r}, "w").write(str(child.pid))\n'
+        'sys.exit(0)')
+    close_process = native._close_process
+    async def close(*args, **kwargs):
+        try:
+            await close_process(*args, **kwargs)
+        finally:
+            if pid_file.exists():
+                with suppress(ProcessLookupError):
+                    os.kill(int(pid_file.read_text()), 9)
+                await asyncio.sleep(0.05)
+    monkeypatch.setattr(native, '_close_process', close)
+    start = monotonic()
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source, runtime='codex')
+    assert caught.value.code == 'agent_cli_model_busy'
+    assert monotonic() - start < 8
+    stored = [json.loads(line)['native'] for line in
+              next((tmp_path / 'agent-runs').glob('*.codex.jsonl')).read_text(encoding='utf-8').splitlines()]
+    assert stored[-1]['exitCode'] == 0
+    assert stored[-1]['stderr'] == '[redacted]'
+
+
+def test_codex_terminal_failure_propagates_cleanup_error(tmp_path, monkeypatch):
+    terminate = native.terminate
+    calls = []
+    async def fail_cleanup(process, *, group=False):
+        calls.append(process.pid)
+        await terminate(process, group=group)
+        raise native.ProcessCleanupError()
+    monkeypatch.setattr(native, 'terminate', fail_cleanup)
+    source = codex_error_script([{'type': 'turn.failed', 'error': {'message': CAPACITY_MESSAGE}}],
+                                'import time; time.sleep(30)')
+    start = monotonic()
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source, runtime='codex')
+    assert caught.value.code == 'agent_cli_cleanup_failed'
+    assert calls
+    assert monotonic() - start < 8
+
+
 def test_plain_cli_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
     events = _plain_line_run(tmp_path, monkeypatch,
         'import json\n'
@@ -1576,7 +1747,7 @@ def broken_cli_turn(tmp_path, monkeypatch, script, runtime='opencode', runtime_m
     monkeypatch.setattr(native, 'command',
         lambda *args, **kwargs: ([sys.executable, str(source)], dict(os.environ)))
     monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
-    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1', 'Accept-Language': language,
             'X-OpenDirector-Session': str(uuid4())}) as client:
         path = project(client)
         response = client.post(path + '/assistant/turns', headers={'Accept-Language': language}, json={'id': str(uuid4()),
@@ -1650,6 +1821,29 @@ def test_a_cli_that_exits_stores_its_own_reason(tmp_path, monkeypatch):
     reloaded = client.get(path + '/assistant').json()['messages'][-1]
     assert reloaded['error'] == reply['error']
     assert reloaded['errorCode'] == 'agent_cli_exit'
+
+
+@pytest.mark.parametrize('terminal', [False, True])
+@pytest.mark.parametrize('language, expected', [
+    ('zh-CN', '所选模型当前繁忙，请换用其他模型或稍后重试。'),
+    ('en-US', 'The selected model is busy. Choose another model or try again later.'),
+])
+def test_codex_capacity_failure_survives_assistant_reload(tmp_path, monkeypatch, terminal, language, expected):
+    raw = [{'type': 'error', 'message': CAPACITY_MESSAGE}]
+    if terminal:
+        raw.append({'type': 'turn.failed', 'error': {'message': CAPACITY_MESSAGE}})
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, codex_error_script(raw),
+                                         runtime='codex', language=language)
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'agent_cli_model_busy'
+    assert expected in reply['error']
+    assert 'exitCode=1' in reply['error']
+    for locale, localized in [('zh-CN', '所选模型当前繁忙'), ('en-US', 'The selected model is busy')]:
+        reloaded = client.get(path + '/assistant', headers={'Accept-Language': locale}).json()['messages'][-1]
+        assert reloaded['errorCode'] == 'agent_cli_model_busy'
+        assert localized in reloaded['error']
+        assert 'exitCode=1' in reloaded['error']
 
 
 def test_a_cli_with_no_readable_event_stores_its_own_reason(tmp_path, monkeypatch):

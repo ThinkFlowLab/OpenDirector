@@ -25,12 +25,23 @@ def classify(error: object) -> str | None:
     if re.search(r"""\b(?:model(?: ['"`][^'"`\n]{1,200}['"`])? (?:does not exist|is not supported|was not found)"""
                  r"|you do not have access to (?:the )?model)\b", text):
         return 'agent_cli_model'
+    if re.search(r'\bmodel\s+is\s+(?:currently\s+)?(?:at\s+capacity|busy|overloaded)\b', text):
+        return 'agent_cli_model_busy'
     return None
+
+
+def event_error(raw: dict) -> object:
+    error = raw.get('error')
+    if isinstance(error, dict) and any(error.get(key) for key in ('message', 'code', 'codexErrorInfo')):
+        return error
+    message = raw.get('message')
+    return message if isinstance(message, str) and message.strip() else None
 
 
 def failure(error: object, fallback: str = 'agent_cli_turn_failed') -> ProjectError:
     code = classify(error) or fallback
     messages = {
+        'agent_cli_model_busy': '所选模型当前繁忙，请换用其他模型或稍后重试。',
         'agent_cli_login': 'Codex 未登录或凭据被拒绝。请在终端运行 codex login status，检查登录状态或 API 凭据。',
         'agent_cli_model': 'Codex 无法使用当前模型。请在对话输入框的 Agent 菜单中选择其他模型。',
         'agent_cli_configuration': 'Codex 无法加载配置。请在终端运行 codex login status，按提示检查本机配置。',
@@ -61,7 +72,7 @@ def trace_event(event: dict) -> dict:
     raw = event.get('native', {})
     kind = raw.get('type')
     if kind == 'turn.failed':
-        return {'native': {'type': kind, 'error': {'message': _trace_detail(raw.get('error'))}}}
+        return {'native': {'type': kind, 'error': {'message': _trace_detail(event_error(raw))}}}
     if kind == 'error':
         return {'native': {'type': kind, 'message': _trace_detail(raw)}}
     if kind == 'diagnostic':

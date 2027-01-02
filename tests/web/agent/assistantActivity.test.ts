@@ -1315,3 +1315,19 @@ test("decision tool errors show the action to take in both locales", () => {
     assert.equal(assistantToolText("Backend rejected the operation", undefined, code), chinese);
   }
 });
+
+test("model capacity failures remain actionable after switching languages", () => {
+  const message = { error: "stored diagnostic: exitCode=-15", errorCode: "agent_cli_model_busy" };
+  assert.equal(inLocale("zh-CN", () => assistantFailureText(message)),
+    "所选模型当前繁忙，请换用其他模型或稍后重试。");
+  assert.equal(inLocale("en-US", () => assistantFailureText(message)),
+    "The selected model is busy. Choose another model or try again later.");
+});
+
+test("an unexplained exit does not diagnose login, quota, or model capacity", () => {
+  for (const locale of ["zh-CN", "en-US"] as const) {
+    const shown = inLocale(locale, () => assistantFailureText({ errorCode: "agent_cli_exit" }));
+    assert.doesNotMatch(shown, /登录|额度|繁忙|sign.in|quota|busy/i);
+    assert.match(shown, /原因未确定|cause is unknown/);
+  }
+});
