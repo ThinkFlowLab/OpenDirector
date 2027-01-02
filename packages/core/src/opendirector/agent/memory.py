@@ -2852,7 +2852,8 @@ def _skill_metadata(item):
     if not isinstance(name, str) or not name:
         return None
     row = {'name': name}
-    for key in ('source', 'layer', 'skillId', 'documentFingerprint'):
+    for key in ('source', 'layer', 'skillId', 'documentFingerprint', 'contractDigest',
+                'scriptTrust', 'scriptApproval'):
         value = item.get(key)
         if isinstance(value, str) and value:
             row[key] = value

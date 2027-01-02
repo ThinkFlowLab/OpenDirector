@@ -22,6 +22,6 @@ def test_admission_benchmark_records_snapshot_without_subprocess():
     assert admission['subprocessArgv'] == []
     assert admission['maxScansPerTurn'] <= 6
     assert admission['snapshot']['manifests'] == 1
-    assert admission['snapshot']['manifest']['schemaVersion'] == 2
+    assert admission['snapshot']['manifest']['schemaVersion'] == 3
     assert admission['snapshot']['manifest']['skillCount'] >= 3
     assert admission['snapshot']['blobs'] >= 3

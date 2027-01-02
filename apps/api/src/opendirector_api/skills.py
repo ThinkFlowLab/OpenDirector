@@ -23,6 +23,7 @@ from opendirector.domain.creation.library_skills import (
     SkillImportRequest,
     SkillInputFormat,
     SkillPreviewRequest,
+    SkillTrustRequest,
 )
 from opendirector.domain.projects import ProjectError
 
@@ -100,12 +101,16 @@ def skill_routes(projects) -> APIRouter:
     @router.get('')
     def list_skills(
         source: str = Query(default='all', pattern='^(all|builtin|user|project)$'),
+        layer: str | None = Query(default=None, pattern='^(builtin|user|project|workspace)$'),
         projectId: UUID | None = Query(default=None),
         search: str = Query(default='', max_length=255),
         limit: int = Query(default=50, ge=1, le=200),
         cursor: str | None = Query(default=None, max_length=4096),
     ):
-        return skills.list(source=source, project_id=projectId, search=search, limit=limit, cursor=cursor)
+        return skills.list(
+            source=source, layer=layer, project_id=projectId, search=search,
+            limit=limit, cursor=cursor,
+        )
 
     @router.post('/preview')
     async def preview_skill(
@@ -176,6 +181,34 @@ def skill_routes(projects) -> APIRouter:
             raise _invalid_request()
         return await run_in_threadpool(
             skills.copy, skill_id, selected_name, operation_id=selected_operation,
+        )
+
+    @router.post('/{skill_id}/trust')
+    async def trust_skill(
+        skill_id: UUID,
+        request: Request,
+        operationId: str | None = Query(default=None, max_length=200),
+        expectedVersion: int | None = Query(default=None, ge=1),
+        documentFingerprint: str | None = Query(default=None, max_length=71),
+        projectId: UUID | None = Query(default=None),
+    ):
+        selected_operation = operationId
+        selected_version = expectedVersion
+        selected_fingerprint = documentFingerprint
+        selected_project = projectId
+        if _is_json(request) or request.headers.get('content-length') not in (None, '0'):
+            value = _validate(SkillTrustRequest, await _read_json(request))
+            selected_operation = value.operationId
+            selected_version = value.expectedVersion
+            selected_fingerprint = value.documentFingerprint
+            if value.projectId is not None:
+                selected_project = value.projectId
+        if not selected_operation or selected_version is None or not selected_fingerprint:
+            raise _invalid_request()
+        return await run_in_threadpool(
+            skills.trust, skill_id, operation_id=selected_operation,
+            expected_version=selected_version, document_fingerprint=selected_fingerprint,
+            project_id=selected_project,
         )
 
     @router.delete('/{skill_id}')
