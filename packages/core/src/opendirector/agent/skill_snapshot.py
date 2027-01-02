@@ -15,10 +15,12 @@ from opendirector.domain.creation.skill_contract import (
     SkillContractInvalidError,
     SkillContractTooLargeError,
     approval_digest,
+    contract_fingerprint,
     contract_on_demand_paths,
     contract_scripts,
     is_script_path,
     parse_contract_files,
+    parse_contract_schema,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import read_json, write_json
@@ -507,6 +509,10 @@ def _manifest_skill(value) -> dict:
     paths = [item['path'] for item in refs]
     if paths != sorted(paths) or len(set(paths)) != len(paths):
         raise ValueError('on-demand order')
+    if len(refs) > 512:
+        raise ValueError('resource count')
+    if sum(item['size'] for item in refs) > SKILL_MAX_SNAPSHOT_RESOURCE_BYTES:
+        raise ValueError('resource size')
     if refs and compact['contractDigest'] is None:
         raise ValueError('on-demand without contract')
     return {**compact, 'contentDigest': content_digest, 'onDemandResources': refs}
@@ -944,9 +950,51 @@ def _load_blob(directory: Path, digest: str) -> dict:
     return data
 
 
+
+def _validate_snapshot_contract(sidecar: bytes, name: str, files: dict[str, bytes],
+                                refs: list[dict], metadata: dict,
+                                directory: Path | None) -> None:
+    try:
+        contract = parse_contract_schema(sidecar, name)
+    except (SkillContractInvalidError, SkillContractTooLargeError):
+        raise ValueError('contract') from None
+    declared = {item.path: item for item in contract.resources}
+    on_demand_paths = {item['path'] for item in refs}
+    inline_paths = set(files) - {'SKILL.md', 'skill.json'}
+    if set(declared) != inline_paths | on_demand_paths:
+        raise ValueError('contract')
+    if set(contract.checksums) != {'SKILL.md', *declared}:
+        raise ValueError('contract')
+    document = files.get('SKILL.md')
+    if document is None or hashlib.sha256(document).hexdigest() != contract.checksums['SKILL.md']:
+        raise ValueError('contract')
+    for path in inline_paths:
+        item = declared[path]
+        content = files[path]
+        if (item.load == 'onDemand' or len(content) != item.size
+                or hashlib.sha256(content).hexdigest() != item.sha256
+                or contract.checksums[path] != item.sha256):
+            raise ValueError('contract')
+    for ref in refs:
+        path = ref['path']
+        item = declared.get(path)
+        if (item is None or item.load != 'onDemand' or item.size != ref['size']
+                or item.sha256 != ref['digest'] or contract.checksums[path] != ref['digest']):
+            raise ValueError('contract')
+        if directory is None:
+            raise ValueError('contract')
+        loaded = _load_on_demand_blob(directory, ref)
+        del loaded
+    if contract_fingerprint(contract) != metadata.get('contractDigest'):
+        raise ValueError('contract digest')
+    if list(contract_scripts(contract)) != metadata.get('scripts', []):
+        raise ValueError('contract scripts')
+    if list(contract_on_demand_paths(contract)) != sorted(on_demand_paths):
+        raise ValueError('contract on-demand paths')
+
+
 def _deserialize_entry(raw: dict, metadata: dict, *,
                        on_demand: list[dict] | None = None,
-                       on_demand_data: dict[str, bytes] | None = None,
                        directory: Path | None = None,
                        legacy: bool = False) -> dict:
     if not isinstance(raw, dict) or set(raw) != {'document', 'resources'}:
@@ -1022,7 +1070,6 @@ def _deserialize_entry(raw: dict, metadata: dict, *,
         contract_digest = metadata.get('contractDigest')
         file_map = {'SKILL.md': document_bytes}
         file_map.update((item['path'], item['data']) for item in loaded_resources)
-        file_map.update(on_demand_data or {})
         sidecar = file_map.get('skill.json')
         if contract_digest is None:
             if refs:
@@ -1030,16 +1077,7 @@ def _deserialize_entry(raw: dict, metadata: dict, *,
         else:
             if sidecar is None:
                 raise ValueError('missing contract')
-            try:
-                contract, actual_digest = parse_contract_files(sidecar, name, file_map)
-            except (SkillContractInvalidError, SkillContractTooLargeError):
-                raise ValueError('contract') from None
-            if actual_digest != contract_digest:
-                raise ValueError('contract digest')
-            if list(contract_scripts(contract)) != metadata.get('scripts', []):
-                raise ValueError('contract scripts')
-            if list(contract_on_demand_paths(contract)) != sorted(on_demand_paths):
-                raise ValueError('contract on-demand paths')
+            _validate_snapshot_contract(sidecar, name, file_map, refs, metadata, directory)
         result['onDemandResources'] = [dict(item) for item in refs]
         result['_snapshotDirectory'] = str(directory)
     return result
@@ -1078,14 +1116,9 @@ def load_skill_snapshot(directory: Path, ref: dict) -> list[dict]:
             entries = []
             for item in manifest:
                 blob = _load_blob(directory, item['contentDigest'])
-                on_demand_data = {}
-                for on_demand in item['onDemandResources']:
-                    loaded = _load_on_demand_blob(directory, on_demand)
-                    on_demand_data[loaded['path']] = loaded['data']
                 metadata = {key: item[key] for key in _V3_COMPACT_FIELDS}
                 entries.append(_deserialize_entry(
-                    blob, metadata, on_demand=item['onDemandResources'],
-                    on_demand_data=on_demand_data, directory=directory,
+                    blob, metadata, on_demand=item['onDemandResources'], directory=directory,
                 ))
             actual = [{key: entry[key] for key in _V3_COMPACT_FIELDS} for entry in entries]
             expected = [_comparable_compact(item) for item in ref['skills']]

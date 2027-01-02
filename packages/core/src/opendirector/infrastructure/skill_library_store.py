@@ -78,7 +78,12 @@ def _validate_raw_resource(raw) -> None:
 
 
 def _validate_raw_version(raw) -> None:
-    _exact_fields(raw, SkillVersionRecord, 'version')
+    if not isinstance(raw, dict):
+        raise ValueError('Invalid skill index version fields')
+    required = {'version', 'createdAt', 'documentFingerprint', 'metadata', 'document', 'resources'}
+    fields = set(SkillVersionRecord.model_fields)
+    if not required <= set(raw) <= fields:
+        raise ValueError('Invalid skill index version fields')
     _strict_int(raw['version'], 1, 'version number')
     _strict_str(raw['createdAt'], 'version createdAt')
     _strict_str(raw['documentFingerprint'], 'version documentFingerprint')

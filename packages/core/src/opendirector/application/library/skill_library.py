@@ -1310,6 +1310,9 @@ class SkillLibrary:
             metadata=parsed.metadata,
             document=document_digest,
             resources=resources,
+            contract=parsed.contract,
+            contractDigest=parsed.contract_digest,
+            scripts=contract_scripts(parsed.contract),
         )
 
 
@@ -1749,24 +1752,9 @@ class SkillLibrary:
 
     def _entry_candidate(self, entry: SkillEntry) -> _Candidate:
         latest = entry.versions[-1]
-        contract = None
-        contract_digest = None
-        scripts: tuple[str, ...] = ()
-        if any(resource.path == 'skill.json' for resource in latest.resources):
-            try:
-                contract, contract_digest, scripts = self._stored_contract(
-                    latest.metadata.name, latest.document, latest.resources,
-                )
-            except (SkillContractInvalidError, SkillContractTooLargeError):
-                contract = None
-                contract_digest = None
-                scripts = ()
-            except ProjectError as error:
-                if error.code not in {'skill_blob_missing', 'skill_blob_corrupt'}:
-                    raise
-                contract = None
-                contract_digest = None
-                scripts = ()
+        contract = latest.contract
+        contract_digest = latest.contractDigest
+        scripts = latest.scripts
         return _Candidate(
             id=entry.id,
             source='user',

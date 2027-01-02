@@ -67,6 +67,9 @@ class SkillVersionRecord(Contract):
     metadata: SkillMetadata = Field(description='Normalized metadata parsed from SKILL.md frontmatter.')
     document: Digest = Field(description='SHA-256 blob identity of normalized SKILL.md bytes.')
     resources: tuple[SkillResource, ...] = Field(default=(), description='Immutable resource manifest stored for this version.')
+    contract: 'SkillContract | None' = Field(default=None, description='Validated package contract cached for blob-free listing.')
+    contractDigest: Fingerprint | None = Field(default=None, description='Canonical digest of the validated package contract.')
+    scripts: tuple[str, ...] = Field(default=(), description='Declared executable script paths in this immutable version.')
 
 
 class SkillEntry(Contract):
@@ -345,3 +348,8 @@ class SkillMutationReceipt(Contract):
     item: SkillSummary = Field(description='Summary of the skill entry after the mutation.')
     source: SkillSource | None = Field(default=None, description='Library source of the mutated skill.')
     sha256: Digest | None = Field(default=None, description='SHA-256 digest of the mutated normalized SKILL.md document.')
+
+
+SkillVersionRecord.model_rebuild()
+SkillEntry.model_rebuild()
+SkillIndex.model_rebuild()

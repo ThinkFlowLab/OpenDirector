@@ -720,7 +720,7 @@ def test_copy_rejects_contract_that_becomes_self_dependency(env):
     assert detail['contract']['name'] == 'dep-owner'
 
 
-def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
+def test_corrupted_stored_user_sidecar_is_not_trusted_and_fails_detail(env):
     import asyncio
     from opendirector.agent.skill_resources import present
     from opendirector.agent.skill_snapshot import (
@@ -757,7 +757,7 @@ def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
     service = SkillLibrary(CreationProjects(env.local))
     items = service.list(source='user').items
     assert [item.name for item in items] == ['Corrupt-User']
-    assert items[0].contract is None and items[0].scripts == ()
+    assert items[0].contract is not None and items[0].scripts == ('scripts/run.py',)
     detail = service.get(skill_id)
     assert detail.contract is None and detail.scripts == ()
     trusted = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
@@ -934,7 +934,7 @@ def test_trust_requires_reviewed_fingerprint_and_rejects_swapped_packages(env):
         assert reverted['scriptTrust'] == 'untrusted'
 
 
-def test_missing_or_corrupt_sidecar_blob_degrades_only_the_affected_skill(env):
+def test_missing_or_corrupt_sidecar_blob_does_not_break_listing_but_fails_detail(env):
     import asyncio
     from opendirector.agent.skills import resolve_skill_entries, skills as discover
     from opendirector.infrastructure.skill_library_store import SkillLibraryStore
@@ -972,8 +972,8 @@ def test_missing_or_corrupt_sidecar_blob_degrades_only_the_affected_skill(env):
     rows = {row['name']: row for row in all_rows.json()['items']}
     assert set(rows) == {'Healthy-User', 'Missing-Sidecar', 'Corrupt-Sidecar-Blob'}
     for damaged in ('Missing-Sidecar', 'Corrupt-Sidecar-Blob'):
-        assert rows[damaged]['contract'] is None
-        assert rows[damaged]['scripts'] == []
+        assert rows[damaged]['contract'] is not None
+        assert rows[damaged]['scripts'] == ['scripts/run.py']
         assert rows[damaged]['scriptTrust'] == 'untrusted'
     healthy_detail = env.client.get(f"/api/library/skills/{healthy.json()['skillId']}")
     assert healthy_detail.status_code == 200, healthy_detail.text
@@ -997,3 +997,21 @@ def test_missing_or_corrupt_sidecar_blob_degrades_only_the_affected_skill(env):
                 env.local.repository, directory, project_id, catalog, [name],
                 required_names={name}))
         assert (failed.value.status, failed.value.code) == (status, code)
+
+
+
+def test_listing_sidecar_bearing_user_skill_does_not_read_skill_blobs(env, monkeypatch):
+    created, _ = import_zip(
+        env.client, 'No-Read-List', scripts=[('scripts/run.py', 'print("run")\n')],
+        resources={'references/guide.md': 'Guide\n'},
+    )
+    assert created.status_code == 200, created.text
+    service = SkillLibrary(CreationProjects(env.local))
+
+    def fail(digest):
+        raise AssertionError(f'listing read skill blob {digest}')
+
+    monkeypatch.setattr(service.store, 'read_blob', fail)
+    row = next(item for item in service.list(source='user').items if item.name == 'No-Read-List')
+    assert row.contract is not None
+    assert row.scripts == ('scripts/run.py',)

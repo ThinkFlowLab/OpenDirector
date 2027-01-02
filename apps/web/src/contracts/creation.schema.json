@@ -19281,6 +19281,41 @@
             },
             "title": "Resources",
             "type": "array"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated package contract cached for blob-free listing."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
+          },
+          "scripts": {
+            "default": [],
+            "description": "Declared executable script paths in this immutable version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scripts",
+            "type": "array"
           }
         },
         "required": [
@@ -45502,6 +45537,41 @@
             },
             "title": "Resources",
             "type": "array"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated package contract cached for blob-free listing."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
+          },
+          "scripts": {
+            "default": [],
+            "description": "Declared executable script paths in this immutable version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scripts",
+            "type": "array"
           }
         },
         "required": [
@@ -45510,7 +45580,10 @@
           "documentFingerprint",
           "metadata",
           "document",
-          "resources"
+          "resources",
+          "contract",
+          "contractDigest",
+          "scripts"
         ],
         "title": "SkillVersionRecord",
         "type": "object"

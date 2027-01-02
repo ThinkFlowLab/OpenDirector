@@ -2017,6 +2017,9 @@ export interface SkillVersionRecordInput extends ContractInput {
   readonly metadata: SkillMetadataInput;
   readonly document: string;
   readonly resources?: ReadonlyArray<SkillResourceInput>;
+  readonly contract?: SkillContractInput | null;
+  readonly contractDigest?: string | null;
+  readonly scripts?: ReadonlyArray<string>;
 }
 
 export interface SpecCreateCommandInput extends CommandBaseInput {
@@ -4694,6 +4697,9 @@ export interface SkillVersionRecord extends Contract {
   readonly metadata: SkillMetadata;
   readonly document: string;
   readonly resources: ReadonlyArray<SkillResource>;
+  readonly contract: SkillContract | null;
+  readonly contractDigest: string | null;
+  readonly scripts: ReadonlyArray<string>;
 }
 
 export interface SpecCreateCommand extends CommandBase {

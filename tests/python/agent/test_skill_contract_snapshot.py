@@ -539,3 +539,38 @@ def test_materialized_modes_are_owner_only(tmp_path):
     for path in root.rglob('*'):
         if path.is_file():
             assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
+
+
+
+def test_snapshot_rejects_aggregate_on_demand_size_before_loading_any_blob(tmp_path, monkeypatch):
+    from opendirector.agent import skill_snapshot
+    from opendirector.agent.skill_snapshot import _canonical_digest
+
+    entry = entry_from_files('oversized-on-demand', trust='confirmed')
+    ref = write_skill_snapshot(tmp_path, [entry])
+    root = tmp_path / 'agent-runs/skill-snapshots'
+    stored_path = root / (ref['digest'].split(':', 1)[1] + '.json')
+    stored = json.loads(stored_path.read_text(encoding='utf-8'))
+    template = stored['skills'][0]['onDemandResources'][0]
+    stored['skills'][0]['onDemandResources'] = [
+        {'path': 'assets/a.json', 'digest': 'a' * 64, 'size': 9 * 1024 * 1024,
+         'blobDigest': template['blobDigest']},
+        {'path': 'assets/b.json', 'digest': 'b' * 64, 'size': 9 * 1024 * 1024,
+         'blobDigest': template['blobDigest']},
+    ]
+    payload = {'schemaVersion': stored['schemaVersion'], 'skills': stored['skills']}
+    digest = _canonical_digest(payload)
+    stored['digest'] = digest
+    (root / (digest.split(':', 1)[1] + '.json')).write_text(
+        json.dumps(stored, ensure_ascii=False), encoding='utf-8')
+    called = []
+
+    def load(*args, **kwargs):
+        called.append(1)
+        raise AssertionError('on-demand blob loaded before manifest bound check')
+
+    monkeypatch.setattr(skill_snapshot, '_load_on_demand_blob', load)
+    with pytest.raises(ProjectError) as error:
+        load_skill_snapshot(tmp_path, {'digest': digest, 'skills': ref['skills']})
+    assert (error.value.status, error.value.code) == (409, 'skill_snapshot_unavailable')
+    assert called == []
